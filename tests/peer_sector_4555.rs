@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures::executor::block_on;
 use ikigai_core::{
-    Capability, Description, Endpoint, EndpointSpace, Exact, Invocation, Iri, Kernel, ReprType,
-    Representation, Request, Verb,
+    ArgRef, Capability, Description, Endpoint, EndpointSpace, Exact, Invocation, Iri, Kernel,
+    ReprType, Representation, Request, Verb,
 };
 use ikigai_gonk::{access, compose_with, config, mount};
 use ikigai_store::DurableStore;
@@ -183,8 +183,32 @@ impl Endpoint for Stub {
     }
 }
 
-/// Every call to the peer writes one `PeerCall` entry naming its sector beside the peer, the
-/// outcome and the caller; a call to a peer that is down writes one too.
+/// A stub `urn:llm:put`, a sink that answers `stored`.
+struct Put;
+
+#[async_trait]
+impl Endpoint for Put {
+    async fn invoke(&self, _inv: &Invocation<'_>) -> ikigai_core::Result<Representation> {
+        Ok(Representation::new(
+            ReprType::new("text/plain"),
+            b"stored".to_vec(),
+        ))
+    }
+    fn name(&self) -> &str {
+        "put"
+    }
+    fn describe(&self) -> Description {
+        Description::new("put").verb(Verb::Sink)
+    }
+}
+
+/// The caller's principal on a test line, as the log writes it.
+const PRINCIPAL: &str = "principal=urn:iki:host:gonk:client:ab12";
+
+/// Every call to the peer writes one `PeerCall` entry naming its sector beside the peer and the
+/// outcome; a call to a peer that is down writes one too. Only an act (a `Sink`) names the
+/// caller: a read (`Source`, and the `Meta` the mount asks first) writes no principal (ledger
+/// #4560).
 #[test]
 fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
     let dir = tempfile::Builder::new()
@@ -192,7 +216,9 @@ fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
         .tempdir_in("/tmp")
         .expect("a short socket directory");
     let socket = dir.path().join("model.sock");
-    let space = EndpointSpace::new().bind(Exact::new("urn:llm:ask"), Stub);
+    let space = EndpointSpace::new()
+        .bind(Exact::new("urn:llm:ask"), Stub)
+        .bind(Exact::new("urn:llm:put"), Put);
     let kernel = Kernel::with_meta_renderer(Arc::new(space), Arc::new(TurtleRenderer));
     let path = socket.clone();
     std::thread::spawn(move || ikigai_ipc::serve(kernel, &path));
@@ -238,6 +264,14 @@ fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
     assert_eq!(ask("urn:llm:ask").unwrap().bytes, b"ok");
     assert_eq!(ask("urn:llm:ask").unwrap().bytes, b"ok");
     assert!(ask("urn:x-down:thing").is_err(), "nothing listens there");
+    let put = block_on(
+        hub.issue(
+            Request::new(Verb::Sink, Iri::parse("urn:llm:put").unwrap())
+                .with_arg("content", ArgRef::Inline(b"a write".to_vec())),
+            &caller,
+        ),
+    );
+    assert_eq!(put.expect("the sink answers").bytes, b"stored");
 
     let lines = lines.lock().unwrap().clone();
     let calls: Vec<&String> = lines
@@ -252,10 +286,12 @@ fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
             .filter(|line| line.contains(" urn:llm:ask ") && line.contains(verb))
             .collect()
     };
+    let metas = to_up("verb=meta");
     assert!(
-        to_up("verb=meta")
-            .iter()
-            .all(|line| line.contains("sector=urn:iki:gonk:sector:name:model")),
+        metas.iter().all(
+            |line| line.contains("sector=urn:iki:gonk:sector:name:model")
+                && !line.contains("principal=")
+        ),
         "{lines:#?}"
     );
     let to_up = to_up("verb=source");
@@ -266,11 +302,38 @@ fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
             &format!("peer={}", socket.display()),
             "verb=source",
             "outcome=ok",
-            "principal=urn:iki:host:gonk:client:ab12",
         ] {
             assert!(line.contains(column), "`{column}` missing from {line}");
         }
+        // A read through a mount records nothing that names the caller.
+        assert!(
+            !line.contains("principal=") && !line.contains("ab12"),
+            "a source call names its caller: {line}"
+        );
     }
+    let sinks: Vec<&&String> = calls
+        .iter()
+        .filter(|line| line.contains(" urn:llm:put ") && line.contains("verb=sink"))
+        .collect();
+    assert_eq!(sinks.len(), 1, "one line for the write: {lines:#?}");
+    for column in [
+        "sector=urn:iki:gonk:sector:name:model",
+        "outcome=ok",
+        PRINCIPAL,
+    ] {
+        assert!(
+            sinks[0].contains(column),
+            "`{column}` missing from {}",
+            sinks[0]
+        );
+    }
+    assert!(
+        calls
+            .iter()
+            .filter(|line| line.contains(PRINCIPAL))
+            .all(|line| line.contains("verb=sink") || line.contains("verb=delete")),
+        "only an act names its author: {lines:#?}"
+    );
     let to_down: Vec<&&String> = calls
         .iter()
         .filter(|line| line.contains(" urn:x-down:thing ") && line.contains("verb=source"))
@@ -278,7 +341,8 @@ fn every_call_to_the_peer_writes_its_sector_on_the_audit_line() {
     assert_eq!(to_down.len(), 1, "{lines:#?}");
     assert!(
         to_down[0].contains("sector=urn:iki:gonk:sector:name:gone")
-            && to_down[0].contains("outcome=unavailable"),
+            && to_down[0].contains("outcome=unavailable")
+            && !to_down[0].contains("principal="),
         "{}",
         to_down[0]
     );

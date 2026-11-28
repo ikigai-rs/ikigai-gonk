@@ -396,8 +396,10 @@ pub const SECTOR_PREFIX: &str = "urn:iki:gonk:sector:name:";
 
 /// The class of the audit entry written for every call a mount sends its peer (ledger #4555):
 /// the forwarded IRI, then `peer` (the target, as every other line about the peer names it),
-/// `sector` ([`Mount::sector`]), `verb`, `outcome`, `dur` and, when the call carries one,
-/// `principal`. Written into gonk's one record ([`crate::access::Record`]), beside the door
+/// `sector` ([`Mount::sector`]), `verb`, `outcome` and `dur`. Only a `Sink` or `Delete` (an
+/// act) also names its author, `principal`, when the call carries one; a `Source`, `Exists` or
+/// `Meta` (an observation) writes no principal and no other identifier of the caller (ledger
+/// #4560). Written into gonk's one record ([`crate::access::Record`]), beside the door
 /// lines; nothing when the log is off.
 pub const PEER_CALL_CLASS: &str = "urn:iki:gonk:class:PeerCall";
 
@@ -948,8 +950,15 @@ impl LazyMount {
                 },
             )
             .with("dur", took.as_millis().to_string());
-        if let Some(principal) = capability.principal() {
-            entry = entry.with(ikigai_log::PRINCIPAL_KEY, principal.to_string());
+        // ★ Observation records nothing per party; attribution of acts names its author
+        // (ledger #4560, the host-practices design): a `Source`, `Exists` or `Meta` (the `Meta`
+        // a mount asks first included) writes no principal and no other identifier of the
+        // caller; a `Sink` or `Delete` names it. A property of the product: no setting turns
+        // the principal back on for reads.
+        if matches!(verb, Verb::Sink | Verb::Delete) {
+            if let Some(principal) = capability.principal() {
+                entry = entry.with(ikigai_log::PRINCIPAL_KEY, principal.to_string());
+            }
         }
         record.entry(entry);
     }

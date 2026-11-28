@@ -3259,12 +3259,18 @@ gonk.mount = "prefer urn:llm:=quic://127.0.0.1:4433 ~/.config/ikigai/gonk/quic/p
 A line with no `sector=` word, which is every line written before this, loads unchanged and gets
 the default. The startup banner names each mount's sector. Every call a mount sends its peer
 writes one `urn:iki:gonk:class:PeerCall` entry into gonk's log segment (`gonk/log/`), beside the
-door lines: the forwarded IRI, `peer`, `sector`, `verb`, `outcome`, `dur`, and the caller's
-`principal` when the call carries one. That includes the `Meta` a mount asks first and a call
-to a peer that is down. A failed dial's stderr line names the sector too.
+door lines: the forwarded IRI, `peer`, `sector`, `verb`, `outcome` and `dur`. That includes the
+`Meta` a mount asks first and a call to a peer that is down. A failed dial's stderr line names
+the sector too.
+
+Only an act names its caller (ledger #4560): a `Sink` or `Delete` entry ends in the caller's
+`principal` when the call carries one. An observation (`Source`, `Exists` and `Meta`) writes no
+principal and no other identifier of the caller. This is how gonk behaves, and no setting turns
+it back on.
 
 ```text
-2026-11-28T21:02:07.316Z <urn:iki:gonk:class:PeerCall> urn:llm:ask seq=3 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=source outcome=ok dur=0 principal=urn:iki:host:gonk:client:ab12
+2026-11-28T21:02:07.316Z <urn:iki:gonk:class:PeerCall> urn:llm:ask seq=3 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=source outcome=ok dur=0
+2026-11-28T21:02:07.402Z <urn:iki:gonk:class:PeerCall> urn:llm:put seq=4 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=sink outcome=ok dur=1 principal=urn:iki:host:gonk:client:ab12
 ```
 
 ## A ledger bound to a task layer (ledger #1190)
