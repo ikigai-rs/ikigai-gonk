@@ -3348,6 +3348,7 @@ impl HttpDoorHarness {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(hub, web::space(face)));
         // ★ The anonymous grant this server ships: the configured ledgers, read and write.

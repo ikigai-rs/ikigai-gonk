@@ -743,7 +743,7 @@ pub struct HttpDoor {
 pub fn http_cap(door: HttpDoor) -> CapFn {
     Arc::new(move |request: &HttpRequest| {
         let now = identity::now_seconds();
-        let identity = proof_gated(&door, request, http_identity(&door, request, now), now);
+        let identity = http_proven_identity(&door, request, now);
         let capability = Capability::scoped(http_scopes_for(&door, request, identity.as_ref()));
         match identity.map(|who| who.enrolled.person) {
             // A person IRI is always an absolute IRI with no `*`, so this cannot fail; if it
@@ -832,6 +832,31 @@ fn proof_gated(
         identity.restore.extend(writes);
     }
     Some(identity)
+}
+
+/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus the save on the
+/// person's OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]) while
+/// the session's write bound holds, then [`proof_gated`]. ★ The save joins the session's
+/// scopes BEFORE the proof gate, so a browser save to the workspace store needs the same
+/// signed request ([`identity::PROOF_HEADER`], ledger #4543) as every other write: a cookie
+/// alone gets only the unproven marker for it, never the scope.
+fn http_proven_identity(
+    door: &HttpDoor,
+    request: &HttpRequest,
+    now: u64,
+) -> Option<identity::Identity> {
+    let identity = http_identity(door, request, now).map(|mut identity| {
+        if now < identity.write_expires {
+            let saves: Vec<String> = crate::grants::workspace_grants(&identity.enrolled.person)
+                .into_iter()
+                .filter(|scope| scope.starts_with(crate::workspace_store::WRITE))
+                .filter(|scope| !identity.scopes.contains(scope))
+                .collect();
+            identity.scopes.extend(saves);
+        }
+        identity
+    });
+    proof_gated(door, request, identity, now)
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
@@ -1185,7 +1210,7 @@ pub fn http_scopes(door: &HttpDoor, request: &HttpRequest, now: u64) -> Vec<Stri
     if let Some(marker) = http_refusal(door, request) {
         return vec![marker.to_string()];
     }
-    let identity = proof_gated(door, request, http_identity(door, request, now), now);
+    let identity = http_proven_identity(door, request, now);
     http_scopes_for(door, request, identity.as_ref())
 }
 
@@ -1221,9 +1246,22 @@ fn http_scopes_for(
     let granted = identity
         .map(|identity| identity.scopes.as_slice())
         .unwrap_or(&[]);
+    // ★ Ledger #3960: a signed-in person reads their OWN workspaces, and nobody else's
+    // ([`crate::grants::workspace_grants`]), on the cookie alone, as they read a ledger. The
+    // save is not here: [`http_proven_identity`] put it among the session's scopes, so it
+    // needs the same proof of possession as every other browser write.
+    let workspaces: Vec<String> = identity
+        .map(|identity| {
+            crate::grants::workspace_grants(&identity.enrolled.person)
+                .into_iter()
+                .filter(|scope| scope.starts_with(crate::workspace_store::READ))
+                .collect()
+        })
+        .unwrap_or_default();
     let added: Vec<String> = public
         .iter()
         .chain(granted)
+        .chain(&workspaces)
         .filter(|scope| seen.insert(scope.as_str()))
         .cloned()
         .collect();
