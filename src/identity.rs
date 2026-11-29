@@ -142,8 +142,11 @@
 //! credential. No script on any `http://localhost:*` page (cookies are scoped by host, not
 //! port) can read the token. The page names no token: `session`, `logout`, `logout-all`,
 //! `add-grant-options`, `add-grant` and `reassert` read the session from the capability's
-//! principal and session key, which the door derives from the cookie. A caller that holds a
-//! token some other way (a test, the socket) may still name it in the body of those requests.
+//! principal and session key, which the door derives from the cookie. ★ Over HTTP no body
+//! names a token at all (ledger #4543): the passkey resource refuses one there
+//! (`crate::doors::HTTP_DOOR_MARKER`), whatever route the request took, since a body token
+//! would skip the cookie's binding to the browser that signed in. Only the owner's Unix socket
+//! may still name a token in the body of those requests.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;

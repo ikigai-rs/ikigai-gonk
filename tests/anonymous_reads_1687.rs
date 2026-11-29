@@ -77,6 +77,23 @@ impl Gonk {
         )
     }
 
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn signed_json(&self, path: &str, token: &str) -> (u16, String) {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
+        )
+    }
+
     /// Enroll a passkey under a grant that writes the default ledger, sign in, return the token.
     fn sign_in(&self) -> String {
         let authenticator = Authenticator::new();
@@ -218,7 +235,7 @@ fn a_passkey_session_and_a_client_certificate_still_write() {
 
     // The sign-in flow itself is anonymous: register-options, register, login-options, login.
     let token = gonk.sign_in();
-    let (status, body) = gonk.json("/auth/session", &token);
+    let (status, body) = gonk.signed_json("/auth/session", &token);
     assert_eq!(status, 200, "the session reads: {body}");
 
     let (status, body) = gonk.raw(
@@ -248,8 +265,8 @@ fn a_passkey_session_and_a_client_certificate_still_write() {
     assert_eq!(texts, ["signed in", "over QUIC"]);
 
     // And signing out runs anonymously too, and ends the session.
-    let (status, body) = gonk.json("/auth/logout", &token);
+    let (status, body) = gonk.signed_json("/auth/logout", &token);
     assert_eq!(status, 200, "logout: {body}");
-    let (status, body) = gonk.json("/auth/session", &token);
+    let (status, body) = gonk.signed_json("/auth/session", &token);
     assert_eq!(status, 404, "the session ended: {body}");
 }

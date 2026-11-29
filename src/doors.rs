@@ -1230,7 +1230,35 @@ fn http_scopes_for(
     if public_listener && is_auth_path(request) {
         scopes.push(PUBLIC_SITE_MARKER.to_string());
     }
+    // ★ Ledger #4543: every capability this door computes says it came over HTTP, so the
+    // passkey resource refuses a session token named in a request BODY, by whatever route the
+    // request reached it (`/auth/{op}`, `/iki/gonk/passkey/{op}`, a `/k` command, a script):
+    // over HTTP the session is the `gonk_session` cookie alone, and a body token would be a
+    // bearer credential that skips the cookie's proof of possession. One marker on every
+    // request, so it splits no cache.
+    scopes.push(HTTP_DOOR_MARKER.to_string());
     scopes
+}
+
+/// The marker on every capability the HTTP door computes (ledger #4543): what the passkey
+/// resource reads to refuse a session token in the body of an HTTP request, which only the
+/// owner's Unix socket may name. Under [`crate::admit::DOOR_PREFIX`], so no grant may name it,
+/// and no HTTP caller can drop it.
+pub const HTTP_DOOR_MARKER: &str = "urn:iki:gonk:door:http";
+
+/// Whether `capability` came through the HTTP door ([`HTTP_DOOR_MARKER`]).
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::doors::{over_http, HTTP_DOOR_MARKER};
+/// assert!(over_http(&Capability::scoped([HTTP_DOOR_MARKER])));
+/// assert!(!over_http(&Capability::scoped(["urn:cap:ledger:read:default"])));
+/// assert!(!over_http(&Capability::root()));
+/// ```
+pub fn over_http(capability: &Capability) -> bool {
+    capability
+        .scopes()
+        .is_some_and(|scopes| scopes.iter().any(|s| s == HTTP_DOOR_MARKER))
 }
 
 /// The marker the public listener adds to a request to the passkey resource (`/auth/…`):

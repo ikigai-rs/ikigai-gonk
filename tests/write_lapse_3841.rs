@@ -117,6 +117,23 @@ impl Server {
         )
     }
 
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn json_as(&self, path: &str, token: &str) -> Response {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
+        )
+    }
+
     fn cookie(token: Option<&str>) -> Vec<(&'static str, String)> {
         token
             .map(|t| vec![("Cookie", format!("{}={t}", identity::SESSION_COOKIE))])
@@ -391,7 +408,7 @@ fn no_session_and_a_live_writer_see_no_change() {
     assert_ne!(by_token.status, 200, "{by_token:?}");
 
     // The POST gonk.js makes is unchanged.
-    let posted = server.json("/auth/session", &token);
+    let posted = server.json_as("/auth/session", &token);
     assert_eq!(posted.status, 200, "{posted:?}");
 }
 

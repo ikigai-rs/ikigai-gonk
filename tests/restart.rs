@@ -346,7 +346,13 @@ fn a_passkey_enrolled_over_http_survives_a_restart() {
         &Authenticator::new().login_body(&c, &second.origin(), 1),
     )
     .session();
-    let (status, who) = second.json("/auth/session", &token);
+    let answer = common::post_page_signed_in(
+        ([127, 0, 0, 1], second.port).into(),
+        &token,
+        "/auth/session",
+        "",
+    );
+    let (status, who) = (answer.status, answer.body);
     assert_eq!(status, 200, "{who}");
     assert!(who.contains("\"grant\":\"brian\""), "{who}");
 }

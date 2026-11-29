@@ -209,7 +209,7 @@ impl Server {
 
     /// The `/auth/session` status for `token`: 200 for a live session, 404 for none.
     fn session_status(&self, token: &str) -> u16 {
-        self.json("/auth/session", token).status
+        self.json_signed_in("/auth/session", "", token).status
     }
 }
 
@@ -374,14 +374,14 @@ fn logout_all_ends_every_session_of_one_passkey_and_no_other() {
     let second = server.login(&laptop, 2);
     let theirs = server.login(&other, 1);
 
-    let stranger = server.json("/auth/logout-all", "not-a-session");
+    let stranger = server.json_signed_in("/auth/logout-all", "", "not-a-session");
     assert_eq!(
         stranger.status, 404,
         "a token that is no session ends nothing: {stranger:?}"
     );
     assert_eq!(server.session_status(&first), 200);
 
-    let ended = server.json("/auth/logout-all", &second);
+    let ended = server.json_signed_in("/auth/logout-all", "", &second);
     assert_eq!(ended.status, 200, "{ended:?}");
     assert!(ended.body.contains("\"sessions\":2"), "{ended:?}");
     assert_eq!(server.session_status(&first), 404);
@@ -452,7 +452,10 @@ fn sign_ins_and_sign_outs_are_logged_and_a_token_never_is() {
     assert_eq!(refused.status, 403, "{refused:?}");
 
     let token = server.login(&laptop, 1);
-    assert_eq!(server.json("/auth/logout", &token).status, 200);
+    assert_eq!(
+        server.json_signed_in("/auth/logout", "", &token).status,
+        200
+    );
     let again = server.login(&laptop, 2);
     let revoked = identity::revoke(&server.layout, identity::Which::Credential(&id), now_ms());
     assert!(revoked.is_ok());

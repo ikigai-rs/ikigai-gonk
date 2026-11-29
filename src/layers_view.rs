@@ -4470,7 +4470,7 @@ async fn feeds_page(
         if let Some((kind, flash)) = flash {
             children.push_str(&element("flash", &[("kind", kind)], flash));
         }
-        if !inv.capability.allows(CAP_JOIN) {
+        if !crate::admit::offers(inv.capability, CAP_JOIN) {
             attributes.push((
                 "empty",
                 format!(
@@ -4495,7 +4495,7 @@ fn join_controls(views: &Views, inv: &Invocation<'_>) -> String {
     let Some(feeds) = &views.feeds else {
         return String::new();
     };
-    if !inv.capability.allows(CAP_JOIN) {
+    if !crate::admit::offers(inv.capability, CAP_JOIN) {
         return String::new();
     }
     let host = feeds.door();

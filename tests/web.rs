@@ -276,6 +276,23 @@ impl Server {
             body,
         )
     }
+
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn json_as(&self, path: &str, token: &str) -> Response {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
+        )
+    }
 }
 
 struct Response {
@@ -2358,7 +2375,7 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
     );
     assert_eq!(replay.status, 403, "a challenge answers once: {replay:?}");
 
-    let who = server.json("/auth/session", &token);
+    let who = server.json_as("/auth/session", &token);
     assert_eq!(who.status, 200, "{who:?}");
     assert!(who.body.contains("\"grant\":\"brian\""), "{who:?}");
 
@@ -2395,7 +2412,7 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
         Some("not-a-session"),
     );
     assert_eq!(forged.status, 403, "{forged:?}");
-    server.json("/auth/logout", &token);
+    server.json_as("/auth/logout", &token);
     let after = server.form(
         &[
             ("_ledger", "default"),
