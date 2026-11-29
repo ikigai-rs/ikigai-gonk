@@ -2660,7 +2660,7 @@ impl<'a> Rows<'a> {
                 (l.info.name.clone(), (l.info.label.clone(), subscribed))
             })
             .collect();
-        if layer.is_feed() && inv.capability.allows(CAP_SAY) {
+        if layer.is_feed() && crate::admit::offers(inv.capability, CAP_SAY) {
             let channels = own_channels(snapshot);
             if !channels.is_empty() {
                 self.ask = Some((layer.name.clone(), channels));
@@ -3897,8 +3897,8 @@ impl Endpoint for Wait {
                     cx.for_layer(inv, view, &snapshot, &found.info);
                     match found.info.model {
                         Model::Channel => {
-                            let posts =
-                                may_post(&snapshot, &found.info) && inv.capability.allows(CAP_SAY);
+                            let posts = may_post(&snapshot, &found.info)
+                                && crate::admit::offers(inv.capability, CAP_SAY);
                             let concepts = view.filter_of(&who_views, &found.info);
                             // What the page's filter lets through, read from the copy.
                             let new: Vec<&Entry> = found

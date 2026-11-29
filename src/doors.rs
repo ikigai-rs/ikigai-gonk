@@ -759,14 +759,17 @@ pub fn http_principal_of(door: &HttpDoor, request: &HttpRequest, now: u64) -> Op
     Some(identity.enrolled.person)
 }
 
-/// ★ **A cookie alone only reads** (ledger #4543). A request that may change state — any
-/// method but `GET` and `HEAD` — keeps its session's write scopes only when it carries a
+/// ★ **A cookie alone only reads** (ledger #4543). A request — ANY method, `GET` and `HEAD`
+/// included, since a read may compose a write below it (a script run, a view that sinks) —
+/// keeps its session's write scopes only when it carries a
 /// [`identity::PROOF_HEADER`] signed by the key the session bound at its sign-in, over this
 /// method and path (the request target up to any `?`), a fresh timestamp and an unspent door-issued nonce
 /// ([`identity::Passkeys::proven`]). Without one — no proof, a stale or replayed one, another
 /// key's, or a session an older gonk opened with no key — it keeps the READ half, exactly as
-/// past the write bound, so a write is refused and the name it carries still stands. Reads and
-/// navigations are unchanged: a stolen cookie value still reads, and writes nothing.
+/// past the write bound ([`identity::split_unproven`]), so a write is refused and the name it
+/// carries still stands. A navigation reads exactly as before, and the page still offers its
+/// forms from [`crate::admit::UNPROVEN_PREFIX`] markers: a stolen cookie value still reads, and
+/// writes nothing, whatever the method.
 ///
 /// Spent here, in the capability, which the edge computes once per request; never in
 /// [`http_principal`], which only names who asked.
@@ -777,9 +780,6 @@ fn proof_gated(
     now: u64,
 ) -> Option<identity::Identity> {
     let mut identity = identity?;
-    if matches!(request.method.to_ascii_uppercase().as_str(), "GET" | "HEAD") {
-        return Some(identity);
-    }
     let proven = match (door.passkeys.as_ref(), session_token(request)) {
         (Some(passkeys), Some(token)) => passkeys.proven(
             &token,
@@ -791,8 +791,16 @@ fn proof_gated(
         _ => false,
     };
     if !proven {
-        let (reads, writes) = identity::split_reads(&identity.scopes);
-        identity.scopes = reads;
+        let (kept, writes) = identity::split_unproven(&identity.scopes);
+        identity.scopes = kept;
+        // What the page may still OFFER: a marker per scope held back, which no grant may name
+        // (it is under the door prefix) and nothing dispatches on. The item page renders its
+        // forms from it; the form's own POST signs and gets the scope back.
+        identity.scopes.extend(
+            writes
+                .iter()
+                .map(|w| format!("{}{w}", crate::admit::UNPROVEN_PREFIX)),
+        );
         identity.restore.extend(writes);
     }
     Some(identity)

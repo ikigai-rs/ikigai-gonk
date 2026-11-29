@@ -172,7 +172,7 @@
             <!-- ★ Ledger #4543: a signed-in write is signed by the page's script with the key the
                  sign-in bound, so with script off a form's change is refused. Said here, before
                  anyone submits, never left to a silent failure. -->
-            <noscript><p class="note">Changes need this page's script: with script off, you can read every page, and a form that changes anything is refused.</p></noscript>
+            <noscript><p class="note">Changes need this page's script: with script off, you can read every page, and a form that changes anything will not save.</p></noscript>
             <main id="main">
               <xsl:call-template name="body"/>
             </main>

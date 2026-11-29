@@ -341,6 +341,39 @@ pub fn split_reads(scopes: &[String]) -> (Vec<String>, Vec<String>) {
         .partition(|scope| read_only(std::slice::from_ref(scope)))
 }
 
+/// The families an unproven request keeps beside its reads ([`split_unproven`], ledger #4543):
+/// scopes that change no state by themselves. A derivation (`urn:cap:net:`) spends but writes
+/// only through a store or ledger write scope; a script run (`urn:cap:script:run:`) runs under
+/// the caller's capability, so a Sink it composes needs a write scope too; `urn:cap:store:answer:`
+/// sizes an answer. An allowlist: a family added later is held back until someone decides.
+pub const UNPROVEN_KEEPS: [&str; 3] = [
+    "urn:cap:net:",
+    "urn:cap:script:run:",
+    "urn:cap:store:answer:",
+];
+
+/// `scopes` split into what a request with no proof of possession keeps — the reads
+/// ([`read_only`]) and [`UNPROVEN_KEEPS`] — and the rest, which can change state.
+///
+/// ```
+/// use ikigai_gonk::identity::split_unproven;
+/// let scopes = ["urn:cap:ledger:read:acme".to_string(),
+///               "urn:cap:net:localhost".to_string(),
+///               "urn:cap:ledger:write:acme".to_string(),
+///               "urn:cap:annotate".to_string()];
+/// let (kept, rest) = split_unproven(&scopes);
+/// assert_eq!(kept, ["urn:cap:ledger:read:acme", "urn:cap:net:localhost"]);
+/// assert_eq!(rest, ["urn:cap:ledger:write:acme", "urn:cap:annotate"]);
+/// ```
+pub fn split_unproven(scopes: &[String]) -> (Vec<String>, Vec<String>) {
+    scopes.iter().cloned().partition(|scope| {
+        read_only(std::slice::from_ref(scope))
+            || UNPROVEN_KEEPS
+                .iter()
+                .any(|family| scope.starts_with(family))
+    })
+}
+
 /// How long a session lasts with no request carrying it (the idle bound), when no
 /// `gonk.http.session_idle_minutes` line says otherwise: one hour.
 ///

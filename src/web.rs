@@ -1458,9 +1458,9 @@ fn enrich_items(
     for item in graph.subjects_of_type(&format!("{LEDGER_NS}Item")) {
         let own = Ledger::item_iri(&item).map(|(own, _)| own);
         let ledger = own.as_ref().unwrap_or(ledger);
-        let can_write = inv.capability.allows(&ledger.cap_write());
-        let can_delete = inv.capability.allows(&ledger.cap_delete());
-        let can_purge = inv.capability.allows(&ledger.cap_purge());
+        let can_write = crate::admit::offers(inv.capability, &ledger.cap_write());
+        let can_delete = crate::admit::offers(inv.capability, &ledger.cap_delete());
+        let can_purge = crate::admit::offers(inv.capability, &ledger.cap_purge());
         let id = item
             .rsplit_once(":item:")
             .map(|(_, id)| id)
@@ -2476,7 +2476,7 @@ async fn ledger_listing(
             ),
             (
                 "can-write",
-                flag(inv.capability.allows(&ledger.cap_write())),
+                flag(crate::admit::offers(inv.capability, &ledger.cap_write())),
             ),
             // ⚠ The shell holds no rows, so it cannot count them: this is what decides
             // "No items match." against the list, evaluated once here.

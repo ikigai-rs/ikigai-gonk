@@ -208,9 +208,51 @@ fn a_read_with_the_cookie_alone_works() {
     let read = request("GET", "/l/default", &token, None);
     assert!(reads(&g, &read));
     assert!(
-        writes(&g, &read),
-        "a read keeps the whole grant's capability, as before"
+        !writes(&g, &read),
+        "a read with the cookie alone keeps no write scope (the second round of #4543)"
     );
+    // …but the page still OFFERS its forms: the scopes held back are named as door markers.
+    let scopes = doors::http_scopes(&g.door, &read, identity::now_seconds());
+    let offered = ikigai_core::Capability::scoped(scopes);
+    assert!(ikigai_gonk::admit::offers(
+        &offered,
+        "urn:cap:ledger:write:default"
+    ));
+}
+
+/// ★ Unproven requests keep no write scope on ANY method: a GET whose read composes a write (a
+/// script run, a view that sinks) runs its Sink under the GET's capability, so the Sink is
+/// refused there, and the same Sink under a proven write's capability lands.
+#[test]
+fn a_get_whose_read_composes_a_write_is_refused_for_the_write() {
+    use futures::executor::block_on;
+    use ikigai_core::{ArgRef, Error, Iri, Request, Verb};
+    let g = gonk();
+    let key = browser_key(7);
+    let token = signed_in(&g, Some(&key));
+    let hub = ikigai_gonk::compose_with(
+        ikigai_store::DurableStore::in_memory().unwrap(),
+        None,
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    );
+    let append = || {
+        Request::new(Verb::Sink, Iri::parse("urn:iki:ledger:append").unwrap())
+            .with_arg("content", ArgRef::Inline(b"composed below a read".to_vec()))
+    };
+    for method in ["GET", "HEAD"] {
+        let cap = doors::http_cap(g.door.clone())(&request(method, "/l/default", &token, None));
+        match block_on(hub.issue(append(), &cap)) {
+            Err(Error::Denied(_)) => {}
+            other => panic!("a {method} with the cookie alone wrote: {other:?}"),
+        }
+    }
+    let signed = proof(&g, &key, "POST", APPEND);
+    let cap = doors::http_cap(g.door.clone())(&request("POST", APPEND, &token, Some(&signed)));
+    block_on(hub.issue(append(), &cap)).expect("a proven write lands");
 }
 
 #[test]
