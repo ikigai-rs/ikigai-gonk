@@ -1078,7 +1078,10 @@ impl TakeBackup {
                     && bounds.rows == JOB_ANSWER_ROWS_MAX
                     && (matches!(&error, Error::InvalidArgument { name, detail }
                     if name == "query" && detail.contains("answer exceeds"))
-                        || matches!(&error, Error::Timeout(_))) =>
+                        || matches!(&error, Error::Timeout(_))
+                        // ikigai-store 0.6.5 / 0.7.0 answers a dump past its time budget with
+                        // `OverBudget` (ledger #4504): still "outgrown one answer", so chunk.
+                        || crate::dashboard::past_time_budget(&error)) =>
             {
                 // A full-authority scheduled/owner backup has outgrown a single answer.
                 // Restart from a NEW consistent snapshot in bounded per-graph pieces.

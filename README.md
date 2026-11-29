@@ -355,7 +355,8 @@ the passkey was created with until it is re-created.
   `--credential <id>`) ends every session of one passkey and leaves it enrolled: it appends a
   `gonk:PasskeySessionsEnded` line to `gonk/passkeys.log`, and the server ends the sessions at
   its next signed-in request or sign-in, with no restart. A signed-in page can do the same for
-  its own passkey with `POST /auth/logout-all` and its session token as the body.
+  its own person with `POST /auth/logout-all` and no body (its cookie names the session); a
+  caller that holds a session token may send it as the body instead.
 - **Sign-ins and sign-outs are logged** (ledger #1824), in the log segment beside the door
   lines (ledger #383), whatever `gonk.log.access` says: `urn:iki:gonk:class:Login` or
   `…:Logout`, the passkey resource, then `door`, `outcome`, `principal` (the passkey's person
@@ -404,12 +405,14 @@ the passkey was created with until it is re-created.
 - **Verification** is `ikigai-passkey`'s: ES256, the exact origin `http://localhost:<port>`,
   RP ID `localhost`, a single-use challenge, user verification required, and a signature
   counter that must not go backwards.
-- ⚠ **The session cookie is set by the page's script, so it is not `HttpOnly`** (ledger
-  #1591). The HTTP transport this release builds on (ikigai-web 0.1.63) builds every response
-  from a resource representation and cannot add `Set-Cookie`; the seam that can
-  (`ikigai_web::with_headers`) is not in a published ikigai-web yet.
-  What remains is `SameSite=Strict`, a same-origin Content-Security-Policy with no inline
-  script or style, and a session table that lives in memory.
+- **The session token travels only in an `HttpOnly` cookie** (ledger #1591, #4542). The
+  server sets it (`HttpOnly; SameSite=Strict`, and `Secure` on the public origin) when
+  `/auth/login`, `/auth/add-grant` or `/auth/reassert` opens a session. Their JSON answers name
+  the session by `sessionId`, the token's SHA-256, and never carry the token itself, so no
+  script on the page, and nothing that logs response bodies, sees a bearer credential. The page
+  names no token: the server reads the session from the cookie. A caller that holds a token
+  some other way may still send it as the body of `session`, `logout` and `logout-all`, or as
+  the `session` field of `add-grant-options`, `add-grant` and `reassert`.
 
 ### The headers every page carries
 
@@ -3234,6 +3237,43 @@ The rules a line must keep, each refused at startup with the line named:
 ikigai-gonk: gonk.mount `prefer urn:iki:=/tmp/peer.sock`: `urn:iki:` overlaps `urn:iki:ledger:`,
 which gonk serves itself — the ledger. A mount is composed in front of gonk's own spaces, so it
 would hand those names to the peer; mount the peer under a prefix of its own
+```
+
+### A peer's sector (ledger #4555)
+
+Every mounted peer has a **sector**: a stable IRI that names the peer,
+`urn:iki:gonk:sector:name:<name>`. Nothing derives from it yet. It is the input a later per-peer
+identifier needs (ikigai-core's `docs/design/pairwise-identifiers.md`), and it names the peer on
+the audit line of every call gonk sends it.
+
+- **The default is the peer's configured name**: the last part of a `quic://` peer's certificate
+  directory (`peers/plasma` above gives `urn:iki:gonk:sector:name:plasma`), or the stem of a
+  socket's file name (`dashboard.sock` gives `urn:iki:gonk:sector:name:dashboard`). It comes from
+  the configuration alone, so it stays the same at every start and when the peer's certificate
+  rotates in that directory.
+- **An optional last word names it instead**: `sector=<name>` (letters, digits, `.`, `_`, `-`)
+  for `urn:iki:gonk:sector:name:<name>`, or `sector=<IRI>` for any whole IRI. Give one when two
+  peers' directories share a last part, since otherwise they share a sector.
+
+```toml
+gonk.mount = "prefer urn:llm:=quic://127.0.0.1:4433 ~/.config/ikigai/gonk/quic/peers/plasma sector=model-host"
+```
+
+A line with no `sector=` word, which is every line written before this, loads unchanged and gets
+the default. The startup banner names each mount's sector. Every call a mount sends its peer
+writes one `urn:iki:gonk:class:PeerCall` entry into gonk's log segment (`gonk/log/`), beside the
+door lines: the forwarded IRI, `peer`, `sector`, `verb`, `outcome` and `dur`. That includes the
+`Meta` a mount asks first and a call to a peer that is down. A failed dial's stderr line names
+the sector too.
+
+Only an act names its caller (ledger #4560): a `Sink` or `Delete` entry ends in the caller's
+`principal` when the call carries one. An observation (`Source`, `Exists` and `Meta`) writes no
+principal and no other identifier of the caller. This is how gonk behaves, and no setting turns
+it back on.
+
+```text
+2026-11-28T21:02:07.316Z <urn:iki:gonk:class:PeerCall> urn:llm:ask seq=3 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=source outcome=ok dur=0
+2026-11-28T21:02:07.402Z <urn:iki:gonk:class:PeerCall> urn:llm:put seq=4 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=sink outcome=ok dur=1 principal=urn:iki:host:gonk:client:ab12
 ```
 
 ## A ledger bound to a task layer (ledger #1190)

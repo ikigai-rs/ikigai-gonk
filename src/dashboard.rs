@@ -555,6 +555,13 @@ fn drawn(common: &[(&str, &str)], days: &[Day], lines: Lines) -> String {
 fn unread(error: &Error) -> String {
     let why = match error {
         Error::Endpoint(reason) if from_the_counts(reason) => reason,
+        // Since ikigai-store 0.6.5 / 0.7.0 a read past its time budget is `OverBudget`, not
+        // `Timeout` (ledger #4504), so retries do not repeat it. A writer still WAITING for the
+        // lock stays `Timeout`. Both say the same thing to a person.
+        error if past_time_budget(error) => {
+            "they took longer than your time budget. An operator can raise it with a \
+             urn:cap:store:budget:<ms> grant"
+        }
         Error::Timeout(_) => {
             "they took longer than your time budget. An operator can raise it with a \
              urn:cap:store:budget:<ms> grant"
@@ -568,6 +575,17 @@ fn unread(error: &Error) -> String {
     };
     format!("No chart: the counts could not be read: {why}.")
 }
+
+/// Whether `error` is the store's refusal of a read that ran past its time budget. ⚠ It goes by
+/// the store's words, as [`from_the_counts`] does: ikigai-store answers that refusal as
+/// `OverBudget` with this phrase, and its own predicate for it is not public. A size bound is
+/// `OverBudget` too and does not carry the phrase.
+pub(crate) fn past_time_budget(error: &Error) -> bool {
+    matches!(error, Error::OverBudget { detail } if detail.contains(STORE_RAN_PAST))
+}
+
+/// The phrase ikigai-store puts in a time-budget refusal (`budget.rs`, `RAN_PAST`).
+const STORE_RAN_PAST: &str = "ran past its time budget of";
 
 /// Whether `reason` is one of the sentences `counts` writes about a ledger's own data, each of
 /// which tells its operator what is wrong with the ledger. ⚠ It has to go by the words: `Endpoint`
@@ -1326,6 +1344,14 @@ mod tests {
                 detail: secret.into(),
             },
             "they are more than the store will answer with at once",
+        );
+        // ikigai-store 0.6.5's time-budget refusal (ledger #4504): the time sentence, not the size one.
+        says(
+            Error::OverBudget {
+                detail: format!("{secret} ran past its time budget of 5000 ms and was stopped."),
+            },
+            "they took longer than your time budget. An operator can raise it with a \
+             urn:cap:store:budget:<ms> grant",
         );
         let failed = "this server failed while reading them";
         says(Error::Refused(secret.into()), failed);
