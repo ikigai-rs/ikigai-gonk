@@ -1309,6 +1309,9 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 # `clients.json` and `grants.json` — the same two files, in the same shapes, that
 # `ikigai serve quic://…` reads.
 serde_json = "1"
+# The workspace store (ledger #3960) parses and writes RFC 3339 instants for `:as-of:`. Already in
+# the graph through ikigai-ui, which checks the same instants with it.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # `DeserializeOwned`, the bound on the bridges' one generic JSON read (`roborev::Door::json`),
 # which reads `ikigai_ledger::json`'s types. Already in the graph through serde_json.
 serde = "1"
