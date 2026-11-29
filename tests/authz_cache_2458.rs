@@ -167,6 +167,32 @@ fn deleted_or_malformed_file_never_uses_stale_authority() {
     }
 }
 
+/// The door's scopes without the session's own workspace grants (ledger #3960), asserted to be
+/// exactly ONE person's partition: the read, and the save held back as the unproven marker,
+/// since these requests carry no proof of possession (ledger #4543).
+fn granted_scopes(scopes: Vec<String>) -> Vec<String> {
+    use ikigai_gonk::admit::UNPROVEN_PREFIX;
+    use ikigai_gonk::workspace_store::{READ as WS_READ, WRITE as WS_WRITE};
+    let unproven_save = format!("{UNPROVEN_PREFIX}{WS_WRITE}");
+    let (workspaces, rest): (Vec<String>, Vec<String>) = scopes.into_iter().partition(|s| {
+        s.starts_with(WS_READ) || s.starts_with(WS_WRITE) || s.starts_with(&unproven_save)
+    });
+    let read = workspaces
+        .iter()
+        .find(|s| s.starts_with(WS_READ))
+        .expect("a live session holds its own workspace read");
+    let person = read.strip_prefix(WS_READ).unwrap();
+    assert_eq!(
+        workspaces,
+        [
+            format!("{UNPROVEN_PREFIX}{WS_WRITE}{person}"),
+            format!("{WS_READ}{person}"),
+        ],
+        "the session's own partition, and its save only as the unproven marker"
+    );
+    rest
+}
+
 #[test]
 fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
     let mut f = Fixture::new();
@@ -188,7 +214,10 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
         }
         // The HTTP door's own marker comes last (ledger #4543).
         old.push(doors::HTTP_DOOR_MARKER.to_string());
-        assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
+        assert_eq!(
+            granted_scopes(doors::http_scopes(&f.door, &f.request, NOW)),
+            old
+        );
         // Existing anonymous duplicates also retain their positions.
         f.door.anonymous.push(granted[0].clone());
         let mut old = f.door.anonymous.clone();
@@ -199,7 +228,10 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
         }
         // The HTTP door's own marker comes last (ledger #4543).
         old.push(doors::HTTP_DOOR_MARKER.to_string());
-        assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
+        assert_eq!(
+            granted_scopes(doors::http_scopes(&f.door, &f.request, NOW)),
+            old
+        );
     }
 }
 
@@ -228,7 +260,7 @@ fn cached_configuration_keeps_principals_separate() {
         assert_eq!(name, "person");
         assert!(capability.allows(READ));
         assert!(!capability.allows("urn:cap:ledger:read:second"));
-        let scopes = doors::http_scopes(&f.door, &f.request, NOW);
+        let scopes = granted_scopes(doors::http_scopes(&f.door, &f.request, NOW));
         assert_eq!(scopes, [READ, doors::HTTP_DOOR_MARKER]);
     }
 }
