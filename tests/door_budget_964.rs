@@ -370,7 +370,9 @@ fn a_by_reference_budget_cannot_bypass_the_door_and_missing_references_are_refus
     };
     for target in ["urn:iki:store:graph-select", "urn:sparql:select"] {
         match block_on(server.http.issue(select(target), &anonymous)) {
-            Err(Error::Timeout(message)) => {
+            // ikigai-sparql still answers `Timeout`; ikigai-store 0.6.5 and later answer
+            // `OverBudget` for a read past its time budget (ledger #4504). Same sentence.
+            Err(Error::Timeout(message)) | Err(Error::OverBudget { detail: message }) => {
                 assert!(
                     message.contains("time budget of 300 ms"),
                     "{target}: {message}"
