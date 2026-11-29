@@ -333,6 +333,7 @@ fn the_http_door_grants_its_ledgers_to_loopback_and_nothing_more() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let kernel = Arc::new(doors::http_kernel(hub, ikigai_gonk::web::space(face)));
     let door = doors::HttpDoor {
@@ -498,6 +499,7 @@ fn the_public_http_door_cannot_reach_the_backup_family() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let kernel = Arc::new(doors::http_kernel(
         Arc::clone(&hub),

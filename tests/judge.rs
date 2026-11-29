@@ -138,6 +138,7 @@ fn door_with(
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     (
         doors::http_kernel(Arc::clone(&hub), web::space(face)),

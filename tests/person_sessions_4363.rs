@@ -67,6 +67,7 @@ fn gonk(idle_seconds: Option<u64>) -> Gonk {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let door = doors::HttpDoor {
         anonymous: Vec::new(),

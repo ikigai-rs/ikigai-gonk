@@ -78,6 +78,7 @@ impl Fixture {
             page_assets: Default::default(),
             projects: Default::default(),
             inquiry: None,
+            workspaces: None,
         });
         let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&web)), &web, None);
         let depth = EndpointSpace::new().bind(

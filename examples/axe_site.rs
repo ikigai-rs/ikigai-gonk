@@ -316,6 +316,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
     let http = Arc::new(doors::http_kernel_serving(
@@ -384,6 +385,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel_serving(
@@ -466,6 +468,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let down = ikigai_core::FnEndpoint::new("down", |_| {
         Err(ikigai_core::Error::Unavailable(
@@ -924,6 +927,7 @@ fn main() {
         faces: vec!["demo".to_string(), "intake".to_string()],
         // The inquiry client's header link, for the fixture's anonymous holder of its token.
         inquiry: Some(inquiry_host::OWNER.to_string()),
+        workspaces: None,
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [

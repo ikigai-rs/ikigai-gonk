@@ -110,6 +110,7 @@ impl Server {
             toolbox: false,
             faces: vec!["site".to_string()],
             inquiry: None,
+            workspaces: None,
         });
         let faces = vec![Face::at("site", dist.path().to_path_buf()).unwrap()];
         let public: Vec<String> = faces.iter().flat_map(Face::grants).collect();

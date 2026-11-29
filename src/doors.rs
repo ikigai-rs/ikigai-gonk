@@ -716,7 +716,8 @@ pub fn http_cap(door: HttpDoor) -> CapFn {
     Arc::new(move |request: &HttpRequest| {
         let now = identity::now_seconds();
         let identity = http_identity(&door, request, now);
-        let capability = Capability::scoped(http_scopes_for(&door, request, identity.as_ref()));
+        let capability =
+            Capability::scoped(http_scopes_for(&door, request, identity.as_ref(), now));
         match identity.map(|who| who.enrolled.person) {
             // A person IRI is always an absolute IRI with no `*`, so this cannot fail; if it
             // ever did, the request keeps its authority and names nobody, which is the
@@ -1111,13 +1112,14 @@ pub fn http_scopes(door: &HttpDoor, request: &HttpRequest, now: u64) -> Vec<Stri
         return vec![marker.to_string()];
     }
     let identity = http_identity(door, request, now);
-    http_scopes_for(door, request, identity.as_ref())
+    http_scopes_for(door, request, identity.as_ref(), now)
 }
 
 fn http_scopes_for(
     door: &HttpDoor,
     request: &HttpRequest,
     identity: Option<&identity::Identity>,
+    now: u64,
 ) -> Vec<String> {
     if let Some(marker) = http_refusal(door, request) {
         return vec![marker.to_string()];
@@ -1146,9 +1148,24 @@ fn http_scopes_for(
     let granted = identity
         .map(|identity| identity.scopes.as_slice())
         .unwrap_or(&[]);
+    // ★ Ledger #3960: a signed-in person reads and saves their OWN workspaces, and nobody
+    // else's ([`crate::grants::workspace_grants`]). The save lapses with the session's write
+    // bound, as every other write a session holds does; the read lasts the session.
+    let workspaces: Vec<String> = identity
+        .map(|identity| {
+            crate::grants::workspace_grants(&identity.enrolled.person)
+                .into_iter()
+                .filter(|scope| {
+                    now < identity.write_expires
+                        || !scope.starts_with(crate::workspace_store::WRITE)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let added: Vec<String> = public
         .iter()
         .chain(granted)
+        .chain(&workspaces)
         .filter(|scope| seen.insert(scope.as_str()))
         .cloned()
         .collect();
