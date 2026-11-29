@@ -106,6 +106,7 @@ impl Server {
                 Vec::new()
             },
             inquiry: None,
+            workspaces: None,
         });
         let faces: Vec<Face> = if with_face {
             vec![

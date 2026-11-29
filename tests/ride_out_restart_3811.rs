@@ -276,6 +276,7 @@ fn failing_door() -> SocketAddr {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let failing = |name: &'static str, error: fn() -> Error| {
         FnEndpoint::new(name, move |_| Err(error()))

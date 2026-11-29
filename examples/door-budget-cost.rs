@@ -52,6 +52,7 @@ fn main() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     let anonymous = Capability::scoped(

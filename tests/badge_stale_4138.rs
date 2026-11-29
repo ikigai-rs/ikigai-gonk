@@ -115,6 +115,7 @@ fn fixture(n: usize) -> Fixture {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     Fixture {
         door: doors::http_kernel(Arc::clone(&hub), web::space(face)),
