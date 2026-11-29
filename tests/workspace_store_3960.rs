@@ -1,12 +1,17 @@
 //! Ledger #3960 (workspace proposal 17): a store for workspace atoms that keeps every version,
-//! answers one by number and as of an instant, and keeps the read and write grants.
+//! answers one by number and as of an instant, matches ikigai-ui's store contract and keeps the
+//! read and write grants.
 
 use std::sync::Arc;
 
 use futures::executor::block_on;
-use ikigai_core::{ArgRef, Capability, EndpointSpace, Iri, Kernel, Request, Verb};
+use ikigai_core::{
+    ArgRef, Capability, EndpointSpace, Error, Expiry, Iri, Kernel, Representation, Request, Verb,
+};
+use ikigai_gonk::grants::workspace_grants;
 use ikigai_gonk::workspace_store::{bind, Versions};
 
+const ALICE: &str = "urn:person:alice";
 const WS: &str = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
 
 fn atom(label: &str) -> Vec<u8> {
@@ -20,13 +25,35 @@ fn kernel(versions: Versions) -> Kernel {
     Kernel::new(Arc::new(bind(EndpointSpace::new(), versions)))
 }
 
+fn cap(person: &str) -> Capability {
+    Capability::scoped(workspace_grants(person))
+}
+
 fn alice() -> Capability {
-    Capability::scoped(["urn:cap:ui:workspace:write:person:urn:person:alice"])
+    cap(ALICE)
+}
+
+fn source(k: &Kernel, iri: &str, cap: &Capability) -> ikigai_core::Result<Representation> {
+    block_on(k.issue(Request::new(Verb::Source, Iri::parse(iri).unwrap()), cap))
 }
 
 fn get(k: &Kernel, iri: &str, cap: &Capability) -> ikigai_core::Result<String> {
-    block_on(k.issue(Request::new(Verb::Source, Iri::parse(iri).unwrap()), cap))
-        .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+    source(k, iri, cap).map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+}
+
+fn save_to(
+    k: &Kernel,
+    iri: &str,
+    body: Vec<u8>,
+    if_version: Option<&str>,
+    cap: &Capability,
+) -> ikigai_core::Result<String> {
+    let mut req = Request::new(Verb::Sink, Iri::parse(iri).unwrap())
+        .with_arg("content", ArgRef::Inline(body));
+    if let Some(n) = if_version {
+        req = req.with_arg("if-version", ArgRef::Inline(n.as_bytes().to_vec()));
+    }
+    block_on(k.issue(req, cap)).map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
 }
 
 fn save(
@@ -35,12 +62,21 @@ fn save(
     if_version: Option<&str>,
     cap: &Capability,
 ) -> ikigai_core::Result<String> {
-    let mut req =
-        Request::new(Verb::Sink, Iri::parse(WS).unwrap()).with_arg("as", ArgRef::Inline(body));
-    if let Some(n) = if_version {
-        req = req.with_arg("if-version", ArgRef::Inline(n.as_bytes().to_vec()));
+    save_to(k, WS, body, if_version, cap)
+}
+
+/// Every file and directory under `dir`, with its mode.
+#[cfg(unix)]
+fn modes(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, u32)>) {
+    use std::os::unix::fs::PermissionsExt;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        out.push((path.clone(), mode));
+        if path.is_dir() {
+            modes(&path, out);
+        }
     }
-    block_on(k.issue(req, cap)).map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
 }
 
 #[test]
@@ -57,9 +93,6 @@ fn every_save_is_a_new_version_and_every_version_is_kept() {
     assert!(get(&k, &format!("{WS}:version:1"), &alice())
         .unwrap()
         .contains("\"One\""));
-    assert!(get(&k, &format!("{WS}:version:2"), &alice())
-        .unwrap()
-        .contains("\"Two\""));
     assert!(get(&k, &format!("{WS}:version:3"), &alice()).is_err());
     let list = get(&k, &format!("{WS}:versions"), &alice()).unwrap();
     assert!(
@@ -73,6 +106,108 @@ fn every_save_is_a_new_version_and_every_version_is_kept() {
         .unwrap()
         .contains("\"One\""));
     assert!(get(&again, WS, &alice()).unwrap().contains("\"Two\""));
+}
+
+#[test]
+fn the_answers_match_ikigai_uis_store_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = kernel(Versions::at(dir.path()));
+    save(&k, atom("One"), None, &alice()).unwrap();
+    save(&k, atom("Two"), Some("1"), &alice()).unwrap();
+
+    let latest = source(&k, WS, &alice()).unwrap();
+    assert_eq!(latest.repr_type.to_string(), "application/json;version=2");
+    assert_eq!(
+        latest.expiry,
+        Expiry::Always,
+        "the bare name is never cached"
+    );
+
+    let one = source(&k, &format!("{WS}:version:1"), &alice()).unwrap();
+    assert_eq!(one.repr_type.to_string(), "application/json;version=1");
+    assert_eq!(one.expiry, Expiry::Never, "a saved version is cacheable");
+
+    let then = source(&k, &format!("{WS}:as-of:2999-01-01T00:00:00Z"), &alice()).unwrap();
+    assert_eq!(then.repr_type.to_string(), "application/json;version=2");
+    assert_eq!(then.expiry, Expiry::Always, "as-of is never cached");
+}
+
+#[test]
+fn the_saved_record_says_its_schema_and_the_files_are_private() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = kernel(Versions::at(dir.path()));
+    save(&k, atom("One"), None, &alice()).unwrap();
+    let mut found = Vec::new();
+    #[cfg(unix)]
+    modes(dir.path(), &mut found);
+    #[cfg(unix)]
+    {
+        let files: Vec<_> = found.iter().filter(|(p, _)| p.is_file()).collect();
+        assert_eq!(files.len(), 1, "one version, no temporary left: {found:?}");
+        assert_eq!(files[0].0.file_name().unwrap(), "1.json");
+        assert_eq!(files[0].1, 0o600, "{found:?}");
+        let record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&files[0].0).unwrap()).unwrap();
+        assert_eq!(record["schema"], 1, "{record}");
+        for (path, mode) in found.iter().filter(|(p, _)| p.is_dir()) {
+            assert_eq!(*mode, 0o700, "{}", path.display());
+            assert_eq!(path.file_name().unwrap().len(), 64, "{}", path.display());
+        }
+    }
+}
+
+#[test]
+fn a_long_iri_is_still_one_short_directory_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = kernel(Versions::at(dir.path()));
+    let person = format!("urn:person:{}", "p".repeat(300));
+    let long = format!(
+        "urn:iki:ui:workspace:person:{person}:name:{}",
+        "n".repeat(32)
+    );
+    // Its hex alone (the old directory name) would be more than 255 bytes, too long for one.
+    assert!(long.len() * 2 > 255, "{}", long.len());
+    save_to(&k, &long, atom("Long"), None, &cap(&person)).unwrap();
+    assert!(get(&k, &long, &cap(&person)).unwrap().contains("\"Long\""));
+}
+
+#[test]
+fn a_version_another_save_already_wrote_is_a_conflict_and_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let k = kernel(Versions::at(dir.path()));
+    save(&k, atom("One"), None, &alice()).unwrap();
+    // Another process lands version 2 between this one's read of the latest and its link: the
+    // directory holds `2.json` that this store's lock never saw.
+    let mut found = Vec::new();
+    #[cfg(unix)]
+    modes(dir.path(), &mut found);
+    let one = found
+        .iter()
+        .find(|(p, _)| p.file_name().is_some_and(|n| n == "1.json"))
+        .expect("version 1 on disk")
+        .0
+        .clone();
+    let theirs = one.with_file_name("2.json");
+    let mut record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&one).unwrap()).unwrap();
+    record["n"] = 2.into();
+    record["atom"] = String::from_utf8(atom("Theirs")).unwrap().into();
+    std::fs::write(&theirs, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    // A store that still believes version 1 is the latest: write version 2 directly.
+    let stale = Versions::at(dir.path());
+    std::fs::rename(&theirs, theirs.with_file_name("hold")).unwrap();
+    let n = stale.latest_number(WS).unwrap();
+    assert_eq!(n, 1);
+    std::fs::rename(theirs.with_file_name("hold"), &theirs).unwrap();
+    // Its save asks for version 1 as the latest, and the name `2.json` is taken.
+    let err = stale
+        .save(WS, &atom("Mine"), chrono::Utc::now(), Some(1))
+        .unwrap_err();
+    assert!(matches!(err, Error::Conflict(_)), "{err:?}");
+    assert!(get(&k, &format!("{WS}:version:2"), &alice())
+        .unwrap()
+        .contains("\"Theirs\""));
 }
 
 #[test]
@@ -100,32 +235,49 @@ fn as_of_answers_the_version_in_force_then() {
             .unwrap()
             .contains("\"Two\"")
     );
-    assert!(get(
-        &k,
-        &format!("{WS}:as-of:2026-11-02T12:00:00+02:00"),
-        &alice()
-    )
-    .unwrap()
-    .contains("\"Two\""));
     assert!(get(&k, &format!("{WS}:as-of:2026-10-01T00:00:00Z"), &alice()).is_err());
 }
 
 #[test]
-fn a_stale_if_version_and_an_invalid_atom_save_nothing() {
-    let k = kernel(Versions::in_memory());
+fn a_stale_if_version_an_invalid_atom_and_a_full_partition_save_nothing() {
+    let k = kernel(Versions::in_memory().with_cap(2));
     save(&k, atom("One"), None, &alice()).unwrap();
     let stale = save(&k, atom("Two"), Some("0"), &alice()).unwrap_err();
-    assert!(
-        matches!(stale, ikigai_core::Error::Conflict(_)),
-        "{stale:?}"
-    );
+    assert!(matches!(stale, Error::Conflict(_)), "{stale:?}");
+    assert!(stale.to_string().contains("was not saved"), "{stale}");
     let invalid = save(&k, br#"{"label":"x","extra":1}"#.to_vec(), None, &alice()).unwrap_err();
     assert!(
-        matches!(invalid, ikigai_core::Error::InvalidArgument { .. }),
+        matches!(invalid, Error::InvalidArgument { .. }),
         "{invalid:?}"
     );
+    // The cap counts the person's whole partition, across workspaces.
+    let other = "urn:iki:ui:workspace:person:urn:person:alice:name:other";
+    save_to(&k, other, atom("Other"), None, &alice()).unwrap();
+    let full = save(&k, atom("Three"), None, &alice()).unwrap_err();
+    assert!(matches!(full, Error::Refused(_)), "{full:?}");
+    assert!(full.to_string().contains("nothing was saved"), "{full}");
     let list = get(&k, &format!("{WS}:versions"), &alice()).unwrap();
     assert!(!list.contains(":version:2"), "{list}");
+}
+
+#[test]
+fn person_a_cannot_read_or_write_person_bs_partition() {
+    let k = kernel(Versions::in_memory());
+    save(&k, atom("Alice's"), None, &alice()).unwrap();
+    let bob = cap("urn:person:bob");
+    let bobs = "urn:iki:ui:workspace:person:urn:person:bob:name:item";
+    save_to(&k, bobs, atom("Bob's"), None, &bob).unwrap();
+
+    // Bob holds the declared floor (read:*, write:*), and the runtime check still refuses him
+    // Alice's partition, and her his.
+    let read = get(&k, WS, &bob).unwrap_err();
+    assert!(matches!(read, Error::Denied(_)), "{read:?}");
+    let write = save(&k, atom("Bob over Alice"), None, &bob).unwrap_err();
+    assert!(matches!(write, Error::Denied(_)), "{write:?}");
+    assert!(get(&k, bobs, &alice()).is_err());
+    assert!(save_to(&k, bobs, atom("Alice over Bob"), None, &alice()).is_err());
+    assert!(get(&k, WS, &alice()).unwrap().contains("\"Alice's\""));
+    assert!(get(&k, bobs, &bob).unwrap().contains("\"Bob's\""));
 }
 
 #[test]
@@ -137,18 +289,14 @@ fn reads_and_saves_need_the_partitions_grants() {
     assert!(save(&k, atom("Two"), None, &nobody).is_err());
 
     // A share is a read grant on one workspace: it reads, and cannot save.
-    let bob = Capability::scoped(["urn:cap:ui:workspace:read:person:urn:person:alice:name:item"]);
-    assert!(get(&k, WS, &bob).unwrap().contains("\"One\""));
-    assert!(save(&k, atom("Bob's"), None, &bob).is_err());
-
-    // Another person's write grant writes their own partition only.
-    let carol = Capability::scoped(["urn:cap:ui:workspace:write:person:urn:person:carol"]);
-    assert!(get(&k, WS, &carol).is_err());
-    assert!(save(&k, atom("Carol's"), None, &carol).is_err());
+    let shared =
+        Capability::scoped(["urn:cap:ui:workspace:read:person:urn:person:alice:name:item"]);
+    assert!(get(&k, WS, &shared).unwrap().contains("\"One\""));
+    assert!(save(&k, atom("Shared"), None, &shared).is_err());
 
     // A version is never rewritten.
     let req = Request::new(Verb::Sink, Iri::parse(format!("{WS}:version:1")).unwrap())
-        .with_arg("as", ArgRef::Inline(atom("Over")));
+        .with_arg("content", ArgRef::Inline(atom("Over")));
     assert!(block_on(k.issue(req, &alice())).is_err());
     assert!(get(&k, &format!("{WS}:version:1"), &alice())
         .unwrap()

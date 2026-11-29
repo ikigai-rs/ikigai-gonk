@@ -1338,7 +1338,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 /// A temporary left by a crash is removed first rather than reopened: opening an existing
 /// file keeps ITS mode, whatever this one asks for. `create_new` also refuses to follow a
 /// symlink planted at the name.
-fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
         _ => {}
@@ -1357,7 +1357,7 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 /// archives. A directory that already exists keeps the mode its operator gave it: the
 /// files in it are owner-only either way, and narrowing a directory gonk did not create is
 /// not this function's call.
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
