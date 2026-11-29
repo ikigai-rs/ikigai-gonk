@@ -944,6 +944,17 @@ pub fn toolbox_read_grants(dist: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+/// The workspace grants one person holds (ledger #3960, workspace proposal 17): read and write
+/// on their OWN partition, `urn:cap:ui:workspace:{read,write}:person:{person}`, and nothing on
+/// anyone else's. A shared workspace is a separate read grant naming one workspace, which the
+/// owner gives; this never mints one.
+pub fn workspace_grants(person: &str) -> Vec<String> {
+    vec![
+        format!("{}{person}", crate::workspace_store::READ),
+        format!("{}{person}", crate::workspace_store::WRITE),
+    ]
+}
+
 /// The union of [`grants_for`] over several ledgers at one authority, first-seen order.
 pub fn grants_for_all(ledgers: &[String], authority: Authority) -> Result<Vec<String>, String> {
     let mut union: Vec<String> = Vec::new();
