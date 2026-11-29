@@ -147,6 +147,9 @@ fn unread(what: &str, error: &Error) -> String {
         Error::Unresolved(_) | Error::NotFound(_) => {
             "this server does not bind it. A server started without that family has no such row"
         }
+        error if crate::dashboard::past_time_budget(error) => {
+            "it took longer than your time budget"
+        }
         Error::Timeout(_) => "it took longer than your time budget",
         Error::Unavailable(_) | Error::RetryAfter { .. } => {
             "the store is unavailable right now. Try again shortly"
