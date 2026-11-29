@@ -368,6 +368,8 @@ pub const UNPROVEN_KEEPS: [&str; 3] = [
 pub fn split_unproven(scopes: &[String]) -> (Vec<String>, Vec<String>) {
     scopes.iter().cloned().partition(|scope| {
         read_only(std::slice::from_ref(scope))
+            // gonk's own fixed reads are spelled with `read` LAST (`urn:cap:gonk:layers:read`).
+            || (scope.starts_with("urn:cap:gonk:") && scope.ends_with(":read"))
             || UNPROVEN_KEEPS
                 .iter()
                 .any(|family| scope.starts_with(family))
