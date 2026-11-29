@@ -184,6 +184,40 @@
     proofs.delete(e.detail.elt);
     if (proof) e.detail.headers["Gonk-Proof"] = proof;
   });
+  // A PLAIN form (no htmx) that writes takes the same path: held at submit, signed, and sent
+  // with the proof; the answer then replaces the page the way the form's own navigation
+  // would. With no proof key in this browser (signed out, or signed in elsewhere) the form
+  // goes as it is, and the server's answer says what a write needs.
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || e.defaultPrevented) return;
+    if (form.hasAttribute("hx-post") || form.hasAttribute("hx-put") || form.hasAttribute("hx-delete") || form.hasAttribute("hx-patch")) return;
+    const method = (form.getAttribute("method") || "get").toUpperCase();
+    if (method === "GET" || method === "DIALOG") return;
+    const action = new URL(form.getAttribute("action") || location.href, location.href);
+    if (action.origin !== location.origin) return;
+    e.preventDefault();
+    const submitter = e.submitter || null;
+    const data = new FormData(form, submitter);
+    const body = form.enctype === "multipart/form-data" ? data : new URLSearchParams(data);
+    proofHeader(method, action.pathname)
+      .catch(() => null)
+      .then((proof) => {
+        const headers = proof ? { "Gonk-Proof": proof } : {};
+        return fetch(action.href, { method, body, headers, credentials: "same-origin", redirect: "follow" });
+      })
+      .then(async (res) => {
+        if (res.redirected) {
+          location.assign(res.url);
+          return;
+        }
+        const html = await res.text();
+        document.open();
+        document.write(html);
+        document.close();
+      })
+      .catch(() => form.submit());
+  });
 
   // ------------------------------------------- a search for an item number (ledger #4051)
   //
@@ -1346,6 +1380,38 @@
     }
   }
 
+  // ★ Reassert binds a proof key (ledger #3816, #4543): a session an older gonk opened, or
+  // one this browser holds no key for, reads and writes nothing until its passkey signs a
+  // fresh challenge. The answer opens a new session bound to a new non-extractable key.
+  async function reassert() {
+    try {
+      const { challenge, credential } = await post("/auth/reassert-options", "");
+      const cred = await navigator.credentials.get({
+        publicKey: {
+          challenge: fromB64(challenge),
+          rpId: "localhost",
+          allowCredentials: credential ? [{ type: "public-key", id: fromB64(credential) }] : [],
+          userVerification: "required",
+          timeout: 120000,
+        },
+      });
+      const r = cred.response;
+      await post("/auth/reassert", {
+        proofKey: await newProofKey(),
+        challenge,
+        id: cred.id,
+        authenticatorData: toB64(r.authenticatorData),
+        clientDataJSON: toB64(r.clientDataJSON),
+        signature: toB64(r.signature),
+      });
+      location.reload();
+    } catch (err) {
+      flash("Reopening writes did not complete: " + ceremonyError(err, "Click Reopen writes with passkey to try again."), "error");
+      const again = $("auth-reassert");
+      if (again && !again.hidden) again.focus();
+    }
+  }
+
   // Sign-out ends every session of the person, on every device (ledger #4305). A refusal
   // means nothing was ended (ledger #4363), so the page says so and stays signed in, with
   // focus kept on the button, rather than reloading as if it had worked.
@@ -1926,6 +1992,13 @@
       $("auth-who").hidden = false;
       $("auth-logout").hidden = false;
       signedIn = true;
+      // No proof key in this browser: its writes would be refused, so offer the reassert.
+      const held = await proofStore("readonly", (keys) => keys.get("session")).catch(() => null);
+      const again = $("auth-reassert");
+      if (!held && again) {
+        again.hidden = false;
+        again.addEventListener("click", reassert);
+      }
     } else {
       login.hidden = false;
     }
