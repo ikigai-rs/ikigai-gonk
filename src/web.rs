@@ -5305,6 +5305,19 @@ fn names_a_body_token(op: &str, content: &str) -> bool {
     }
 }
 
+/// What the passkey resource answers a session token in the body of an HTTP request to `op`
+/// (ledger #4543): the cookie is the session there. One sentence with single spaces, whatever
+/// the source's line breaks (ledger #4594).
+fn body_token_refusal(op: &str) -> String {
+    format!(
+        "`{op}` over HTTP takes no session token in its body: the session is the \
+         `{}` cookie your browser holds since it signed in, which this request \
+         sends when it comes from that browser. Sign in again if it has none; a \
+         token in the body is answered only on the owner's Unix socket",
+        identity::SESSION_COOKIE
+    )
+}
+
 /// `repr` with a `Set-Cookie` for the session ([`identity::session_cookie`]). A passkey answer
 /// is to a Sink, a write, so the door lets the cookie ride (ledger #1591).
 fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
@@ -5379,6 +5392,16 @@ impl Endpoint for PasskeyDoor {
                     .to_string(),
             })
         };
+        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
+        // A token named in the body would be a bearer credential that skips the cookie's
+        // binding to the browser that signed in, so the HTTP door refuses it on every route
+        // that reaches this resource; only the owner's Unix socket may name one. Checked before
+        // the verb is (ledger #4594): a `/k` `source` command reaches `session` as a GET with
+        // its `content=` argument, and is refused the same way as a POST.
+        let content = inv.optional_str("content")?.unwrap_or("");
+        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
+            return Err(Error::Denied(body_token_refusal(&op).into()));
+        }
         // ★ `session` is also a READ (ledger #3841): ikigai-ui's shell reads the page family's
         // session answer with a GET (`<meta name="ikigai-ui-session">`) to gray out the
         // `data-ui-write` controls once write lapses. It answers the request's OWN session
@@ -5389,10 +5412,7 @@ impl Endpoint for PasskeyDoor {
         // reads as "nothing changes". Not a 404, which every browser logs as a console error
         // on every page an anonymous reader opens.
         if inv.request.verb == Verb::Source && op == "session" {
-            if inv
-                .optional_str("content")?
-                .is_some_and(|c| !c.trim().is_empty())
-            {
+            if !content.trim().is_empty() {
                 return Err(Error::InvalidArgument {
                     name: "content".to_string(),
                     detail: "a GET of `session` answers the request's own session; \
@@ -5423,20 +5443,6 @@ impl Endpoint for PasskeyDoor {
             name: "content".to_string(),
             detail,
         };
-        let content = inv.optional_str("content")?.unwrap_or("");
-        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
-        // A token named in the body would be a bearer credential that skips the cookie's
-        // binding to the browser that signed in, so the HTTP door refuses it on every route
-        // that reaches this resource; only the owner's Unix socket may name one.
-        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
-            return Err(Error::Denied(
-                format!(
-                    "`{op}` over HTTP takes no session token in its body: the session is the                      `{}` cookie your browser holds since it signed in, which this request                      sends when it comes from that browser. Sign in again if it has none; a                      token in the body is answered only on the owner's Unix socket",
-                    identity::SESSION_COOKIE
-                )
-                .into(),
-            ));
-        }
         // The passkeys the door's capability names, from the HttpOnly session cookie: its
         // person's (ledger #4305), or the one passkey a session from before people names.
         let credentials: Vec<String> = principal
@@ -5891,6 +5897,21 @@ impl Endpoint for DisplayRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ledger #4594: the refusal of a body token over HTTP is one sentence a person reads, with
+    /// no run of spaces from the source's line breaks, and it names the cookie and the step.
+    #[test]
+    fn the_body_token_refusal_has_single_spaces() {
+        for op in ["session", "logout", "add-grant"] {
+            let refusal = body_token_refusal(op);
+            assert!(!refusal.contains("  "), "a run of spaces: {refusal:?}");
+            assert!(
+                refusal.starts_with(&format!("`{op}` over HTTP")),
+                "{refusal}"
+            );
+            assert!(refusal.contains(identity::SESSION_COOKIE), "{refusal}");
+        }
+    }
 
     /// Ledger #3024: a session's counts are grouped and its wall-clock time is words; anything
     /// that is not a whole number is shown exactly as the ledger holds it.

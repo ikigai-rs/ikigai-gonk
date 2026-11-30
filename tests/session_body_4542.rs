@@ -152,6 +152,11 @@ fn a_session_token_in_an_http_body_is_refused_and_the_cookie_is_the_way_in() {
                 answer.body.contains(identity::SESSION_COOKIE),
                 "{route}: the refusal names the cookie: {answer:?}"
             );
+            // One sentence, single-spaced (ledger #4594).
+            assert!(
+                !answer.body.contains("  "),
+                "{route}: a run of spaces in the refusal: {answer:?}"
+            );
             // A cookie does not make a body token acceptable either.
             let answer = post_page_signed_in(gonk.http, &token, &route, body);
             assert_ne!(answer.status, 200, "{route} with the cookie: {answer:?}");
