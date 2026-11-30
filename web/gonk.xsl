@@ -124,6 +124,7 @@
                 <xsl:apply-templates select="view:withheld"/>
                 <span id="auth-who" class="who" hidden="hidden"></span>
                 <button id="auth-login" type="button" class="quiet" hidden="hidden">Sign in with passkey</button>
+                <button id="auth-reassert" type="button" class="quiet" hidden="hidden">Reopen writes with passkey</button>
                 <button id="auth-logout" type="button" class="quiet" hidden="hidden">Sign out on all devices</button>
                 <a id="auth-localhost" class="note" hidden="hidden">Passkeys need localhost</a>
               </div>
@@ -168,6 +169,10 @@
                  Harness page's filtered rules (ledger #3787). Or what a form's POST did, when the
                  page it answers with says (an inquiry action, ledger #3695). Empty otherwise. -->
             <div id="status" class="flash-area" role="status" aria-live="polite"><xsl:choose><xsl:when test="@status-message"><p><xsl:attribute name="class">flash <xsl:value-of select="@status-kind"/></xsl:attribute><xsl:value-of select="@status-message"/></p></xsl:when><xsl:when test="@page-status != ''"><p class="flash"><xsl:if test="@page-status-announce = 'true'"><xsl:attribute name="data-announce"></xsl:attribute></xsl:if><xsl:value-of select="@page-status"/></p></xsl:when></xsl:choose></div>
+            <!-- ★ Ledger #4543: a signed-in write is signed by the page's script with the key the
+                 sign-in bound, so with script off a form's change is refused. Said here, before
+                 anyone submits, never left to a silent failure. -->
+            <noscript><p class="note">Changes need this page's script: with script off, you can read every page, and a form that changes anything will not save.</p></noscript>
             <main id="main">
               <xsl:call-template name="body"/>
             </main>

@@ -186,6 +186,8 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
                 old.push(scope.clone());
             }
         }
+        // The HTTP door's own marker comes last (ledger #4543).
+        old.push(doors::HTTP_DOOR_MARKER.to_string());
         assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
         // Existing anonymous duplicates also retain their positions.
         f.door.anonymous.push(granted[0].clone());
@@ -195,6 +197,8 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
                 old.push(scope.clone());
             }
         }
+        // The HTTP door's own marker comes last (ledger #4543).
+        old.push(doors::HTTP_DOOR_MARKER.to_string());
         assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
     }
 }
@@ -225,7 +229,7 @@ fn cached_configuration_keeps_principals_separate() {
         assert!(capability.allows(READ));
         assert!(!capability.allows("urn:cap:ledger:read:second"));
         let scopes = doors::http_scopes(&f.door, &f.request, NOW);
-        assert_eq!(scopes, [READ]);
+        assert_eq!(scopes, [READ, doors::HTTP_DOOR_MARKER]);
     }
 }
 

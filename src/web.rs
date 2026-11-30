@@ -1458,9 +1458,9 @@ fn enrich_items(
     for item in graph.subjects_of_type(&format!("{LEDGER_NS}Item")) {
         let own = Ledger::item_iri(&item).map(|(own, _)| own);
         let ledger = own.as_ref().unwrap_or(ledger);
-        let can_write = inv.capability.allows(&ledger.cap_write());
-        let can_delete = inv.capability.allows(&ledger.cap_delete());
-        let can_purge = inv.capability.allows(&ledger.cap_purge());
+        let can_write = crate::admit::offers(inv.capability, &ledger.cap_write());
+        let can_delete = crate::admit::offers(inv.capability, &ledger.cap_delete());
+        let can_purge = crate::admit::offers(inv.capability, &ledger.cap_purge());
         let id = item
             .rsplit_once(":item:")
             .map(|(_, id)| id)
@@ -2476,7 +2476,7 @@ async fn ledger_listing(
             ),
             (
                 "can-write",
-                flag(inv.capability.allows(&ledger.cap_write())),
+                flag(crate::admit::offers(inv.capability, &ledger.cap_write())),
             ),
             // ⚠ The shell holds no rows, so it cannot count them: this is what decides
             // "No items match." against the list, evaluated once here.
@@ -5289,6 +5289,22 @@ struct PasskeyDoor {
     passkeys: Arc<Passkeys>,
 }
 
+/// Whether the body of the passkey step `op` names a session token (ledger #4543): the whole
+/// body for `session`, `logout` and `logout-all`, and a `session` field in the JSON of
+/// `add-grant-options`, `add-grant`, `reassert-options` and `reassert`. A `sessionId` is the
+/// token's digest, which authorizes nothing, so it is not one.
+fn names_a_body_token(op: &str, content: &str) -> bool {
+    match op {
+        "session" | "logout" | "logout-all" => !content.trim().is_empty(),
+        "add-grant-options" | "add-grant" | "reassert-options" | "reassert" => {
+            serde_json::from_str::<Value>(content)
+                .ok()
+                .is_some_and(|body| body.get("session").is_some())
+        }
+        _ => false,
+    }
+}
+
 /// `repr` with a `Set-Cookie` for the session ([`identity::session_cookie`]). A passkey answer
 /// is to a Sink, a write, so the door lets the cookie ride (ledger #1591).
 fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
@@ -5385,7 +5401,15 @@ impl Endpoint for PasskeyDoor {
                 });
             }
             return match self.passkeys.signed_in(door, now) {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+                Some(who) => {
+                    let mut answer = session_answer(&who, now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that
+                    // write. This GET is what the page asks before each signed write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
                 None => Ok(json_repr(json!({}))),
             };
         }
@@ -5400,6 +5424,19 @@ impl Endpoint for PasskeyDoor {
             detail,
         };
         let content = inv.optional_str("content")?.unwrap_or("");
+        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
+        // A token named in the body would be a bearer credential that skips the cookie's
+        // binding to the browser that signed in, so the HTTP door refuses it on every route
+        // that reaches this resource; only the owner's Unix socket may name one.
+        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
+            return Err(Error::Denied(
+                format!(
+                    "`{op}` over HTTP takes no session token in its body: the session is the                      `{}` cookie your browser holds since it signed in, which this request                      sends when it comes from that browser. Sign in again if it has none; a                      token in the body is answered only on the owner's Unix socket",
+                    identity::SESSION_COOKIE
+                )
+                .into(),
+            ));
+        }
         // The passkeys the door's capability names, from the HttpOnly session cookie: its
         // person's (ledger #4305), or the one passkey a session from before people names.
         let credentials: Vec<String> = principal
@@ -5614,7 +5651,14 @@ impl Endpoint for PasskeyDoor {
                 "" => self.passkeys.signed_in(door, now),
                 token => self.passkeys.identity(token, now),
             } {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+                Some(who) => {
+                    let mut answer = session_answer(&who, now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
                 None if content.trim().is_empty() => Err(no_session("GET /auth/session")),
                 None => Err(Error::NotFound(
                     "no live session for that token".to_string(),
@@ -5651,7 +5695,9 @@ impl Endpoint for PasskeyDoor {
                  token's passkey) take the session token as the body, and with no body answer \
                  for the request's own session when it comes through /auth/{op} (through any \
                  other route, `session` and `logout-all` name no session and say which route \
-                 to use), except that a \
+                 to use). Over HTTP a body never names a token: the door refuses one there \
+                 (ledger #4543), and the session is the `gonk_session` cookie; only the owner's \
+                 Unix socket may name one. A \
                  page's `logout` and `logout-all` end every session of the signed-in person, on \
                  every device. `session` answers `seconds` until the session ends, `writeSeconds` \
                  until its write lapses (12 h after the sign-in at most; past it only its read \

@@ -152,6 +152,18 @@ pub const DOOR_PREFIX: &str = "urn:iki:gonk:door:";
 /// derivation was refused. Not a refusal: nothing requires it and nothing refuses on it alone.
 pub const FOREIGN_PAGE: &str = "urn:iki:gonk:door:foreign-page";
 
+/// The prefix of a marker naming a scope the caller's session holds but this request does not,
+/// because it carries no proof of possession (ledger #4543): `UNPROVEN_PREFIX` + the scope.
+/// Never authority: under [`DOOR_PREFIX`], so no grant may name it, and no resource declares
+/// it. A page reads it to OFFER a form whose signed submission will hold the scope.
+pub const UNPROVEN_PREFIX: &str = "urn:iki:gonk:door:unproven:";
+
+/// Whether `capability` holds `scope` or would with a proof of possession: what a page asks
+/// before it OFFERS a control, never before it acts (ledger #4543).
+pub fn offers(capability: &ikigai_core::Capability, scope: &str) -> bool {
+    capability.allows(scope) || capability.allows(&format!("{UNPROVEN_PREFIX}{scope}"))
+}
+
 /// What a request from a page that is not this server's own keeps of the caller's authority:
 /// scopes in these families and nothing else (ledger
 /// [#880](http://localhost:1060/l/default/item/880)).

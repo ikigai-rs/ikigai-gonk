@@ -6,8 +6,9 @@
 //!
 //! - [`no_sign_in_answer_carries_the_session_token`]: every door that opens a session, over
 //!   real HTTP, answers a cookie and a `sessionId` that names it, and no token in the body.
-//! - [`a_caller_holding_the_token_still_names_it_in_add_grant_options`]: the request-side
-//!   `session` field keeps working for a caller that has the token.
+//! - [`a_session_token_in_an_http_body_is_refused_and_the_cookie_is_the_way_in`] (ledger
+//!   #4543): over HTTP no step takes a session token in its body any more, by either route;
+//!   the cookie is the way in. Only the owner's Unix socket may name a token.
 
 mod common;
 mod scratch_gonk;
@@ -114,19 +115,58 @@ fn no_sign_in_answer_carries_the_session_token() {
     assert_eq!(who.status, 200, "{who:?}");
 }
 
+/// Ledger #4543: over HTTP the session is the cookie alone. A token named in the body of any
+/// of the six steps that took one is refused, through `/auth/{op}` and through
+/// `/iki/gonk/passkey/{op}` alike, and the refusal names the `gonk_session` cookie; the same
+/// step with the cookie and no body token answers.
 #[test]
-fn a_caller_holding_the_token_still_names_it_in_add_grant_options() {
+fn a_session_token_in_an_http_body_is_refused_and_the_cookie_is_the_way_in() {
     let gonk = Gonk::start("");
     let laptop = Authenticator::named("laptop");
     let token = enroll_and_sign_in(&gonk, &laptop);
     let write = grants_for("default", Authority::Write).unwrap();
     let now = identity::now_seconds();
     let code = identity::invite(&gonk.layout, "writer", &write, false, 5, now).unwrap();
-    // No cookie: the token in the request body is what says who is asking.
-    let options = post_page(
+    let in_json = |extra: Value| {
+        let mut body = json!({ "session": token });
+        if let (Some(body), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+            body.extend(extra.clone());
+        }
+        body.to_string()
+    };
+    let bodies = [
+        ("session", token.clone()),
+        ("logout", token.clone()),
+        ("logout-all", token.clone()),
+        ("add-grant-options", in_json(json!({ "invite": code }))),
+        ("add-grant", in_json(json!({ "invite": code }))),
+        ("reassert-options", in_json(json!({}))),
+        ("reassert", in_json(json!({}))),
+    ];
+    for (op, body) in &bodies {
+        for route in [format!("/auth/{op}"), format!("/iki/gonk/passkey/{op}")] {
+            // With no cookie, the token in the body is all the request carries.
+            let answer = post_page(gonk.http, &route, body);
+            assert_ne!(answer.status, 200, "{route}: {answer:?}");
+            assert!(
+                answer.body.contains(identity::SESSION_COOKIE),
+                "{route}: the refusal names the cookie: {answer:?}"
+            );
+            // A cookie does not make a body token acceptable either.
+            let answer = post_page_signed_in(gonk.http, &token, &route, body);
+            assert_ne!(answer.status, 200, "{route} with the cookie: {answer:?}");
+        }
+    }
+    // Nothing above ended the session: the cookie still names it.
+    let who = post_page_signed_in(gonk.http, &token, "/auth/session", "");
+    assert_eq!(who.status, 200, "{who:?}");
+    assert_eq!(who.json()["label"], laptop.label(), "{who:?}");
+    // And the cookie is the way in: add-grant-options with the cookie and no body token.
+    let options = post_page_signed_in(
         gonk.http,
+        &token,
         "/auth/add-grant-options",
-        &json!({ "session": token, "invite": code }).to_string(),
+        &json!({ "invite": code }).to_string(),
     );
     assert_eq!(options.status, 200, "{options:?}");
     assert_eq!(options.json()["grant"], "writer", "{options:?}");

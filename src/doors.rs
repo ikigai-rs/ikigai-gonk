@@ -715,7 +715,7 @@ pub struct HttpDoor {
 pub fn http_cap(door: HttpDoor) -> CapFn {
     Arc::new(move |request: &HttpRequest| {
         let now = identity::now_seconds();
-        let identity = http_identity(&door, request, now);
+        let identity = proof_gated(&door, request, http_identity(&door, request, now), now);
         let capability = Capability::scoped(http_scopes_for(&door, request, identity.as_ref()));
         match identity.map(|who| who.enrolled.person) {
             // A person IRI is always an absolute IRI with no `*`, so this cannot fail; if it
@@ -757,6 +757,53 @@ pub fn http_principal(door: HttpDoor) -> PrincipalFn {
 pub fn http_principal_of(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<String> {
     let identity = http_identity(door, request, now)?;
     Some(identity.enrolled.person)
+}
+
+/// ★ **A cookie alone only reads** (ledger #4543). A request — ANY method, `GET` and `HEAD`
+/// included, since a read may compose a write below it (a script run, a view that sinks) —
+/// keeps its session's write scopes only when it carries a
+/// [`identity::PROOF_HEADER`] signed by the key the session bound at its sign-in, over this
+/// method and path (the request target up to any `?`), a fresh timestamp and an unspent door-issued nonce
+/// ([`identity::Passkeys::proven`]). Without one — no proof, a stale or replayed one, another
+/// key's, or a session an older gonk opened with no key — it keeps the READ half, exactly as
+/// past the write bound ([`identity::split_unproven`]), so a write is refused and the name it
+/// carries still stands. A navigation reads exactly as before, and the page still offers its
+/// forms from [`crate::admit::UNPROVEN_PREFIX`] markers: a stolen cookie value still reads, and
+/// writes nothing, whatever the method.
+///
+/// Spent here, in the capability, which the edge computes once per request; never in
+/// [`http_principal`], which only names who asked.
+fn proof_gated(
+    door: &HttpDoor,
+    request: &HttpRequest,
+    identity: Option<identity::Identity>,
+    now: u64,
+) -> Option<identity::Identity> {
+    let mut identity = identity?;
+    let proven = match (door.passkeys.as_ref(), session_token(request)) {
+        (Some(passkeys), Some(token)) => passkeys.proven(
+            &token,
+            &request.method,
+            request.raw_target.split('?').next().unwrap_or_default(),
+            request.header(identity::PROOF_HEADER),
+            now,
+        ),
+        _ => false,
+    };
+    if !proven {
+        let (kept, writes) = identity::split_unproven(&identity.scopes);
+        identity.scopes = kept;
+        // What the page may still OFFER: a marker per scope held back, which no grant may name
+        // (it is under the door prefix) and nothing dispatches on. The item page renders its
+        // forms from it; the form's own POST signs and gets the scope back.
+        identity.scopes.extend(
+            writes
+                .iter()
+                .map(|w| format!("{}{w}", crate::admit::UNPROVEN_PREFIX)),
+        );
+        identity.restore.extend(writes);
+    }
+    Some(identity)
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
@@ -1110,7 +1157,7 @@ pub fn http_scopes(door: &HttpDoor, request: &HttpRequest, now: u64) -> Vec<Stri
     if let Some(marker) = http_refusal(door, request) {
         return vec![marker.to_string()];
     }
-    let identity = http_identity(door, request, now);
+    let identity = proof_gated(door, request, http_identity(door, request, now), now);
     http_scopes_for(door, request, identity.as_ref())
 }
 
@@ -1183,7 +1230,35 @@ fn http_scopes_for(
     if public_listener && is_auth_path(request) {
         scopes.push(PUBLIC_SITE_MARKER.to_string());
     }
+    // ★ Ledger #4543: every capability this door computes says it came over HTTP, so the
+    // passkey resource refuses a session token named in a request BODY, by whatever route the
+    // request reached it (`/auth/{op}`, `/iki/gonk/passkey/{op}`, a `/k` command, a script):
+    // over HTTP the session is the `gonk_session` cookie alone, and a body token would be a
+    // bearer credential that skips the cookie's proof of possession. One marker on every
+    // request, so it splits no cache.
+    scopes.push(HTTP_DOOR_MARKER.to_string());
     scopes
+}
+
+/// The marker on every capability the HTTP door computes (ledger #4543): what the passkey
+/// resource reads to refuse a session token in the body of an HTTP request, which only the
+/// owner's Unix socket may name. Under [`crate::admit::DOOR_PREFIX`], so no grant may name it,
+/// and no HTTP caller can drop it.
+pub const HTTP_DOOR_MARKER: &str = "urn:iki:gonk:door:http";
+
+/// Whether `capability` came through the HTTP door ([`HTTP_DOOR_MARKER`]).
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::doors::{over_http, HTTP_DOOR_MARKER};
+/// assert!(over_http(&Capability::scoped([HTTP_DOOR_MARKER])));
+/// assert!(!over_http(&Capability::scoped(["urn:cap:ledger:read:default"])));
+/// assert!(!over_http(&Capability::root()));
+/// ```
+pub fn over_http(capability: &Capability) -> bool {
+    capability
+        .scopes()
+        .is_some_and(|scopes| scopes.iter().any(|s| s == HTTP_DOOR_MARKER))
 }
 
 /// The marker the public listener adds to a request to the passkey resource (`/auth/…`):

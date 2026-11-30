@@ -127,6 +127,98 @@
     e.detail.path = "/k?c=" + encodeURIComponent(path.slice(3));
   });
 
+  // ------------------------------------------- proof of possession (ledger #4543)
+  //
+  // The cookie alone only READS. At each sign-in the page makes a NON-extractable ECDSA P-256 key,
+  // keeps it in IndexedDB (a CryptoKey is stored as itself: its private half never leaves the
+  // browser) and sends the public half as `proofKey`. Every htmx write then carries a
+  // `Gonk-Proof` header: a signature over the method, the path, the time and a nonce the server
+  // issued in /auth/session, spent by that one write.
+  const PROOF_DB = "gonk-proof";
+  function proofStore(mode, act) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open(PROOF_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("keys");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("keys", mode);
+        const req = act(tx.objectStore("keys"));
+        tx.oncomplete = () => resolve(req && req.result);
+        tx.onerror = () => reject(tx.error);
+      };
+    });
+  }
+  async function newProofKey() {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    await proofStore("readwrite", (keys) => keys.put(pair.privateKey, "session"));
+    return toB64(await crypto.subtle.exportKey("raw", pair.publicKey));
+  }
+  async function proofHeader(method, path) {
+    const key = await proofStore("readonly", (keys) => keys.get("session"));
+    if (!key) return null;
+    const res = await fetch("/auth/session", { cache: "no-store", credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (!res.ok) return null;
+    const nonce = (await res.json()).proofNonce;
+    if (!nonce) return null;
+    const time = Math.floor(Date.now() / 1000);
+    const message = "gonk-proof-1\n" + method.toUpperCase() + "\n" + path + "\n" + time + "\n" + nonce;
+    const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(message));
+    return time + "." + nonce + "." + toB64(sig);
+  }
+  const proofs = new WeakMap();
+  document.addEventListener("htmx:confirm", (e) => {
+    const verb = (e.detail && e.detail.verb || "get").toUpperCase();
+    if (verb === "GET" || verb === "HEAD" || proofs.has(e.target)) return;
+    e.preventDefault();
+    const path = new URL(e.detail.path, location.href).pathname.replace(/^\/k\/.*/, "/k");
+    proofHeader(verb, path)
+      .catch(() => null)
+      .then((proof) => {
+        proofs.set(e.target, proof);
+        e.detail.issueRequest(true);
+      });
+  });
+  document.addEventListener("htmx:configRequest", (e) => {
+    if (!proofs.has(e.detail.elt)) return;
+    const proof = proofs.get(e.detail.elt);
+    proofs.delete(e.detail.elt);
+    if (proof) e.detail.headers["Gonk-Proof"] = proof;
+  });
+  // A PLAIN form (no htmx) that writes takes the same path: held at submit, signed, and sent
+  // with the proof; the answer then replaces the page the way the form's own navigation
+  // would. With no proof key in this browser (signed out, or signed in elsewhere) the form
+  // goes as it is, and the server's answer says what a write needs.
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || e.defaultPrevented) return;
+    if (form.hasAttribute("hx-post") || form.hasAttribute("hx-put") || form.hasAttribute("hx-delete") || form.hasAttribute("hx-patch")) return;
+    const method = (form.getAttribute("method") || "get").toUpperCase();
+    if (method === "GET" || method === "DIALOG") return;
+    const action = new URL(form.getAttribute("action") || location.href, location.href);
+    if (action.origin !== location.origin) return;
+    e.preventDefault();
+    const submitter = e.submitter || null;
+    const data = new FormData(form, submitter);
+    const body = form.enctype === "multipart/form-data" ? data : new URLSearchParams(data);
+    proofHeader(method, action.pathname)
+      .catch(() => null)
+      .then((proof) => {
+        const headers = proof ? { "Gonk-Proof": proof } : {};
+        return fetch(action.href, { method, body, headers, credentials: "same-origin", redirect: "follow" });
+      })
+      .then(async (res) => {
+        if (res.redirected) {
+          location.assign(res.url);
+          return;
+        }
+        const html = await res.text();
+        document.open();
+        document.write(html);
+        document.close();
+      })
+      .catch(() => form.submit());
+  });
+
   // ------------------------------------------- a search for an item number (ledger #4051)
   //
   // The ledger page's search swaps the list with htmx. A search that is exactly N or #N is a
@@ -1272,6 +1364,7 @@
       });
       const r = cred.response;
       const done = await post("/auth/login", {
+        proofKey: await newProofKey(),
         challenge,
         id: cred.id,
         authenticatorData: toB64(r.authenticatorData),
@@ -1284,6 +1377,38 @@
       flash("Sign-in did not complete: " + ceremonyError(err, "Click Sign in with passkey to try again."), "error");
       const login = $("auth-login");
       if (login && !login.hidden) login.focus();
+    }
+  }
+
+  // ★ Reassert binds a proof key (ledger #3816, #4543): a session an older gonk opened, or
+  // one this browser holds no key for, reads and writes nothing until its passkey signs a
+  // fresh challenge. The answer opens a new session bound to a new non-extractable key.
+  async function reassert() {
+    try {
+      const { challenge, credential } = await post("/auth/reassert-options", "");
+      const cred = await navigator.credentials.get({
+        publicKey: {
+          challenge: fromB64(challenge),
+          rpId: "localhost",
+          allowCredentials: credential ? [{ type: "public-key", id: fromB64(credential) }] : [],
+          userVerification: "required",
+          timeout: 120000,
+        },
+      });
+      const r = cred.response;
+      await post("/auth/reassert", {
+        proofKey: await newProofKey(),
+        challenge,
+        id: cred.id,
+        authenticatorData: toB64(r.authenticatorData),
+        clientDataJSON: toB64(r.clientDataJSON),
+        signature: toB64(r.signature),
+      });
+      location.reload();
+    } catch (err) {
+      flash("Reopening writes did not complete: " + ceremonyError(err, "Click Reopen writes with passkey to try again."), "error");
+      const again = $("auth-reassert");
+      if (again && !again.hidden) again.focus();
     }
   }
 
@@ -1394,6 +1519,7 @@
       });
       const r = cred.response;
       const done = await post("/auth/add-grant", {
+        proofKey: await newProofKey(),
         invite,
         challenge,
         id: cred.id,
@@ -1866,6 +1992,13 @@
       $("auth-who").hidden = false;
       $("auth-logout").hidden = false;
       signedIn = true;
+      // No proof key in this browser: its writes would be refused, so offer the reassert.
+      const held = await proofStore("readonly", (keys) => keys.get("session")).catch(() => null);
+      const again = $("auth-reassert");
+      if (!held && again) {
+        again.hidden = false;
+        again.addEventListener("click", reassert);
+      }
     } else {
       login.hidden = false;
     }

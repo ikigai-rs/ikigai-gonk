@@ -552,7 +552,7 @@ fn can_browse(inv: &Invocation<'_>) -> bool {
 /// capability-gated whatever a page shows, so the worst case of getting this wrong is a
 /// visible form whose submission is refused.
 fn can_annotate(inv: &Invocation<'_>) -> bool {
-    inv.capability.allows(ikigai_browse::CAP_ANNOTATE)
+    crate::admit::offers(inv.capability, ikigai_browse::CAP_ANNOTATE)
 }
 
 /// The configured browse roots this caller may READ, in case-insensitive name order.

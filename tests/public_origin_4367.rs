@@ -135,6 +135,9 @@ impl Server {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        if let Some(proof) = common::proof_line(to, method, path, headers) {
+            head.push_str(&proof);
+        }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -386,8 +389,14 @@ fn a_phone_passkey_joins_the_person_at_the_public_relying_party() {
         Some(person.as_str())
     );
     let scopes = doors::http_scopes(&door, &request, identity::now_seconds());
+    // A cookie-only GET carries no proof, so it holds the grant's reads and is OFFERED its
+    // writes (an `unproven` marker each, ledger #4543); a signed write gets them back.
+    let capability = ikigai_core::Capability::scoped(scopes.clone());
     for grant in grants_for("default", Authority::Write).unwrap() {
-        assert!(scopes.contains(&grant), "{grant} in {scopes:?}");
+        assert!(
+            ikigai_gonk::admit::offers(&capability, &grant),
+            "{grant} in {scopes:?}"
+        );
     }
 
     // The local listener's cookie has no `Secure`, as before.

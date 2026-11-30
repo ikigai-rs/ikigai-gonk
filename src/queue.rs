@@ -506,7 +506,7 @@ pub(crate) fn finding_iri(id: &str) -> String {
 /// why; the layers that actually enforce this refuse at submit time, which is too late to
 /// be an explanation.
 pub(crate) fn can_decide(capability: &Capability) -> bool {
-    capability.allows(ikigai_browse::CAP_ANNOTATE)
+    crate::admit::offers(capability, ikigai_browse::CAP_ANNOTATE)
 }
 
 /// Whether the header should carry a Queue link for this caller.
