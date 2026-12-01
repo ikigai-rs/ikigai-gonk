@@ -1232,10 +1232,14 @@ fn http_scopes_for(
     }
     // ★ Ledger #4543: every capability this door computes says it came over HTTP, so the
     // passkey resource refuses a session token named in a request BODY, by whatever route the
-    // request reached it (`/auth/{op}`, `/iki/gonk/passkey/{op}`, a `/k` command, a script):
+    // request reached it (`/auth/{op}`, `/iki/gonk/passkey/{op}`, a `/k` `source` command):
     // over HTTP the session is the `gonk_session` cookie alone, and a body token would be a
     // bearer credential that skips the cookie's proof of possession. One marker on every
-    // request, so it splits no cache.
+    // request, so it splits no cache. No other route reaches that resource (ledger #4594): a
+    // `/k` `sink` command reaches the annotation family and a finding only, and a script runs
+    // in the hub, which binds no passkey resource (it is this door's own), so a plan naming one
+    // is refused at publish and an ad hoc plan's step resolves nothing.
+    // `tests/session_body_routes_4594.rs` holds all four.
     scopes.push(HTTP_DOOR_MARKER.to_string());
     scopes
 }
