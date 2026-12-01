@@ -867,7 +867,8 @@ fn serve(flags: &config::Flags) -> ! {
     };
     let layers_line = match (&settings.layers_view, &layers_view) {
         (Some(_), Some(view)) => format!(
-            "/layers reads and posts at {} as the identity its certificates name (asked of the              door on first use); a passkey grant needs {} (and {} to post)",
+            "/layers reads and posts at {} as the identity its certificates name (asked of the \
+             door on first use); a passkey grant needs {} (and {} to post)",
             view.origin(),
             ikigai_gonk::layers_view::CAP_READ,
             ikigai_gonk::layers_view::CAP_SAY

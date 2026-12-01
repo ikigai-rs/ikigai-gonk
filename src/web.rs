@@ -5379,6 +5379,25 @@ impl Endpoint for PasskeyDoor {
                     .to_string(),
             })
         };
+        let content = inv.optional_str("content")?.unwrap_or("");
+        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
+        // A token named in the body would be a bearer credential that skips the cookie's
+        // binding to the browser that signed in, so the HTTP door refuses it on every route
+        // that reaches this resource; only the owner's Unix socket may name one. Before the
+        // verb is read (ledger #4594): a `/k` command reaches `session` as a Source, and a
+        // token it names is refused with this sentence too, not told to POST it instead.
+        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
+            return Err(Error::Denied(
+                format!(
+                    "`{op}` over HTTP takes no session token in its body: the session is the \
+                     `{}` cookie your browser holds since it signed in, which this request \
+                     sends when it comes from that browser. Sign in again if it has none; a \
+                     token in the body is answered only on the owner's Unix socket",
+                    identity::SESSION_COOKIE
+                )
+                .into(),
+            ));
+        }
         // ★ `session` is also a READ (ledger #3841): ikigai-ui's shell reads the page family's
         // session answer with a GET (`<meta name="ikigai-ui-session">`) to gray out the
         // `data-ui-write` controls once write lapses. It answers the request's OWN session
@@ -5389,10 +5408,7 @@ impl Endpoint for PasskeyDoor {
         // reads as "nothing changes". Not a 404, which every browser logs as a console error
         // on every page an anonymous reader opens.
         if inv.request.verb == Verb::Source && op == "session" {
-            if inv
-                .optional_str("content")?
-                .is_some_and(|c| !c.trim().is_empty())
-            {
+            if !content.trim().is_empty() {
                 return Err(Error::InvalidArgument {
                     name: "content".to_string(),
                     detail: "a GET of `session` answers the request's own session; \
@@ -5423,20 +5439,6 @@ impl Endpoint for PasskeyDoor {
             name: "content".to_string(),
             detail,
         };
-        let content = inv.optional_str("content")?.unwrap_or("");
-        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
-        // A token named in the body would be a bearer credential that skips the cookie's
-        // binding to the browser that signed in, so the HTTP door refuses it on every route
-        // that reaches this resource; only the owner's Unix socket may name one.
-        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
-            return Err(Error::Denied(
-                format!(
-                    "`{op}` over HTTP takes no session token in its body: the session is the                      `{}` cookie your browser holds since it signed in, which this request                      sends when it comes from that browser. Sign in again if it has none; a                      token in the body is answered only on the owner's Unix socket",
-                    identity::SESSION_COOKIE
-                )
-                .into(),
-            ));
-        }
         // The passkeys the door's capability names, from the HttpOnly session cookie: its
         // person's (ledger #4305), or the one passkey a session from before people names.
         let credentials: Vec<String> = principal
@@ -5596,8 +5598,8 @@ impl Endpoint for PasskeyDoor {
             }
             // ★ A page cannot read its HttpOnly cookie (ledger #1591), so it names no token:
             // the door's principal, derived from that cookie, says whose sessions end, and
-            // every one of them does. A token in the body (the socket, a script) still ends
-            // that one session.
+            // every one of them does. A token in the body (the owner's socket only: the HTTP door
+            // refuses one above) still ends that one session.
             "logout" => {
                 match (content.trim(), credentials.is_empty()) {
                     // Every session of the person, on every device: signing out from a page
