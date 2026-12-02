@@ -8,8 +8,8 @@
 //! change renders nothing: its answer is one `<span data-rev>`, built here, with no stylesheet.
 //!
 //! ★ **What the token is.** A digest of the ledger's own answer to the question the page asks
-//! (`count` and the page's window of `items` for a ledger page, the item's JSON face for an
-//! item page), read under the viewer's capability. Those reads are cacheable and hang from the
+//! (`count` and the page's window of `items` for a ledger page, the item's Turtle face for an
+//! item page: the very bytes the page itself read), read under the viewer's capability. Those reads are cacheable and hang from the
 //! ledger graph's own write thread (ikigai-ledger's `cached_in`, ledger #2916), so an idle
 //! poll is a kernel cache hit: no store query, no listing, no render. Any write to the ledger
 //! through the kernel (the CLI over the socket, another browser, a worker over QUIC) cuts that
@@ -65,6 +65,8 @@ const HELD: &str = "This page has changed since it was drawn. It will update whe
 
 /// The fields of a claim that move on every lease renewal, and nothing a page shows.
 const LEASE_FIELDS: [&str; 2] = ["expires", "lease"];
+/// The same two, as the ledger's Turtle names them.
+const LEASE_PREDICATES: [&str; 2] = ["lease", "leaseExpires"];
 
 /// `value` with every claim's lease fields taken out, at any depth.
 fn without_lease(value: &mut Value) {
@@ -84,8 +86,24 @@ fn without_lease(value: &mut Value) {
     }
 }
 
+/// A Turtle answer less its lease lines. The ledger's Turtle is sorted and writes one predicate a
+/// line, so a renewal's two triples are two lines, matched by their predicate.
+fn turtle_without_lease(bytes: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::with_capacity(bytes.len());
+    for line in bytes.split_inclusive(|b| *b == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        let lease = LEASE_PREDICATES
+            .iter()
+            .any(|p| text.contains(&format!("ledger:{p} ")) || text.contains(&format!("#{p}>")));
+        if !lease {
+            kept.extend_from_slice(line);
+        }
+    }
+    kept
+}
+
 /// The token for some answers: the first 16 bytes of a SHA-256 over each, lease fields left
-/// out of the JSON ones, in hex.
+/// out (of a JSON answer by key, of a Turtle one by line), in hex.
 fn digest(parts: &[&[u8]]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
@@ -94,7 +112,7 @@ fn digest(parts: &[&[u8]]) -> String {
                 without_lease(&mut value);
                 serde_json::to_vec(&value).unwrap_or_else(|_| part.to_vec())
             }
-            Err(_) => part.to_vec(),
+            Err(_) => turtle_without_lease(part),
         };
         hash.update((normalized.len() as u64).to_be_bytes());
         hash.update(&normalized);
@@ -105,8 +123,27 @@ fn digest(parts: &[&[u8]]) -> String {
         .collect()
 }
 
-/// A ledger page's token, for the same listing the page draws: the ledger's `count` for the
-/// filter, and the page's own window of `items` as JSON.
+/// What a listing showed, for its token: an empty project's union (no reads at all), a refused
+/// page of rows (its refusal), or the rows' Turtle.
+pub(super) enum Rows<'a> {
+    NoLedgers,
+    Refused(&'a str),
+    Read(&'a [u8]),
+}
+
+/// A ledger page's token from the two answers the page itself read: `count` for the filter,
+/// and its window of `items` as Turtle. ★ The page computes it from its own bytes, and a poll
+/// from the same two reads, which are the same cache entries: so drawing the page costs no
+/// extra read, and the first poll after it is a cache hit.
+pub(super) fn rows_rev(count: &[u8], rows: Rows<'_>) -> String {
+    match rows {
+        Rows::NoLedgers => digest(&[b"no ledgers"]),
+        Rows::Refused(refusal) => digest(&[count, format!("refused: {refusal}").as_bytes()]),
+        Rows::Read(items) => digest(&[count, items]),
+    }
+}
+
+/// A ledger page's token, for the same listing the page draws: see [`rows_rev`].
 pub(super) async fn listing_rev(
     web: &Web,
     inv: &Invocation<'_>,
@@ -117,7 +154,7 @@ pub(super) async fn listing_rev(
     let expanded = web.projects.resolve(listing.projects, listing.ledgers)?;
     let union = expanded.as_deref();
     if union == Some("") && listing.projects.is_some_and(|p| !p.trim().is_empty()) {
-        return Ok(digest(&[b"no ledgers"]));
+        return Ok(rows_rev(b"", Rows::NoLedgers));
     }
     let count = fetch(
         inv,
@@ -126,33 +163,39 @@ pub(super) async fn listing_rev(
     .await?;
     let wanted = rows::rows_wanted(listing.limit)?;
     let offset = rows::offset_wanted(listing.offset)?;
+    // ⚠ Built exactly as the page builds its `rows_read`, so it is the same cache entry.
     let items = with(
         with(
-            listing_read(ledger, listing, union, "items", "application/json")?,
+            listing_read(ledger, listing, union, "items", "text/turtle")?,
             "limit",
             &wanted.to_string(),
         ),
         "offset",
         &offset.to_string(),
     );
-    // A refused read (an offset past the end, a relevance order the ledger refuses) is part of
-    // what the page shows: the refusal's words go into the token, so it moves when they do.
-    let items = match fetch(inv, items).await {
-        Ok(bytes) => bytes,
-        Err(refusal) => format!("refused: {refusal}").into_bytes(),
-    };
-    Ok(digest(&[&count, &items]))
+    // A refused read (a relevance order the ledger refuses) is part of what the page shows: the
+    // refusal's words go into the token, so it moves when they do.
+    Ok(match fetch(inv, items).await {
+        Ok(bytes) => rows_rev(&count, Rows::Read(&bytes)),
+        Err(refusal) => rows_rev(&count, Rows::Refused(&refusal.to_string())),
+    })
 }
 
-/// An item page's token: the item's JSON face, its comments and links with it.
+/// An item page's token: the item's Turtle face, its comments and links with it, which is the
+/// read the item page itself makes ([`item_rev_of`]).
 pub(super) async fn item_rev(inv: &Invocation<'_>, ledger: &Ledger, id: &str) -> Result<String> {
     require_read(inv.capability, ledger)?;
     let read = with(
         request(Verb::Source, &ledger.item(id))?,
         "as",
-        "application/json",
+        "text/turtle",
     );
-    Ok(digest(&[&fetch(inv, read).await?]))
+    Ok(item_rev_of(&fetch(inv, read).await?))
+}
+
+/// An item page's token from the Turtle the page read.
+pub(super) fn item_rev_of(turtle: &[u8]) -> String {
+    digest(&[turtle])
 }
 
 /// What a poll answers: the token, and nothing else.
@@ -330,6 +373,15 @@ mod tests {
         let taken = br#"{"items":[{"iri":"a","claim":{"holder":"v","epoch":4,"expires":"T2","lease":"PT10M"}}]}"#;
         assert_eq!(digest(&[before]), digest(&[renewed]));
         assert_ne!(digest(&[before]), digest(&[taken]));
+    }
+
+    #[test]
+    fn a_lease_renewal_in_turtle_does_not_move_the_token() {
+        let before = b"<urn:a> ledger:claimedBy \"w\" ;\n  ledger:lease \"PT10M\" ;\n  ledger:leaseExpires \"T1\" ;\n  ledger:status ledger:open .\n";
+        let renewed = b"<urn:a> ledger:claimedBy \"w\" ;\n  ledger:lease \"PT10M\" ;\n  ledger:leaseExpires \"T2\" ;\n  ledger:status ledger:open .\n";
+        let taken = b"<urn:a> ledger:claimedBy \"v\" ;\n  ledger:lease \"PT10M\" ;\n  ledger:leaseExpires \"T2\" ;\n  ledger:status ledger:open .\n";
+        assert_eq!(item_rev_of(before), item_rev_of(renewed));
+        assert_ne!(item_rev_of(before), item_rev_of(taken));
     }
 
     #[test]

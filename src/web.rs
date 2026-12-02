@@ -2231,10 +2231,12 @@ async fn ledger_listing(
     // The total first: an offset past it is refused before anything is drawn.
     // The ledger's comma-list grammar cannot spell an empty set. An empty project
     // therefore has no graph reads, rather than falling back to the page's base ledger.
+    let mut count_bytes = Vec::new();
     let (total, read_names) = if empty_project {
         (0, Vec::new())
     } else {
-        let counted = ledger_count_document(&fetch(inv, filtered("count", TOTAL_FACE)?).await?)?;
+        count_bytes = fetch(inv, filtered("count", TOTAL_FACE)?).await?;
+        let counted = ledger_count_document(&count_bytes)?;
         (counted.total, counted.ledgers.unwrap_or_default())
     };
     // ★ The ledgers the union READ, as the ledger says (ledger #3216): the viewer's grants
@@ -2264,18 +2266,30 @@ async fn ledger_listing(
     // in the ledger's own sentence and lists nothing, never the same rows in another order
     // under a heading that claims relevance.
     let mut refused = None;
+    let mut refused_raw: Option<String> = None;
     let bytes = if empty_project {
         Vec::new()
     } else {
         match fetch(inv, rows_read.clone()).await {
             Ok(bytes) => bytes,
             Err(refusal) if relevance => {
+                refused_raw = Some(refusal.to_string());
                 refused = Some(relevance_refusal(&refusal));
                 Vec::new()
             }
             Err(e) => return Err(e),
         }
     };
+    // ★ The page's revision token (ledger #4682), from the two answers it just read, so drawing
+    // the page costs no extra read and the first poll compares against exactly what is shown.
+    let rev = live::rows_rev(
+        &count_bytes,
+        match (&refused_raw, empty_project) {
+            (_, true) => live::Rows::NoLedgers,
+            (Some(refusal), _) => live::Rows::Refused(refusal),
+            (None, false) => live::Rows::Read(&bytes),
+        },
+    );
     let mut graph = Graph::from_turtle(&bytes).map_err(render_err)?;
     let (shown, mut order) = newest_rows(&mut graph, wanted);
     if sort.is_some() && !empty_project && refused.is_none() {
@@ -2405,22 +2419,18 @@ async fn ledger_listing(
         "{page_url}/facet{}",
         filters.url(listing, "", LabelChange::Keep)
     );
-    // ★ The page's own revision token (ledger #4682), so the first poll compares against what
-    // this page shows rather than against whatever the ledger held a moment later. A ledger
-    // that cannot be read for it draws no poll: the page is then as it always was.
+    // The poll and the redraw ask for this same listing (ledger #4682).
     let mut here = filters.url(listing, "", LabelChange::Keep);
     if offset > 0 {
         here.push_str(&format!("&offset={offset}"));
     }
-    if let Ok(rev) = live::listing_rev(web, inv, ledger, listing).await {
-        children.push_str(&live::view(
-            &format!("{page_url}/rev{here}"),
-            &format!("{items_url}{here}"),
-            "ledger",
-            &rev,
-            "This list",
-        ));
-    }
+    children.push_str(&live::view(
+        &format!("{page_url}/rev{here}"),
+        &format!("{items_url}{here}"),
+        "ledger",
+        &rev,
+        "This list",
+    ));
     let status_tail = filters.append(String::new());
     let status_tail = if let Some(text) = text.filter(|t| !t.is_empty()) {
         format!("{status_tail}&text={}", ikigai_fn::html::url_segment(text))
@@ -3954,7 +3964,10 @@ async fn item_card(
         "as",
         "text/turtle",
     );
-    let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
+    let turtle = fetch(inv, read).await?;
+    // Ledger #4682: the card's revision token, from the very bytes it draws.
+    let rev = live::item_rev_of(&turtle);
+    let mut graph = Graph::from_turtle(&turtle).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
     enrich_states(&mut graph, inv).await;
     enrich_blocked(vec![&mut graph], inv).await;
@@ -4023,20 +4036,18 @@ async fn item_card(
     linked.slots.extend(inbound.slots);
     children.push_str(&item_sessions(inv, ledger, id).await);
     // Ledger #4682: the item's revision token, polled to redraw this card when it changes.
-    if let Ok(rev) = live::item_rev(inv, ledger, id).await {
-        let item_url = format!(
-            "{}/item/{}",
-            ledger_href(ledger),
-            ikigai_fn::html::url_segment(id)
-        );
-        children.push_str(&live::view(
-            &format!("{item_url}/rev"),
-            &format!("{item_url}/card"),
-            "item",
-            &rev,
-            "This item",
-        ));
-    }
+    let item_url = format!(
+        "{}/item/{}",
+        ledger_href(ledger),
+        ikigai_fn::html::url_segment(id)
+    );
+    children.push_str(&live::view(
+        &format!("{item_url}/rev"),
+        &format!("{item_url}/card"),
+        "item",
+        &rev,
+        "This item",
+    ));
     let doc = envelope(
         "page",
         &[
