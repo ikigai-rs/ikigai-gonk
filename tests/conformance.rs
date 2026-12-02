@@ -365,7 +365,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 58] = [
+const WEB_IDS: [&str; 60] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",

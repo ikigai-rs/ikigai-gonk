@@ -2140,7 +2140,6 @@ fn item_chips(
     String::from_utf8(writer.into_inner()).map_err(|e| render_err(e.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)] // `readable` spares the home page a second read (#4140).
 /// One of the listing's reads of `ledger` (`count` or `items`), in `face`, with the listing's
 /// filter: `count` and `items` take the same filter, so the number is the listing's for the same
 /// arguments. `union` is the `ledgers=` the projects expanded to. The page and its revision
@@ -2186,6 +2185,7 @@ fn listing_read(
     Ok(read)
 }
 
+#[allow(clippy::too_many_arguments)] // `readable` spares the home page a second read (#4140).
 async fn ledger_listing(
     web: &Web,
     inv: &Invocation<'_>,
