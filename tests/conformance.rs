@@ -365,7 +365,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 58] = [
+const WEB_IDS: [&str; 59] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",
@@ -400,6 +400,8 @@ const WEB_IDS: [&str; 58] = [
     "gonk-page-ledger",
     "gonk-fragment-items",
     "gonk-fragment-facet",
+    // A ledger's revision token, polled by its pages (ledger #4682).
+    "gonk-fragment-rev",
     "gonk-page-item",
     "gonk-fragment-item",
     "gonk-page-doctor",

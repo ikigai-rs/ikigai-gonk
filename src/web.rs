@@ -16,6 +16,7 @@
 //! /l/{ledger}                urn:iki:gonk:page:ledger:{ledger}      Source  a ledger, filtered
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
+//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
@@ -85,6 +86,7 @@ use crate::rules::{self, Rules};
 mod facet;
 pub use facet::{FacetDocument, LabelCount, PriorityCount, FACET_SCHEMA};
 mod group;
+pub mod rev;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const XSD_NON_NEGATIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#nonNegativeInteger";
@@ -363,6 +365,7 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
+        .bind(template(rev::TEMPLATE), rev::LedgerRev)
         .bind(
             template("urn:iki:gonk:fragment:items:{ledger}"),
             LedgerView {
