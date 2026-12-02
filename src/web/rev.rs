@@ -27,7 +27,7 @@ use serde_json::Value;
 
 use super::{binding, fetch, html, ledger_total, request, require_read, with, TOTAL_FACE};
 
-/// The resource, bound in [`super::bind`] and routed at [`PATH`].
+/// The resource, bound in [`super::space`] and routed at [`PATH`].
 pub const TEMPLATE: &str = "urn:iki:gonk:fragment:rev:ledger:{ledger}";
 
 /// Where the HTTP door routes it.
