@@ -358,17 +358,14 @@ fn a_ledger_the_viewer_may_not_read_is_refused_whatever_the_validator() {
     }
 }
 
-/// The ledger page's chart has its own request to be drawn by: only the Dashboard polls it. Since
-/// ledger #4682 the page polls ONE thing, its own revision token, and the chart is redrawn with
-/// the list when that moves.
+/// The ledger page's chart has its own request to be drawn by: only the Dashboard polls.
 #[test]
 fn the_ledger_page_does_not_poll_its_chart() {
     let server = Server::readers(&["default"], &["default"]);
     server.file("default", "sample item");
     let page = server.ok("/l/default").body;
     assert!(page.contains("<figure"), "{page}");
-    assert_eq!(page.matches("data-live=").count(), 1, "{page}");
-    assert!(page.contains("data-live='rev'"), "{page}");
+    assert!(!page.contains("data-live"), "{page}");
 }
 
 #[derive(Default)]

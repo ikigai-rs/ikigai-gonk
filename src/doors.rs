@@ -1681,6 +1681,7 @@ fn routes() -> Vec<Route> {
         route(crate::dashboard::NOTE_PATH, crate::dashboard::NOTE_IRI),
         route("/l/{ledger}", "urn:iki:gonk:page:ledger:{ledger}"),
         route("/l/{ledger}/items", "urn:iki:gonk:fragment:items:{ledger}"),
+        route(crate::web::rev::PATH, crate::web::rev::TEMPLATE),
         route(
             "/l/{ledger}/facet",
             "urn:iki:gonk:fragment:facet:ledger:{ledger}",
@@ -1698,16 +1699,6 @@ fn routes() -> Vec<Route> {
         route(
             "/l/{ledger}/item/{id}/card",
             "urn:iki:gonk:fragment:item:{ledger}:{id}",
-        ),
-        // Ledger #4682: the revision tokens an open ledger or item page polls. No per-route
-        // `cap`: each read is the viewer's own, like `/l/{ledger}/items`.
-        route(
-            crate::web::live::LEDGER_ROUTE,
-            crate::web::live::LEDGER_TEMPLATE,
-        ),
-        route(
-            crate::web::live::ITEM_ROUTE,
-            crate::web::live::ITEM_TEMPLATE,
         ),
         route("/act", "urn:iki:gonk:act"),
         route("/sparql", "urn:iki:gonk:sparql"),

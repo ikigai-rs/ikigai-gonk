@@ -2711,7 +2711,6 @@
         </form>
         <xsl:apply-templates select="view:relevance | view:relevance-off"/>
       </header>
-      <xsl:apply-templates select="view:live"/>
       <xsl:apply-templates select="view:project-views"/>
       <xsl:apply-templates select="view:save-filter"/>
       <xsl:apply-templates select="view:label-filters"/>
@@ -3151,41 +3150,10 @@
     </section>
   </xsl:template>
 
-  <!-- Ledger #4682 (src/web/live.rs): a page that updates itself when what it shows changes.
-       `.live-poll` asks for the view's revision token every `@every` and swaps nothing; web/gonk.js
-       compares the answer with `data-rev`, the token this page was drawn with, and only a
-       different one fires `gonk:news` on `.live-redraw`, which fetches the view again into
-       `#@target`. That fetch brings a fresh poll with the new token. A redraw is HELD while the
-       person is in the middle of something on the view, and `.live-stale` says so. The control
-       and sentence are the Dashboard's (WCAG 2.2.2): with no script nothing polls, so the
-       sentence as drawn is true and the button stays hidden. -->
-  <xsl:template match="view:live">
-    <div class="live">
-      <xsl:attribute name="data-live-target"><xsl:value-of select="@target"/></xsl:attribute>
-      <xsl:attribute name="data-updated"><xsl:value-of select="@updated"/></xsl:attribute>
-      <span class="live-poll" hidden="hidden" data-live="rev" data-ui-quiet="" hx-swap="none" hx-sync="this:drop">
-        <xsl:attribute name="hx-get"><xsl:value-of select="@rev-url"/></xsl:attribute>
-        <xsl:attribute name="hx-trigger">every <xsl:value-of select="@every"/>, gonk:refresh</xsl:attribute>
-        <xsl:attribute name="data-rev"><xsl:value-of select="@rev"/></xsl:attribute>
-      </span>
-      <span class="live-redraw" hidden="hidden" data-ui-quiet="" hx-trigger="gonk:news" hx-swap="outerHTML">
-        <xsl:attribute name="hx-get"><xsl:value-of select="@redraw-url"/></xsl:attribute>
-        <xsl:attribute name="hx-target">#<xsl:value-of select="@target"/></xsl:attribute>
-      </span>
-      <p class="live-control">
-        <button type="button" id="live-pause" hidden="hidden">Pause updates</button>
-        <span id="live-state">
-          <xsl:attribute name="data-running"><xsl:value-of select="@running"/></xsl:attribute>This page is as of when it loaded.</span>
-      </p>
-      <p class="stale live-stale" hidden="hidden"><xsl:value-of select="@held"/></p>
-    </div>
-  </xsl:template>
-
   <xsl:template name="item">
     <article id="item" class="item-page">
       <xsl:apply-templates select="view:flash"/>
       <xsl:apply-templates select="rdf:RDF/ledger:Item" mode="card"/>
-      <xsl:apply-templates select="view:live"/>
       <xsl:if test="view:link-group or view:unavailable-link">
         <section class="panel links" aria-labelledby="links-title">
           <h2 id="links-title">Links</h2>

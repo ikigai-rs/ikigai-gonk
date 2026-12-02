@@ -16,11 +16,10 @@
 //! /l/{ledger}                urn:iki:gonk:page:ledger:{ledger}      Source  a ledger, filtered
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
+//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
-//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger} Source  a ledger page's revision token, polled
-//! /l/{ledger}/item/{id}/rev  urn:iki:gonk:fragment:rev:item:{…}:{id} Source  an item page's revision token, polled
 //! /act                       urn:iki:gonk:act                       Sink    a form → one ledger action
 //! /sparql                    urn:iki:gonk:sparql                    Source/Sink  editor, or the SPARQL 1.1 Protocol by conneg
 //! /sparql/results            urn:iki:gonk:fragment:sparql           Source  results as a fragment
@@ -87,7 +86,7 @@ use crate::rules::{self, Rules};
 mod facet;
 pub use facet::{FacetDocument, LabelCount, PriorityCount, FACET_SCHEMA};
 mod group;
-pub mod live;
+pub mod rev;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const XSD_NON_NEGATIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#nonNegativeInteger";
@@ -366,6 +365,7 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
+        .bind(template(rev::TEMPLATE), rev::LedgerRev)
         .bind(
             template("urn:iki:gonk:fragment:items:{ledger}"),
             LedgerView {
@@ -387,14 +387,6 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 full: false,
             },
         )
-        // Ledger #4682: what an open ledger or item page polls to know it has changed.
-        .bind(
-            template(live::LEDGER_TEMPLATE),
-            live::LedgerRev {
-                web: Arc::clone(&web),
-            },
-        )
-        .bind(template(live::ITEM_TEMPLATE), live::ItemRev)
         .bind(
             template("urn:iki:gonk:page:lifecycle:{ledger}"),
             LifecycleView {
@@ -2140,51 +2132,6 @@ fn item_chips(
     String::from_utf8(writer.into_inner()).map_err(|e| render_err(e.to_string()))
 }
 
-/// One of the listing's reads of `ledger` (`count` or `items`), in `face`, with the listing's
-/// filter: `count` and `items` take the same filter, so the number is the listing's for the same
-/// arguments. `union` is the `ledgers=` the projects expanded to. The page and its revision
-/// token ([`live`], ledger #4682) build their reads here, so they can never ask different
-/// questions.
-fn listing_read(
-    ledger: &Ledger,
-    listing: &Listing<'_>,
-    union: Option<&str>,
-    name: &str,
-    face: &str,
-) -> Result<Request> {
-    let mut read = with(
-        with(
-            request(Verb::Source, &format!("{}{name}", ledger.prefix()))?,
-            "as",
-            face,
-        ),
-        "status",
-        listing.status,
-    );
-    if let Some(text) = listing.text {
-        read = with(read, "text", text);
-    }
-    if let Some(phrase) = listing.phrase.filter(|p| !p.trim().is_empty()) {
-        read = with(read, "phrase", phrase);
-    }
-    for (name, value) in [
-        ("labels", listing.labels),
-        ("without", listing.without),
-        ("priority", listing.priority),
-        ("ledgers", union),
-    ] {
-        if let Some(value) = value {
-            read = with(read, name, value);
-        }
-    }
-    if name == "items" {
-        if let Some(sort) = listing.sort {
-            read = with(read, "sort", sort);
-        }
-    }
-    Ok(read)
-}
-
 #[allow(clippy::too_many_arguments)] // `readable` spares the home page a second read (#4140).
 async fn ledger_listing(
     web: &Web,
@@ -2227,16 +2174,46 @@ async fn ledger_listing(
     let offset = rows::offset_wanted(offset)?;
     // `count` and `items` take the same filter, so the number is the listing's for the same
     // arguments; only the listing takes a page (`limit`, `offset`).
-    let filtered = |name: &str, face: &str| listing_read(ledger, listing, union, name, face);
+    let filtered = |name: &str, face: &str| -> Result<Request> {
+        let mut read = with(
+            with(
+                request(Verb::Source, &format!("{}{name}", ledger.prefix()))?,
+                "as",
+                face,
+            ),
+            "status",
+            status,
+        );
+        if let Some(text) = text {
+            read = with(read, "text", text);
+        }
+        if let Some(phrase) = phrase {
+            read = with(read, "phrase", phrase);
+        }
+        for (name, value) in [
+            ("labels", labels),
+            ("without", without),
+            ("priority", priority),
+            ("ledgers", union),
+        ] {
+            if let Some(value) = value {
+                read = with(read, name, value);
+            }
+        }
+        if name == "items" {
+            if let Some(sort) = sort {
+                read = with(read, "sort", sort);
+            }
+        }
+        Ok(read)
+    };
     // The total first: an offset past it is refused before anything is drawn.
     // The ledger's comma-list grammar cannot spell an empty set. An empty project
     // therefore has no graph reads, rather than falling back to the page's base ledger.
-    let mut count_bytes = Vec::new();
     let (total, read_names) = if empty_project {
         (0, Vec::new())
     } else {
-        count_bytes = fetch(inv, filtered("count", TOTAL_FACE)?).await?;
-        let counted = ledger_count_document(&count_bytes)?;
+        let counted = ledger_count_document(&fetch(inv, filtered("count", TOTAL_FACE)?).await?)?;
         (counted.total, counted.ledgers.unwrap_or_default())
     };
     // ★ The ledgers the union READ, as the ledger says (ledger #3216): the viewer's grants
@@ -2266,30 +2243,18 @@ async fn ledger_listing(
     // in the ledger's own sentence and lists nothing, never the same rows in another order
     // under a heading that claims relevance.
     let mut refused = None;
-    let mut refused_raw: Option<String> = None;
     let bytes = if empty_project {
         Vec::new()
     } else {
         match fetch(inv, rows_read.clone()).await {
             Ok(bytes) => bytes,
             Err(refusal) if relevance => {
-                refused_raw = Some(refusal.to_string());
                 refused = Some(relevance_refusal(&refusal));
                 Vec::new()
             }
             Err(e) => return Err(e),
         }
     };
-    // ★ The page's revision token (ledger #4682), from the two answers it just read, so drawing
-    // the page costs no extra read and the first poll compares against exactly what is shown.
-    let rev = live::rows_rev(
-        &count_bytes,
-        match (&refused_raw, empty_project) {
-            (_, true) => live::Rows::NoLedgers,
-            (Some(refusal), _) => live::Rows::Refused(refusal),
-            (None, false) => live::Rows::Read(&bytes),
-        },
-    );
     let mut graph = Graph::from_turtle(&bytes).map_err(render_err)?;
     let (shown, mut order) = newest_rows(&mut graph, wanted);
     if sort.is_some() && !empty_project && refused.is_none() {
@@ -2419,18 +2384,6 @@ async fn ledger_listing(
         "{page_url}/facet{}",
         filters.url(listing, "", LabelChange::Keep)
     );
-    // The poll and the redraw ask for this same listing (ledger #4682).
-    let mut here = filters.url(listing, "", LabelChange::Keep);
-    if offset > 0 {
-        here.push_str(&format!("&offset={offset}"));
-    }
-    children.push_str(&live::view(
-        &format!("{page_url}/rev{here}"),
-        &format!("{items_url}{here}"),
-        "ledger",
-        &rev,
-        "This list",
-    ));
     let status_tail = filters.append(String::new());
     let status_tail = if let Some(text) = text.filter(|t| !t.is_empty()) {
         format!("{status_tail}&text={}", ikigai_fn::html::url_segment(text))
@@ -3964,10 +3917,7 @@ async fn item_card(
         "as",
         "text/turtle",
     );
-    let turtle = fetch(inv, read).await?;
-    // Ledger #4682: the card's revision token, from the very bytes it draws.
-    let rev = live::item_rev_of(&turtle);
-    let mut graph = Graph::from_turtle(&turtle).map_err(render_err)?;
+    let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
     enrich_states(&mut graph, inv).await;
     enrich_blocked(vec![&mut graph], inv).await;
@@ -4035,19 +3985,6 @@ async fn item_card(
     }
     linked.slots.extend(inbound.slots);
     children.push_str(&item_sessions(inv, ledger, id).await);
-    // Ledger #4682: the item's revision token, polled to redraw this card when it changes.
-    let item_url = format!(
-        "{}/item/{}",
-        ledger_href(ledger),
-        ikigai_fn::html::url_segment(id)
-    );
-    children.push_str(&live::view(
-        &format!("{item_url}/rev"),
-        &format!("{item_url}/card"),
-        "item",
-        &rev,
-        "This item",
-    ));
     let doc = envelope(
         "page",
         &[

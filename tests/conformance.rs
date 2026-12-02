@@ -365,7 +365,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 60] = [
+const WEB_IDS: [&str; 59] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",
@@ -400,11 +400,10 @@ const WEB_IDS: [&str; 60] = [
     "gonk-page-ledger",
     "gonk-fragment-items",
     "gonk-fragment-facet",
+    // A ledger's revision token, polled by its pages (ledger #4682).
+    "gonk-fragment-rev",
     "gonk-page-item",
     "gonk-fragment-item",
-    // What an open ledger or item page polls to know it has changed (ledger #4682).
-    "gonk-fragment-rev-ledger",
-    "gonk-fragment-rev-item",
     "gonk-page-doctor",
     "gonk-page-lifecycle",
     "gonk-act",
@@ -761,7 +760,6 @@ fn the_http_door_conforms() {
         )
         .fixture(Fixture::new("gonk-page-item", Verb::Source).binding("id", &a))
         .fixture(Fixture::new("gonk-fragment-item", Verb::Source).binding("id", &a))
-        .fixture(Fixture::new("gonk-fragment-rev-item", Verb::Source).binding("id", &a))
         // The RDF faces of the SPARQL page answer a CONSTRUCT, so that is what it is walked
         // with; the SELECT faces are the store's own, walked by ikigai-store's suite.
         .fixture(
