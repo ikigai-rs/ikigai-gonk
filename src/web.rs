@@ -19,6 +19,8 @@
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
+//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger} Source  a ledger page's revision token, polled
+//! /l/{ledger}/item/{id}/rev  urn:iki:gonk:fragment:rev:item:{…}:{id} Source  an item page's revision token, polled
 //! /act                       urn:iki:gonk:act                       Sink    a form → one ledger action
 //! /sparql                    urn:iki:gonk:sparql                    Source/Sink  editor, or the SPARQL 1.1 Protocol by conneg
 //! /sparql/results            urn:iki:gonk:fragment:sparql           Source  results as a fragment
@@ -85,6 +87,7 @@ use crate::rules::{self, Rules};
 mod facet;
 pub use facet::{FacetDocument, LabelCount, PriorityCount, FACET_SCHEMA};
 mod group;
+pub mod live;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const XSD_NON_NEGATIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#nonNegativeInteger";
@@ -384,6 +387,14 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 full: false,
             },
         )
+        // Ledger #4682: what an open ledger or item page polls to know it has changed.
+        .bind(
+            template(live::LEDGER_TEMPLATE),
+            live::LedgerRev {
+                web: Arc::clone(&web),
+            },
+        )
+        .bind(template(live::ITEM_TEMPLATE), live::ItemRev)
         .bind(
             template("urn:iki:gonk:page:lifecycle:{ledger}"),
             LifecycleView {
@@ -2130,6 +2141,51 @@ fn item_chips(
 }
 
 #[allow(clippy::too_many_arguments)] // `readable` spares the home page a second read (#4140).
+/// One of the listing's reads of `ledger` (`count` or `items`), in `face`, with the listing's
+/// filter: `count` and `items` take the same filter, so the number is the listing's for the same
+/// arguments. `union` is the `ledgers=` the projects expanded to. The page and its revision
+/// token ([`live`], ledger #4682) build their reads here, so they can never ask different
+/// questions.
+fn listing_read(
+    ledger: &Ledger,
+    listing: &Listing<'_>,
+    union: Option<&str>,
+    name: &str,
+    face: &str,
+) -> Result<Request> {
+    let mut read = with(
+        with(
+            request(Verb::Source, &format!("{}{name}", ledger.prefix()))?,
+            "as",
+            face,
+        ),
+        "status",
+        listing.status,
+    );
+    if let Some(text) = listing.text {
+        read = with(read, "text", text);
+    }
+    if let Some(phrase) = listing.phrase.filter(|p| !p.trim().is_empty()) {
+        read = with(read, "phrase", phrase);
+    }
+    for (name, value) in [
+        ("labels", listing.labels),
+        ("without", listing.without),
+        ("priority", listing.priority),
+        ("ledgers", union),
+    ] {
+        if let Some(value) = value {
+            read = with(read, name, value);
+        }
+    }
+    if name == "items" {
+        if let Some(sort) = listing.sort {
+            read = with(read, "sort", sort);
+        }
+    }
+    Ok(read)
+}
+
 async fn ledger_listing(
     web: &Web,
     inv: &Invocation<'_>,
@@ -2171,39 +2227,7 @@ async fn ledger_listing(
     let offset = rows::offset_wanted(offset)?;
     // `count` and `items` take the same filter, so the number is the listing's for the same
     // arguments; only the listing takes a page (`limit`, `offset`).
-    let filtered = |name: &str, face: &str| -> Result<Request> {
-        let mut read = with(
-            with(
-                request(Verb::Source, &format!("{}{name}", ledger.prefix()))?,
-                "as",
-                face,
-            ),
-            "status",
-            status,
-        );
-        if let Some(text) = text {
-            read = with(read, "text", text);
-        }
-        if let Some(phrase) = phrase {
-            read = with(read, "phrase", phrase);
-        }
-        for (name, value) in [
-            ("labels", labels),
-            ("without", without),
-            ("priority", priority),
-            ("ledgers", union),
-        ] {
-            if let Some(value) = value {
-                read = with(read, name, value);
-            }
-        }
-        if name == "items" {
-            if let Some(sort) = sort {
-                read = with(read, "sort", sort);
-            }
-        }
-        Ok(read)
-    };
+    let filtered = |name: &str, face: &str| listing_read(ledger, listing, union, name, face);
     // The total first: an offset past it is refused before anything is drawn.
     // The ledger's comma-list grammar cannot spell an empty set. An empty project
     // therefore has no graph reads, rather than falling back to the page's base ledger.
@@ -2381,6 +2405,22 @@ async fn ledger_listing(
         "{page_url}/facet{}",
         filters.url(listing, "", LabelChange::Keep)
     );
+    // ★ The page's own revision token (ledger #4682), so the first poll compares against what
+    // this page shows rather than against whatever the ledger held a moment later. A ledger
+    // that cannot be read for it draws no poll: the page is then as it always was.
+    let mut here = filters.url(listing, "", LabelChange::Keep);
+    if offset > 0 {
+        here.push_str(&format!("&offset={offset}"));
+    }
+    if let Ok(rev) = live::listing_rev(web, inv, ledger, listing).await {
+        children.push_str(&live::view(
+            &format!("{page_url}/rev{here}"),
+            &format!("{items_url}{here}"),
+            "ledger",
+            &rev,
+            "This list",
+        ));
+    }
     let status_tail = filters.append(String::new());
     let status_tail = if let Some(text) = text.filter(|t| !t.is_empty()) {
         format!("{status_tail}&text={}", ikigai_fn::html::url_segment(text))
@@ -3982,6 +4022,21 @@ async fn item_card(
     }
     linked.slots.extend(inbound.slots);
     children.push_str(&item_sessions(inv, ledger, id).await);
+    // Ledger #4682: the item's revision token, polled to redraw this card when it changes.
+    if let Ok(rev) = live::item_rev(inv, ledger, id).await {
+        let item_url = format!(
+            "{}/item/{}",
+            ledger_href(ledger),
+            ikigai_fn::html::url_segment(id)
+        );
+        children.push_str(&live::view(
+            &format!("{item_url}/rev"),
+            &format!("{item_url}/card"),
+            "item",
+            &rev,
+            "This item",
+        ));
+    }
     let doc = envelope(
         "page",
         &[

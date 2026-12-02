@@ -402,6 +402,9 @@ const WEB_IDS: [&str; 58] = [
     "gonk-fragment-facet",
     "gonk-page-item",
     "gonk-fragment-item",
+    // What an open ledger or item page polls to know it has changed (ledger #4682).
+    "gonk-fragment-rev-ledger",
+    "gonk-fragment-rev-item",
     "gonk-page-doctor",
     "gonk-page-lifecycle",
     "gonk-act",
@@ -758,6 +761,7 @@ fn the_http_door_conforms() {
         )
         .fixture(Fixture::new("gonk-page-item", Verb::Source).binding("id", &a))
         .fixture(Fixture::new("gonk-fragment-item", Verb::Source).binding("id", &a))
+        .fixture(Fixture::new("gonk-fragment-rev-item", Verb::Source).binding("id", &a))
         // The RDF faces of the SPARQL page answer a CONSTRUCT, so that is what it is walked
         // with; the SELECT faces are the store's own, walked by ikigai-store's suite.
         .fixture(

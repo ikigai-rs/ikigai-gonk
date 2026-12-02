@@ -303,6 +303,13 @@
     if (Array.prototype.some.call(queue.querySelectorAll("input[type=checkbox]"), flipped)) {
       return true;
     }
+    // Text typed into a field (a search, a label filter) and not yet sent (ledger #4682): a
+    // redraw would put the field back to what the server drew.
+    const typed = (input) => input.value !== input.defaultValue;
+    const fields = queue.querySelectorAll(
+      "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])"
+    );
+    if (Array.prototype.some.call(fields, typed)) return true;
     return Array.prototype.some.call(queue.querySelectorAll("textarea"), (t) => t.value !== "");
   }
 
@@ -350,15 +357,111 @@
   // publish button would read as idle for exactly that instant, and the list would swap out
   // from under the button they were reaching for.
   const retry = () => {
-    if (!held) return;
-    window.setTimeout(() => {
-      if (!held) return;
-      const queue = queueSection();
-      if (queue && !midDecision(queue)) deliver();
-    }, 0);
+    if (held) {
+      window.setTimeout(() => {
+        if (!held) return;
+        const queue = queueSection();
+        if (queue && !midDecision(queue)) deliver();
+      }, 0);
+    }
+    if (liveHeldViews.size) window.setTimeout(liveRetry, 0);
   };
   document.addEventListener("focusout", retry);
   document.addEventListener("change", retry);
+  document.addEventListener("input", retry);
+  document.addEventListener("selectionchange", () => {
+    if (liveHeldViews.size) window.setTimeout(liveRetry, 0);
+  });
+
+  // ------------------------------------- a ledger or item page that updates itself (#4682)
+  //
+  // ★ THE QUEUE'S PATTERN, ONE LEVEL UP. A page that shows ledger data carries `.live`
+  // (src/web/live.rs): `.live-poll` asks for the view's revision token, `data-rev` is the token
+  // the page was drawn with, and `.live-redraw` fetches the view again. The token is the
+  // server's: when it is the same nothing is fetched and nothing is said; when it differs the
+  // view is redrawn, once, and the redraw brings a fresh poll carrying the new token. The ask
+  // itself is a Dashboard poll (`data-live="rev"`), so the pause control, the hidden tab and
+  // `gonk:refresh` on resume apply to it exactly as they do there.
+  //
+  // ⚠⚠ AND IT NEVER THROWS AWAY WHAT SOMEONE IS DOING. A redraw replaces the whole view, so it
+  // is HELD while the person is in it: focus anywhere inside (a link included, since the swap
+  // would take it), a field typed into, a select changed, a box ticked, or text selected. The
+  // page says so once, beside the view and in #status, and redraws the moment that ends.
+  // ⚠ A redraw moves neither focus (it is never done while focus is inside) nor the scroll
+  // position (kept across the swap), and its news is said politely, at most once a minute.
+  const LIVE_UPDATED_QUIET_MS = 60000;
+  const liveHeldViews = new Set();
+  let liveUpdatedSaid = 0;
+  let liveScrollAt = null;
+
+  function liveView(poll) {
+    const live = poll.closest(".live");
+    const id = live && live.getAttribute("data-live-target");
+    return id ? { live, view: $(id) } : null;
+  }
+
+  // What the person is doing on `view`: the Queue's rules, and focus or a selection anywhere in it.
+  function liveBusy(view) {
+    if (midDecision(view)) return true;
+    const active = document.activeElement;
+    if (active && active !== document.body && view.contains(active)) return true;
+    const sel = window.getSelection && window.getSelection();
+    return !!(sel && !sel.isCollapsed && sel.anchorNode && view.contains(sel.anchorNode));
+  }
+
+  function liveDeliver(live, view) {
+    if (liveBusy(view)) {
+      const notice = live.querySelector(".live-stale");
+      if (notice && notice.hidden) {
+        notice.hidden = false;
+        announce(notice.textContent);
+      }
+      liveHeldViews.add(live);
+      return;
+    }
+    liveHeldViews.delete(live);
+    const redraw = live.querySelector(".live-redraw");
+    if (!redraw || !window.htmx) return;
+    liveScrollAt = { x: window.scrollX, y: window.scrollY };
+    window.htmx.trigger(redraw, NEWS);
+  }
+
+  function liveRetry() {
+    for (const live of Array.from(liveHeldViews)) {
+      const poll = live.isConnected && live.querySelector(".live-poll");
+      const found = poll && liveView(poll);
+      if (!found || !found.view) {
+        liveHeldViews.delete(live);
+        continue;
+      }
+      if (!liveBusy(found.view)) liveDeliver(live, found.view);
+    }
+  }
+
+  // One poll's answer: `html` is `<span data-rev="…">`. Called from the Dashboard's swap below.
+  function liveRev(poll, html) {
+    const holder = document.createElement("template");
+    holder.innerHTML = html;
+    const answer = holder.content.querySelector("[data-rev]");
+    if (!answer) return;
+    if (answer.getAttribute("data-rev") === poll.getAttribute("data-rev")) return;
+    const found = liveView(poll);
+    if (found && found.view) liveDeliver(found.live, found.view);
+  }
+
+  // After a redraw: the scroll position as it was, and the news said once.
+  document.addEventListener("htmx:afterSettle", (e) => {
+    const elt = e.detail && e.detail.elt;
+    if (!elt || !elt.classList || !elt.classList.contains("live-redraw")) return;
+    if (liveScrollAt) window.scrollTo(liveScrollAt.x, liveScrollAt.y);
+    liveScrollAt = null;
+    const live = document.querySelector(".live[data-updated]");
+    const now = Date.now();
+    if (live && now - liveUpdatedSaid > LIVE_UPDATED_QUIET_MS) {
+      liveUpdatedSaid = now;
+      announce(live.getAttribute("data-updated"));
+    }
+  });
 
   // ------------------------------------------- a ticked finding needs a word (ledger #657)
   //
@@ -901,18 +1004,22 @@
   }
 
   // The state in words, on screen. Only a change the person did not just make is announced.
+  // The Dashboard's control, or a ledger or item page's (ledger #4682): one per page.
+  const livePause = () => $("dashboard-pause") || $("live-pause");
+  const liveState = () => $("dashboard-live-state") || $("live-state");
+
   function liveDraw() {
-    const button = $("dashboard-pause");
-    const state = $("dashboard-live-state");
+    const button = livePause();
+    const state = liveState();
     if (!button || !state) return;
     button.hidden = liveStopped;
     button.textContent = livePaused ? "Resume updates" : "Pause updates";
     state.textContent = liveStopped
       ? "Updates stopped: gonk no longer accepts this page's sign-in. Sign in again, then reload the page."
       : livePaused
-        ? "Updates are paused. These numbers stay as they are until you resume."
+        ? "Updates are paused. This page stays as it is until you resume."
         : liveFailing
-          ? "gonk did not answer the last update, so these numbers may be behind. This page keeps asking."
+          ? "gonk did not answer the last update, so this page may be behind. It keeps asking."
           : state.getAttribute("data-running");
   }
 
@@ -926,11 +1033,11 @@
       if (liveStopped) return;
       liveStopped = true;
       liveDraw();
-      announce($("dashboard-live-state").textContent);
+      if (liveState()) announce(liveState().textContent);
     } else if (!liveFailing) {
       liveFailing = true;
       liveDraw();
-      announce($("dashboard-live-state").textContent);
+      if (liveState()) announce(liveState().textContent);
     }
   }
 
@@ -992,6 +1099,12 @@
       detail.shouldSwap = false;
       return;
     }
+    // A revision token (ledger #4682): never swapped, only compared.
+    if (elt.getAttribute("data-live") === "rev") {
+      detail.shouldSwap = false;
+      liveRev(elt, detail.serverResponse);
+      return;
+    }
     const key = elt.getAttribute("hx-get");
     const tag = detail.xhr.getResponseHeader("ETag");
     if (tag) liveTags.set(key, tag);
@@ -1031,14 +1144,15 @@
     if (isLive(e.target)) liveFailed(0);
   });
 
+  // ★ The click is taken at the document (ledger #4682): a ledger or item page's control is
+  // inside the view it pauses, so every redraw brings a new button, drawn here after the swap.
   function wireDashboard() {
-    const button = $("dashboard-pause");
-    if (!button) return;
-    wireDashboardTabs();
+    if ($("dashboard-pause")) wireDashboardTabs();
     livePaused = liveRemembered();
-    button.hidden = false;
     liveDraw();
-    button.addEventListener("click", () => {
+    document.addEventListener("click", (e) => {
+      const button = e.target && e.target.closest && e.target.closest("#dashboard-pause, #live-pause");
+      if (!button) return;
       livePaused = !livePaused;
       liveRemember(livePaused);
       liveDraw();
@@ -1046,6 +1160,7 @@
       liveRefresh();
     });
     document.addEventListener("visibilitychange", liveRefresh);
+    document.addEventListener("htmx:afterSettle", liveDraw);
   }
 
   // --------------------------------------------- the Dashboard's tabs (ledger #2971)
