@@ -1,0 +1,204 @@
+//! Ledger [#4682](http://localhost:1062/l/default/item/4682): a ledger's revision token, the
+//! Queue's `data-rev` generalized to the ledger and item pages.
+//!
+//! - [`a_write_through_the_kernel_moves_the_token`]: a filing and a comment made through the
+//!   hub (as the CLI, another browser or a worker would) each change what `/l/{L}/rev` answers.
+//! - [`an_idle_poll_asks_the_store_nothing`]: a poll that finds no change renders no list and
+//!   runs no store query: its two ledger reads are kernel cache hits.
+//! - [`a_reader_without_the_ledger_is_refused`].
+
+use std::sync::{Arc, Mutex};
+
+use ikigai_core::{ArgRef, Capability, Iri, Kernel, Request, TraceEvent, Tracer, Verb};
+use ikigai_gonk::grants::{grants_for, Authority};
+use ikigai_gonk::identity::Passkeys;
+use ikigai_gonk::{compose, doors, quic, web};
+use ikigai_store::DurableStore;
+
+#[derive(Default)]
+struct Collect(Mutex<Vec<TraceEvent>>);
+
+impl Tracer for Collect {
+    fn record(&self, event: TraceEvent) {
+        self.0.lock().unwrap().push(event);
+    }
+}
+
+fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
+    args.iter().fold(
+        Request::new(verb, Iri::parse(iri).expect("a test IRI")),
+        |request, (name, value)| request.with_arg(*name, ArgRef::Inline(value.as_bytes().to_vec())),
+    )
+}
+
+fn served(
+    items: usize,
+) -> (
+    tokio::runtime::Runtime,
+    Arc<Kernel>,
+    Kernel,
+    tempfile::TempDir,
+) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+    for n in 0..items {
+        write(
+            &runtime,
+            &hub,
+            "urn:iki:ledger:append",
+            &[("content", &format!("item {n}"))],
+        );
+    }
+    let face = Arc::new(web::Web {
+        hub: Arc::clone(&hub),
+        ledgers: vec!["default".to_string()],
+        browse_roots: Vec::new().into(),
+        passkeys: Arc::new(Passkeys::new(
+            quic::Layout::in_config_home(config.path()),
+            1,
+        )),
+        rules: ikigai_gonk::rules::DEFAULT_RULES.into(),
+        queue: ikigai_gonk::config::QueuePolicy::default(),
+        epochs: None,
+        holder_aliases: Default::default(),
+        display: Default::default(),
+        page_assets: Default::default(),
+        projects: Default::default(),
+        toolbox: false,
+        faces: Vec::new(),
+        inquiry: None,
+    });
+    let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
+    (runtime, hub, http, config)
+}
+
+fn write(runtime: &tokio::runtime::Runtime, hub: &Kernel, iri: &str, args: &[(&str, &str)]) {
+    runtime
+        .block_on(hub.issue(request(Verb::Sink, iri, args), &Capability::root()))
+        .expect("a write through the hub");
+}
+
+fn reader() -> Capability {
+    Capability::scoped(grants_for("default", Authority::Read).unwrap())
+}
+
+/// What `/l/default/rev` answers a reader: the token in its `data-rev`.
+fn rev(runtime: &tokio::runtime::Runtime, http: &Kernel) -> String {
+    let answer = runtime
+        .block_on(http.issue(
+            request(
+                Verb::Source,
+                "urn:iki:gonk:fragment:rev:ledger:default",
+                &[],
+            ),
+            &reader(),
+        ))
+        .expect("the token answers a reader");
+    let html = String::from_utf8(answer.bytes).unwrap();
+    let start = html.find("data-rev=\"").expect("a data-rev") + "data-rev=\"".len();
+    let end = start + html[start..].find('"').unwrap();
+    assert!(
+        html.contains("data-every=\"15\""),
+        "the answer says its cadence: {html}"
+    );
+    html[start..end].to_string()
+}
+
+#[test]
+fn a_write_through_the_kernel_moves_the_token() {
+    let (runtime, hub, http, _config) = served(3);
+    let first = rev(&runtime, &http);
+    assert_eq!(first, rev(&runtime, &http), "no write, no news");
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:append",
+        &[("content", "filed elsewhere")],
+    );
+    let filed = rev(&runtime, &http);
+    assert_ne!(first, filed, "a new item is news");
+    // A comment on an OLD item moves no count: its stamped `modified` is what moves.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:comment",
+        &[("item", "1"), ("content", "seen elsewhere")],
+    );
+    let commented = rev(&runtime, &http);
+    assert_ne!(filed, commented, "a comment is news");
+    assert!(
+        commented.starts_with("4.1."),
+        "item 1 is now the newest: {commented}"
+    );
+}
+
+#[test]
+fn an_idle_poll_asks_the_store_nothing() {
+    let (runtime, hub, http, _config) = served(25);
+    rev(&runtime, &http);
+    let trace = Arc::new(Collect::default());
+    hub.set_tracer(trace.clone());
+    rev(&runtime, &http);
+    hub.clear_tracer();
+    let events = std::mem::take(&mut *trace.0.lock().unwrap());
+    let store: Vec<_> = events
+        .iter()
+        .filter(|e| e.target.starts_with("urn:iki:store:"))
+        .map(|e| e.target.clone())
+        .collect();
+    assert!(
+        store.is_empty(),
+        "an idle poll queried the store: {store:?}"
+    );
+    let ledger: Vec<_> = events
+        .iter()
+        .filter(|e| e.parent.is_none() && e.target.starts_with("urn:iki:ledger:"))
+        .map(|e| (e.target.clone(), e.cache_hit))
+        .collect();
+    assert_eq!(
+        ledger,
+        vec![
+            ("urn:iki:ledger:default:count".to_string(), true),
+            ("urn:iki:ledger:default:items".to_string(), true),
+        ],
+        "two cached ledger reads and no list"
+    );
+}
+
+#[test]
+fn a_reader_without_the_ledger_is_refused() {
+    let (runtime, _hub, http, _config) = served(1);
+    let other = Capability::scoped(grants_for("other", Authority::Read).unwrap());
+    assert!(runtime
+        .block_on(http.issue(
+            request(
+                Verb::Source,
+                "urn:iki:gonk:fragment:rev:ledger:default",
+                &[]
+            ),
+            &other,
+        ))
+        .is_err());
+}
+
+/// ⚠ A source check, not a browser run: the ledger and item pages' redraw is wired to the
+/// Queue's mid-decision hold, says the hold once, and keeps the scroll position.
+#[test]
+fn the_page_redraw_holds_for_a_decision_in_progress() {
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "if (midDecision(part.elt)) return true;",
+        "i.value !== i.defaultValue",
+        "if (!pageHeld) announce(\"New changes to this page are waiting.",
+        "if (pageRev === null) {",
+        "if (rev === pageRev) return;",
+        "if (!next || !now || now.elt !== part.elt || pageBusy(now)) {",
+        "window.scrollTo(x, y);",
+        "if (document.hidden || liveRemembered()) {",
+        "document.addEventListener(\"focusout\", pageRetry);",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}

@@ -360,6 +360,138 @@
   document.addEventListener("focusout", retry);
   document.addEventListener("change", retry);
 
+  // ------------------------------------- every page updates itself: ledgers first (ledger #4682)
+  //
+  // ★ The Queue's pattern above, generalized to the ledger page (`/l/{L}`) and an item's page
+  // (`/l/{L}/item/{N}`). `/l/{L}/rev` answers one token for the ledger's whole state, computed
+  // from two kernel-cached ledger reads (src/web/rev.rs), and says how often to ask
+  // (`data-every`, 15 s). The page part is fetched and redrawn ONLY when the token moves; the
+  // first answer is the baseline. "Has this changed" is the token, "how the page hears" is this
+  // poll, so push (ledger #4405) replaces `pagePoll` and nothing else.
+  //
+  // ⚠ The same rules as the Queue and the Dashboard: never while the tab is hidden or the
+  // Dashboard's pause is on (the same remembered choice), never over a decision in progress
+  // (`midDecision`, plus typed text and focus anywhere inside), and the hold is said once. A
+  // redraw keeps focus where it was (it never runs with focus inside) and the scroll position,
+  // and says "This page was updated." once per redraw, politely, in #status.
+  const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
+  let pageRev = null;
+  let pageHeld = false;
+  let pageTimer = null;
+
+  function pagePart() {
+    const m = PAGE_ROUTE.exec(location.pathname);
+    if (!m) return null;
+    const ledger = "/l/" + m[1];
+    const id = m[2] ? "item" : "ledger";
+    const elt = $(id);
+    if (!elt) return null;
+    return {
+      elt,
+      id,
+      rev: ledger + "/rev",
+      url: m[2] ? ledger + "/item/" + m[2] + "/card" : ledger + "/items" + location.search,
+    };
+  }
+
+  function pageBusy(part) {
+    if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
+    if (midDecision(part.elt)) return true;
+    const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
+    return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
+  }
+
+  function pageRedraw() {
+    const part = pagePart();
+    if (!part) return;
+    if (pageBusy(part)) {
+      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
+      pageHeld = true;
+      return;
+    }
+    pageHeld = false;
+    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers: { "HX-Request": "true" } })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        if (text === null) return;
+        const holder = document.createElement("template");
+        holder.innerHTML = text;
+        const next = holder.content.getElementById(part.id);
+        const now = pagePart();
+        // Checked again: the person may have started something while the answer was on its way.
+        if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
+          if (now && next) pageHeld = true;
+          return;
+        }
+        const x = window.scrollX;
+        const y = window.scrollY;
+        part.elt.replaceWith(next);
+        markWrites(next);
+        if (window.htmx) window.htmx.process(next);
+        window.scrollTo(x, y);
+        announce("This page was updated.");
+      })
+      .catch(() => {});
+  }
+
+  function pagePoll() {
+    clearTimeout(pageTimer);
+    const part = pagePart();
+    if (!part) return;
+    const later = (secs) => {
+      pageTimer = setTimeout(pagePoll, Math.max(5, secs || 15) * 1000);
+    };
+    if (document.hidden || liveRemembered()) {
+      later(15);
+      return;
+    }
+    fetch(part.rev, { cache: "no-store", credentials: "same-origin", headers: { "HX-Request": "true" } })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        const holder = document.createElement("template");
+        holder.innerHTML = text || "";
+        const mark = holder.content.querySelector("[data-rev]");
+        if (!mark) {
+          later(60);
+          return;
+        }
+        later(Number(mark.getAttribute("data-every")));
+        const rev = mark.getAttribute("data-rev");
+        if (pageRev === null) {
+          pageRev = rev;
+          return;
+        }
+        if (rev === pageRev) return;
+        pageRev = rev;
+        pageRedraw();
+      })
+      .catch(() => later(60));
+  }
+
+  // A held redraw, let through the moment the decision is over (on a tick, as `retry` above).
+  const pageRetry = () => {
+    if (!pageHeld) return;
+    window.setTimeout(() => {
+      const part = pagePart();
+      if (pageHeld && part && !pageBusy(part)) pageRedraw();
+    }, 0);
+  };
+  document.addEventListener("focusout", pageRetry);
+  document.addEventListener("change", pageRetry);
+  document.addEventListener("input", pageRetry);
+  // A swap of the page's own part (a search, a filing) is fresh: what is held is delivered by it.
+  document.addEventListener("htmx:afterSwap", (e) => {
+    const part = pagePart();
+    if (part && e.detail && e.detail.target && (e.detail.target === part.elt || e.detail.target.id === part.id)) pageHeld = false;
+  });
+  // Coming back to the tab asks at once, as the Dashboard does (`gonk:refresh`).
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pagePart()) pagePoll();
+  });
+  // On a tick: the Dashboard's pause preference (`liveRemembered`) is declared further down.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pagePoll);
+  else window.setTimeout(pagePoll, 0);
+
   // ------------------------------------------- a ticked finding needs a word (ledger #657)
   //
   // ★ A batch with one ticked finding and no word for it is refused whole — rightly: a
