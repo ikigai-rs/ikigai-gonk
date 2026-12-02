@@ -21,11 +21,13 @@
 //! Nothing is stored: the token is computed on each ask, so an older release's data serves it.
 
 use async_trait::async_trait;
-use ikigai_core::{Endpoint, Error, Invocation, Representation, Result, Verb};
+use ikigai_core::{Description, Endpoint, Error, Invocation, Representation, Result, Verb};
 use ikigai_ledger::Ledger;
 use serde_json::Value;
 
-use super::{binding, fetch, html, ledger_total, request, require_read, with, TOTAL_FACE};
+use super::{
+    arg, binding, fetch, html, ledger_total, request, require_read, with, HTML, TOTAL_FACE,
+};
 
 /// The resource, bound in [`super::space`] and routed at [`PATH`].
 pub const TEMPLATE: &str = "urn:iki:gonk:fragment:rev:ledger:{ledger}";
@@ -100,5 +102,23 @@ impl Endpoint for LedgerRev {
             "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",
             ikigai_fn::html::attr(&rev)
         )))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("A ledger's revision token")
+            .summary(
+                "One token for the ledger's whole state, from its count and its newest-modified \
+                 item under the viewer's grant, and how often a page should ask. A page redraws \
+                 only when it changes.",
+            )
+            .verb(Verb::Source)
+            .requires(ikigai_ledger::CAP_READ)
+            .input(arg("ledger", "Which ledger.").binding())
+            .output(HTML)
     }
 }
