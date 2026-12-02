@@ -3020,7 +3020,7 @@
 
   <!-- Ledger #1617: the configured lifecycle, with counts from the viewer's ledger. -->
   <xsl:template match="view:lifecycle">
-    <section class="panel lifecycle" aria-labelledby="lifecycle-title">
+    <section id="lifecycle" class="panel lifecycle" aria-labelledby="lifecycle-title">
       <p class="crumbs"><a><xsl:attribute name="href"><xsl:value-of select="@ledger-href"/></xsl:attribute><xsl:value-of select="@ledger"/></a></p>
       <h1 id="lifecycle-title"><xsl:value-of select="@name"/><xsl:text> lifecycle</xsl:text></h1>
       <p class="note"><xsl:value-of select="view:summary"/></p>
