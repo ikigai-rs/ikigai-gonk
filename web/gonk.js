@@ -282,13 +282,14 @@
 
   // Is a human in the middle of deciding? Focus is the obvious half; the other half is a
   // control they have already changed and not yet submitted, which survives losing focus.
-  function midDecision(queue) {
+  // `spare` is one focused element that does not count (a page's own pause control, #4682).
+  function midDecision(queue, spare) {
     // ★ A form drawn back after a refusal (ledger #657) IS a decision in progress, though
     // nothing on it differs from what the server drew: what the server drew was the person's
     // own submission. A refresh would put the source's defaults back over it.
     if (queue.querySelector("form[data-refused]")) return true;
     const active = document.activeElement;
-    if (active && queue.contains(active) && active.matches("select, textarea, input, button")) {
+    if (active && active !== spare && queue.contains(active) && active.matches("select, textarea, input, button")) {
       return true;
     }
     const changed = (sel) => {
@@ -310,7 +311,8 @@
       "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])"
     );
     if (Array.prototype.some.call(fields, typed)) return true;
-    return Array.prototype.some.call(queue.querySelectorAll("textarea"), (t) => t.value !== "");
+    // Against what the server drew, not against empty: an item's edit form arrives filled in.
+    return Array.prototype.some.call(queue.querySelectorAll("textarea"), (t) => t.value !== t.defaultValue);
   }
 
   function deliver() {
@@ -393,6 +395,8 @@
   const liveHeldViews = new Set();
   let liveUpdatedSaid = 0;
   let liveScrollAt = null;
+  let liveRedrawPath = null;
+  let liveRefocus = false;
 
   function liveView(poll) {
     const live = poll.closest(".live");
@@ -402,9 +406,12 @@
 
   // What the person is doing on `view`: the Queue's rules, and focus or a selection anywhere in it.
   function liveBusy(view) {
-    if (midDecision(view)) return true;
     const active = document.activeElement;
-    if (active && active !== document.body && view.contains(active)) return true;
+    // The pause control itself is the one exception: the shell gives focus back to the new
+    // `#live-pause` the redraw brings (same id), so pressing Resume does not hold its own news.
+    const own = active && active.id === "live-pause";
+    if (midDecision(view, own ? active : null)) return true;
+    if (active && active !== document.body && !own && view.contains(active)) return true;
     const sel = window.getSelection && window.getSelection();
     return !!(sel && !sel.isCollapsed && sel.anchorNode && view.contains(sel.anchorNode));
   }
@@ -423,6 +430,8 @@
     const redraw = live.querySelector(".live-redraw");
     if (!redraw || !window.htmx) return;
     liveScrollAt = { x: window.scrollX, y: window.scrollY };
+    liveRedrawPath = redraw.getAttribute("hx-get");
+    liveRefocus = document.activeElement && document.activeElement.id === "live-pause";
     window.htmx.trigger(redraw, NEWS);
   }
 
@@ -450,11 +459,28 @@
   }
 
   // After a redraw: the scroll position as it was, and the news said once.
-  document.addEventListener("htmx:afterSettle", (e) => {
-    const elt = e.detail && e.detail.elt;
-    if (!elt || !elt.classList || !elt.classList.contains("live-redraw")) return;
+  // ⚠ Matched by the request's PATH, on `htmx:afterRequest` (fired once the swap is done): the
+  // redraw swaps out the element that asked, so htmx names another as `elt` — the Layers
+  // watcher's lesson, below.
+  document.addEventListener("htmx:afterRequest", (e) => {
+    const detail = e.detail || {};
+    const path = String((detail.pathInfo && detail.pathInfo.requestPath) || "");
+    if (!liveRedrawPath || path.split("?")[0] !== liveRedrawPath.split("?")[0]) return;
+    liveRedrawPath = null;
+    if (!detail.successful) return;
     if (liveScrollAt) window.scrollTo(liveScrollAt.x, liveScrollAt.y);
     liveScrollAt = null;
+    // The one focus call here: back to the pause control the person pressed, which the redraw
+    // replaced with its twin. Focus does not move; it stays on "the same" button.
+    // On a tick after the settle, and only if focus has not gone anywhere else meanwhile.
+    if (liveRefocus) {
+      liveRefocus = false;
+      window.setTimeout(() => {
+        const again = $("live-pause");
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (again && lost) again.focus({ preventScroll: true });
+      }, 100);
+    }
     const live = document.querySelector(".live[data-updated]");
     const now = Date.now();
     if (live && now - liveUpdatedSaid > LIVE_UPDATED_QUIET_MS) {

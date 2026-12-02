@@ -405,13 +405,14 @@ fn the_script_compares_holds_and_redraws() {
         "if (elt.getAttribute(\"data-live\") === \"rev\") {",
         "liveRev(elt, detail.serverResponse);",
         "if (answer.getAttribute(\"data-rev\") === poll.getAttribute(\"data-rev\")) return;",
-        "if (midDecision(view)) return true;",
-        "if (active && active !== document.body && view.contains(active)) return true;",
+        "if (midDecision(view, own ? active : null)) return true;",
+        "if (active && active !== document.body && !own && view.contains(active)) return true;",
         "!sel.isCollapsed && sel.anchorNode && view.contains(sel.anchorNode)",
         "const typed = (input) => input.value !== input.defaultValue;",
         "if (notice && notice.hidden) {",
         "window.htmx.trigger(redraw, NEWS);",
         "window.scrollTo(liveScrollAt.x, liveScrollAt.y);",
+        "path.split(\"?\")[0] !== liveRedrawPath.split(\"?\")[0]",
         "now - liveUpdatedSaid > LIVE_UPDATED_QUIET_MS",
         "e.target.closest(\"#dashboard-pause, #live-pause\")",
         "document.addEventListener(\"htmx:afterSettle\", liveDraw);",
@@ -421,10 +422,11 @@ fn the_script_compares_holds_and_redraws() {
     let section = &JS[JS
         .find("a ledger or item page that updates itself (#4682)")
         .unwrap()..JS.find("a ticked finding needs a word").unwrap()];
-    assert!(
-        !section.contains(".focus("),
-        "a redraw never moves focus: {section}"
-    );
+    // A redraw never moves focus: the one focus call puts it back on the pause control the
+    // person pressed (which the redraw replaced with its twin), and only if it was lost.
+    assert_eq!(section.matches(".focus(").count(), 1, "{section}");
+    assert!(section.contains("if (again && lost) again.focus({ preventScroll: true });"));
+    assert!(JS.contains("(t) => t.value !== t.defaultValue"));
     for drawn in [
         "data-live=\"rev\"",
         "hx-swap=\"none\"",
