@@ -388,3 +388,51 @@ fn the_index_and_stalled_pages_are_wired_to_the_same_redraw() {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }
 }
+
+/// ★ A lease running out is not a write: no ledger stamp moves, so the index half of the stalled
+/// token stands still, and only the stalled rows themselves can tell the page. Claim with a
+/// short lease, read, wait past it with no write, read again: it moved; a third read is still.
+#[test]
+fn a_lease_lapsing_with_no_write_moves_the_stalled_token() {
+    let (runtime, hub, http, _config) = served(2);
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:default:claim",
+        &[("item", "1"), ("content", "worker-1"), ("lease", "1s")],
+    );
+    let live = aggregate(&runtime, &http, STALLED, &reader());
+    let live_index = aggregate(&runtime, &http, INDEX, &reader());
+    std::thread::sleep(std::time::Duration::from_millis(1600));
+    let lapsed = aggregate(&runtime, &http, STALLED, &reader());
+    assert_ne!(live, lapsed, "a lapsed lease is news with no write");
+    assert_eq!(
+        live_index,
+        aggregate(&runtime, &http, INDEX, &reader()),
+        "the index half did not move: only the stalled rows can have"
+    );
+    assert!(lapsed.contains("|default#1:"), "the row is in it: {lapsed}");
+    assert_eq!(
+        lapsed,
+        aggregate(&runtime, &http, STALLED, &reader()),
+        "no change after that, no news"
+    );
+}
+
+/// ⚠ A source check: a Dashboard tab switch restarts the poll, a redraw keeps the tab panel's
+/// script-given role, and an index with nothing to show is redrawn as the page's own content.
+#[test]
+fn the_tab_switch_restarts_the_poll_and_a_redraw_keeps_the_panel_role() {
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "    pageRestart();\n  }",
+        "function pageRestart() {",
+        "if (gen !== pageGen) return;",
+        "const role = part.elt.getAttribute(\"role\");",
+        "next.setAttribute(\"role\", role);",
+        "if (!next && part.aggregate) {",
+        "part.elt.replaceWith(...drawn);",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}
