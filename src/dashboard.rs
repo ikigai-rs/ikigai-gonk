@@ -949,10 +949,10 @@ pub(crate) fn stalled_html(checked: &[Ledger], rows: &[StalledRow], unread: &[St
     });
     let sentence = match rows.len() {
         0 => "No claim has stalled: no open item in a ledger you may read is held on a lease \
-              that has run out. As of this page load."
+              that has run out. As of when this page last updated."
             .to_string(),
         n => format!(
-            "{} held on a lease that has run out, the oldest first, as of this page load. A \
+            "{} held on a lease that has run out, the oldest first, as of when this page last updated. A \
              lease that runs out is never freed by itself: the holder renews it, or another \
              holder takes it over.",
             if n == 1 {

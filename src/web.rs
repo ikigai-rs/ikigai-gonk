@@ -17,6 +17,8 @@
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
 //! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
+//! /rev/ledgers              urn:iki:gonk:fragment:rev:ledgers      Source  /l's token: every readable ledger's, joined
+//! /rev/stalled              urn:iki:gonk:fragment:rev:stalled      Source  /dashboard/stalled's token
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
@@ -366,6 +368,20 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
             },
         )
         .bind(template(rev::TEMPLATE), rev::LedgerRev)
+        .bind(
+            template(rev::INDEX_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Index,
+            },
+        )
+        .bind(
+            template(rev::STALLED_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Stalled,
+            },
+        )
         .bind(
             template("urn:iki:gonk:fragment:items:{ledger}"),
             LedgerView {

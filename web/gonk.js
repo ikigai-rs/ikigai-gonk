@@ -384,11 +384,31 @@
   const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
   const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|group\/label\/[^/]+)\/?$/;
   const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor" };
+  // Stage 3: the ledgers index (`/l`, part `#ledgers-index`, token `/rev/ledgers`: every
+  // readable ledger's token joined) and the Dashboard's Stalled claims (`/dashboard/stalled`,
+  // part `#dashboard-panel-stalled`, token `/rev/stalled`: the same, plus each stalled claim,
+  // because a lease running out is not a write).
+  const AGGREGATE_ROUTE = /^\/(l|dashboard\/stalled)\/?$/;
   let pageRev = null;
   let pageHeld = false;
   let pageTimer = null;
+  let pageGen = 0;
 
   function pagePart() {
+    const a = AGGREGATE_ROUTE.exec(location.pathname);
+    if (a) {
+      const stalled = a[1] !== "l";
+      const id = stalled ? "dashboard-panel-stalled" : "ledgers-index";
+      const elt = $(id);
+      if (!elt) return null;
+      return {
+        elt,
+        id,
+        aggregate: true,
+        rev: stalled ? "/rev/stalled" : "/rev/ledgers",
+        url: location.pathname + location.search,
+      };
+    }
     const v = VIEW_ROUTE.exec(location.pathname);
     if (v) {
       const id = VIEW_PART[v[2]] || "group-page";
@@ -432,7 +452,18 @@
         if (text === null) return;
         const holder = document.createElement("template");
         holder.innerHTML = text;
-        const next = holder.content.getElementById(part.id);
+        let next = holder.content.getElementById(part.id);
+        // The index and the Stalled claims render a different page, with no such part, when the
+        // reader has lost every ledger they could read: draw that page's own content instead of
+        // leaving stale rows.
+        let drawn = next ? [next] : null;
+        if (!next && part.aggregate) {
+          const main = holder.content.getElementById("main");
+          if (main && main.firstElementChild) {
+            drawn = Array.from(main.childNodes);
+            next = main;
+          }
+        }
         const now = pagePart();
         // Checked again: the person may have started something while the answer was on its way.
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
@@ -441,21 +472,37 @@
         }
         const x = window.scrollX;
         const y = window.scrollY;
-        part.elt.replaceWith(next);
-        markWrites(next);
-        if (window.htmx) window.htmx.process(next);
+        // A role a script gave the part (the Dashboard's tab panel) is not in the page's markup.
+        const role = part.elt.getAttribute("role");
+        if (role && drawn.length === 1 && drawn[0] === next && !next.hasAttribute("role")) next.setAttribute("role", role);
+        part.elt.replaceWith(...drawn);
+        for (const elt of drawn) {
+          if (elt.nodeType !== 1) continue;
+          markWrites(elt);
+          if (window.htmx) window.htmx.process(elt);
+        }
         window.scrollTo(x, y);
         announce("This page was updated.");
       })
       .catch(() => {});
   }
 
+  // Starts the poll afresh for whatever this URL shows now (a Dashboard tab switch changes it
+  // without a page load): the first answer is the new baseline, and an answer still on its way
+  // from before is dropped.
+  function pageRestart() {
+    pageRev = null;
+    pageHeld = false;
+    pagePoll();
+  }
+
   function pagePoll() {
     clearTimeout(pageTimer);
+    const gen = ++pageGen;
     const part = pagePart();
     if (!part) return;
     const later = (secs) => {
-      pageTimer = setTimeout(pagePoll, Math.max(5, secs || 15) * 1000);
+      if (gen === pageGen) pageTimer = setTimeout(pagePoll, Math.max(5, secs || 15) * 1000);
     };
     if (document.hidden || liveRemembered()) {
       later(15);
@@ -464,6 +511,7 @@
     fetch(part.rev, { cache: "no-store", credentials: "same-origin", headers: { "HX-Request": "true" } })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
+        if (gen !== pageGen) return;
         const holder = document.createElement("template");
         holder.innerHTML = text || "";
         const mark = holder.content.querySelector("[data-rev]");
@@ -1285,6 +1333,8 @@
     panel.innerHTML = html;
     window.htmx.process(panel);
     liveAnswered();
+    // The Stalled claims poll their token; the other panels have their own fragments' timers.
+    pageRestart();
   }
 
   function tabPick(tab) {

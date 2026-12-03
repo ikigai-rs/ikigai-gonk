@@ -1329,7 +1329,7 @@
        header menu's order, with the counts the ledger itself answers. A count the caller may
        not read says so in words rather than showing a number it does not have. -->
   <xsl:template name="ledgers">
-    <section class="panel ledgers-index" aria-labelledby="ledgers-title">
+    <section id="ledgers-index" class="panel ledgers-index" aria-labelledby="ledgers-title">
       <h1 id="ledgers-title"><xsl:value-of select="@title"/></h1>
       <p class="note"><xsl:value-of select="@count"/></p>
       <div class="table-wrap">
