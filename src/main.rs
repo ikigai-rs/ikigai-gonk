@@ -686,6 +686,9 @@ fn serve(flags: &config::Flags) -> ! {
     // started once the hub exists, and reads the ledgers out of the store each sweep.
     let lapses = ikigai_gonk::lapse::Lapses::new(settings.lapse_every, backup::NextRun::default());
     trigger_spaces.push(Arc::new(ikigai_gonk::lapse::space(lapses.clone())));
+    let schedules =
+        ikigai_gonk::schedule::Schedules::new(settings.schedules.clone(), scripts.backend());
+    trigger_spaces.push(Arc::new(schedules.space()));
     let dispatch_cursor_path = dispatch_cursor_path(&homes);
     // Reader state belongs in the data home, outside the database and its backups.
     ikigai_gonk::private_store_dir(dispatch_cursor_path.parent().expect("cursor directory"))
@@ -731,6 +734,9 @@ fn serve(flags: &config::Flags) -> ! {
         .0,
     );
     scripts.attach(&hub);
+    schedules
+        .start(&hub)
+        .unwrap_or_else(|e| fail(&format!("cannot start named schedules: {e}")));
     system.attach(&hub);
     move_passkey_claims(&hub, &layout);
     upgrade.attach(&hub);
@@ -756,14 +762,21 @@ fn serve(flags: &config::Flags) -> ! {
         }
         _ => format!("off (no {} line)", ikigai_gonk::onboard::KEY),
     };
-    // ★ The query sensors (ledger #3726, `sensor`): every published `harness-*` script, run on
-    // a tick of its own, recording each firing in the one record and filing an item where
-    // `gonk.sensor.ledger` names a ledger.
-    let sensors = Arc::new(ikigai_gonk::sensor::Sensors::new(
-        scripts.backend(),
-        record.clone(),
-        settings.sensor_ledger.clone(),
-    ));
+    // The shared tick is unchanged for harness scripts without a named schedule.
+    // Those scripts record each firing and file where `gonk.sensor.ledger` names a ledger.
+    let sensors = Arc::new(
+        ikigai_gonk::sensor::Sensors::new(
+            scripts.backend(),
+            record.clone(),
+            settings.sensor_ledger.clone(),
+        )
+        .with_scheduled(
+            settings
+                .schedules
+                .iter()
+                .filter_map(|schedule| schedule.when().map(str::to_owned)),
+        ),
+    );
     let sensor_line = match settings.sensor_every {
         Some(every) => {
             // The last tick's time, so a restart phases the first tick to it (ledger #4364).
@@ -784,7 +797,7 @@ fn serve(flags: &config::Flags) -> ! {
                 ikigai_gonk::sensor::Pace::system(stamp),
             );
             format!(
-                "every {} the published urn:script:{}* run as {} reads; a firing is a {} line{}",
+                "every {} unscheduled published urn:script:{}* run as {} reads; a firing is a {} line{}",
                 humanize(every),
                 ikigai_gonk::sensor::PREFIX,
                 ikigai_gonk::script::CEILING.join(" and "),

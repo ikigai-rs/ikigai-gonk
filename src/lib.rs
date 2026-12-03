@@ -102,6 +102,7 @@ pub mod roborev;
 pub mod roots;
 pub mod rows;
 pub mod rules;
+pub mod schedule;
 pub mod script;
 pub mod sensor;
 pub mod sparql;

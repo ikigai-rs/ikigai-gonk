@@ -975,6 +975,8 @@ pub struct Settings {
     /// The ledger a sensor's firing files an item into (`gonk.sensor.ledger`), or `None` to
     /// record the firing only.
     pub sensor_ledger: Option<String>,
+    /// Named work-item schedules fixed at startup (see [`crate::schedule`]).
+    pub schedules: Vec<crate::schedule::Schedule>,
     /// How often the lapse sweep records every ledger's lapsed leases
     /// (`gonk.ledger.lapse.every`), or `None` when the line is absent: off, as before ledger
     /// #3790 — see [`crate::lapse`].
@@ -2698,6 +2700,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         sensor_ledger: crate::sensor::ledger(
             value_for(text, crate::sensor::LEDGER_KEY).as_deref(),
         )?,
+        schedules: crate::schedule::parse_config(text)?,
         lapse_every: crate::lapse::every(value_for(text, crate::lapse::EVERY_KEY).as_deref())?,
         constraint: crate::constraint::settings(
             value_for(text, crate::constraint::SAMPLE_KEY).as_deref(),
@@ -3449,7 +3452,7 @@ fn check_keys(text: &str) -> Result<(), String> {
     }
     let unknown: Vec<&str> = lines(text)
         .map(|(name, _)| name)
-        .filter(|name| name.starts_with("gonk.") && !KEYS.contains(name))
+        .filter(|name| name.starts_with("gonk.") && !known_key(name))
         .collect();
     if unknown.is_empty() {
         Ok(())
@@ -3460,6 +3463,10 @@ fn check_keys(text: &str) -> Result<(), String> {
             KEYS.join(", ")
         ))
     }
+}
+
+fn known_key(name: &str) -> bool {
+    KEYS.contains(&name) || name.starts_with(crate::schedule::CONFIG_PREFIX)
 }
 
 /// `~/`-expansion against `home`.
@@ -3543,6 +3550,52 @@ mod tests {
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn named_schedule_is_accepted_at_startup() {
+        let config = r#"gonk.schedule.upkeep = "every=1h ledger=crew labels=upkeep,maintenance""#;
+        settings(&Flags::default(), config, &homes()).unwrap();
+    }
+
+    #[test]
+    fn malformed_named_schedule_refuses_startup_and_names_the_line() {
+        for (line, reason) in [
+            (
+                r#"gonk.schedule.n = "every=59s ledger=crew labels=work""#,
+                "at least one minute",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work,""#,
+                "not a valid label",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work when=script""#,
+                "harness-*",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work execute=command""#,
+                "unknown field",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work"#,
+                "quoted",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h labels=work""#,
+                "missing ledger",
+            ),
+        ] {
+            let error = settings(&Flags::default(), line, &homes()).unwrap_err();
+            assert!(error.contains(line) && error.contains(reason), "{error}");
+        }
+        let line = r#"gonk.schedule.n = "every=1h ledger=crew labels=work""#;
+        let twice = format!("{line}\n{line}");
+        let error = settings(&Flags::default(), &twice, &homes()).unwrap_err();
+        assert!(
+            error.contains(line) && error.contains("already declared"),
+            "{error}"
+        );
     }
 
     /// Ledger #1907: a `gonk.browse.github` line names a SERVED root's repository on GitHub,
@@ -4709,7 +4762,7 @@ mod tests {
                 None => spelled.split_whitespace().next().unwrap_or(""),
             };
             checked += 1;
-            if name.starts_with("gonk.") && !KEYS.contains(&name) {
+            if name.starts_with("gonk.") && !known_key(name) {
                 wrong.push(format!(
                     "{name}: documented, but not in KEYS, so it stops the start"
                 ));
