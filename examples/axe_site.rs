@@ -31,10 +31,11 @@ mod inquiry_host;
 #[path = "../tests/kinds_host/mod.rs"]
 mod kinds_host;
 
-const PAGES: [(&str, &str); 43] = [
+const PAGES: [(&str, &str); 44] = [
     ("home.html", "/"),
     ("ledgers.html", "/l"),
     ("dashboard.html", "/dashboard"),
+    ("dashboard-system.html", "/dashboard/system"),
     // Ledger #3717: the Stalled claims tab.
     ("dashboard-stalled.html", "/dashboard/stalled"),
     ("ledger.html", "/l/default"),
@@ -630,17 +631,27 @@ fn main() {
         file: None,
         browse: true,
     }];
+    let system = ikigai_gonk::system::System::new(
+        config.path().to_path_buf(),
+        config.path().join("backups"),
+        None,
+        store.time_budget(),
+    );
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(compose_serving(
         store,
         Some(Arc::new(browsed.space)),
         Vec::new(),
-        vec![Arc::new(git_object::space("configured", &repositories))],
+        vec![
+            Arc::new(git_object::space("configured", &repositories)),
+            Arc::new(system.space()),
+        ],
         None,
         None,
         None,
         Some(&views),
     ));
+    system.attach(&hub);
     views.start(&hub, Capability::root()).unwrap();
     let saved = ikigai_gonk::views_page::declaration(
         &[ikigai_gonk::views_page::Rule {
@@ -983,6 +994,8 @@ fn main() {
             ikigai_gonk::views::write_grant(),
             "urn:cap:exec:read:git".to_string(),
             "urn:cap:browse:read:fixture".to_string(),
+            // The fixture alone gives the anonymous viewer the operator readout.
+            ikigai_gonk::system::CAP_READ.to_string(),
         ])
         // ⚠ The fixture: the real server mints the inquiry tokens for NO anonymous caller.
         .chain(

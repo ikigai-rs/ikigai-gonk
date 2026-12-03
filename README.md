@@ -5272,6 +5272,35 @@ gonk.backup.every = "24h"
 # gonk.http.public_bind = "127.0.0.1:1063"              # and the loopback port it forwards to: both or neither
 ```
 
+The store's evaluation slots can be tuned in `config.toml`. These are example
+values, not defaults. Restart gonk to apply them.
+
+```toml
+gonk.store.max_overdue = 8
+gonk.store.reserve = 2
+gonk.store.caller_share = 4
+```
+
+- `gonk.store.max_overdue` caps reads in flight and, separately, updates running.
+  Raising it allows more work in parallel, but lets more evaluations that have
+  timed out and cannot yet be canceled keep using CPU or holding writer threads.
+  The default is a quarter of the parallelism available to gonk, rounded down,
+  with a minimum of 2. An explicit cap must be at least 1.
+- `gonk.store.reserve` protects slots for root and callers with
+  `urn:cap:store:reserve`, such as the backup job. Raising it leaves less room
+  for other callers. It defaults to 1 where the cap allows it. Set it to 0 for
+  no reserve, or up to `max_overdue - 1` to leave at least one slot for callers.
+- `gonk.store.caller_share` limits what one principal can hold from the
+  non-reserved slots. All requests without a principal count as one caller.
+  Raising the share gives each caller more parallelism at the cost of letting
+  one caller occupy more of the shared pool. It defaults to half the
+  non-reserved slots, rounded down, with a minimum of 1. An explicit share
+  must be between 1 and `max_overdue - reserve`, inclusive.
+
+Omitted keys keep the store's defaults, calculated against any cap or reserve
+you set. gonk refuses to start if an explicit value would be clamped. The
+Dashboard's operator-only System tab shows the effective values under Store.
+
 `gonk.store.max_scoped_copy_quads` sets the store's scoped-update copy bound at boot,
 before its spaces are composed. Omit it to keep the store default of 250,000 quads;
 set it once to a positive whole number of quads, then restart:
