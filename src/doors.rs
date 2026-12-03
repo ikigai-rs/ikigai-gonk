@@ -1688,6 +1688,11 @@ fn routes() -> Vec<Route> {
             crate::web::rev::STALLED_TEMPLATE,
         ),
         route(
+            crate::web::rev::HARNESS_PATH,
+            crate::web::rev::HARNESS_TEMPLATE,
+        ),
+        route(crate::web::rev::VIEWS_PATH, crate::web::rev::VIEWS_TEMPLATE),
+        route(
             "/l/{ledger}/facet",
             "urn:iki:gonk:fragment:facet:ledger:{ledger}",
         ),

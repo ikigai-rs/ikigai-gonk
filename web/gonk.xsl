@@ -1156,7 +1156,7 @@
        the verdict at its top, so it works the same without a script. A caller without the
        token gets no forms at all, not disabled ones. -->
   <xsl:template name="views">
-    <section class="panel views" aria-labelledby="views-title">
+    <section id="views" class="panel views" aria-labelledby="views-title">
       <h1 id="views-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:flash" mode="announce"/>
       <p class="note"><xsl:value-of select="@intro"/></p>
@@ -1553,7 +1553,7 @@
   <!-- A repository's harness (ledger #3721, src/harness.rs): the intro, a sign-in for a caller
        whose grant reads no repository, and the body src/harness.rs draws into the slot. -->
   <xsl:template name="harness">
-    <section class="panel harness" aria-labelledby="harness-title">
+    <section id="harness" class="panel harness" aria-labelledby="harness-title">
       <h1 id="harness-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -2647,6 +2647,11 @@
 
   <xsl:template name="ledger">
     <section id="ledger" class="ledger">
+      <!-- The token this part answers to (ledger #4682): a named view of this page
+           (`/view/{name}`) is redrawn by it, as the page at its own address is. -->
+      <xsl:if test="@ledger != ''">
+        <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      </xsl:if>
       <header class="ledger-head">
         <h1><xsl:value-of select="@title"/></h1>
         <xsl:apply-templates select="view:union"/>

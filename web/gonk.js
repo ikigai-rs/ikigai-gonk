@@ -67,14 +67,22 @@
 
   // Whole-match counts arrive independently. The fallback link lives outside the swap,
   // so arrival cannot remove a focused control. Failures leave the list and link usable.
+  // A redraw of the ledger page (ledger #4682) asks again, and that redraw already said so, once:
+  // the counts' arrival after it is quiet.
+  let facetQuiet = false;
   document.addEventListener("htmx:afterSwap", (e) => {
     const target = e.detail && e.detail.target;
-    if (target && target.id === "listing-facet") announce("Labels and priority counts loaded.");
+    if (target && target.id === "listing-facet") {
+      if (!facetQuiet) announce("Labels and priority counts loaded.");
+      facetQuiet = false;
+    }
   });
   function facetFailure(e) {
     const elt = e.detail && e.detail.elt;
     if (!elt || !elt.isConnected || elt.id !== "listing-facet") return;
     const sentence = "Counts could not load. Open the counts link or reload to try again.";
+    elt.inert = false;
+    facetQuiet = false;
     elt.textContent = sentence;
     announce(sentence);
   }
@@ -382,13 +390,30 @@
   // redraw fetches the page itself and takes the one part (`#lifecycle`, `#doctor`,
   // `#group-page`) out of it.
   const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
-  const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|group\/label\/[^/]+)\/?$/;
-  const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor" };
+  //
+  // Group 2: the facet counts. On the ledger page they are part of `#ledger`, so its redraw
+  // brings back their placeholder, which asks again (`hx-trigger="load"`); the counts it had stay
+  // on screen, inert, until the new ones arrive. Their whole page (`/l/{L}/facet?…&page=true`)
+  // answers to the same ledger token, part `#listing-facet`.
+  const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|facet|group\/label\/[^/]+)\/?$/;
+  const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor", facet: "listing-facet" };
   // Stage 3: the ledgers index (`/l`, part `#ledgers-index`, token `/rev/ledgers`: every
   // readable ledger's token joined) and the Dashboard's Stalled claims (`/dashboard/stalled`,
   // part `#dashboard-panel-stalled`, token `/rev/stalled`: the same, plus each stalled claim,
   // because a lease running out is not a write).
   const AGGREGATE_ROUTE = /^\/(l|dashboard\/stalled)\/?$/;
+  // Group 3: the Harness page and its control, guide, incident, coverage and firing pages (part
+  // `#harness`, token `/rev/harness`: a digest of the files they are built from, read under the
+  // viewer's grant, for the page's own `root=`).
+  const HARNESS_ROUTE = /^\/harness(?:\/(?:control|guide|incident|coverage|firing)\/[^/]+)?\/?$/;
+  // Group 4: the Views page (`/views`, part `#views`, token `/rev/views`: the views status door
+  // and the stored declaration), and a named view (`/view/{name}`), which answers what its target
+  // answers: when that page's part says which token it answers to (`data-rev-src`, as the ledger
+  // page's `#ledger` does), the view polls it and is redrawn from the view's own address, so the
+  // view's fixed arguments stay. A target with no such part (an item, a SPARQL answer) is left as
+  // it is.
+  const VIEWS_ROUTE = /^\/views\/?$/;
+  const NAMED_VIEW_ROUTE = /^\/view\/[^/]+\/?$/;
   let pageRev = null;
   let pageHeld = false;
   let pageTimer = null;
@@ -408,6 +433,28 @@
         rev: stalled ? "/rev/stalled" : "/rev/ledgers",
         url: location.pathname + location.search,
       };
+    }
+    if (HARNESS_ROUTE.test(location.pathname)) {
+      const elt = $("harness");
+      if (!elt) return null;
+      const root = new URLSearchParams(location.search).get("root");
+      return {
+        elt,
+        id: "harness",
+        rev: "/rev/harness" + (root ? "?root=" + encodeURIComponent(root) : ""),
+        url: location.pathname + location.search,
+      };
+    }
+    if (VIEWS_ROUTE.test(location.pathname)) {
+      const elt = $("views");
+      if (!elt) return null;
+      return { elt, id: "views", rev: "/rev/views", url: location.pathname + location.search };
+    }
+    if (NAMED_VIEW_ROUTE.test(location.pathname)) {
+      const elt = document.querySelector("[data-rev-src][id]");
+      const src = elt ? elt.getAttribute("data-rev-src") : "";
+      if (!/^\/[a-z]/.test(src)) return null;
+      return { elt, id: elt.id, rev: src, url: location.pathname + location.search };
     }
     const v = VIEW_ROUTE.exec(location.pathname);
     if (v) {
@@ -446,7 +493,9 @@
       return;
     }
     pageHeld = false;
-    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers: { "HX-Request": "true" } })
+    // `Accept` names HTML: a Harness resource answers a browser its page by it (ledger #3777).
+    const headers = { "HX-Request": "true", Accept: "text/html" };
+    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
         if (text === null) return;
@@ -469,6 +518,14 @@
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
           if (now && next) pageHeld = true;
           return;
+        }
+        // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
+        const had = part.elt.querySelector("#listing-facet[data-loaded]");
+        const asks = next.querySelector ? next.querySelector("#listing-facet:not([data-loaded])") : null;
+        if (had && asks) {
+          asks.replaceChildren(...Array.from(had.childNodes));
+          asks.inert = true;
+          facetQuiet = true;
         }
         const x = window.scrollX;
         const y = window.scrollY;
