@@ -1363,6 +1363,38 @@ impl LayersView {
         lock(&self.state).clone()
     }
 
+    /// A page's revision token (ledger #4682), read under the lock without copying what was
+    /// read: with no `names`, the copy's epoch, which moves on every change; with `names`, each
+    /// named layer's last feed position (`-` for one this identity does not follow), so a change
+    /// to another layer is no news. The door's state (down, or not yet read) is in both.
+    pub fn mark(&self, names: &[&str]) -> String {
+        let state = lock(&self.state);
+        let door = match (&state.down, state.discovered) {
+            (Some(_), _) => "down",
+            (None, false) => "unread",
+            (None, true) => "up",
+        };
+        if names.is_empty() {
+            return format!("{door}.{}", state.epoch);
+        }
+        let mut out = door.to_string();
+        for name in names {
+            match state.layers.get(*name) {
+                Some(layer) => out.push_str(&format!(".{}", layer.last)),
+                None => out.push_str(".-"),
+            }
+        }
+        out
+    }
+
+    /// What `viewer` subscribes to and filters by, as a token's part: a subscription made in
+    /// another tab moves what the Feeds page shows this viewer.
+    fn subscribed_mark(&self, viewer: &str) -> String {
+        let mut keyed = lock(&self.subscriptions.map);
+        keyed.ready(viewer, keep_mine);
+        format!("{:?}", keyed.map.get(viewer))
+    }
+
     fn changed_with(&self, update: impl FnOnce(&mut Snapshot) -> bool) {
         let mut state = lock(&self.state);
         if update(&mut state) {
@@ -3138,6 +3170,7 @@ pub fn bind(space: EndpointSpace, web: &Arc<Web>, view: impl Into<Views>) -> End
                 view: view.clone(),
             },
         )
+        .bind(Exact::new(FEEDS_REV_IRI), FeedsRev { view: view.clone() })
         .bind(
             Exact::new(SUBSCRIBE_IRI),
             Subscribe {
@@ -4587,6 +4620,62 @@ impl Endpoint for FeedsPage {
             .verb(Verb::Source)
             .verb(Verb::Meta)
             .input(web::as_html_arg())
+            .output("text/html")
+    }
+}
+
+/// The Feeds page's revision token (ledger #4682, group 6), routed at [`FEEDS_REV_PATH`].
+pub const FEEDS_REV_IRI: &str = "urn:iki:gonk:fragment:rev:feed";
+/// Where the HTTP door routes it.
+pub const FEEDS_REV_PATH: &str = "/rev/feed";
+
+/// `/rev/feed`: the layer's token for `/feed`. This process's copy of the layers (its epoch,
+/// [`LayersView::mark`]), which view reads for pages now (the server's own, a joined public
+/// identity, or none), and this viewer's subscriptions, digested. Read from memory under one
+/// lock each, with no door call and nothing rendered; a caller without [`CAP_READ`] is
+/// answered `-`, which never moves.
+struct FeedsRev {
+    view: Views,
+}
+
+#[async_trait]
+impl Endpoint for FeedsRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(
+                "a revision answers Source only".to_string(),
+            ));
+        }
+        let rev = if !inv.capability.allows(CAP_READ) {
+            "-".to_string()
+        } else {
+            use std::hash::{Hash, Hasher};
+            let mut digest = std::collections::hash_map::DefaultHasher::new();
+            match self.view.current() {
+                Some(view) => {
+                    (Arc::as_ptr(&view) as usize).hash(&mut digest);
+                    view.subscribed_mark(&viewer(inv)).hash(&mut digest);
+                    format!("{}.{:016x}", view.mark(&[]), digest.finish())
+                }
+                None => "none".to_string(),
+            }
+        };
+        Ok(crate::web::rev::token(&rev))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-feed"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new("gonk-fragment-rev-feed")
+            .title("The Feeds page's revision token")
+            .summary(
+                "One token over this server's copy of the layers it reads and the viewer's \
+                 subscriptions, and how often a page should ask. A page redraws only when it \
+                 changes.",
+            )
+            .verb(Verb::Source)
             .output("text/html")
     }
 }

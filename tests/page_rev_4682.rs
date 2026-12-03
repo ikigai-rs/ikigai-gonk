@@ -239,8 +239,8 @@ fn the_ledgers_other_views_learn_of_a_close_and_a_label() {
 
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
-        "const VIEW_ROUTE = /^\\/l\\/([a-z0-9_-]+)\\/(lifecycle|doctor|group\\/label\\/[^/]+)\\/?$/;",
-        "const VIEW_PART = { lifecycle: \"lifecycle\", doctor: \"doctor\" };",
+        "const VIEW_ROUTE = /^\\/l\\/([a-z0-9_-]+)\\/(lifecycle|doctor|facet|group\\/label\\/[^/]+)\\/?$/;",
+        "const VIEW_PART = { lifecycle: \"lifecycle\", doctor: \"doctor\", facet: \"listing-facet\" };",
         "const id = VIEW_PART[v[2]] || \"group-page\";",
         "rev: \"/l/\" + v[1] + \"/rev\", url: location.pathname + location.search",
     ] {
@@ -432,6 +432,77 @@ fn the_tab_switch_restarts_the_poll_and_a_redraw_keeps_the_panel_role() {
         "next.setAttribute(\"role\", role);",
         "if (!next && part.aggregate) {",
         "part.elt.replaceWith(...drawn);",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}
+
+// ------------------------------------------------------------------- group 2: the facet counts
+
+/// ★ The facet counts are asked again whenever their list is redrawn. On the ledger page they
+/// are inside `#ledger`, and the items fragment its redraw fetches carries their placeholder,
+/// which asks on load; the counts it had stay on screen, inert, until the new ones arrive, and
+/// their arrival is not said a second time. Their own page polls the ledger token, part
+/// `#listing-facet`. A label made elsewhere moves that token (stage 2's test); this holds the
+/// wiring.
+#[test]
+fn the_facet_counts_are_asked_again_when_their_list_is_redrawn() {
+    let (runtime, _hub, http, _config) = served(2);
+    let fragment = runtime
+        .block_on(http.issue(
+            request(Verb::Source, "urn:iki:gonk:fragment:items:default", &[]),
+            &reader(),
+        ))
+        .expect("the items fragment answers a reader");
+    let fragment = String::from_utf8(fragment.bytes).unwrap();
+    // The page's markup is serialized with single quotes and attributes in name order.
+    let section = fragment
+        .find("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>")
+        .expect("the redraw's part, which names its token for a named view of it");
+    let asks = fragment
+        .find("id='listing-facet'")
+        .expect("the counts' placeholder");
+    let tag = &fragment[fragment[..asks].rfind('<').unwrap()..];
+    let tag = &tag[..tag.find('>').unwrap()];
+    assert!(
+        tag.contains("hx-trigger='load'") && !tag.contains("data-loaded"),
+        "the placeholder asks on load: {tag}"
+    );
+    assert!(
+        section < asks,
+        "the placeholder is inside the part a redraw takes"
+    );
+
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const had = part.elt.querySelector(\"#listing-facet[data-loaded]\");",
+        "asks.replaceChildren(...Array.from(had.childNodes));",
+        "asks.inert = true;",
+        "if (!facetQuiet) announce(\"Labels and priority counts loaded.\");",
+        "if (window.htmx) window.htmx.process(elt);",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}
+
+// ------------------------------------------------- group 6: the Feeds page and the inquiry
+
+/// ⚠ A source check: the Feeds page and the inquiry client's pages poll the layers' tokens
+/// (`/rev/feed`, `/rev/inquiry`; their movement is tested in `feeds_3285.rs`) and redraw their
+/// one part.
+#[test]
+fn the_feed_and_inquiry_pages_are_wired_to_the_same_redraw() {
+    const XSL: &str = include_str!("../web/gonk.xsl");
+    for part in [
+        "<section id=\"feeds\" class=\"panel layers\" aria-labelledby=\"feeds-title\">",
+        "<section id=\"inquiry\" class=\"panel inquiry\" aria-labelledby=\"inquiry-title\">",
+    ] {
+        assert!(XSL.contains(part), "web/gonk.xsl: {part}");
+    }
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam))?)\\/?$/;",
+        "rev: l[1] === \"feed\" ? \"/rev/feed\" : \"/rev/inquiry\"",
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }

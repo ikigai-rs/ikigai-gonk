@@ -884,3 +884,44 @@ fn the_form_is_hidden_without_the_post_token() {
     assert!(page.contains("Version 6"), "{page}");
     assert!(!page.contains("Ask a question about this"), "{page}");
 }
+
+/// What `/rev/feed` answers this page's caller: the token in its `data-rev`.
+fn feed_rev(gonk: &Gonk) -> String {
+    let body = gonk.page("/rev/feed").body;
+    let start = body.find("data-rev=\"").expect("a data-rev") + "data-rev=\"".len();
+    let end = start + body[start..].find('"').unwrap();
+    assert!(body.contains("data-every=\"15\""), "{body}");
+    body[start..end].to_string()
+}
+
+/// Ledger #4682, group 6: the Feeds page's token (`/rev/feed`) is this process's copy of the
+/// layers, read from memory. An entry published elsewhere and read into the copy moves it; with
+/// no change it stands; a caller without the read grant is answered `-`. The inquiry pages'
+/// token reads the same copy by layer name, where a layer it does not follow is `-`.
+#[test]
+fn the_feed_token_moves_with_the_copy_and_stands_without() {
+    let host = Host::open();
+    let view = view_as(&host, "brian", None);
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+    let unsubscribed = feed_rev(&gonk);
+    assert_eq!(unsubscribed, feed_rev(&gonk), "no change, no news");
+    // A subscription made in another tab is news to this viewer's page; and it is what makes
+    // the copy follow the feed.
+    subscribe(&gonk);
+    let first = feed_rev(&gonk);
+    assert_ne!(unsubscribed, first, "a subscription is news");
+    let by_name = view.mark(&["releases", "no-such-layer"]);
+    assert!(by_name.ends_with(".-"), "a layer not followed: {by_name}");
+
+    host.publish("Version 2.0", &[RELEASE]);
+    view.refresh().expect("the scratch door answers");
+    assert!(
+        eventually(Duration::from_secs(5), || feed_rev(&gonk) != first),
+        "an entry read into the copy is news"
+    );
+    let now = feed_rev(&gonk);
+    assert_eq!(now, feed_rev(&gonk), "and then it stands");
+
+    let stranger = Gonk::start(Some(view_as(&host, "brian", None)), Vec::new());
+    assert_eq!(feed_rev(&stranger), "-", "no read grant, no token");
+}

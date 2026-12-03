@@ -185,6 +185,11 @@ async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
     out
 }
 
+/// The answer every revision token gives: the token, and how often to ask.
+pub(crate) fn token(rev: &str) -> Representation {
+    token_html(rev)
+}
+
 fn token_html(rev: &str) -> Representation {
     html(format!(
         "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",
@@ -241,6 +246,279 @@ impl Endpoint for AggregateRev {
                  page redraws only when it changes.",
             )
             .verb(Verb::Source)
+            .output(HTML)
+    }
+}
+
+// ------------------------------------------------------------------------------ the harness
+
+/// The Harness pages' token (`/harness` and its control, guide, incident, coverage and firing
+/// pages), bound in [`super::space`] and routed at [`HARNESS_PATH`].
+pub const HARNESS_TEMPLATE: &str = "urn:iki:gonk:fragment:rev:harness";
+/// Where the HTTP door routes it.
+pub const HARNESS_PATH: &str = "/rev/harness";
+
+/// The Harness pages' token (ledger #4682, group 3): a digest of the very reads those pages are
+/// built from, and nothing rendered. ★ Each read goes through the browse family under the
+/// CALLER's capability, as [`crate::harness::Harness::load_with`] reads them, so a reader hashes
+/// only what it may read:
+///
+/// - for `root=`, or each readable root in the order the page tries them: its
+///   `.gonk/harness/harness.ttl` and its firing segment. Without packs the page stops at the
+///   first root with a graph of its own, and so does the token; with packs a root with no graph
+///   may still be the one shown, so every readable root is in it;
+/// - each bound pack's file;
+/// - each pack firing directory's `.log` files, by name, size and modification time (their
+///   metadata, never their bytes: an appended firing moves both).
+///
+/// The graph's read is kernel-cached until its root's watch cuts it; the firing segment is
+/// git-ignored, so it is read afresh, as the page reads it. ⚠ Not in it: the repository
+/// description a pack's shape is matched against, and the ledgers' session summaries behind the
+/// "refused on N items" sentence. Those pages catch up on the next change the token sees, or a
+/// reload.
+pub(crate) async fn harness_rev(
+    inv: &Invocation<'_>,
+    web: &Web,
+    packs: &crate::packs::Config,
+) -> Result<String> {
+    use std::hash::{Hash, Hasher};
+    let mut digest = std::collections::hash_map::DefaultHasher::new();
+    let asked = inv
+        .optional_str("root")?
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let roots = match asked {
+        // A root this caller may not read is not read: the page refuses it, and the token
+        // stays the same.
+        Some(root) if !crate::k::reads_root(inv.capability, root) => Vec::new(),
+        Some(root) => vec![root.to_string()],
+        None => crate::k::readable_roots(web, inv.capability),
+    };
+    let mut reads = 0usize;
+    for root in &roots {
+        let own = crate::harness::read_file(inv, root, crate::harness::GRAPH_FILE).await?;
+        let segment = crate::harness::read_file(inv, root, crate::harness::FIRINGS_FILE).await?;
+        (root, &own, &segment).hash(&mut digest);
+        reads += 2;
+        if packs.is_empty() && own.is_some() {
+            break;
+        }
+    }
+    for source in &packs.packs {
+        let bytes = crate::harness::read_file(inv, &source.root, &source.path)
+            .await
+            .unwrap_or(None);
+        (&source.name, &bytes).hash(&mut digest);
+        reads += 1;
+    }
+    for (name, dir) in &packs.firings {
+        name.hash(&mut digest);
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut seen: Vec<(String, u64, Option<std::time::SystemTime>)> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| {
+                let file = e.file_name().to_str()?.to_string();
+                let meta = std::fs::symlink_metadata(e.path()).ok()?;
+                (meta.is_file() && file.ends_with(".log"))
+                    .then(|| (file, meta.len(), meta.modified().ok()))
+            })
+            .collect();
+        seen.sort();
+        seen.hash(&mut digest);
+    }
+    Ok(format!("{reads}.{:016x}", digest.finish()))
+}
+
+/// The Harness pages' token endpoint: a digest of the reads the pages are built from.
+pub struct HarnessRev {
+    /// The page's own state, for the readable roots.
+    pub web: Arc<Web>,
+    /// The packs this server binds, as the Harness page reads them.
+    pub packs: Arc<crate::packs::Config>,
+}
+
+#[async_trait]
+impl Endpoint for HarnessRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "a revision answers Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        Ok(token_html(&harness_rev(inv, &self.web, &self.packs).await?))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-harness"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("The Harness pages' revision token")
+            .summary(
+                "One token over the reads the Harness pages are built from (the repository's \
+                 harness graph and firing segment, the packs and their firings), under the \
+                 viewer's grant, and how often a page should ask. A page redraws only when it \
+                 changes.",
+            )
+            .verb(Verb::Source)
+            .input(
+                arg(
+                    "root",
+                    "The browse root whose harness the page reads, as the page's own `root=`.",
+                )
+                .optional(),
+            )
+            .output(HTML)
+    }
+}
+
+// -------------------------------------------------------------------------------- the views
+
+/// The Views page's token (`/views`), bound in [`super::space`] and routed at [`VIEWS_PATH`].
+pub const VIEWS_TEMPLATE: &str = "urn:iki:gonk:fragment:rev:views";
+/// Where the HTTP door routes it.
+pub const VIEWS_PATH: &str = "/rev/views";
+
+/// The Views page's token (ledger #4682, group 4): the two reads the page is drawn from that can
+/// change while it is open, under the CALLER's capability, digested: the views status door
+/// (what is in force, how many declarations have bound, the last refusal) and the stored
+/// declaration. A save elsewhere moves the declaration at once and the status when the rebuild
+/// has bound or refused it, so both are news. A read the caller is refused contributes `-`, so
+/// a grant gained or lost is news too. Nothing is rendered.
+pub(crate) async fn views_rev(inv: &Invocation<'_>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut digest = std::collections::hash_map::DefaultHasher::new();
+    for (iri, face) in [
+        (crate::views::STATUS, Some("text/plain")),
+        (crate::views::DECLARATION, None),
+    ] {
+        let read = match request(Verb::Source, iri) {
+            Ok(read) => match face {
+                Some(face) => with(read, "as", face),
+                None => read,
+            },
+            Err(_) => continue,
+        };
+        match fetch(inv, read).await {
+            Ok(bytes) => (iri, Some(bytes)).hash(&mut digest),
+            Err(_) => (iri, None::<Vec<u8>>).hash(&mut digest),
+        }
+    }
+    format!("{:016x}", digest.finish())
+}
+
+/// The Views page's token endpoint: the status door and the stored declaration, digested.
+pub struct ViewsRev;
+
+#[async_trait]
+impl Endpoint for ViewsRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "a revision answers Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        Ok(token_html(&views_rev(inv).await))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-views"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("The Views page's revision token")
+            .summary(
+                "One token over the views status door and the stored declaration, under the \
+                 viewer's grant, and how often a page should ask. A page redraws only when it \
+                 changes.",
+            )
+            .verb(Verb::Source)
+            .output(HTML)
+    }
+}
+
+// ------------------------------------------------------------------------------- the browse
+
+/// The browse pages' token (`/browse` and `/browse/{+iri}`), bound in [`super::space`] and
+/// routed at [`BROWSE_PATH`].
+pub const BROWSE_TEMPLATE: &str = "urn:iki:gonk:fragment:rev:browse";
+/// Where the HTTP door routes it.
+pub const BROWSE_PATH: &str = "/rev/browse";
+
+/// The browse pages' token (ledger #4682, group 5), answered from the root watch's epochs
+/// ([`crate::watch::Epochs`]) with no read at all:
+///
+/// - with `root=` (a page under `/browse/urn:repo:{root}:…`): `{root}={epoch}`. The epoch rises
+///   whenever the watch cuts the root's narrow thread (what a listing or a file read can see)
+///   and after every browse write naming the root (an annotation), so it moves for everything
+///   such a page shows; it also moves for a change elsewhere in the same root, and the page
+///   then finds its part unchanged and redraws nothing (`web/gonk.js` compares).
+///   A root this caller may not read answers `-`, the same as a server with no watch;
+/// - without (`/browse`, the roots this caller may read): their names, joined, so a root
+///   mounted or unmounted while gonk runs, or a grant gained or lost, is news.
+pub(crate) fn browse_rev(inv: &Invocation<'_>, web: &Web) -> Result<String> {
+    let asked = inv
+        .optional_str("root")?
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    Ok(match asked {
+        Some(root) if crate::k::reads_root(inv.capability, root) => {
+            let epoch = web.epochs.as_ref().and_then(|e| e.stamp(root));
+            match epoch {
+                Some(n) => format!("{root}={n}"),
+                None => format!("{root}=-"),
+            }
+        }
+        Some(_) => "-".to_string(),
+        None => crate::k::readable_roots(web, inv.capability).join(";"),
+    })
+}
+
+/// The browse pages' token endpoint: the root watch's epoch, or the readable roots' names.
+pub struct BrowseRev {
+    /// The page's own state: the roots and the watch's epochs.
+    pub web: Arc<Web>,
+}
+
+#[async_trait]
+impl Endpoint for BrowseRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "a revision answers Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        Ok(token_html(&browse_rev(inv, &self.web)?))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-browse"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("The browse pages' revision token")
+            .summary(
+                "With a root, that root's watch epoch (it rises when a file a listing can see \
+                 changes, or an annotation is written); without, the names of the roots the \
+                 viewer may read. And how often a page should ask. A page redraws only when it \
+                 changes.",
+            )
+            .verb(Verb::Source)
+            .input(
+                arg(
+                    "root",
+                    "The browse root the page shows, `urn:repo:{root}:…`.",
+                )
+                .optional(),
+            )
             .output(HTML)
     }
 }
