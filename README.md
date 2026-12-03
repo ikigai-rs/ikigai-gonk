@@ -1521,7 +1521,7 @@ are a separate item.
 ### Query sensors: `harness-*` scripts on gonk's tick (ledger #3726)
 
 A query sensor is a published SPARQL script named `harness-{id}`: an ASK fires when it answers
-`true`, a SELECT when it has a row. gonk runs every published one on a tick of its own, as
+`true`, a SELECT when it has a row. gonk runs every published one not assigned to a named schedule on a shared tick, as
 `urn:script:harness-{id}:result`, under what the script declares, what its publisher held at
 publish and the scripts' ceiling (the ledgers' reads), whichever is least. So a sensor a customer
 publishes never reads more than its publisher could. A sensor that compares against the clock
@@ -1560,6 +1560,50 @@ $ ikigai-gonk passkey invite brian --ledger default=read --script harness-lapsed
 $ curl -X POST -b 'gonk_session=…' --data-binary @src/sensors/lapsed-claim.rq \
     'http://localhost:1062/script/harness-lapsed-claim?language=sparql'
 ```
+
+### Named work-item schedules (ledger #4365)
+
+A schedule decides when to file a work item. It never runs the work itself. A worker can
+take the item with the ledger's usual `next` and claim.
+
+```toml
+gonk.schedule.upkeep = "every=1h ledger=maintenance labels=upkeep,operations"
+gonk.schedule.evidence = "every=30m ledger=review labels=check when=harness-closed-without-evidence"
+```
+
+Declare each name once and restart gonk to apply changes. The interval must be at least one
+minute, and each declaration needs a ledger and comma-separated labels. The optional
+`when=` names a published `harness-*` ASK or SELECT. It files only when the ASK is true or
+the SELECT has at least one row. If the script is absent, not published or errors, no item is
+filed and the attempt is reported as a failure. A harness script named by a schedule is
+taken off the shared sensor tick. Unnamed scripts keep their existing sensor cadence, ledger,
+edge-triggered logging and labels. Turning off the legacy tick does not turn off named schedules.
+
+Each schedule adds the reserved label `schedule:<name>` to its configured labels. An open item
+with this label in the target ledger suppresses new filings. The newest live item filed by the
+schedule, including a closed one, supplies the phase through its filing time. Keep its identity
+label to preserve that phase. A new schedule is due immediately, and after downtime it tries
+at most the current slot without filing a backlog. The ledger's durable `append key=` keeps
+each slot from filing twice. There is no new state file. A skipped or failed check does not move
+the durable phase, and the next check and consecutive failure count are kept only in memory.
+
+An unconditional hourly schedule can file roughly **8,700 items a year** even with at most
+one open item at a time. Use a dedicated ledger for recurring work to keep that volume out
+of other queues.
+
+Read the inventory and status over the socket, or with the operator read grant
+(`urn:cap:gonk:system:read`). The resources answer plain text or `as=application/json`.
+
+```sh
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule'
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule:status'
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule:name:upkeep'
+```
+
+Status lists the declaration, last firing, next due time (marked `OVERDUE` when past),
+consecutive failures and the open item's IRI, if any. Until the ledger has an append-only
+grant, named schedules use the existing root filing path. A script condition still runs with
+the same publishing grants and read ceiling as a query sensor.
 
 ### The kernel's constraint, sampled into the log (ledger #4094)
 
