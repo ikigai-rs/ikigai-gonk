@@ -78,14 +78,38 @@ try {
   const act = async (fields) => {
     await writer.goto(`${base}/l/default`);
     const status = await writer.evaluate(async (fields) => {
+      // A write carries a proof of possession (ledger #4543), as web/gonk.js signs one for htmx:
+      // the session's key from IndexedDB over the method, the path, the time and a nonce.
+      const key = await new Promise((resolve, reject) => {
+        const open = indexedDB.open("gonk-proof", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("keys");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction("keys", "readonly").objectStore("keys").get("session");
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        };
+      });
+      const session = await fetch("/auth/session", { cache: "no-store", headers: { Accept: "application/json" } });
+      const nonce = (await session.json()).proofNonce;
+      const time = Math.floor(Date.now() / 1000);
+      const message = `gonk-proof-1\nPOST\n/act\n${time}\n${nonce}`;
+      const sig = new Uint8Array(
+        await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(message)),
+      );
+      const b64 = btoa(String.fromCharCode(...sig)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const response = await fetch("/act", {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "HX-Request": "true",
+          "Gonk-Proof": `${time}.${nonce}.${b64}`,
+        },
         body: new URLSearchParams(fields).toString(),
       });
-      return response.status;
+      return response.status < 400 ? response.status : `${response.status} ${await response.text()}`;
     }, fields);
-    assert.ok(status < 400, `the write answered ${status}: ${JSON.stringify(fields)}`);
+    assert.ok(typeof status === "number", `the write answered ${status}: ${JSON.stringify(fields)}`);
   };
   await act({ _ledger: "default", _action: "append", content: "first sample" });
   await act({ _ledger: "default", _action: "append", content: "second sample" });
