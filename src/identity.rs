@@ -349,6 +349,15 @@ pub fn split_reads(scopes: &[String]) -> (Vec<String>, Vec<String>) {
 /// only through a store or ledger write scope; a script run (`urn:cap:script:run:`) runs under
 /// the caller's capability, so a Sink it composes needs a write scope too; `urn:cap:store:answer:`
 /// sizes an answer. An allowlist: a family added later is held back until someone decides.
+///
+/// ★ **`urn:cap:kernel:inspect` stays out, on purpose** (ledger
+/// [#4731](http://localhost:1062/l/default/item/4731)). It changes nothing, but the Dashboard's
+/// Cache tab it opens shows the NAMES of what other callers have read (`crate::operator` shows
+/// names, never arguments), so a copied session cookie must not see them. Kept out, the tab is
+/// proof-bound: a navigation to it draws its page with a note and no readout, and `web/gonk.js`
+/// asks for its panel and parts with the same proof of possession it signs writes with
+/// (`crate::dashboard::Tab::proof_bound`). A request without the proof is refused it, as before.
+/// A page whose READ needs a scope this list drops is treated the same way, or says why not.
 pub const UNPROVEN_KEEPS: [&str; 3] = [
     "urn:cap:net:",
     "urn:cap:script:run:",

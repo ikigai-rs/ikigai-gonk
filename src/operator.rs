@@ -907,6 +907,15 @@ pub(crate) async fn panel(web: &Web, inv: &Invocation<'_>, tab: Tab) -> String {
         tab.name(),
         tab.label()
     );
+    // Said where the tab is shown to a person who signed in (ledger #4731): it opens only for the
+    // requests their browser signs, so a copied session cookie, or another browser, is refused it.
+    if tab.proof_bound() && inv.capability.principal().is_some() {
+        out.push_str(&format!(
+            "<p class=\"note\">The {} tab needs this browser's sign-in: it names what other \
+             callers have read, so gonk shows it only to a request this browser signs.</p>",
+            tab.label()
+        ));
+    }
     for part in Part::ALL.into_iter().filter(|part| part.tab() == tab) {
         out.push_str(&part_fragment(web, inv, part).await);
     }

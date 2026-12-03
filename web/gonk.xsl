@@ -1372,6 +1372,8 @@
       <xsl:attribute name="data-panel-href"><xsl:value-of select="@panel-href"/></xsl:attribute>
       <xsl:attribute name="data-title">Dashboard: <xsl:value-of select="@label"/> · gonk</xsl:attribute>
       <xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>
+      <!-- Ledger #4731: this tab's asks carry the proof of possession web/gonk.js signs. -->
+      <xsl:if test="@proof = 'true'"><xsl:attribute name="data-proof"></xsl:attribute></xsl:if>
       <xsl:value-of select="@label"/>
     </a>
   </xsl:template>
@@ -1381,6 +1383,7 @@
       <xsl:attribute name="id">dashboard-panel-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:attribute name="aria-labelledby">dashboard-tab-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:if test="@current != 'true'"><xsl:attribute name="hidden">hidden</xsl:attribute></xsl:if>
+      <xsl:if test="@proof = 'true'"><xsl:attribute name="data-proof"></xsl:attribute></xsl:if>
       <xsl:apply-templates select="view:slot"/>
     </section>
   </xsl:template>
