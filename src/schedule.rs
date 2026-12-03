@@ -807,7 +807,8 @@ mod tests {
             "harness-upkeep",
             &format!(
                 "# @param now xsd:dateTime\nPREFIX xsd: <http://www.w3.org/2001/XMLSchema#>\n\
-                 SELECT ?now WHERE {{ FILTER(?now >= \"{}\"^^xsd:dateTime) }}",
+                 SELECT ?now FROM <urn:iki:ledger:graph:default> \
+                 WHERE {{ FILTER(?now >= \"{}\"^^xsd:dateTime) }}",
                 sensor::date_time(at)
             ),
         );
