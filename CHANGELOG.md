@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Moved to ikigai-core 0.5.7 (ledger #4677, the core 0.5 cascade): every ikigai dependency is on its core 0.5 release, so the graph links one core, and clean reuse is on by default. ikigai-ledger 0.27.1 fixes cross-ledger links, which now carry the ledger and the number: this delivers the fix to an operator's report. The served catalog gains the ledger's `ledger-wait`, `ledger-offers`, `ledger-transition` and `ledger-sweep-replays`.
+  - **Upgrade: nothing to do.** No persisted shape changes (the ledger store, `clients`, `grants` and `sessions` files read as before).
 - A ledger's lifecycle (`/l/{ledger}/lifecycle`), doctor (`/l/{ledger}/doctor`) and label-group (`/l/{ledger}/group/label/{label}`) pages now update themselves (ledger #4682, stage 2). They poll the ledger's revision token from stage 1 (`/l/{ledger}/rev`, every 15 s). Only when the token moves do they fetch the page again and redraw their one part (`#lifecycle`, `#doctor`, `#group-page`). The redraw follows the ledger page's rules: it is held while a person is in the middle of a decision, it keeps focus and the scroll position, and it says the update once.
   - **Upgrade: nothing to do.** The token is computed on each ask, so nothing is stored.
 - The sign-in answers no longer carry the session token (ledger #4542, found by the token audit #4514). `/auth/login`, `/auth/add-grant` and `/auth/reassert` set the token in the `HttpOnly` session cookie and also answered it in the JSON body as `session`. Any script on the page could read the body, and so could anything that logs response bodies, which undid what `HttpOnly` is for. The body now names the session only by `sessionId`, the token's SHA-256, which authorizes nothing.
