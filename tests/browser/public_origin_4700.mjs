@@ -188,7 +188,7 @@ await check("the local port at 127.0.0.1 still gates on localhost", async () => 
   assert.equal(await page.getAttribute("#auth-localhost", "href"), "http://localhost:9/l/default#invite=abc");
   assert.equal(await shown(page, "auth-login"), false, "no sign-in");
   assert.equal(await shown(page, "enrol"), false, "no invite panel");
-  assert.ok(!calls.some((c) => c.path.startsWith("/auth/") && c.path !== "/auth/site"), "no ceremony");
+  assert.ok(!calls.some((c) => c.path.startsWith("/auth/")), "no ceremony, and no new request over http");
   assert.deepEqual(errors, []);
   await context.close();
 });

@@ -514,6 +514,10 @@ fn the_page_gates_on_the_site_the_server_names() {
         "the page asks its site"
     );
     assert!(
+        js.contains("location.protocol === \"https:\""),
+        "only an https page asks: the local port's http pages make no new request"
+    );
+    assert!(
         js.contains("location.hostname !== site.rpId"),
         "the gate is the site's"
     );

@@ -1457,8 +1457,8 @@
 
   // ★ THE SITE THIS PAGE IS SERVED AS (ledger #4700). The local listener is the `localhost`
   // relying party; the public listener (`gonk.http.public_origin`, ledger #4367) is its
-  // origin's host. The page asks the server (GET /auth/site) unless it is already at
-  // `localhost`, and every ceremony runs at the answer.
+  // origin's host. Served over https and not at `localhost`, the page asks the server
+  // (GET /auth/site), and every ceremony runs at the answer.
   let site = { rpId: "localhost", origin: "" };
 
   // ★ WHAT THE SYSTEM PASSKEY PICKER SHOWS (ledger #3387). Every gonk is the one `localhost`
@@ -2111,7 +2111,9 @@
     if (said) announce(said.textContent);
     const login = $("auth-login");
     if (!login) return; // a fragment, not a page
-    if (location.hostname !== "localhost") {
+    // Only over https: `gonk.http.public_origin` is always an `https://` origin, and the local
+    // port is plain http, where the page asks nothing it did not ask before.
+    if (location.hostname !== "localhost" && location.protocol === "https:") {
       try {
         const res = await fetch("/auth/site", {
           headers: { Accept: "application/json" },
