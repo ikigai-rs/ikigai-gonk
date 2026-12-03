@@ -586,7 +586,15 @@ pub fn door_space_with(
         &web,
         layers_view.clone(),
     );
-    let pages = crate::layers_view::bind(pages, &web, layers_view);
+    let pages = crate::layers_view::bind(pages, &web, layers_view.clone());
+    // The inquiry pages' revision token (ledger #4682), over the Layers page's copy.
+    let pages = pages.bind(
+        ikigai_core::Exact::new(crate::inquiry::REV_IRI),
+        crate::inquiry::InquiryRev {
+            views: layers_view,
+            inquiry: inquiry.clone(),
+        },
+    );
     // The inquiry client's pages (ledger #3695): bound unconfigured too, to say so.
     let pages = crate::inquiry::bind(pages, &web, inquiry);
     crate::onboard::bind_page(pages, &web).named(crate::spaces::iri(crate::spaces::PAGES))

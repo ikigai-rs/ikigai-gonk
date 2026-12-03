@@ -484,3 +484,26 @@ fn the_facet_counts_are_asked_again_when_their_list_is_redrawn() {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }
 }
+
+// ------------------------------------------------- group 6: the Feeds page and the inquiry
+
+/// ⚠ A source check: the Feeds page and the inquiry client's pages poll the layers' tokens
+/// (`/rev/feed`, `/rev/inquiry`; their movement is tested in `feeds_3285.rs`) and redraw their
+/// one part.
+#[test]
+fn the_feed_and_inquiry_pages_are_wired_to_the_same_redraw() {
+    const XSL: &str = include_str!("../web/gonk.xsl");
+    for part in [
+        "<section id=\"feeds\" class=\"panel layers\" aria-labelledby=\"feeds-title\">",
+        "<section id=\"inquiry\" class=\"panel inquiry\" aria-labelledby=\"inquiry-title\">",
+    ] {
+        assert!(XSL.contains(part), "web/gonk.xsl: {part}");
+    }
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam))?)\\/?$/;",
+        "rev: l[1] === \"feed\" ? \"/rev/feed\" : \"/rev/inquiry\"",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}

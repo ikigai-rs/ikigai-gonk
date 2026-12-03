@@ -1697,6 +1697,11 @@ fn routes() -> Vec<Route> {
             crate::web::rev::BROWSE_TEMPLATE,
         ),
         route(
+            crate::layers_view::FEEDS_REV_PATH,
+            crate::layers_view::FEEDS_REV_IRI,
+        ),
+        route(crate::inquiry::REV_PATH, crate::inquiry::REV_IRI),
+        route(
             "/l/{ledger}/facet",
             "urn:iki:gonk:fragment:facet:ledger:{ledger}",
         ),

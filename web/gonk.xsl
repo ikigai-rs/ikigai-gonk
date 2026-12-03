@@ -1045,7 +1045,7 @@
   <!-- /feed (ledger #3285): every feed the identity reads. Plain forms, so Subscribe and a saved
        filter work with no script, and the answer is the page with what changed said above it. -->
   <xsl:template name="feed">
-    <section class="panel layers" aria-labelledby="feeds-title">
+    <section id="feeds" class="panel layers" aria-labelledby="feeds-title">
       <h1 id="feeds-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:signin"/>
       <div id="layers-banner"><xsl:apply-templates select="view:notice"/></div>
@@ -1567,7 +1567,7 @@
        spam view's day, and the view's body, which ikigai-inquiry draws and src/inquiry.rs
        splices into the slot. Unconfigured, the line to add instead. -->
   <xsl:template name="inquiry">
-    <section class="panel inquiry" aria-labelledby="inquiry-title">
+    <section id="inquiry" class="panel inquiry" aria-labelledby="inquiry-title">
       <h1 id="inquiry-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message">
         <p class="note"><xsl:value-of select="@message"/></p>

@@ -423,6 +423,11 @@
   // redrawn: every part is compared with what was last drawn (`pageSeen`) before it is replaced.
   // `/k` itself is the adapter those views are read through, never a page of its own.
   const BROWSE_ROUTE = /^\/browse(?:\/(.*))?$/;
+  // Group 6: the Feeds page (`/feed`, part `#feeds`, token `/rev/feed`: this server's copy of
+  // the layers and the viewer's subscriptions) and the inquiry client (`/inquiry` and its pending
+  // and spam views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
+  // The Layers pages have their own, faster watcher (`/layers/~/wait`, every 3 s) and stay on it.
+  const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
   let pageRev = null;
   // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
   // skipped, and says nothing.
@@ -432,6 +437,13 @@
   let pageGen = 0;
 
   function pagePart() {
+    const l = LAYER_ROUTE.exec(location.pathname);
+    if (l) {
+      const id = l[1] === "feed" ? "feeds" : "inquiry";
+      const elt = $(id);
+      if (!elt) return null;
+      return { elt, id, rev: l[1] === "feed" ? "/rev/feed" : "/rev/inquiry", url: location.pathname + location.search };
+    }
     const b = BROWSE_ROUTE.exec(location.pathname);
     if (b) {
       if (!b[1]) {

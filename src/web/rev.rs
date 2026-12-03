@@ -185,6 +185,11 @@ async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
     out
 }
 
+/// The answer every revision token gives: the token, and how often to ask.
+pub(crate) fn token(rev: &str) -> Representation {
+    token_html(rev)
+}
+
 fn token_html(rev: &str) -> Representation {
     html(format!(
         "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",

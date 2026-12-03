@@ -439,6 +439,8 @@ impl Door for PersonWrites {
 /// actions posting under that view's base) over the same confined door.
 pub struct Inquiry {
     owner: String,
+    /// The five layers' names, for the pages' revision token (ledger #4682).
+    layers: Vec<String>,
     pending: Kernel,
     spam: Kernel,
 }
@@ -476,8 +478,16 @@ impl Inquiry {
                 vec![Arc::new(client), Arc::new(DoorSpace(Arc::clone(&door)))];
             Kernel::new(Arc::new(Fallback::new(spaces))).with_clock(Arc::new(SystemClock))
         };
+        let names = vec![
+            layers.inquiry.clone(),
+            layers.spam.clone(),
+            layers.holding.clone(),
+            layers.examples.clone(),
+            layers.intents.clone(),
+        ];
         Ok(Arc::new(Inquiry {
             owner: owner.to_string(),
+            layers: names,
             pending: kernel(View::Pending),
             spam: kernel(View::Spam),
         }))
@@ -865,6 +875,62 @@ impl Endpoint for ActionPost {
                 )
                 .optional(),
             )
+            .output("text/html")
+    }
+}
+
+// ---------------------------------------------------------------- the pages' revision token
+
+/// The inquiry pages' revision token (ledger #4682, group 6), routed at [`REV_PATH`].
+pub const REV_IRI: &str = "urn:iki:gonk:fragment:rev:inquiry";
+/// Where the HTTP door routes it.
+pub const REV_PATH: &str = "/rev/inquiry";
+
+/// `/rev/inquiry`: the layers' token for `/inquiry` and its two views. The client reads its five
+/// layers through the Layers page's door, and that page's follower keeps this process's copy of
+/// the same layers ([`crate::layers_view::LayersView::mark`]), so the token is each of the five
+/// layers' last feed position there, read from memory under one lock: no door call, nothing
+/// rendered. A layer that copy does not follow contributes `-` and never moves; that page then
+/// catches up on a reload. A caller without [`Token::Read`] is answered `-`.
+pub(crate) struct InquiryRev {
+    /// The Layers pages' view, whose copy is read.
+    pub(crate) views: crate::layers_view::Views,
+    /// The client, for its owner and its layers' names.
+    pub(crate) inquiry: Option<Arc<Inquiry>>,
+}
+
+#[async_trait]
+impl Endpoint for InquiryRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(
+                "a revision answers Source only".to_string(),
+            ));
+        }
+        let rev = match (&self.inquiry, self.views.current()) {
+            (Some(inquiry), Some(view))
+                if inv.capability.allows(&Token::Read.iri(&inquiry.owner)) =>
+            {
+                let names: Vec<&str> = inquiry.layers.iter().map(String::as_str).collect();
+                view.mark(&names)
+            }
+            _ => "-".to_string(),
+        };
+        Ok(crate::web::rev::token(&rev))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-inquiry"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new("gonk-fragment-rev-inquiry")
+            .title("The inquiry pages' revision token")
+            .summary(
+                "One token over the inquiry layers' last feed positions in this server's copy, \
+                 and how often a page should ask. A page redraws only when it changes.",
+            )
+            .verb(Verb::Source)
             .output("text/html")
     }
 }
