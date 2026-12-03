@@ -384,11 +384,24 @@
   const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
   const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|group\/label\/[^/]+)\/?$/;
   const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor" };
+  // Stage 3: the ledgers index (`/l`, part `#ledgers-index`, token `/rev/ledgers`: every
+  // readable ledger's token joined) and the Dashboard's Stalled claims (`/dashboard/stalled`,
+  // part `#dashboard-panel-stalled`, token `/rev/stalled`: the same, plus each stalled claim,
+  // because a lease running out is not a write).
+  const AGGREGATE_ROUTE = /^\/(l|dashboard\/stalled)\/?$/;
   let pageRev = null;
   let pageHeld = false;
   let pageTimer = null;
 
   function pagePart() {
+    const a = AGGREGATE_ROUTE.exec(location.pathname);
+    if (a) {
+      const stalled = a[1] !== "l";
+      const id = stalled ? "dashboard-panel-stalled" : "ledgers-index";
+      const elt = $(id);
+      if (!elt) return null;
+      return { elt, id, rev: stalled ? "/rev/stalled" : "/rev/ledgers", url: location.pathname + location.search };
+    }
     const v = VIEW_ROUTE.exec(location.pathname);
     if (v) {
       const id = VIEW_PART[v[2]] || "group-page";

@@ -291,3 +291,100 @@ fn measure_one_poll_on_4700_items() {
     timed("after a write");
     assert_eq!(timed("idle again"), (0, 0));
 }
+
+// ------------------------------------------------- stage 3: the index and the stalled claims
+
+/// What `/rev/ledgers` or `/rev/stalled` answers `cap`.
+fn aggregate(
+    runtime: &tokio::runtime::Runtime,
+    http: &Kernel,
+    iri: &str,
+    cap: &Capability,
+) -> String {
+    let answer = runtime
+        .block_on(http.issue(request(Verb::Source, iri, &[]), cap))
+        .expect("the aggregate token answers");
+    let html = String::from_utf8(answer.bytes).unwrap();
+    let start = html.find("data-rev=\"").expect("a data-rev") + "data-rev=\"".len();
+    let end = start + html[start..].find('"').unwrap();
+    html[start..end].to_string()
+}
+
+const INDEX: &str = "urn:iki:gonk:fragment:rev:ledgers";
+const STALLED: &str = "urn:iki:gonk:fragment:rev:stalled";
+
+#[test]
+fn a_write_through_the_kernel_moves_the_index_and_stalled_tokens() {
+    let (runtime, hub, http, _config) = served(2);
+    for iri in [INDEX, STALLED] {
+        let first = aggregate(&runtime, &http, iri, &reader());
+        assert_eq!(
+            first,
+            aggregate(&runtime, &http, iri, &reader()),
+            "no write, no news"
+        );
+        assert!(
+            first.starts_with("default="),
+            "names the ledger it joins: {first}"
+        );
+        write(
+            &runtime,
+            &hub,
+            "urn:iki:ledger:append",
+            &[("content", "elsewhere")],
+        );
+        assert_ne!(
+            first,
+            aggregate(&runtime, &http, iri, &reader()),
+            "{iri}: a filing is news"
+        );
+    }
+}
+
+#[test]
+fn the_index_token_holds_only_the_ledgers_the_reader_may_read() {
+    let (runtime, _hub, http, _config) = served(2);
+    let other = Capability::scoped(grants_for("other", Authority::Read).unwrap());
+    let theirs = aggregate(&runtime, &http, INDEX, &other);
+    assert!(
+        !theirs.contains("default"),
+        "a reader of `other` learns nothing of default: {theirs}"
+    );
+}
+
+#[test]
+fn an_idle_index_poll_asks_the_store_nothing() {
+    let (runtime, hub, http, _config) = served(25);
+    for iri in [INDEX, STALLED] {
+        aggregate(&runtime, &http, iri, &reader());
+        let trace = Arc::new(Collect::default());
+        hub.set_tracer(trace.clone());
+        aggregate(&runtime, &http, iri, &reader());
+        hub.clear_tracer();
+        let events = std::mem::take(&mut *trace.0.lock().unwrap());
+        let store: Vec<_> = events
+            .iter()
+            .filter(|e| e.target.starts_with("urn:iki:store:"))
+            .map(|e| e.target.clone())
+            .collect();
+        assert!(
+            store.is_empty(),
+            "{iri}: an idle poll queried the store: {store:?}"
+        );
+    }
+}
+
+/// ⚠ A source check, not a browser run: the part each page's redraw takes, and the wiring.
+#[test]
+fn the_index_and_stalled_pages_are_wired_to_the_same_redraw() {
+    const XSL: &str = include_str!("../web/gonk.xsl");
+    assert!(XSL.contains("<section id=\"ledgers-index\" class=\"panel ledgers-index\""));
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const AGGREGATE_ROUTE = /^\\/(l|dashboard\\/stalled)\\/?$/;",
+        "rev: stalled ? \"/rev/stalled\" : \"/rev/ledgers\"",
+        "const id = stalled ? \"dashboard-panel-stalled\" : \"ledgers-index\";",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}

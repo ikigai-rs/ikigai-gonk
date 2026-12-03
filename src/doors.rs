@@ -1682,6 +1682,11 @@ fn routes() -> Vec<Route> {
         route("/l/{ledger}", "urn:iki:gonk:page:ledger:{ledger}"),
         route("/l/{ledger}/items", "urn:iki:gonk:fragment:items:{ledger}"),
         route(crate::web::rev::PATH, crate::web::rev::TEMPLATE),
+        route(crate::web::rev::INDEX_PATH, crate::web::rev::INDEX_TEMPLATE),
+        route(
+            crate::web::rev::STALLED_PATH,
+            crate::web::rev::STALLED_TEMPLATE,
+        ),
         route(
             "/l/{ledger}/facet",
             "urn:iki:gonk:fragment:facet:ledger:{ledger}",
@@ -1825,7 +1830,7 @@ fn routes() -> Vec<Route> {
 /// It exists for [`crate::render::rehome`]: a stored link at gonk's old origin is rewritten only
 /// when its path is one of these, so a link to anything else on that port is left alone. `tests/doors.rs` holds it to the route table, so a route added there and
 /// forgotten here fails a test rather than leaving its old links pointing at the old port.
-pub const GONK_PATHS: [&str; 27] = [
+pub const GONK_PATHS: [&str; 28] = [
     "/",
     "/l",
     crate::dashboard::PAGE_PATH,
@@ -1841,6 +1846,7 @@ pub const GONK_PATHS: [&str; 27] = [
     "/auth/",
     "/static/",
     "/k",
+    "/rev/",
     "/queue",
     "/browse",
     "/layers",
