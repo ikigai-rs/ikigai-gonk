@@ -105,6 +105,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ikigai_store::budget::TimeBudget;
+
 use crate::grants::{Authority, BrowseRole, ScriptAuthority};
 use crate::mount::{self, Mount};
 
@@ -149,7 +151,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 72] = [
+const KEYS: [&str; 75] = [
     crate::constraint::SAMPLE_KEY,
     crate::constraint::EVERY_KEY,
     crate::constraint::HOST_KEY,
@@ -159,6 +161,9 @@ const KEYS: [&str; 72] = [
     crate::packs::FIRINGS_KEY,
     "gonk.holder.alias",
     "gonk.store.max_scoped_copy_quads",
+    MAX_OVERDUE_KEY,
+    RESERVE_KEY,
+    CALLER_SHARE_KEY,
     TEXT_INDEX_KEY,
     "gonk.log.access",
     "gonk.onboard",
@@ -885,6 +890,8 @@ pub struct Settings {
     /// Optional override of the store's scoped-update copy bound, in quads.
     /// Applied before store spaces are composed; absent preserves the store default.
     pub max_scoped_copy_quads: Option<usize>,
+    /// The store's own budget with any configured evaluation slot overrides.
+    pub store_time_budget: TimeBudget,
     /// Whether the store keeps a word index of every ledger's own graph (titles and bodies),
     /// which `items sort=relevance` needs (`gonk.store.text_index`, on unless a line says
     /// `false`) — see [`crate::text_index`].
@@ -2657,6 +2664,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         session_max_seconds(value_for(text, "gonk.http.session_max_hours").as_deref())?;
     Ok(Settings {
         max_scoped_copy_quads: max_scoped_copy_quads(text)?,
+        store_time_budget: store_time_budget(text)?,
         text_index: text_index(text)?,
         http,
         public_http,
@@ -2766,6 +2774,64 @@ fn max_scoped_copy_quads(text: &str) -> Result<Option<usize>, String> {
             lines.len()
         )),
     }
+}
+
+const MAX_OVERDUE_KEY: &str = "gonk.store.max_overdue";
+const RESERVE_KEY: &str = "gonk.store.reserve";
+const CALLER_SHARE_KEY: &str = "gonk.store.caller_share";
+
+fn slot_count(text: &str, key: &str) -> Result<Option<usize>, String> {
+    match values_for(text, key).as_slice() {
+        [] => Ok(None),
+        [value] => value.parse::<usize>().map(Some).map_err(|_| {
+            format!(
+                "{key} = `{value}` must be a whole number of slots from 0 to {}.",
+                usize::MAX
+            )
+        }),
+        lines => Err(format!(
+            "{key} is given {} times; set it once.",
+            lines.len()
+        )),
+    }
+}
+
+/// Reject clamps of explicit settings. Omitted settings stay the store's defaults, including
+/// how they adapt to a changed cap or reserve and how the store labels them in refusals.
+fn store_time_budget(text: &str) -> Result<TimeBudget, String> {
+    let mut budget = TimeBudget::default();
+    if let Some(cap) = slot_count(text, MAX_OVERDUE_KEY)? {
+        budget = budget.with_max_overdue(cap);
+        if budget.max_overdue() != cap {
+            return Err(format!(
+                "{MAX_OVERDUE_KEY} = `{cap}` is too small; the store needs at least one evaluation slot."
+            ));
+        }
+    }
+    let cap = budget.max_overdue();
+    if let Some(reserve) = slot_count(text, RESERVE_KEY)? {
+        budget = budget.with_reserve(reserve);
+        if budget.reserve() != reserve {
+            return Err(format!(
+                "{RESERVE_KEY} = `{reserve}` is too large for a cap of {cap}; leave at least one slot for callers."
+            ));
+        }
+    }
+    if let Some(share) = slot_count(text, CALLER_SHARE_KEY)? {
+        budget = budget.with_caller_share(share);
+        if budget.caller_share() != share {
+            let pool = cap - budget.reserve();
+            let reason = if share == 0 {
+                "a caller's share must allow at least one slot".to_string()
+            } else {
+                format!("callers have {pool} slots in total after the host reserve")
+            };
+            return Err(format!(
+                "{CALLER_SHARE_KEY} = `{share}` is out of range; {reason}."
+            ));
+        }
+    }
+    Ok(budget)
 }
 
 /// `gonk.toolbox.dist`: the RDF Toolbox's build directory, `~/`-expanded and checked

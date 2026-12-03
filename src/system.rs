@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! urn:iki:gonk:system:disk     Source  free and total for the store's and the backups' volumes
-//! urn:iki:gonk:system:store    Source  quads, size on disk, the last backup and its age
+//! urn:iki:gonk:system:store    Source  quads, size on disk, evaluation slots, the last backup and its age
 //! urn:iki:gonk:system:gonk     Source  version, commit, build time, uptime, doors, linked crates
 //! ```
 //!
@@ -42,6 +42,7 @@ use ikigai_core::{
     Kernel, ReprType, Representation, Request, Result, Verb,
 };
 use ikigai_ledger::Ledger;
+use ikigai_store::budget::TimeBudget;
 use serde_json::{json, Value};
 
 /// What every System resource requires, and the System tab with them.
@@ -96,6 +97,7 @@ pub struct System {
     store_path: PathBuf,
     backup_dir: PathBuf,
     backup_every: Option<Duration>,
+    store_time_budget: TimeBudget,
     started: Instant,
     doors: Mutex<Vec<Door>>,
     hub: OnceLock<Weak<Kernel>>,
@@ -106,16 +108,19 @@ pub struct System {
 
 impl System {
     /// A family for the store at `store_path` and the backups in `backup_dir`, every
-    /// `backup_every` (`None` when none is scheduled). Uptime counts from here.
+    /// `backup_every` (`None` when none is scheduled). Read the budget from the live store.
+    /// Uptime counts from here.
     pub fn new(
         store_path: PathBuf,
         backup_dir: PathBuf,
         backup_every: Option<Duration>,
+        store_time_budget: TimeBudget,
     ) -> Arc<System> {
         Arc::new(System {
             store_path,
             backup_dir,
             backup_every,
+            store_time_budget,
             started: Instant::now(),
             doors: Mutex::new(Vec::new()),
             hub: OnceLock::new(),
@@ -407,6 +412,11 @@ impl StoreEndpoint {
             "backing": backing,
             "unread": unread,
             "size_bytes": size_on_disk(&system.store_path),
+            "evaluation_slots": {
+                "max_overdue": system.store_time_budget.max_overdue(),
+                "reserve": system.store_time_budget.reserve(),
+                "caller_share": system.store_time_budget.caller_share(),
+            },
             "graphs": graphs,
             "graphs_hidden": graphs_hidden,
             "backup": {
@@ -438,7 +448,8 @@ impl Endpoint for StoreEndpoint {
             self.name(),
             "How large the store is, and how old its last backup",
             "The dataset's total quads and backing from urn:iki:store:info, counted at most every \
-             ten minutes and said with when, the store's bytes on disk, the quads per graph the newest backup recorded for the graphs this caller may \
+             ten minutes and said with when, the store's bytes on disk and effective evaluation \
+             slot limits, the quads per graph the newest backup recorded for the graphs this caller may \
              read with a count of the rest, and that backup's time and age with whether it is \
              older than its schedule allows. Counts and times, never a quad.",
         )

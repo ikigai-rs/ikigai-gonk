@@ -208,7 +208,7 @@ ikigai-vocab = "0.4.2"
 # entity expansion. gonk calls none of it by name. Two behavior changes reach this server: a real
 # FILTER closing a group now counts that group into the enclosing join (the widest join gonk
 # sends is well inside the bound), and read parallelism is capped by `max_overdue` (default
-# cores/4, minimum 1; further reads wait). gonk sets no `max_overdue`. `"0.2.21"` is `<0.3.0`.
+# cores/4, minimum 1 at that release; further reads wait). `"0.2.21"` is `<0.3.0`.
 # ★ 0.2.22 is the floor now, a BEHAVIOR one (ledger #388, #1489): a scoped read whose query names
 # a constant `GRAPH <iri>` outside the caller's set is REFUSED (`InvalidArgument` on `query`,
 # naming each graph), where through 0.2.21 it was answered empty. The SPARQL page's sample and

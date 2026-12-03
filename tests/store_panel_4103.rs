@@ -42,6 +42,7 @@ impl Hub {
             store_dir.path().to_path_buf(),
             backups.path().to_path_buf(),
             Some(every),
+            store.time_budget(),
         );
         let hub = Arc::new(compose_with(
             store,

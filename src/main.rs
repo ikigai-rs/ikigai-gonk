@@ -435,7 +435,8 @@ fn serve(flags: &config::Flags) -> ! {
             sock = settings.socket.display()
         ))
     });
-    // Configure before any store clone or space captures the scoped-update bound.
+    // Configure before any store clone or space captures the store bounds.
+    let store = store.with_time_budget(settings.store_time_budget);
     let store = match settings.max_scoped_copy_quads {
         Some(quads) => store.with_max_scoped_copy_quads(quads),
         None => store,
@@ -668,6 +669,7 @@ fn serve(flags: &config::Flags) -> ! {
         store_path.clone(),
         settings.backup.dir.clone(),
         settings.backup.every,
+        store.time_budget(),
     );
     trigger_spaces.push(Arc::new(system.space()));
     // ★ What an upgraded install still needs (ledger #4369, `upgrade`): planned read-only once

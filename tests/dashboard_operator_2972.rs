@@ -62,12 +62,19 @@ impl Server {
         let (store, handle) =
             DurableStore::in_memory_shared_declaring(SharerWrites::only_the_default_graph())
                 .unwrap();
+        let budget = store
+            .time_budget()
+            .with_max_overdue(8)
+            .with_reserve(2)
+            .with_caller_share(5);
+        let store = store.with_time_budget(budget);
         let dataset = backup::Dataset::new(&store, handle);
         let every = std::time::Duration::from_secs(86_400);
         let system = System::new(
             store_dir.path().to_path_buf(),
             backups.path().to_path_buf(),
             Some(every),
+            store.time_budget(),
         );
         system.listening("HTTP", addr.to_string());
         let hub = Arc::new(compose_with(
@@ -458,6 +465,16 @@ fn the_system_tab_says_what_each_row_is_and_what_to_do() {
     assert!(store.contains("Source urn:iki:gonk:backup"), "{store}");
     assert!(store.contains("2.0 KiB"), "the size on disk: {store}");
     assert!(store.contains("<dt>Quads</dt><dd>"), "{store}");
+    for (label, value) in [
+        ("Evaluation slot cap", 8),
+        ("Host-only slots", 2),
+        ("Slots per caller", 5),
+    ] {
+        assert!(
+            store.contains(&format!("<dt>{label}</dt><dd>{value}</dd>")),
+            "{store}"
+        );
+    }
     assert!(!store.contains("<dd>could not be read"), "{store}");
 
     // One backup: fine, its time and age, and the quads per graph it recorded.

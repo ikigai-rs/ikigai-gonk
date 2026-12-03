@@ -640,7 +640,7 @@ fn store_html(store: &Value, now_ms: u64) -> String {
             humanize(Duration::from_millis(now_ms.saturating_sub(at)))
         )
     });
-    out.push_str(&totals(&[
+    let mut readout = vec![
         ("Quads", quads),
         (
             "Backing",
@@ -652,7 +652,17 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         ),
         ("Last backup", backup_at),
         ("Schedule", schedule),
-    ]));
+    ];
+    for (key, label) in [
+        ("max_overdue", "Evaluation slot cap"),
+        ("reserve", "Host-only slots"),
+        ("caller_share", "Slots per caller"),
+    ] {
+        if let Some(slots) = store["evaluation_slots"][key].as_u64() {
+            readout.push((label, slots.to_string()));
+        }
+    }
+    out.push_str(&totals(&readout));
     let hidden = store["graphs_hidden"].as_u64().unwrap_or(0);
     match store["graphs"].as_object() {
         Some(graphs) if !graphs.is_empty() => {
