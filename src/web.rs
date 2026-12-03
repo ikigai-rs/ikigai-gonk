@@ -5274,7 +5274,7 @@ fn require_graph(inv: &Invocation<'_>, ledger: &Ledger) -> Result<()> {
 
 // ----------------------------------------------------------------------------- passkeys
 
-const PASSKEY_OPS: [&str; 11] = [
+const PASSKEY_OPS: [&str; 12] = [
     "register-options",
     "register",
     "login-options",
@@ -5286,6 +5286,7 @@ const PASSKEY_OPS: [&str; 11] = [
     "logout",
     "logout-all",
     "session",
+    "site",
 ];
 
 struct PasskeyDoor {
@@ -5436,9 +5437,23 @@ impl Endpoint for PasskeyDoor {
                 None => Ok(json_repr(json!({}))),
             };
         }
+        // ★ `site` is a READ (ledger #4700): which relying party and origin this listener's
+        // ceremonies run at, so a page served at `gonk.http.public_origin` signs in there and
+        // not only at `localhost`. It names nothing secret: both are in the page's own URL.
+        if op == "site" {
+            if inv.request.verb != Verb::Source {
+                return Err(Error::Endpoint(
+                    "`site` is a Source only: GET /auth/site".to_string(),
+                ));
+            }
+            return Ok(json_repr(
+                json!({ "rpId": site.rp_id, "origin": site.origin }),
+            ));
+        }
         if inv.request.verb != Verb::Sink {
             return Err(Error::Endpoint(
-                "the passkey resources answer Sink only, except `session`, which is also a Source"
+                "the passkey resources answer Sink only, except `session` and `site`, which are \
+                 Sources"
                     .to_string(),
             ));
         }
@@ -5713,7 +5728,10 @@ impl Endpoint for PasskeyDoor {
                  scopes are left) and `restore`, the scopes a fresh sign-in would give back; \
                  a Source of `session` (GET /auth/session) answers the same for the request's \
                  own session, and is what ikigai-ui's shell reads to gray out write controls \
-                 once write lapses. Public by design — this is how a caller with no \
+                 once write lapses. A Source of `site` (GET /auth/site) answers the \
+                 listener's relying party and origin (`rpId`, `origin`): `localhost` on the \
+                 local port, the configured `gonk.http.public_origin` on the public one. \
+                 Public by design — this is how a caller with no \
                  grant gets one — so it declares no capability. The HTTP door refuses a foreign \
                  Host or a cross-site POST before it reaches this resource (crate::admit), \
                  which is what keeps another site from filling the challenge table.",

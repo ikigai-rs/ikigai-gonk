@@ -2713,6 +2713,19 @@ fn passkey_attach(key: &str, by_label: bool, person: &str, flags: &config::Flags
     println!("  recorded in {}", identity::audit_log(&layout).display());
 }
 
+/// The invite at the public origin too, when `gonk.http.public_origin` is set (ledger #4700):
+/// the passkey it enrolls is that origin's, for a browser that reaches gonk through the proxy.
+fn print_public_invite(settings: &config::Settings, code: &str) {
+    if let Some(public) = &settings.public_http {
+        println!("  or    {}/#invite={code}", public.origin);
+        println!(
+            "  (the public link enrolls a passkey for {}, the local one for localhost; each signs \
+             in only where it was made)",
+            public.origin
+        );
+    }
+}
+
 /// `ikigai-gonk passkey invite --person <person>` (ledger #4305): an invite for a new passkey
 /// of an existing person.
 fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
@@ -2734,6 +2747,7 @@ fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
     if let Some(warning) = warning {
         println!("  ⚠ {warning}");
     }
+    print_public_invite(&settings, &code);
     println!(
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()
@@ -2865,6 +2879,7 @@ fn passkey_invite(
     if let Some(warning) = warning {
         println!("  ⚠ {warning}");
     }
+    print_public_invite(&settings, &code);
     println!(
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()

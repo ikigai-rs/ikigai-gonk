@@ -1455,6 +1455,12 @@
     return (err && err.message) || String(err);
   }
 
+  // ★ THE SITE THIS PAGE IS SERVED AS (ledger #4700). The local listener is the `localhost`
+  // relying party; the public listener (`gonk.http.public_origin`, ledger #4367) is its
+  // origin's host. The page asks the server (GET /auth/site) unless it is already at
+  // `localhost`, and every ceremony runs at the answer.
+  let site = { rpId: "localhost", origin: "" };
+
   // ★ WHAT THE SYSTEM PASSKEY PICKER SHOWS (ledger #3387). Every gonk is the one `localhost`
   // relying party, so the picker lists every gonk's passkeys together, by the WebAuthn
   // `user.name` and `user.displayName` the passkey was created with. The name is the label and
@@ -1488,7 +1494,7 @@
       // Bounded: a signal that never settles must not hold the signed-in page's reload.
       await Promise.race([
         signal.call(PublicKeyCredential, {
-          rpId: "localhost",
+          rpId: site.rpId,
           userId: toB64(handle),
           ...passkeyNames(done.label, done.grant),
         }),
@@ -1505,7 +1511,7 @@
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: fromB64(challenge),
-          rpId: "localhost",
+          rpId: site.rpId,
           userVerification: "required",
           timeout: 120000,
         },
@@ -1537,7 +1543,7 @@
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: fromB64(challenge),
-          rpId: "localhost",
+          rpId: site.rpId,
           allowCredentials: credential ? [{ type: "public-key", id: fromB64(credential) }] : [],
           userVerification: "required",
           timeout: 120000,
@@ -1586,7 +1592,7 @@
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge: fromB64(challenge),
-          rp: { id: "localhost", name: "gonk" },
+          rp: { id: site.rpId, name: "gonk" },
           user: { id: user, ...passkeyNames(name, grant) },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           authenticatorSelection: { residentKey: "required", userVerification: "required" },
@@ -1659,7 +1665,7 @@
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: fromB64(challenge),
-          rpId: "localhost",
+          rpId: site.rpId,
           allowCredentials: [{ type: "public-key", id: fromB64(credential) }],
           userVerification: "required",
           timeout: 120000,
@@ -2106,8 +2112,26 @@
     const login = $("auth-login");
     if (!login) return; // a fragment, not a page
     if (location.hostname !== "localhost") {
+      try {
+        const res = await fetch("/auth/site", {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (res.ok) {
+          const said = await res.json();
+          if (said && typeof said.rpId === "string") site = { rpId: said.rpId, origin: String(said.origin || "") };
+        }
+      } catch (_) {
+        // No answer: the page is the local listener's, at `localhost`.
+      }
+    }
+    if (location.hostname !== site.rpId) {
       const note = $("auth-localhost");
-      note.href = location.href.replace(location.hostname, "localhost");
+      note.href = site.origin
+        ? site.origin + location.pathname + location.search + location.hash
+        : location.href.replace(location.hostname, site.rpId);
+      if (site.rpId !== "localhost") note.textContent = "Passkeys need " + site.rpId;
       note.hidden = false;
       return;
     }
