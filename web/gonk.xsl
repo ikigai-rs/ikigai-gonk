@@ -201,7 +201,7 @@
        Plain text with no script, since the command works without one. web/gonk.js points the
        sign-in buttons at it and takes it down once an invite link is open or a passkey exists. -->
   <xsl:template match="view:first-passkey">
-    <p id="first-passkey" class="first-passkey">No passkey is enrolled on this server yet, so signing in cannot work. First, where this server runs, run <code><xsl:value-of select="@command"/></code>, then open the link it prints in a browser on that machine.</p>
+    <p id="first-passkey" class="first-passkey">No passkey is enrolled on this server yet, so signing in cannot work. First, where this server runs, run <code><xsl:value-of select="@command"/></code>, then open the link it prints. The localhost link works in a browser on that machine; when a public origin is configured, the public link it also prints works from any browser.</p>
   </xsl:template>
 
   <!-- The header's ledger picker (ledger #1888, src/web.rs::ledger_menu). Every value here is

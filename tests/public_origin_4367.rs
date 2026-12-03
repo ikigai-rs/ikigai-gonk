@@ -474,3 +474,65 @@ fn each_config_error_refuses_the_start() {
         assert!(refused.contains(says), "{text}: {refused}");
     }
 }
+
+/// Ledger #4700: the page learns which site it is served as. `GET /auth/site` answers the
+/// local listener's `localhost` and the public listener's configured origin, signed out, so the
+/// page's passkey gate compares against it instead of the literal `localhost`.
+#[test]
+fn each_listener_tells_the_page_its_own_site() {
+    let server = Server::start();
+    let local = server.get(
+        server.local,
+        &format!("localhost:{}", server.local.port()),
+        "/auth/site",
+        None,
+    );
+    assert_eq!(local.status, 200, "{local:?}");
+    assert_eq!(
+        json(&local),
+        serde_json::json!({ "rpId": "localhost", "origin": server.local_origin() })
+    );
+    let public = server.get(server.public, HOST, "/auth/site", None);
+    assert_eq!(public.status, 200, "{public:?}");
+    assert_eq!(
+        json(&public),
+        serde_json::json!({ "rpId": HOST, "origin": ORIGIN })
+    );
+    // A Sink of it is refused: it is a read only.
+    let posted = server.public_json("/auth/site", "");
+    assert_ne!(posted.status, 200, "{posted:?}");
+}
+
+/// The page's half of ledger #4700, pinned as WIRING (`tests/browser/public_origin_4700.mjs`
+/// runs it): no ceremony names the literal `localhost`, and the gate compares the page's host
+/// against the site the server answered.
+#[test]
+fn the_page_gates_on_the_site_the_server_names() {
+    let js = include_str!("../web/gonk.js");
+    assert!(
+        js.contains("fetch(\"/auth/site\""),
+        "the page asks its site"
+    );
+    assert!(
+        js.contains("location.protocol === \"https:\""),
+        "only an https page asks: the local port's http pages make no new request"
+    );
+    assert!(
+        js.contains("location.hostname !== site.rpId"),
+        "the gate is the site's"
+    );
+    assert_eq!(
+        js.matches("rpId: \"localhost\"").count(),
+        1,
+        "only the default site names localhost"
+    );
+    assert_eq!(
+        js.matches("rpId: site.rpId").count(),
+        4,
+        "every get() and signal runs at the site"
+    );
+    assert!(
+        !js.contains("id: \"localhost\""),
+        "no creation is pinned to localhost"
+    );
+}
