@@ -6,6 +6,9 @@
 //! - [`an_idle_poll_asks_the_store_nothing`]: a poll that finds no change renders no list and
 //!   runs no store query: its two ledger reads are kernel cache hits.
 //! - [`a_reader_without_the_ledger_is_refused`].
+//! - Stage 2: [`the_ledgers_other_views_learn_of_a_close_and_a_label`] (the lifecycle, doctor
+//!   and label-group pages poll the same token) and [`measure_one_poll_on_4700_items`]
+//!   (`#[ignore]`, run by hand for the cost the PR reports).
 
 use std::sync::{Arc, Mutex};
 
@@ -201,4 +204,90 @@ fn the_page_redraw_holds_for_a_decision_in_progress() {
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }
+}
+
+/// Stage 2: the lifecycle, doctor and label-group pages show the same ledger's states and
+/// labels, so they poll the same token. A close (a state count) and a label (a group) made
+/// elsewhere each move it, and each page carries the part the redraw takes out of it.
+#[test]
+fn the_ledgers_other_views_learn_of_a_close_and_a_label() {
+    let (runtime, hub, http, _config) = served(3);
+    let first = rev(&runtime, &http);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    write(&runtime, &hub, "urn:iki:ledger:close", &[("item", "2")]);
+    let closed = rev(&runtime, &http);
+    assert_ne!(first, closed, "a close moves the lifecycle's counts: news");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:label",
+        &[("item", "3"), ("content", "urgent")],
+    );
+    let labeled = rev(&runtime, &http);
+    assert_ne!(closed, labeled, "a label moves a group: news");
+
+    const XSL: &str = include_str!("../web/gonk.xsl");
+    // The part each page's redraw takes out of the page it fetches.
+    for part in [
+        "<section id=\"lifecycle\" class=\"panel lifecycle\"",
+        "<section id=\"doctor\" class=\"panel doctor\"",
+        "<section class=\"panel\" id=\"group-page\"",
+    ] {
+        assert!(XSL.contains(part), "web/gonk.xsl: {part}");
+    }
+
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const VIEW_ROUTE = /^\\/l\\/([a-z0-9_-]+)\\/(lifecycle|doctor|group\\/label\\/[^/]+)\\/?$/;",
+        "const VIEW_PART = { lifecycle: \"lifecycle\", doctor: \"doctor\" };",
+        "const id = VIEW_PART[v[2]] || \"group-page\";",
+        "rev: \"/l/\" + v[1] + \"/rev\", url: location.pathname + location.search",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}
+
+/// The cost of one poll of `/l/default/rev` on a ledger of 4,700 items: cold, idle, and the
+/// first poll after a write. Run by hand:
+/// `cargo test --release --test page_rev_4682 measure -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand for the PR's numbers"]
+fn measure_one_poll_on_4700_items() {
+    let (runtime, hub, http, _config) = served(4700);
+    let trace = Arc::new(Collect::default());
+    let timed = |label: &str| {
+        hub.set_tracer(trace.clone());
+        let start = std::time::Instant::now();
+        rev(&runtime, &http);
+        let took = start.elapsed();
+        hub.clear_tracer();
+        let events = std::mem::take(&mut *trace.0.lock().unwrap());
+        let store = events
+            .iter()
+            .filter(|e| e.target.starts_with("urn:iki:store:"))
+            .count();
+        let renders = events
+            .iter()
+            .filter(|e| e.target.contains("xslt") || e.target.contains("transform"))
+            .count();
+        println!("{label}: {took:?}, {store} store requests, {renders} renders");
+        (store, renders)
+    };
+    timed("cold");
+    for _ in 0..3 {
+        assert_eq!(
+            timed("idle"),
+            (0, 0),
+            "an idle poll reads and renders nothing"
+        );
+    }
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:append",
+        &[("content", "filed elsewhere")],
+    );
+    timed("after a write");
+    assert_eq!(timed("idle again"), (0, 0));
 }

@@ -374,12 +374,28 @@
   // (`midDecision`, plus typed text and focus anywhere inside), and the hold is said once. A
   // redraw keeps focus where it was (it never runs with focus inside) and the scroll position,
   // and says "This page was updated." once per redraw, politely, in #status.
+  //
+  // Stage 2: the ledger's other views of the same data — its lifecycle (`/l/{L}/lifecycle`), its
+  // doctor (`/l/{L}/doctor`) and a label's group (`/l/{L}/group/label/{label}`) — answer to the
+  // same ledger token: every write that changes a state count, a doctor finding or a label
+  // stamps an item's `modified` or moves the count. They have no fragment of their own, so the
+  // redraw fetches the page itself and takes the one part (`#lifecycle`, `#doctor`,
+  // `#group-page`) out of it.
   const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
+  const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|group\/label\/[^/]+)\/?$/;
+  const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor" };
   let pageRev = null;
   let pageHeld = false;
   let pageTimer = null;
 
   function pagePart() {
+    const v = VIEW_ROUTE.exec(location.pathname);
+    if (v) {
+      const id = VIEW_PART[v[2]] || "group-page";
+      const elt = $(id);
+      if (!elt) return null;
+      return { elt, id, rev: "/l/" + v[1] + "/rev", url: location.pathname + location.search };
+    }
     const m = PAGE_ROUTE.exec(location.pathname);
     if (!m) return null;
     const ledger = "/l/" + m[1];
