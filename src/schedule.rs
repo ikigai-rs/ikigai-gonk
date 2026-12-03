@@ -2,7 +2,8 @@
 //! when configured, and can write only through the ledger's existing keyed append. It never
 //! executes the work it files.
 //!
-//! An existing open item bearing `schedule:<name>` blocks filing. The newest live item
+//! An existing open item bearing `schedule:<name>` or the taken-over sensor labels blocks
+//! filing in the target ledger. The newest live item
 //! bearing that label and a slot key for this schedule supplies the phase, whether open or
 //! closed. A new schedule is due at once. If several slots went by, only the current slot is
 //! tried. The append stores its `<name>:<slot>` key atomically with the item.
@@ -41,6 +42,7 @@ const JSON: &str = "application/json";
 const PLAIN: &str = "text/plain";
 const RESULTS: &str = "application/sparql-results+json";
 const LABEL_PREFIX: &str = "schedule:";
+const MAX_RETRY_MS: u64 = 5 * 60_000;
 
 /// A checked schedule declaration. The reserved identity label is added to `labels` on append.
 #[derive(Clone, Debug, Serialize)]
@@ -145,9 +147,13 @@ impl Schedule {
         })
     }
 
-    /// The slot due now, aligned to the last filing (or to the epoch before any filing).
-    fn slot(&self, now: u64, last: Option<u64>) -> Option<u64> {
-        let first = last.map_or(0, |at| at.saturating_add(self.interval_ms));
+    fn first_due(&self, phase: Option<u64>) -> u64 {
+        phase.map_or(0, |at| at.saturating_add(self.interval_ms))
+    }
+
+    /// The slot due now, aligned to the filing phase (or to the epoch before any filing).
+    fn slot(&self, now: u64, phase: Option<u64>) -> Option<u64> {
+        let first = self.first_due(phase);
         now.checked_sub(first)
             .map(|elapsed| first + elapsed / self.interval_ms * self.interval_ms)
     }
@@ -186,6 +192,11 @@ impl Schedule {
         let graph = Ledger::parse(&self.ledger).expect("checked ledger").graph();
         let label = self.label();
         let name = &self.name;
+        let legacy = self.when().map_or_else(String::new, |script| {
+            // As with the schedule name, validation restricts script names to literal-safe text.
+            let sensor = sensor::LABEL;
+            format!(r#"UNION {{ ?open ledger:label "{sensor}", "{script}" . }}"#)
+        });
         let query = format!(
             r#"PREFIX ledger: <https://ikigai-rs.dev/ns/ledger#>
                SELECT ?last ?open WHERE {{
@@ -196,7 +207,9 @@ impl Schedule {
                  }} ORDER BY DESC(?last) LIMIT 1 }}
                  UNION
                  {{ SELECT ?open WHERE {{
-                   ?open a ledger:Item ; ledger:label "{label}" ; ledger:status ledger:open .
+                   ?open a ledger:Item ; ledger:status ledger:open .
+                   {{ ?open ledger:label "{label}" . }}
+                   {legacy}
                  }} ORDER BY ?open LIMIT 1 }}
                }}"#,
         );
@@ -280,8 +293,41 @@ fn inline(text: &str) -> ArgRef {
 #[derive(Clone, Default)]
 struct Health {
     next: Option<u64>,
+    last_seen: Option<u64>,
+    rebased: Option<RebasedPhase>,
     failures: u64,
     error: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct RebasedPhase {
+    filing: u64,
+    anchor: u64,
+}
+
+impl Health {
+    fn observe(&mut self, now: u64) {
+        if self.last_seen.is_some_and(|seen| now < seen) {
+            // A cached wall-clock deadline (and any prior rebase) predates this clock step.
+            self.next = None;
+            self.rebased = None;
+        }
+        self.last_seen = Some(now);
+    }
+
+    fn rebase(&self, last: Option<u64>, now: u64) -> Option<RebasedPhase> {
+        let filing = last?;
+        // Anchor a future filing once, including on startup. Re-clamping to now at every
+        // attempt would move the deadline forward forever until the clock catches up.
+        self.rebased
+            .filter(|phase| phase.filing == filing)
+            .or_else(|| {
+                (filing > now).then_some(RebasedPhase {
+                    filing,
+                    anchor: now,
+                })
+            })
+    }
 }
 
 struct Job {
@@ -295,10 +341,14 @@ impl Job {
     }
 
     /// Return the next timer deadline. A tick with an open item or a false condition is not
-    /// a failure. A ledger or query error delays retries by one cadence without losing phase.
+    /// a failure. An error retries after at most five minutes without moving the filing phase.
     async fn step(&self, hub: &Kernel, backend: &dyn Backend, now: u64) -> u64 {
-        if let Some(next) = self.health().next.filter(|&next| next > now) {
-            return next;
+        {
+            let mut health = self.health.lock().expect("schedule health");
+            health.observe(now);
+            if let Some(next) = health.next.filter(|&next| next > now) {
+                return next;
+            }
         }
         let result = self.attempt(hub, backend, now).await;
         let mut health = self.health.lock().expect("schedule health");
@@ -312,7 +362,7 @@ impl Job {
                 eprintln!("ikigai-gonk: schedule {}: {error}", self.schedule.name);
                 health.failures = health.failures.saturating_add(1);
                 health.error = Some(error);
-                now.saturating_add(self.schedule.interval_ms)
+                now.saturating_add(self.schedule.interval_ms.min(MAX_RETRY_MS))
             }
         };
         health.next = Some(next);
@@ -322,11 +372,13 @@ impl Job {
     async fn attempt(&self, hub: &Kernel, backend: &dyn Backend, now: u64) -> Result<u64, String> {
         let schedule = &self.schedule;
         let state = schedule.ledger_state(hub).await?;
-        let Some(slot) = schedule.slot(now, state.last) else {
-            return Ok(state
-                .last
-                .expect("a future filing phase")
-                .saturating_add(schedule.interval_ms));
+        let phase = {
+            let mut health = self.health.lock().expect("schedule health");
+            health.rebased = health.rebase(state.last, now);
+            health.rebased.map(|phase| phase.anchor).or(state.last)
+        };
+        let Some(slot) = schedule.slot(now, phase) else {
+            return Ok(schedule.first_due(phase));
         };
         if state.open.is_none() {
             let fire = match schedule.when() {
@@ -447,16 +499,23 @@ struct Row<'a> {
 
 impl<'a> Row<'a> {
     async fn read(job: &'a Job, hub: &Kernel, now: u64) -> Self {
-        let health = job.health();
+        let mut health = job.health();
+        health.observe(now);
         let (state, ledger_error) = match job.schedule.ledger_state(hub).await {
             Ok(state) => (state, None),
             Err(error) => (LedgerState::default(), Some(error)),
         };
         let due = match state.last {
-            Some(at) => Some(
-                at.saturating_add(job.schedule.interval_ms)
-                    .max(health.next.unwrap_or(0)),
-            ),
+            Some(at) => {
+                let phase = health
+                    .rebase(Some(at), now)
+                    .map_or(at, |phase| phase.anchor);
+                Some(
+                    job.schedule
+                        .first_due(Some(phase))
+                        .max(health.next.unwrap_or(0)),
+                )
+            }
             None => health
                 .next
                 .or_else(|| ledger_error.is_none().then_some(now)),
@@ -798,6 +857,103 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_condition_retries_within_the_slot_and_files_once() {
+        let f = Fixture::new(
+            r#"gonk.schedule.upkeep = "every=24h ledger=crew labels=work when=harness-upkeep""#,
+        );
+        let retry = FIRST + 300_000;
+        let next = f.step(f.job(), FIRST);
+        assert_eq!(f.job().health().failures, 1);
+        assert!(f.items("crew").items.is_empty());
+        f.publish(
+            "harness-upkeep",
+            "ASK FROM <urn:iki:ledger:graph:default> WHERE { ?s ?p ?o }",
+        );
+        f.issue(
+            Verb::Sink,
+            "urn:iki:ledger:default:append",
+            &[("content", "A fact to find")],
+        );
+        f.step(f.job(), retry - 1);
+        assert!(f.items("crew").items.is_empty());
+        f.step(f.job(), retry);
+        assert_eq!(f.items("crew").items.len(), 1, "retry deadline was {next}");
+        assert_eq!(next, retry);
+        assert_eq!(f.job().health().failures, 0);
+        let item = f.items("crew").items.remove(0);
+        let slot = FIRST / (24 * HOUR) * (24 * HOUR);
+        assert_eq!(item.key, Some(format!("upkeep:{slot}")));
+        f.close(&item.iri);
+        f.step(f.job(), retry + 300_000);
+        assert_eq!(f.items("crew").items.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_short_schedule_retries_after_one_cadence() {
+        let f = Fixture::new(
+            r#"gonk.schedule.upkeep = "every=1m ledger=crew labels=work when=harness-upkeep""#,
+        );
+        assert_eq!(f.step(f.job(), FIRST), FIRST + 60_000);
+        assert_eq!(f.job().health().failures, 1);
+    }
+
+    #[test]
+    fn a_backward_clock_step_waits_at_most_one_cadence() {
+        for restart in [false, true] {
+            let f = Fixture::new(HOURLY);
+            f.step(f.job(), FIRST);
+            f.close(&f.items("crew").items[0].iri);
+
+            // Exercise both an old cached deadline and startup from a future ledger timestamp.
+            let restarted = Schedules::new(parse_config(HOURLY).unwrap(), f.scripts.backend());
+            let job = if restart { &restarted.jobs[0] } else { f.job() };
+            let rolled_back = FIRST - 3 * HOUR;
+            let due = rolled_back + HOUR;
+            assert_eq!(f.step(job, rolled_back), due);
+            assert_eq!(f.step(job, due - 1), due);
+            let row = block_on(Row::read(job, &f.hub, due - 1));
+            assert_eq!(row.last_firing, Some(sensor::date_time(FIRST)));
+            assert_eq!(row.next_run_due, Some(sensor::date_time(due)));
+            assert_eq!(f.items("crew").items.len(), 1);
+            f.step(job, due);
+            assert_eq!(f.items("crew").items.len(), 2);
+        }
+    }
+
+    #[test]
+    fn an_open_legacy_sensor_item_blocks_its_named_schedule() {
+        let f = Fixture::new(
+            r#"gonk.schedule.upkeep = "every=1h ledger=crew labels=work when=harness-upkeep""#,
+        );
+        f.publish(
+            "harness-upkeep",
+            "ASK FROM <urn:iki:ledger:graph:default> WHERE { ?s ?p ?o }",
+        );
+        f.issue(
+            Verb::Sink,
+            "urn:iki:ledger:default:append",
+            &[("content", "A fact to find")],
+        );
+        let legacy = sensor::Sensors::new(f.scripts.backend(), None, Some("crew".into()));
+        assert!(block_on(legacy.tick(&f.hub, FIRST))[0].fired);
+        let legacy_item = f.items("crew").items.remove(0);
+        let next = f.step(f.job(), FIRST);
+        assert_eq!(f.items("crew").items.len(), 1);
+        let row = block_on(Row::read(f.job(), &f.hub, FIRST));
+        assert_eq!(row.open_item.as_deref(), Some(legacy_item.iri.as_str()));
+        assert_eq!(row.last_firing, None);
+        f.close(&legacy_item.iri);
+        // A script label alone does not identify a legacy sensor filing.
+        f.issue(
+            Verb::Sink,
+            "urn:iki:ledger:crew:append",
+            &[("content", "Related work"), ("labels", "harness-upkeep")],
+        );
+        f.step(f.job(), next);
+        assert_eq!(f.items("crew").items.len(), 3);
+    }
+
+    #[test]
     fn a_select_condition_can_bind_the_tick_time() {
         let f = Fixture::new(
             r#"gonk.schedule.upkeep = "every=1m ledger=crew labels=work when=harness-upkeep""#,
@@ -875,11 +1031,11 @@ mod tests {
         );
         let one = format!("{NAME}upkeep");
         f.step(f.job(), FIRST);
-        f.at(FIRST + HOUR + 1);
+        f.at(FIRST + 300_001);
         let row: Value =
             serde_json::from_slice(&f.issue(Verb::Source, &one, &[("as", JSON)])).unwrap();
         assert_eq!(row["failures_in_a_row"], 1);
-        assert_eq!(row["next_run_due"], sensor::date_time(FIRST + HOUR));
+        assert_eq!(row["next_run_due"], sensor::date_time(FIRST + 300_000));
         assert_eq!(row["overdue"], true);
         let text = String::from_utf8(f.issue(Verb::Source, STATUS, &[])).unwrap();
         assert!(text.contains("OVERDUE"), "{text}");
@@ -901,11 +1057,11 @@ mod tests {
             "urn:iki:ledger:default:append",
             &[("content", "A fact to find")],
         );
-        f.step(f.job(), FIRST + HOUR + 1);
+        f.step(f.job(), FIRST + 300_001);
         let row: Value =
             serde_json::from_slice(&f.issue(Verb::Source, &one, &[("as", JSON)])).unwrap();
         assert_eq!(row["failures_in_a_row"], 0);
-        assert_eq!(row["last_firing"], sensor::date_time(FIRST + HOUR + 1));
+        assert_eq!(row["last_firing"], sensor::date_time(FIRST + 300_001));
         assert_eq!(row["open_item"], f.items("crew").items[0].iri);
     }
 }
