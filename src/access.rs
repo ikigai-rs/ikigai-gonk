@@ -28,6 +28,7 @@
 //! | `outcome` | `ok`, or the kernel's error kind (`denied`, `not-found`, `invalid-argument`, …) |
 //! | `bytes` | the representation's body length; absent on an error |
 //! | `dur` | milliseconds, from the door's issue to its answer |
+//! | `wait` | milliseconds the request's store evaluations queued, summed (ledger #4721, #4729); absent when the request made no store evaluation, a cached read among them |
 //! | `principal` | who, as THIS door authenticated them: [`OWNER_PRINCIPAL`] on the socket; the client's `urn:iki:host:gonk:client:<fingerprint>` on QUIC; a signed-in passkey's IRI on HTTP; `anon` for anyone the door did not authenticate, on a read as on a write — explicit, so "nobody said who" is in the record |
 //! | `credential` | how the door knew: `log:socketOwner`, `log:clientCertificate`, `log:passkey`, `log:anonymous` |
 //! | `q` | HTTP only: the request's arguments AS SERVED, percent-encoded; absent when none. The caller's query, plus every declared default the kernel filled in before dispatch (core 0.1.104+, ledger #19) |
@@ -53,7 +54,13 @@
 //! every resolution, cached reads included, on the ledger's microsecond read path, and not per
 //! call either: none of the three transport crates offers a seam to issue a request through
 //! `Kernel::issue_traced`, so the kernel's own resolutions are not in the segment. The door
-//! line is. And a write to the log goes through `FileSink` with `std::fs`, never by resolving,
+//! line is.
+//!
+//! ★ **The one traced issue is the hub's, and it logs nothing** (ledger #4721, #4729): while a
+//! line is open, each hub read the request makes (`doors::Forward`) is issued through
+//! `Kernel::issue_traced` with an `ikigai_log::WaitTally` that forwards no event, so the store's
+//! `wait` notes reach the line's `wait=` column and nothing else is recorded. With the log off
+//! no tally is open and the hub is issued untraced. And a write to the log goes through `FileSink` with `std::fs`, never by resolving,
 //! so it can never be a trace event of its own (the recursion hazard the log's T5 brief named).
 //!
 //! # The segments: where, who reads them, and the backup
@@ -527,6 +534,44 @@ impl Space for Logged {
     }
 }
 
+tokio::task_local! {
+    /// The `wait=` tally of the door line this task is answering, if one is open: opened by
+    /// [`tallied`] around a request that arrived at a door, added to by [`add_wait`].
+    static WAITED: Arc<Mutex<Option<u64>>>;
+}
+
+/// `work`, with a fresh `wait=` tally open around it, and the milliseconds the store
+/// evaluations it issued queued, summed: `None` when none reported a wait (no store evaluation,
+/// or every read it made was a cache hit).
+///
+/// A task-local, as [`crate::budget::within_run`] carries a script run's budget: the kernel
+/// issues a page's sub-requests on the task that issued the page, so every hub read a request
+/// makes ([`crate::doors`]' `Forward`) adds to the tally of the line that request writes.
+async fn tallied<F: std::future::Future>(work: F) -> (F::Output, Option<u64>) {
+    let tally = Arc::new(Mutex::new(None));
+    let output = WAITED.scope(Arc::clone(&tally), work).await;
+    let waited = *tally.lock().unwrap_or_else(|e| e.into_inner());
+    (output, waited)
+}
+
+/// Whether this task is answering a door line that takes a `wait=` ([`tallied`]): when it is
+/// not (the access log is off, or the request is the hub's own), a hub read is issued untraced
+/// and costs nothing more.
+pub(crate) fn tallying() -> bool {
+    WAITED.try_with(|_| ()).is_ok()
+}
+
+/// Add `waited_ms` (a hub read's [`ikigai_log::WaitTally::waited_ms`]) to the tally of the door
+/// line this task is answering. Nothing when no tally is open, or when the read reported no
+/// wait; saturating, as `ikigai-log`'s own sum is.
+pub(crate) fn add_wait(waited_ms: Option<u64>) {
+    let Some(ms) = waited_ms else { return };
+    let _ = WAITED.try_with(|tally| {
+        let mut total = tally.lock().unwrap_or_else(|e| e.into_inner());
+        *total = Some(total.unwrap_or(0).saturating_add(ms));
+    });
+}
+
 /// The endpoint [`Logged`] resolves to: the real one, timed.
 ///
 /// ⚠ A fresh wrapper per resolution, so the kernel's floor memo (keyed on the endpoint's
@@ -550,13 +595,14 @@ impl Timed {
         started: SystemTime,
         clock: Instant,
         answer: std::result::Result<usize, &Error>,
+        waited_ms: Option<u64>,
     ) {
         let dur_ms = clock.elapsed().as_millis();
         if self
             .log
             .writes(inv.request.target.as_str(), answer.is_ok(), dur_ms)
         {
-            let access = access(
+            let mut access = access(
                 millis(started),
                 self.log.door,
                 inv.request,
@@ -564,6 +610,9 @@ impl Timed {
                 answer,
                 dur_ms,
             );
+            if let Some(waited_ms) = waited_ms {
+                access = access.wait_ms(waited_ms);
+            }
             self.log.record.access(&access);
         }
     }
@@ -578,8 +627,14 @@ impl Endpoint for Timed {
         }
         let started = SystemTime::now();
         let clock = Instant::now();
-        let answer = self.inner.invoke(inv).await;
-        self.record(inv, started, clock, answer.as_ref().map(|r| r.bytes.len()));
+        let (answer, waited_ms) = tallied(self.inner.invoke(inv)).await;
+        self.record(
+            inv,
+            started,
+            clock,
+            answer.as_ref().map(|r| r.bytes.len()),
+            waited_ms,
+        );
         answer
     }
 
@@ -593,11 +648,11 @@ impl Endpoint for Timed {
         }
         let started = SystemTime::now();
         let clock = Instant::now();
-        let answer = self.inner.invoke_body(inv).await;
+        let (answer, waited_ms) = tallied(self.inner.invoke_body(inv)).await;
         let bytes = answer
             .as_ref()
             .map(|r| r.bytes.len_hint().map_or(0, |n| n as usize));
-        self.record(inv, started, clock, bytes);
+        self.record(inv, started, clock, bytes, waited_ms);
         answer
     }
 
