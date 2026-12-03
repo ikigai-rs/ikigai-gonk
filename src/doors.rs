@@ -36,10 +36,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ikigai_core::{
-    Bindings, Body, CachePolicy, Capability, Description, Endpoint, EndpointSpace, EntryFacts,
-    Expiry, Fallback, Invocation, Iri, Kernel, Representation, Request, Resolution, Resolved,
-    Result, Scope, Space, SpaceEntry, SpaceKind, SystemClock, Topology, Verb,
+    Bindings, Body, BodyIssue, CachePolicy, Capability, Description, Endpoint, EndpointSpace,
+    EntryFacts, Expiry, Fallback, Invocation, Iri, Kernel, Representation, Request, Resolution,
+    Resolved, Result, Scope, Space, SpaceEntry, SpaceKind, SystemClock, Topology, Verb,
 };
+use ikigai_log::WaitTally;
 use ikigai_vocab::TurtleRenderer;
 use ikigai_web::{
     AdmitFn, CapFn, EdgeConfig, EndpointHeader, HttpRequest, PrincipalFn, Refusal, Route,
@@ -267,8 +268,23 @@ impl Forward {
 
 #[async_trait]
 impl Endpoint for Forward {
+    /// ★ Issued TRACED when the door line this request writes takes a `wait=` (ledger #4721,
+    /// #4729): a [`WaitTally`] collects the `wait` notes the store's evaluations make inside the
+    /// hub, and its sum goes to the line's tally ([`crate::access::add_wait`]), answered or
+    /// refused. With no tally open (the access log off) the hub is issued as before.
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
-        let answer = self.hub.issue(self.request(inv), inv.capability).await?;
+        let request = self.request(inv);
+        let answer = if crate::access::tallying() {
+            let tally = Arc::new(WaitTally::new());
+            let answer = self
+                .hub
+                .issue_traced(request, inv.capability, Arc::clone(&tally) as _)
+                .await;
+            crate::access::add_wait(tally.waited_ms());
+            answer?
+        } else {
+            self.hub.issue(request, inv.capability).await?
+        };
         Ok(if self.wire {
             for_the_wire(answer)
         } else {
@@ -280,10 +296,22 @@ impl Endpoint for Forward {
     /// stream (the backup archive's download, a file) reaches the door as that body, rather
     /// than being collected by the hub under its default stream budget first.
     async fn invoke_body(&self, inv: &Invocation<'_>) -> Result<Representation<Body>> {
-        let answer = self
-            .hub
-            .issue_body(self.request(inv), inv.capability)
-            .await?;
+        let request = self.request(inv);
+        let answer = if crate::access::tallying() {
+            let tally = Arc::new(WaitTally::new());
+            let answer = self
+                .hub
+                .issue_body_with(
+                    request,
+                    inv.capability,
+                    BodyIssue::new().traced(Arc::clone(&tally) as _),
+                )
+                .await;
+            crate::access::add_wait(tally.waited_ms());
+            answer?
+        } else {
+            self.hub.issue_body(request, inv.capability).await?
+        };
         Ok(if self.wire {
             for_the_wire(answer)
         } else {
