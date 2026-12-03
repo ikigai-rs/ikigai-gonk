@@ -10,6 +10,7 @@
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
 import assert from "node:assert/strict";
+import { signedAct } from "./signed_act.mjs";
 
 const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
 const port = 20000 + Math.floor(Math.random() * 20000);
@@ -80,18 +81,7 @@ try {
   await page.locator("#auth-who").waitFor();
 
   const writer = await context.newPage();
-  const act = async (fields) => {
-    await writer.goto(`${base}/l/default`);
-    const status = await writer.evaluate(async (fields) => {
-      const response = await fetch("/act", {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams(fields).toString(),
-      });
-      return response.status;
-    }, fields);
-    assert.ok(status < 400, `the write answered ${status}: ${JSON.stringify(fields)}`);
-  };
+  const act = signedAct(writer, base);
   await act({ _ledger: "default", _action: "append", content: "first sample" });
   await act({ _ledger: "default", _action: "append", content: "second sample" });
   await act({ _ledger: "default", _action: "claim", item: "1", content: "sample-agent" });
