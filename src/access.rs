@@ -12,8 +12,8 @@
 //! startup banner and fatal errors only, so each request has one record:
 //!
 //! ```text
-//! 2026-11-10T14:03:12.345Z log:Access urn:iki:gonk:page:queue seq=12 door=http verb=source outcome=ok bytes=48213 dur=231 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous
-//! 2026-11-10T14:03:12.410Z log:Access urn:iki:ledger:items seq=13 door=socket verb=source outcome=ok bytes=5120 dur=3 principal=urn:iki:host:gonk:owner credential=https://ikigai-rs.dev/ns/log#socketOwner
+//! 2026-11-10T14:03:12.345Z log:Access urn:iki:gonk:page:queue seq=12 door=http verb=source outcome=ok bytes=48213 dur=231 wait=4 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous
+//! 2026-11-10T14:03:12.410Z log:Access urn:iki:ledger:items seq=13 door=socket verb=source outcome=ok bytes=5120 dur=3 wait=0 principal=urn:iki:host:gonk:owner credential=https://ikigai-rs.dev/ns/log#socketOwner
 //! ```
 //!
 //! The columns are the helper's and are declared in `ikigai-log`'s vocabulary, so a segment

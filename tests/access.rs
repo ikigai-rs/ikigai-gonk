@@ -195,12 +195,12 @@ fn the_http_door_writes_one_line_per_request() {
             "RFC 3339 with milliseconds first: {line}"
         );
         assert_eq!(parts[1], "log:Access", "{line}");
-        // `bytes` only on an answer and `q` only with arguments; the rest on every line, in
-        // the helper's order.
+        // `bytes` only on an answer, `q` only with arguments and `wait` only when the request
+        // made a store evaluation (ledger #4729); the rest on every line, in the helper's order.
         let keys: Vec<String> = columns(line)
             .into_iter()
             .map(|(k, _)| k)
-            .filter(|k| k != "bytes" && k != "q")
+            .filter(|k| k != "bytes" && k != "q" && k != "wait")
             .collect();
         assert_eq!(
             keys,
@@ -225,6 +225,10 @@ fn the_http_door_writes_one_line_per_request() {
             .expect("dur is milliseconds");
     }
 
+    // The ledger page's hub reads are store evaluations: its line says how long they queued.
+    value(&page, "wait")
+        .parse::<u64>()
+        .expect("wait is milliseconds");
     assert_eq!(value(&page, "verb"), "source");
     assert_eq!(value(&page, "outcome"), "ok");
     assert!(
