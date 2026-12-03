@@ -1,12 +1,17 @@
-//! Ledger [#4682](http://localhost:1062/l/default/item/4682), group 3: the Harness pages'
-//! revision token (`/rev/harness`), the Queue's `data-rev` generalized to `/harness` and its
-//! control, guide, incident, coverage and firing pages.
+//! Ledger [#4682](http://localhost:1062/l/default/item/4682), groups 3 and 5, over a watched
+//! scratch repository: the Harness pages' revision token (`/rev/harness`, `/harness` and its
+//! control, guide, incident, coverage and firing pages) and the browse pages' (`/rev/browse`,
+//! the root watch's epoch), the Queue's `data-rev` generalized.
 //!
 //! - [`a_firing_and_an_edit_move_the_token_and_nothing_else_does`]: a firing appended to the
 //!   git-ignored segment and an edit to `harness.ttl` each move it; with no change it stands.
 //! - [`a_reader_without_the_root_reads_nothing_of_it`]: under a grant without the root, the
 //!   token reads no file, so a change there is no news to that reader.
 //! - [`the_harness_pages_are_wired_to_the_same_redraw`]: the part and the route (a source check).
+//! - [`an_edit_in_the_root_moves_the_browse_token_and_nothing_else_does`]: a file written in the
+//!   root moves its epoch, read through `/rev/browse?root=`, with no store read; idle, it stands.
+//! - [`the_roots_token_is_the_readable_roots_and_an_outsider_learns_nothing`].
+//! - [`the_browse_pages_are_wired_to_the_same_redraw`] (a source check).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,7 +51,6 @@ fn scratch() -> TempDir {
 
 struct Served {
     http: Arc<Kernel>,
-    _watch: RootWatch,
     _config: TempDir,
 }
 
@@ -84,7 +88,7 @@ fn served(dir: &TempDir) -> Served {
         )),
         rules: ikigai_gonk::rules::DEFAULT_RULES.into(),
         queue: ikigai_gonk::config::QueuePolicy::default(),
-        epochs: None,
+        epochs: Some(watch.epochs()),
         holder_aliases: Default::default(),
         display: Default::default(),
         page_assets: Default::default(),
@@ -93,9 +97,10 @@ fn served(dir: &TempDir) -> Served {
         faces: Vec::new(),
         inquiry: None,
     });
+    // The watch, applying what the platform reports, as `main` runs it.
+    watch.spawn(Arc::clone(&hub));
     Served {
         http: Arc::new(doors::http_kernel(hub, web::space(face))),
-        _watch: watch,
         _config: config,
     }
 }
@@ -109,11 +114,15 @@ fn root_reader() -> Capability {
 impl Served {
     /// What `/rev/harness` answers `cap`: the token in its `data-rev`.
     fn rev(&self, cap: &Capability) -> String {
-        let request = Request::new(
-            Verb::Source,
-            Iri::parse("urn:iki:gonk:fragment:rev:harness").unwrap(),
-        )
-        .with_arg("root", ArgRef::Inline(b"demo".to_vec()));
+        self.token("urn:iki:gonk:fragment:rev:harness", Some("demo"), cap)
+    }
+
+    /// What the token resource `iri` answers `cap`, for `root`: its `data-rev`.
+    fn token(&self, iri: &str, root: Option<&str>, cap: &Capability) -> String {
+        let mut request = Request::new(Verb::Source, Iri::parse(iri).unwrap());
+        if let Some(root) = root {
+            request = request.with_arg("root", ArgRef::Inline(root.as_bytes().to_vec()));
+        }
         // A composition nests further than a debug build fits in a test thread's stack.
         let (http, cap) = (&*self.http, cap.clone());
         let html = std::thread::scope(|s| {
@@ -210,6 +219,67 @@ fn the_harness_pages_are_wired_to_the_same_redraw() {
         "const HARNESS_ROUTE = /^\\/harness(?:\\/(?:control|guide|incident|coverage|firing)\\/[^/]+)?\\/?$/;",
         "rev: \"/rev/harness\" + (root ? \"?root=\" + encodeURIComponent(root) : \"\"),",
         "const headers = { \"HX-Request\": \"true\", Accept: \"text/html\" };",
+    ] {
+        assert!(JS.contains(wired), "web/gonk.js: {wired}");
+    }
+}
+
+// ---------------------------------------------------------------- group 5: the browse pages
+
+const BROWSE: &str = "urn:iki:gonk:fragment:rev:browse";
+
+#[test]
+fn an_edit_in_the_root_moves_the_browse_token_and_nothing_else_does() {
+    let dir = scratch();
+    let served = served(&dir);
+    let first = served.token(BROWSE, Some("demo"), &root_reader());
+    assert!(first.starts_with("demo="), "the root's epoch: {first}");
+    assert_eq!(
+        first,
+        served.token(BROWSE, Some("demo"), &root_reader()),
+        "no change, no news"
+    );
+    std::fs::write(dir.path().join("README.md"), "# Demo\n").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut now = first.clone();
+    while now == first && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        now = served.token(BROWSE, Some("demo"), &root_reader());
+    }
+    assert_ne!(first, now, "a file a listing can see is news");
+    let outsider = Capability::scoped(grants_for("default", Authority::Read).unwrap());
+    assert_eq!(
+        served.token(BROWSE, Some("demo"), &outsider),
+        "-",
+        "a reader without the root learns nothing of its epoch"
+    );
+}
+
+#[test]
+fn the_roots_token_is_the_readable_roots_and_an_outsider_learns_nothing() {
+    let dir = scratch();
+    let served = served(&dir);
+    assert_eq!(served.token(BROWSE, None, &root_reader()), "demo");
+    let outsider = Capability::scoped(grants_for("default", Authority::Read).unwrap());
+    assert_eq!(served.token(BROWSE, None, &outsider), "");
+}
+
+/// ⚠ A source check: the roots page's part, the region a repository's view is redrawn in, and
+/// the compare that keeps a change elsewhere in the root from redrawing an unchanged view.
+#[test]
+fn the_browse_pages_are_wired_to_the_same_redraw() {
+    const XSL: &str = include_str!("../web/gonk.xsl");
+    assert!(XSL
+        .contains("<section id=\"roots\" class=\"panel roots\" aria-labelledby=\"roots-title\">"));
+    const JS: &str = include_str!("../web/gonk.js");
+    for wired in [
+        "const BROWSE_ROUTE = /^\\/browse(?:\\/(.*))?$/;",
+        "rev: \"/rev/browse?root=\" + encodeURIComponent(root[1]),",
+        "url: \"/k?c=\" + encodeURIComponent(\"source \" + iri + args + \" as=text/html\"),",
+        "if (fresh === pageSeen) return;",
+        "if (fresh !== null && fresh === pageSeen) return;",
+        "if (part.elt.getAttribute(\"data-view-url\") !== location.pathname + location.search) return;",
+        ".ajax(\"GET\", part.url, { target: part.elt, swap: \"innerHTML\" })",
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }

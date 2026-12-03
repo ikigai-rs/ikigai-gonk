@@ -384,6 +384,12 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
         )
         .bind(template(rev::VIEWS_TEMPLATE), rev::ViewsRev)
         .bind(
+            template(rev::BROWSE_TEMPLATE),
+            rev::BrowseRev {
+                web: Arc::clone(&web),
+            },
+        )
+        .bind(
             template(rev::STALLED_TEMPLATE),
             rev::AggregateRev {
                 web: Arc::clone(&web),

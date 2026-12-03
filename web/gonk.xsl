@@ -1598,7 +1598,7 @@
   </xsl:template>
 
   <xsl:template name="roots">
-    <section class="panel roots" aria-labelledby="roots-title">
+    <section id="roots" class="panel roots" aria-labelledby="roots-title">
       <h1 id="roots-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>

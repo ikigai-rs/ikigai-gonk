@@ -437,3 +437,83 @@ impl Endpoint for ViewsRev {
             .output(HTML)
     }
 }
+
+// ------------------------------------------------------------------------------- the browse
+
+/// The browse pages' token (`/browse` and `/browse/{+iri}`), bound in [`super::space`] and
+/// routed at [`BROWSE_PATH`].
+pub const BROWSE_TEMPLATE: &str = "urn:iki:gonk:fragment:rev:browse";
+/// Where the HTTP door routes it.
+pub const BROWSE_PATH: &str = "/rev/browse";
+
+/// The browse pages' token (ledger #4682, group 5), answered from the root watch's epochs
+/// ([`crate::watch::Epochs`]) with no read at all:
+///
+/// - with `root=` (a page under `/browse/urn:repo:{root}:…`): `{root}={epoch}`. The epoch rises
+///   whenever the watch cuts the root's narrow thread (what a listing or a file read can see)
+///   and after every browse write naming the root (an annotation), so it moves for everything
+///   such a page shows; it also moves for a change elsewhere in the same root, and the page
+///   then finds its part unchanged and redraws nothing (`web/gonk.js` compares).
+///   A root this caller may not read answers `-`, the same as a server with no watch;
+/// - without (`/browse`, the roots this caller may read): their names, joined, so a root
+///   mounted or unmounted while gonk runs, or a grant gained or lost, is news.
+pub(crate) fn browse_rev(inv: &Invocation<'_>, web: &Web) -> Result<String> {
+    let asked = inv
+        .optional_str("root")?
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    Ok(match asked {
+        Some(root) if crate::k::reads_root(inv.capability, root) => {
+            let epoch = web.epochs.as_ref().and_then(|e| e.stamp(root));
+            match epoch {
+                Some(n) => format!("{root}={n}"),
+                None => format!("{root}=-"),
+            }
+        }
+        Some(_) => "-".to_string(),
+        None => crate::k::readable_roots(web, inv.capability).join(";"),
+    })
+}
+
+/// The browse pages' token endpoint: the root watch's epoch, or the readable roots' names.
+pub struct BrowseRev {
+    /// The page's own state: the roots and the watch's epochs.
+    pub web: Arc<Web>,
+}
+
+#[async_trait]
+impl Endpoint for BrowseRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "a revision answers Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        Ok(token_html(&browse_rev(inv, &self.web)?))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-browse"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("The browse pages' revision token")
+            .summary(
+                "With a root, that root's watch epoch (it rises when a file a listing can see \
+                 changes, or an annotation is written); without, the names of the roots the \
+                 viewer may read. And how often a page should ask. A page redraws only when it \
+                 changes.",
+            )
+            .verb(Verb::Source)
+            .input(
+                arg(
+                    "root",
+                    "The browse root the page shows, `urn:repo:{root}:…`.",
+                )
+                .optional(),
+            )
+            .output(HTML)
+    }
+}

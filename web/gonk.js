@@ -414,12 +414,47 @@
   // it is.
   const VIEWS_ROUTE = /^\/views\/?$/;
   const NAMED_VIEW_ROUTE = /^\/view\/[^/]+\/?$/;
+  // Group 5: the roots (`/browse`, part `#roots`, token `/rev/browse`: the names of the roots
+  // this viewer may read) and a repository's view (`/browse/urn:repo:{root}:…`, token
+  // `/rev/browse?root=`: the root watch's epoch). The view lives INSIDE `#browse`, loaded from the
+  // `/k` adapter, so it is redrawn from there, through htmx as a person's navigation is, so the
+  // region's own handlers (line links, the file's items, the history) run as they do for that.
+  // The epoch moves for a change anywhere in the root, so a view whose answer is unchanged is not
+  // redrawn: every part is compared with what was last drawn (`pageSeen`) before it is replaced.
+  // `/k` itself is the adapter those views are read through, never a page of its own.
+  const BROWSE_ROUTE = /^\/browse(?:\/(.*))?$/;
   let pageRev = null;
+  // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
+  // skipped, and says nothing.
+  let pageSeen = null;
   let pageHeld = false;
   let pageTimer = null;
   let pageGen = 0;
 
   function pagePart() {
+    const b = BROWSE_ROUTE.exec(location.pathname);
+    if (b) {
+      if (!b[1]) {
+        const elt = $("roots");
+        if (!elt) return null;
+        return { elt, id: "roots", rev: "/rev/browse", url: location.pathname + location.search };
+      }
+      const iri = decodeURI(b[1]);
+      const root = /^urn:repo:([^:]+)/.exec(iri);
+      const elt = $("browse");
+      if (!root || !elt) return null;
+      let args = "";
+      new URLSearchParams(location.search).forEach((value, name) => {
+        args += " " + name + "=" + value;
+      });
+      return {
+        elt,
+        id: "browse",
+        inner: true,
+        rev: "/rev/browse?root=" + encodeURIComponent(root[1]),
+        url: "/k?c=" + encodeURIComponent("source " + iri + args + " as=text/html"),
+      };
+    }
     const a = AGGREGATE_ROUTE.exec(location.pathname);
     if (a) {
       const stalled = a[1] !== "l";
@@ -501,6 +536,10 @@
         if (text === null) return;
         const holder = document.createElement("template");
         holder.innerHTML = text;
+        if (part.inner) {
+          browseRedraw(part, holder.innerHTML);
+          return;
+        }
         let next = holder.content.getElementById(part.id);
         // The index and the Stalled claims render a different page, with no such part, when the
         // reader has lost every ledger they could read: draw that page's own content instead of
@@ -519,6 +558,9 @@
           if (now && next) pageHeld = true;
           return;
         }
+        const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
+        if (fresh !== null && fresh === pageSeen) return;
+        pageSeen = fresh;
         // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
         const had = part.elt.querySelector("#listing-facet[data-loaded]");
         const asks = next.querySelector ? next.querySelector("#listing-facet:not([data-loaded])") : null;
@@ -544,11 +586,64 @@
       .catch(() => {});
   }
 
+  // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
+  // what was last drawn, only while the region shows this URL's view, and never over a decision.
+  function browseRedraw(part, fresh) {
+    if (fresh === pageSeen) return;
+    const now = pagePart();
+    if (!now || now.elt !== part.elt || now.url !== part.url) return;
+    if (part.elt.getAttribute("data-view-url") !== location.pathname + location.search) return;
+    if (pageBusy(now)) {
+      pageHeld = true;
+      return;
+    }
+    pageSeen = fresh;
+    if (!window.htmx) return;
+    const x = window.scrollX;
+    const y = window.scrollY;
+    browseQuiet = true;
+    window.htmx
+      .ajax("GET", part.url, { target: part.elt, swap: "innerHTML" })
+      .then(() => {
+        window.scrollTo(x, y);
+        announce("This page was updated.");
+      })
+      .catch(() => {
+        browseQuiet = false;
+      });
+  }
+
+  // What the region shows as its baseline: the adapter's own answer, as the redraw will compare
+  // it (the region itself has been through htmx and the page's handlers by now).
+  function browseBaseline(part, gen) {
+    const headers = { "HX-Request": "true", Accept: "text/html" };
+    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        if (gen !== pageGen || text === null) return;
+        const holder = document.createElement("template");
+        holder.innerHTML = text;
+        pageSeen = holder.innerHTML;
+      })
+      .catch(() => {});
+  }
+
+  // A person's own move in the region (a link, Back) is a new view: a new baseline. The redraw's
+  // own swap is not.
+  let browseQuiet = false;
+  document.addEventListener("htmx:afterSettle", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || target.id !== "browse") return;
+    if (browseQuiet) browseQuiet = false;
+    else if (BROWSE_ROUTE.test(location.pathname)) pageRestart();
+  });
+
   // Starts the poll afresh for whatever this URL shows now (a Dashboard tab switch changes it
   // without a page load): the first answer is the new baseline, and an answer still on its way
   // from before is dropped.
   function pageRestart() {
     pageRev = null;
+    pageSeen = null;
     pageHeld = false;
     pagePoll();
   }
@@ -580,6 +675,8 @@
         const rev = mark.getAttribute("data-rev");
         if (pageRev === null) {
           pageRev = rev;
+          if (part.inner) browseBaseline(part, gen);
+          else pageSeen = part.elt.outerHTML;
           return;
         }
         if (rev === pageRev) return;
