@@ -1050,7 +1050,7 @@ fn a_browser_gets_html_pages_and_a_readable_404() {
     assert!(
         fragment
             .body
-            .starts_with("<section class='ledger' id='ledger'>"),
+            .starts_with("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>"),
         "a fragment is the section alone, no page around it: {fragment:?}"
     );
     for asset in ["gonk.css", "gonk.js", "htmx.min.js"] {
