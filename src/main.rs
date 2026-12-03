@@ -2747,11 +2747,11 @@ fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
     if let Some(warning) = warning {
         println!("  ⚠ {warning}");
     }
-    print_public_invite(&settings, &code);
     println!(
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()
     );
+    print_public_invite(&settings, &code);
 }
 
 /// `ikigai-gonk passkey revoke <label> | --credential <id>` (ledger #313).
@@ -2879,11 +2879,11 @@ fn passkey_invite(
     if let Some(warning) = warning {
         println!("  ⚠ {warning}");
     }
-    print_public_invite(&settings, &code);
     println!(
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()
     );
+    print_public_invite(&settings, &code);
 }
 
 /// Stop on SIGTERM or SIGINT (ledger #3326): the first drains the QUIC door, whose thread exits
