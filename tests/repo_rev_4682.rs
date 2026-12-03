@@ -284,3 +284,28 @@ fn the_browse_pages_are_wired_to_the_same_redraw() {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }
 }
+
+/// The cost of one idle poll of `/rev/harness` and `/rev/browse?root=` over a scratch repository:
+/// the median of 50 asks each. Run by hand for the PR's numbers:
+/// `cargo test --release --test repo_rev_4682 measure -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, run by hand for the PR's numbers"]
+fn measure_one_idle_poll_of_the_repository_tokens() {
+    let dir = scratch();
+    let served = served(&dir);
+    for (label, iri) in [
+        ("/rev/harness", "urn:iki:gonk:fragment:rev:harness"),
+        ("/rev/browse?root=demo", BROWSE),
+    ] {
+        served.token(iri, Some("demo"), &root_reader());
+        let mut times: Vec<Duration> = (0..50)
+            .map(|_| {
+                let start = Instant::now();
+                served.token(iri, Some("demo"), &root_reader());
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("{label}: idle poll median {:?}", times[25]);
+    }
+}
