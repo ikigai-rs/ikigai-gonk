@@ -172,6 +172,44 @@ impl Tab {
         }
     }
 
+    /// Whether [`Tab::capability`] is one a request with no proof of possession does not keep
+    /// ([`crate::identity::split_unproven`], ledger
+    /// [#4731](http://localhost:1062/l/default/item/4731)): the Cache tab's
+    /// `urn:cap:kernel:inspect`. A browser navigation carries no proof, so its page is drawn with
+    /// a note where the panel goes (`Tab::pending`), and `web/gonk.js` asks for the panel and
+    /// its parts with the proof the page holds for writes (`data-proof` on the tab and the panel).
+    pub fn proof_bound(self) -> bool {
+        self.capability().is_some_and(|needed| {
+            crate::identity::split_unproven(&[needed.to_string()])
+                .0
+                .is_empty()
+        })
+    }
+
+    /// Whether `capability` holds this tab's scope only as a door marker, held back for want of a
+    /// proof of possession ([`crate::admit::UNPROVEN_PREFIX`]): its page draws [`Tab::pending`].
+    fn waits_for_proof(self, capability: &Capability) -> bool {
+        self.proof_bound()
+            && self.capability().is_some_and(|needed| {
+                !capability.allows(needed) && crate::admit::offers(capability, needed)
+            })
+    }
+
+    /// What a proof-bound tab's page holds where its panel goes when the navigation carried no
+    /// proof: its heading and why it is not shown yet. `web/gonk.js` replaces it with the panel
+    /// it asks for, signed (`data-proof-pending`).
+    fn pending(self) -> String {
+        format!(
+            "<h2 class=\"sr-only\" id=\"dashboard-{name}\">{label}</h2>\
+             <p class=\"note\" data-proof-pending=\"\">The {label} tab needs this browser's \
+             sign-in: it names what other callers have read, so gonk shows it only to a request \
+             this browser signs, never to a session cookie alone. This page's script signs that \
+             request, so with scripts off the tab cannot load here.</p>",
+            name = self.name(),
+            label = self.label(),
+        )
+    }
+
     /// `description`, declaring [`Tab::capability`].
     pub(crate) fn declared(self, description: Description) -> Description {
         match self.capability() {
@@ -1022,7 +1060,9 @@ pub(crate) fn stalled_html(checked: &[Ledger], rows: &[StalledRow], unread: &[St
 pub(crate) fn offered(web: &Web, capability: &Capability, tab: Tab) -> bool {
     match tab {
         Tab::Ledgers | Tab::Agents | Tab::Stalled => true,
-        Tab::Cache => capability.allows(crate::operator::CAP_INSPECT),
+        // Offered to a browser that signed in, whose navigation holds it only as a marker: the
+        // tab's own asks are signed (ledger #4731).
+        Tab::Cache => crate::admit::offers(capability, crate::operator::CAP_INSPECT),
         Tab::System => {
             capability.allows(crate::system::CAP_READ)
                 && ikigai_core::Iri::parse(crate::system::DISK)
@@ -1037,13 +1077,16 @@ fn tabs_and_panels(shown: Tab, tabs: &[Tab]) -> String {
     let mut panels = String::new();
     for &tab in tabs {
         let current = if tab == shown { "true" } else { "false" };
-        let attributes = [
+        let mut attributes = vec![
             ("name", tab.name()),
             ("label", tab.label()),
             ("current", current),
         ];
+        if tab.proof_bound() {
+            attributes.push(("proof", "true"));
+        }
         let (path, panel_path) = (tab.path(), tab.panel_path());
-        let mut link = attributes.to_vec();
+        let mut link = attributes.clone();
         link.extend([("href", path.as_str()), ("panel-href", panel_path.as_str())]);
         links.push_str(&element("dashboard-tab", &link, ""));
         panels.push_str(&if tab == shown {
@@ -1067,7 +1110,12 @@ pub struct DashboardPage {
 impl Endpoint for DashboardPage {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         html_only(inv)?;
-        self.tab.require(inv.capability)?;
+        // ★ A proof-bound tab's navigation (ledger #4731) is answered with its page and no readout:
+        // the panel is asked for again, signed. Anyone else is refused as before.
+        let pending = self.tab.waits_for_proof(inv.capability);
+        if !pending {
+            self.tab.require(inv.capability)?;
+        }
         let ledgers = readable_ledgers(&self.web, inv.capability);
         let mut children = nav_on_dashboard(&self.web, inv.capability, &ledgers);
         // The tabs this viewer has, and the one asked for, whose capability is checked above.
@@ -1096,7 +1144,11 @@ impl Endpoint for DashboardPage {
                 render::render(&doc, true).map_err(crate::web::render_err)?,
             ));
         }
-        let panel = panel_html(&self.web, inv, &ledgers, self.tab).await?;
+        let panel = if pending {
+            self.tab.pending()
+        } else {
+            panel_html(&self.web, inv, &ledgers, self.tab).await?
+        };
         children.push_str(&tabs_and_panels(self.tab, &tabs));
         let title = format!("Dashboard: {}", self.tab.label());
         let doc = envelope(
@@ -1152,7 +1204,14 @@ impl Endpoint for DashboardPage {
             .verb(Verb::Meta)
             .input(as_html_arg())
             .output(HTML);
-        self.tab.declared(description)
+        // ★ A proof-bound tab's PAGE declares nothing, or the kernel would refuse a browser's
+        // navigation before the page could say what it needs (ledger #4731). It enforces in
+        // `invoke`, and draws no readout: its panel and parts declare and enforce the scope.
+        if self.tab.proof_bound() {
+            description
+        } else {
+            self.tab.declared(description)
+        }
     }
 }
 

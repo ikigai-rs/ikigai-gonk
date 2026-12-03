@@ -99,6 +99,8 @@ try {
     await page.locator("#dashboard-tab-cache").getAttribute("aria-selected") === "true",
     "/dashboard/cache selects the Cache tab",
   );
+  // A navigation's Cache panel arrives from a signed ask after the page loads (ledger #4731).
+  await page.locator("#dashboard-panel-cache h3").first().waitFor({ timeout: 10000 }).catch(() => {});
   check(await page.locator('[role="tabpanel"]:not([hidden]) h3').count() === 3, "the Cache panel has its three parts");
 
   // A switch asks for the new panel once, and nothing of the panel left.
@@ -128,6 +130,7 @@ try {
       await page.setViewportSize({ width, height });
       for (const theme of themes) {
         await page.goto(`${base}${path}?theme=${theme}`);
+        await page.locator('[role="tabpanel"]:not([hidden]) h3').first().waitFor({ timeout: 10000 }).catch(() => {});
         const { violations } = await new AxeBuilder({ page })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();

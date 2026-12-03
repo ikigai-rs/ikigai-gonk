@@ -1333,6 +1333,21 @@
   document.addEventListener("htmx:confirm", (e) => {
     if (isLive(e.target) && liveHeld(e.target)) e.preventDefault();
   });
+  // ★ A proof-bound tab's polls (ledger #4731). Its scope is one the cookie alone does not keep
+  // (`urn:cap:kernel:inspect`: the Cache tab names what other callers have read), so each GET in
+  // a `data-proof` panel is signed as a write is, after the hold above has had its say.
+  document.addEventListener("htmx:confirm", (e) => {
+    const verb = (e.detail && e.detail.verb || "get").toUpperCase();
+    if (verb !== "GET" || e.defaultPrevented || proofs.has(e.target)) return;
+    if (!e.target.closest || !e.target.closest("[data-proof]")) return;
+    e.preventDefault();
+    proofHeader("GET", new URL(e.detail.path, location.href).pathname)
+      .catch(() => null)
+      .then((proof) => {
+        proofs.set(e.target, proof);
+        e.detail.issueRequest(true);
+      });
+  });
   document.addEventListener("htmx:configRequest", (e) => {
     if (!isLive(e.target)) return;
     const tag = liveTags.get(e.target.getAttribute("hx-get"));
@@ -1447,16 +1462,21 @@
   }
 
   // Said in the panel, so it stays until the person acts, with the way out that needs no script.
-  function tabFailed(tab, panel) {
+  // A proof-bound tab refused is this browser's sign-in, not gonk failing (ledger #4731).
+  function tabFailed(tab, panel, status) {
+    const refused = status === 403 && tab.hasAttribute("data-proof");
+    const said = refused
+      ? "gonk refused this tab: it needs this browser's sign-in, and this browser holds none gonk accepts. Sign in here, then load it again."
+      : "gonk did not answer, so this panel did not load.";
     const note = document.createElement("p");
     note.className = "note";
-    note.textContent = "gonk did not answer, so this panel did not load. ";
+    note.textContent = said + " ";
     const again = document.createElement("a");
     again.href = tab.getAttribute("href");
     again.textContent = "Load it again";
     note.appendChild(again);
     panel.replaceChildren(note);
-    announce("gonk did not answer, so this panel did not load.");
+    announce(said);
   }
 
   async function tabShow(tab) {
@@ -1478,22 +1498,32 @@
     waiting.className = "note";
     waiting.textContent = "Loading…";
     panel.replaceChildren(waiting);
+    await tabLoad(tab, panel, ask);
+  }
+
+  // Fetch `tab`'s panel into `panel`: signed for a proof-bound tab (ledger #4731), whose page a
+  // navigation drew with a note where the panel goes.
+  async function tabLoad(tab, panel, ask) {
     let response;
     let html;
     try {
-      response = await fetch(tab.getAttribute("data-panel-href"), {
-        headers: { Accept: "text/html" },
-        credentials: "same-origin",
-        signal: ask.signal,
-      });
+      const href = tab.getAttribute("data-panel-href");
+      const headers = { Accept: "text/html" };
+      if (tab.hasAttribute("data-proof")) {
+        const proof = await proofHeader("GET", new URL(href, location.href).pathname).catch(() => null);
+        if (proof) headers["Gonk-Proof"] = proof;
+      }
+      if (ask.signal.aborted) return;
+      response = await fetch(href, { headers, credentials: "same-origin", signal: ask.signal });
       if (response.ok) html = await response.text();
     } catch (_) {
       if (ask.signal.aborted) return; // a later switch took over
     }
     if (ask.signal.aborted) return;
     if (html === undefined) {
-      tabFailed(tab, panel);
-      if (response) liveFailed(response.status);
+      tabFailed(tab, panel, response && response.status);
+      // A refusal here is this tab's, not the page's: the other tabs still update.
+      if (response && !(response.status === 403 && tab.hasAttribute("data-proof"))) liveFailed(response.status);
       return;
     }
     panel.innerHTML = html;
@@ -1546,6 +1576,13 @@
       });
     }
     tabSelect(shown);
+    // A proof-bound tab navigated to (ledger #4731): its page holds a note, and the panel is asked
+    // for here, signed. Focus stays where it is; the panel arrives where the note was.
+    if (tabPanel(shown).querySelector("[data-proof-pending]")) {
+      const ask = new AbortController();
+      tabAsk = ask;
+      tabLoad(shown, tabPanel(shown), ask);
+    }
     list.addEventListener("keydown", tabKey);
     window.addEventListener("popstate", () => {
       const tab = tabOfLocation();

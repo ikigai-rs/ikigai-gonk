@@ -679,6 +679,17 @@ fn the_http_door_conforms() {
              resolves it where roots exist",
         )
         .opt_out_check(
+            "gonk-page-dashboard-cache",
+            Check::Enforced,
+            "the gate is `urn:cap:kernel:inspect` held OR held back behind the door's unproven \
+             marker (ledger #4731): the scope is proof-bound, and a browser's navigation carries \
+             no proof, so the page answers it with a note and no readout and its panel and parts \
+             declare and enforce the scope. Declared, the kernel would refuse the navigation \
+             before the page could say what it needs. \
+             `tests/dashboard_operator_2972.rs::each_new_resource_declares_and_enforces_its_capability` \
+             checks the gate",
+        )
+        .opt_out_check(
             "gonk-root-description",
             Check::Enforced,
             "the gate is `urn:cap:browse:read:{root}`, a capability keyed by the binding, which an \
