@@ -138,7 +138,7 @@ pub const STALLED_TEMPLATE: &str = "urn:iki:gonk:fragment:rev:stalled";
 pub const STALLED_PATH: &str = "/rev/stalled";
 
 /// Every ledger the caller may read, each with its own [`ledger_rev`], joined: the token of
-/// `/l` (ledger #4682, stage 3). ★ It is built over [`readable_ledgers`] under the CALLER's
+/// `/l` (ledger #4682, stage 3). ★ It is built over `readable_ledgers` under the CALLER's
 /// capability, so a reader's token moves only for ledgers it may read, and a ledger gaining or
 /// losing a reader (a grant) changes the join itself. A ledger whose token cannot be read just
 /// now contributes `name=?`, so the failure and its recovery are each news.
@@ -203,7 +203,7 @@ pub enum Aggregate {
 
 /// The aggregate token endpoint: the caller's readable ledgers, joined.
 pub struct AggregateRev {
-    /// The page's own state, for [`readable_ledgers`].
+    /// The page's own state, for `readable_ledgers`.
     pub web: Arc<Web>,
     /// Which token.
     pub which: Aggregate,
