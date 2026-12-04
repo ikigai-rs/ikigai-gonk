@@ -13,8 +13,8 @@ use ikigai_gonk::grants::{self, Authority};
 use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::watch::Watched;
 use ikigai_gonk::{
-    access, browse, compose_serving_with_ledger_routes, doors, layer, mount, queue, quic, roots,
-    trigger, verdict, watch, web,
+    access, browse, compose_serving_with_cache, doors, layer, mount, queue, quic, roots, trigger,
+    verdict, watch, web,
 };
 // ★ No `SharerWrites` here any more, and that absence is the shape of ledger #282's fix: the
 // promise is not a type this file names, it is `browse::Graph` read as a declaration.
@@ -716,7 +716,7 @@ fn serve(flags: &config::Flags) -> ! {
     // from the declaration graph whenever its own Sink writes it.
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(
-        compose_serving_with_ledger_routes(
+        compose_serving_with_cache(
             store,
             browse_space,
             mounted,
@@ -732,6 +732,10 @@ fn serve(flags: &config::Flags) -> ! {
             Some(&views),
             settings.lifecycles.clone(),
             &settings.lapse_labels,
+            settings
+                .cache_policy
+                .as_ref()
+                .map(|policy| Arc::clone(&policy.0)),
         )
         .0,
     );
