@@ -37,6 +37,24 @@ a Mac or Linux box with no ikigai on it: install, the config home, the ledger, b
 repository, and (optional) explain and review through a model peer, with the certificate
 exchange spelled out.
 
+**From a release** (Apple silicon): a tag that has a [GitHub release](https://github.com/ikigai-rs/ikigai-gonk/releases)
+carries the `ikigai-gonk` binary built `--locked` from that tag, with a SHA-256 sum and a
+build-provenance attestation. Check both before you run it:
+
+```sh
+T=ledger-v0.27.0
+gh release download "$T" -R ikigai-rs/ikigai-gonk -p "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz*"
+shasum -a 256 -c "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz.sha256"
+gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk
+tar -xzf "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz"
+install -m 755 ikigai-gonk ~/.cargo/bin/   # or any directory on your PATH
+```
+
+The binary is not yet signed with an Apple Developer ID. `gh release download` and `curl` do not
+mark a file as quarantined, so it runs as is; a copy saved by a browser is quarantined, and
+`xattr -d com.apple.quarantine ikigai-gonk` clears that once you have checked it. A tag with no release
+builds from source:
+
 From a clone:
 
 ```sh
