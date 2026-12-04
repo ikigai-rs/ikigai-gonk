@@ -2837,27 +2837,24 @@ fn cache_policy(text: &str) -> Result<Option<HubCachePolicy>, String> {
             // Core names a partition by index, or a global by field. An aggregate
             // budget refusal names no single partition, so include every contributing line.
             let reason = message.strip_prefix("cache config: ").unwrap_or(&message);
-            let partition = reason.strip_prefix("partition[").or_else(|| {
-                reason
-                    .strip_prefix("unknown cache policy ")?
-                    .rsplit_once(" at partition[")
-                    .map(|(_, tail)| tail)
-            });
+            let policy_location = reason
+                .strip_prefix("unknown cache policy ")
+                .and_then(|reason| reason.rsplit_once(" (known:"))
+                .and_then(|(reason, _)| reason.rsplit_once(" at "))
+                .map(|(_, location)| location);
+            let partition = reason
+                .strip_prefix("partition[")
+                .or_else(|| policy_location?.strip_prefix("partition["));
             let partition_line = partition.and_then(|tail| {
                 let (index, _) = tail.split_once("].")?;
                 partitions.get(index.parse::<usize>().ok()?)
             });
-            let global_key = if reason.starts_with("unknown cache policy ")
-                && reason.contains(" at policy (known:")
-            {
-                Some(CACHE_POLICY_KEY)
-            } else {
-                match reason.split_whitespace().next() {
-                    Some("max_entries") => Some(CACHE_ENTRIES_KEY),
-                    Some("max_bytes") => Some(CACHE_BYTES_KEY),
-                    Some("protected_percent") => Some(CACHE_PROTECTED_KEY),
-                    _ => None,
-                }
+            let global_key = match (policy_location, reason.split_whitespace().next()) {
+                (Some("policy"), _) => Some(CACHE_POLICY_KEY),
+                (_, Some("max_entries")) => Some(CACHE_ENTRIES_KEY),
+                (_, Some("max_bytes")) => Some(CACHE_BYTES_KEY),
+                (_, Some("protected_percent")) => Some(CACHE_PROTECTED_KEY),
+                _ => None,
             };
             let global_line = global_key.and_then(|key| globals.get(key));
             if let Some(line) = partition_line.or(global_line) {
@@ -4413,6 +4410,19 @@ gonk.cache.partition = { prefix = "urn:feed:large:", max_bytes = 2000, max_entri
             error.contains("line 2") && error.contains("line 1"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn a_policy_name_cannot_change_which_line_the_refusal_points_to() {
+        let error = settings(
+            &Flags::default(),
+            r#"gonk.cache.policy = "unknown at partition[0].policy"
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
+"#,
+            &homes(),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("gonk.cache.policy on line 1:"), "{error}");
     }
 
     #[test]
