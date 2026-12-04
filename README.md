@@ -6030,6 +6030,23 @@ numerals and summed — X + M + L — for the orientation NetKernel 3 was built 
 
 ## Running it as a service
 
+### Linux allocator settings
+
+Starting with the planned `ledger-v0.27.1` release, gonk limits glibc's malloc allocator
+to two arenas at server startup. This reduces memory retained after bursts of allocations
+on many threads. It does not set a limit on total process memory. macOS and Linux builds
+that use musl are unchanged.
+
+The startup log says whether gonk set the limit or left it to the environment. To
+override it, set `MALLOC_ARENA_MAX` before starting gonk (for example, add
+`Environment=MALLOC_ARENA_MAX=4` to a systemd unit). A value of `0` leaves glibc's
+CPU-based default in effect. An explicit `glibc.malloc.arena_max` in `GLIBC_TUNABLES`
+also takes precedence over gonk's default. After upgrading, you can remove an existing
+`MALLOC_ARENA_MAX=2` workaround from the unit, reload systemd, and restart gonk to use
+the built-in setting. Nothing on disk needs to change.
+
+### macOS launchd
+
 A `launchd` agent needs only the binary; everything else comes from the config home. Its log
 lives in an owner-only directory — create it once, before loading the agent:
 
