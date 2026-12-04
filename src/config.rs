@@ -151,7 +151,12 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 75] = [
+const KEYS: [&str; 80] = [
+    CACHE_POLICY_KEY,
+    CACHE_ENTRIES_KEY,
+    CACHE_BYTES_KEY,
+    CACHE_PROTECTED_KEY,
+    CACHE_PARTITION_KEY,
     crate::constraint::SAMPLE_KEY,
     crate::constraint::EVERY_KEY,
     crate::constraint::HOST_KEY,
@@ -887,6 +892,8 @@ pub struct Flags {
 /// Everything `serve` needs, merged and validated.
 #[derive(Debug)]
 pub struct Settings {
+    /// The validated hub cache policy, or no override of core's default.
+    pub cache_policy: Option<HubCachePolicy>,
     /// Optional override of the store's scoped-update copy bound, in quads.
     /// Applied before store spaces are composed; absent preserves the store default.
     pub max_scoped_copy_quads: Option<usize>,
@@ -2663,6 +2670,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     let session_max_seconds =
         session_max_seconds(value_for(text, "gonk.http.session_max_hours").as_deref())?;
     Ok(Settings {
+        cache_policy: cache_policy(text)?,
         max_scoped_copy_quads: max_scoped_copy_quads(text)?,
         store_time_budget: store_time_budget(text)?,
         text_index: text_index(text)?,
@@ -2736,6 +2744,136 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
 }
 
 /// The key that turns the store's word index of the ledgers off (ledger #4130).
+const CACHE_POLICY_KEY: &str = "gonk.cache.policy";
+const CACHE_ENTRIES_KEY: &str = "gonk.cache.max_entries";
+const CACHE_BYTES_KEY: &str = "gonk.cache.max_bytes";
+const CACHE_PROTECTED_KEY: &str = "gonk.cache.protected_percent";
+const CACHE_PARTITION_KEY: &str = "gonk.cache.partition";
+
+/// A cache policy already built and validated by core, ready to install on the hub.
+pub struct HubCachePolicy(pub std::sync::Arc<dyn ikigai_core::cache::CachePolicy>);
+
+impl std::fmt::Debug for HubCachePolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.describe())
+    }
+}
+
+/// Cache keys use strict, single-line TOML values, not the legacy bare-value fallback.
+/// A partition is a repeatable inline table, in the config home's line-oriented format.
+fn cache_policy(text: &str) -> Result<Option<HubCachePolicy>, String> {
+    let mut config = ikigai_core::CacheConfig::default();
+    let mut globals = std::collections::BTreeMap::new();
+    let mut partitions = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !matches!(
+            key,
+            CACHE_POLICY_KEY
+                | CACHE_ENTRIES_KEY
+                | CACHE_BYTES_KEY
+                | CACHE_PROTECTED_KEY
+                | CACHE_PARTITION_KEY
+        ) {
+            continue;
+        }
+        let source = format!("{key} on line {}", index + 1);
+        if key == CACHE_PARTITION_KEY {
+            partitions.push(source.clone());
+        } else if let Some(previous) = globals.insert(key, source.clone()) {
+            return Err(format!("{source}: already set by {previous}"));
+        }
+        let mut table = format!("value = {raw}")
+            .parse::<toml::Table>()
+            .map_err(|error| format!("{source}: {error}"))?;
+        let value = table
+            .remove("value")
+            .ok_or_else(|| format!("{source}: missing value"))?;
+        match key {
+            CACHE_POLICY_KEY => {
+                config.policy = Some(
+                    value
+                        .try_into()
+                        .map_err(|error| format!("{source}: {error}"))?,
+                );
+            }
+            CACHE_PARTITION_KEY => {
+                let partition: ikigai_core::PartitionConfig = value
+                    .try_into()
+                    .map_err(|error| format!("{source}: {error}"))?;
+                // Core prints prefixes on the same line as its cache policy. Don't let
+                // control characters in a prefix masquerade as additional readout rows.
+                if partition.prefix.chars().any(char::is_control) {
+                    return Err(format!(
+                        "{source}: prefix must not contain control characters"
+                    ));
+                }
+                config.partitions.push(partition);
+            }
+            _ => {
+                let number: u64 = value
+                    .try_into()
+                    .map_err(|error| format!("{source}: {error}"))?;
+                match key {
+                    CACHE_ENTRIES_KEY => config.max_entries = Some(number),
+                    CACHE_BYTES_KEY => config.max_bytes = Some(number),
+                    CACHE_PROTECTED_KEY => config.protected_percent = Some(number),
+                    _ => unreachable!("the cache keys were matched above"),
+                }
+            }
+        }
+    }
+    if globals.is_empty() && partitions.is_empty() {
+        return Ok(None);
+    }
+    config
+        .to_policy()
+        .map(|policy| Some(HubCachePolicy(policy)))
+        .map_err(|error| {
+            let message = error.to_string();
+            // Core names a partition by index, or a global by field. An aggregate
+            // budget refusal names no single partition, so include every contributing line.
+            let reason = message.strip_prefix("cache config: ").unwrap_or(&message);
+            let partition = reason.strip_prefix("partition[").or_else(|| {
+                reason
+                    .strip_prefix("unknown cache policy ")?
+                    .rsplit_once(" at partition[")
+                    .map(|(_, tail)| tail)
+            });
+            let partition_line = partition.and_then(|tail| {
+                let (index, _) = tail.split_once("].")?;
+                partitions.get(index.parse::<usize>().ok()?)
+            });
+            let global_key = if reason.starts_with("unknown cache policy ")
+                && reason.contains(" at policy (known:")
+            {
+                Some(CACHE_POLICY_KEY)
+            } else {
+                match reason.split_whitespace().next() {
+                    Some("max_entries") => Some(CACHE_ENTRIES_KEY),
+                    Some("max_bytes") => Some(CACHE_BYTES_KEY),
+                    Some("protected_percent") => Some(CACHE_PROTECTED_KEY),
+                    _ => None,
+                }
+            };
+            let global_line = global_key.and_then(|key| globals.get(key));
+            if let Some(line) = partition_line.or(global_line) {
+                format!("{line}: {message}")
+            } else {
+                let sources = globals
+                    .values()
+                    .chain(&partitions)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{sources}: {message}")
+            }
+        })
+}
+
 pub const TEXT_INDEX_KEY: &str = "gonk.store.text_index";
 
 /// `gonk.store.text_index`: `true` (also no line) or `false`, once. Anything else stops the
@@ -4152,6 +4290,172 @@ mod tests {
             &homes()
         )
         .is_ok());
+    }
+
+    fn configured_cache(text: &str) -> std::sync::Arc<dyn ikigai_core::cache::CachePolicy> {
+        settings(&Flags::default(), text, &homes())
+            .unwrap()
+            .cache_policy
+            .expect("a cache override")
+            .0
+    }
+
+    #[test]
+    fn a_cache_policy_can_be_configured() {
+        for name in ikigai_core::CACHE_POLICIES {
+            let policy = configured_cache(&format!("gonk.cache.policy = \"{name}\"\n"));
+            assert!(policy.describe().starts_with(name), "{}", policy.describe());
+        }
+    }
+
+    #[test]
+    fn cache_entry_bound_overrides_only_the_entry_default() {
+        let mut expected = ikigai_core::cache::CacheBound::default();
+        expected.max_entries = 1234;
+        assert_eq!(
+            configured_cache("gonk.cache.max_entries = 1_234 # entries\n").capacity(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cache_byte_bound_overrides_only_the_byte_default() {
+        let mut expected = ikigai_core::cache::CacheBound::default();
+        expected.max_bytes = 1_048_576;
+        assert_eq!(
+            configured_cache("gonk.cache.max_bytes = 1_048_576\n").capacity(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cache_protected_share_is_passed_to_core() {
+        let policy = configured_cache(
+            "gonk.cache.policy = \"scan-resistant\"\ngonk.cache.protected_percent = 83\n",
+        );
+        let mut expected = ikigai_core::CacheConfig::default();
+        expected.policy = Some("scan-resistant".into());
+        expected.protected_percent = Some(83);
+        assert_eq!(policy.describe(), expected.to_policy().unwrap().describe());
+    }
+
+    #[test]
+    fn repeatable_cache_partitions_are_passed_to_core() {
+        let policy = configured_cache(
+            r#"
+gonk.cache.max_entries = 100
+gonk.cache.max_bytes = 10000
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 3000 }
+gonk.cache.partition = { prefix = "urn:feed:large:", max_bytes = 2000, max_entries = 10, policy = "scan-resistant", protected_percent = 83 }
+"#,
+        );
+        assert!(policy.partitioned());
+        assert_eq!(
+            policy.capacity(),
+            ikigai_core::cache::CacheBound::new(100, 10000)
+        );
+        let description = policy.describe();
+        assert!(
+            description.contains("urn:feed:* lru (30 entries, 3000 bytes)"),
+            "{description}"
+        );
+        assert!(
+            description.contains("urn:feed:large:* scan-resistant"),
+            "{description}"
+        );
+        assert!(
+            description.contains("rest lru (60 entries, 5000 bytes)"),
+            "{description}"
+        );
+    }
+
+    #[test]
+    fn no_cache_key_leaves_the_core_default_unmodified() {
+        let settings = settings(
+            &Flags::default(),
+            "# gonk.cache.policy = \"fifo\"\n",
+            &homes(),
+        )
+        .unwrap();
+        assert!(settings.cache_policy.is_none());
+    }
+
+    #[test]
+    fn invalid_cache_globals_are_refused_on_their_own_lines() {
+        for (key, value, why) in [
+            ("policy", r#""unknown""#, "unknown cache policy"),
+            ("policy", "lru", "invalid"),
+            ("policy", "true", "string"),
+            ("max_entries", "0", "at least 1"),
+            ("max_entries", r#""x""#, "u64"),
+            ("max_entries", "-1", "u64"),
+            ("max_bytes", "0", "at least 1"),
+            ("max_bytes", "not-a-number", "invalid"),
+            ("max_bytes", "3.5", "u64"),
+            ("protected_percent", "80", "scan-resistant setting"),
+        ] {
+            let text = format!("# test cache config\ngonk.cache.{key} = {value}\n");
+            let error = settings(&Flags::default(), &text, &homes()).unwrap_err();
+            assert!(
+                error.contains(&format!("gonk.cache.{key} on line 2")),
+                "{error}"
+            );
+            assert!(error.contains(why), "{error}");
+        }
+        let error = settings(
+            &Flags::default(),
+            "gonk.cache.policy = \"lru\"\ngonk.cache.policy = \"fifo\"\n",
+            &homes(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("line 2") && error.contains("line 1"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn invalid_cache_partitions_are_refused_with_their_source_lines() {
+        for (table, why) in [
+            (r#"{ prefix = "urn:large:" }"#, "max_bytes"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, typo = true }"#,
+                "typo",
+            ),
+            (r#"{ prefix = "", max_bytes = 2 }"#, "prefix is empty"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 0 }"#,
+                "max_bytes must be at least 1",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, max_entries = 0 }"#,
+                "max_entries must be at least 1",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, policy = "unknown" }"#,
+                "unknown cache policy",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, policy = "scan-resistant", protected_percent = 100 }"#,
+                "not between 1 and 99",
+            ),
+            (
+                r#"{ prefix = "urn:large:\n", max_bytes = 2 }"#,
+                "control characters",
+            ),
+            (r#"{ prefix = "urn:other:", max_bytes = 2 }"#, "given twice"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 67108864 }"#,
+                "partitions take the whole cache",
+            ),
+        ] {
+            let text = format!(
+                "gonk.cache.partition = {{ prefix = \"urn:other:\", max_bytes = 2 }}\n\ngonk.cache.partition = {table}\n"
+            );
+            let error = settings(&Flags::default(), &text, &homes()).unwrap_err();
+            assert!(error.contains("gonk.cache.partition on line 3"), "{error}");
+            assert!(error.contains(why), "{error}");
+        }
     }
 
     #[test]
