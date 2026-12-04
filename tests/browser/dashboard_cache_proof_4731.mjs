@@ -168,6 +168,7 @@ try {
     for (const theme of ["auto", "light", "dark", "high-contrast"]) {
       await page.goto(`${base}/dashboard/cache?theme=${theme}`);
       await panel.getByText("Policy", { exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+      check(await page.locator("html").getAttribute("data-theme") === theme, `rendered theme ${theme}`);
       const totals = await textOf(panel.locator(".readout-totals").first());
       check(
         totals.includes("partitioned (urn:fixture:") && totals.includes("fifo") &&
