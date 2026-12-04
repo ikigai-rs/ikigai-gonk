@@ -1796,3 +1796,55 @@ fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
         }
     }
 }
+
+/// A page load carries no proof (ledger #4543), so a passkey's say scope reaches the Layers page
+/// only as its unproven marker. The page must still OFFER the form on it: a signed-in person
+/// whose grant includes `say` was told "Your passkey's grant doesn't include posting here"
+/// on every layer (2026-12-04), because the page asked `allows(CAP_SAY)` of an unsigned GET.
+#[test]
+fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
+    let host = Host::open();
+    host.message("bobby", "talk", "hello");
+    let ledger_grants =
+        ikigai_gonk::grants::anonymous_http_grants(&["default".to_string()]).unwrap();
+    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), ledger_grants);
+    let ledger_only =
+        ikigai_gonk::grants::grants_for("default", ikigai_gonk::grants::Authority::Write).unwrap();
+
+    // A grant with read and say: the form, and no sentence saying the grant lacks it.
+    let mut poster = ledger_only.clone();
+    poster.push(CAP_READ.to_string());
+    poster.push(CAP_SAY.to_string());
+    let with = gonk.sign_in("layers-poster", &poster);
+    assert!(
+        eventually(Duration::from_secs(10), || {
+            gonk.page_as("/layers/talk", &with)
+                .body
+                .contains("id='say'")
+        }),
+        "a holder of say is offered the form on a page load with no proof"
+    );
+    // The sentence is HTML-escaped (`doesn&apos;t`), so the needle starts after the apostrophe.
+    let page = gonk.page_as("/layers/talk", &with);
+    assert!(
+        !page
+            .body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
+
+    // A grant that reads but cannot say: no form, and the sentence names the missing scope.
+    let mut reader = ledger_only;
+    reader.push(CAP_READ.to_string());
+    let without = gonk.sign_in("layers-reader-only", &reader);
+    let page = gonk.page_as("/layers/talk", &without);
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(!page.body.contains("id='say'"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
+}

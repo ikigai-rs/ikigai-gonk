@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The Layers page offers its post form again to a signed-in person whose passkey grants posting (from an operator's report; a follow-up to ledger #4543). Since writes were bound to the signed-in browser, a page load carries no proof of possession, so the say scope reaches the page only as its unproven marker. The page asked whether the capability *allows* posting rather than whether it *offers* it, so every layer told such a person "Your passkey's grant doesn't include posting here" and drew no form. It now offers the form on the marker; the post itself still needs the signed request, as before.
+  - **Upgrade: nothing to do.** Nothing persisted changes.
 - On Linux with glibc, gonk defaults to two malloc arenas at startup to reduce retained
   memory after concurrent allocation bursts (ledger #4743). An operator's arena setting
   still wins. Nothing persisted changes.
