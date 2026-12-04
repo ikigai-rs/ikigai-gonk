@@ -5105,7 +5105,8 @@ gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
     /// in it and stopped the server (ledger #737, from ledger #723); the reader now follows
     /// TOML's comment rule (ledger #2129), and this still reads every uncommented line in the README's
     /// fenced config blocks and in this module's own doc, and requires the value the reader
-    /// takes to be exactly the quoted value (or the bare token) the line shows.
+    /// takes to be exactly the quoted value (or the bare token) the line shows. The cache
+    /// example uses strict TOML and shared bounds, so validate its lines together.
     #[test]
     fn every_documented_config_line_reads_back_as_it_means() {
         let readme = include_str!("../README.md");
@@ -5129,6 +5130,7 @@ gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
         );
         let mut wrong = Vec::new();
         let mut checked = 0;
+        let mut cache_example = Vec::new();
         for line in &documented {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains('=') {
@@ -5137,17 +5139,21 @@ gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
             let Some((name, read)) = lines(trimmed).next() else {
                 continue;
             };
-            let spelled = trimmed.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
-            let meant = match spelled.strip_prefix('"') {
-                Some(rest) => rest.split('"').next().unwrap_or(""),
-                None => spelled.split_whitespace().next().unwrap_or(""),
-            };
             checked += 1;
             if name.starts_with("gonk.") && !known_key(name) {
                 wrong.push(format!(
                     "{name}: documented, but not in KEYS, so it stops the start"
                 ));
             }
+            if name.starts_with("gonk.cache.") {
+                cache_example.push(trimmed);
+                continue;
+            }
+            let spelled = trimmed.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
+            let meant = match spelled.strip_prefix('"') {
+                Some(rest) => rest.split('"').next().unwrap_or(""),
+                None => spelled.split_whitespace().next().unwrap_or(""),
+            };
             if read != meant {
                 wrong.push(format!(
                     "{name}: the reader takes `{read}`, the line means `{meant}`"
@@ -5158,6 +5164,7 @@ gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
             checked >= 10,
             "the scan found only {checked} documented lines"
         );
+        assert!(configured_cache(&cache_example.join("\n")).partitioned());
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
