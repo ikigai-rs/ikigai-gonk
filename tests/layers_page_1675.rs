@@ -11,6 +11,7 @@
 //! - [`the_unread_marker_moves_when_the_layer_is_opened`]
 //! - [`a_post_comes_back_attributed_to_the_identity`]
 //! - [`a_layer_without_say_and_an_identity_that_is_not_a_person_get_no_form`]
+//! - [`a_navigated_channel_offers_its_form_to_a_passkey_that_may_post`] (ledger #4736)
 //! - [`a_file_downloads_only_when_its_digest_matches`]
 //! - [`the_long_poll_wakes_on_a_new_entry`]
 //! - [`an_unconfigured_page_says_how_to_configure_it`]
@@ -502,6 +503,19 @@ impl Gonk {
     }
 
     fn raw(&self, method: &str, path: &str, headers: &[(&str, String)], body: &str) -> Response {
+        self.raw_signed(method, path, headers, body, true)
+    }
+
+    /// [`Gonk::raw`], with the page script's `Gonk-Proof` on a signed-in write only when `sign`:
+    /// `false` is a copied cookie, sent by something that is not the page.
+    fn raw_signed(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: &str,
+        sign: bool,
+    ) -> Response {
         let mut stream = TcpStream::connect(self.addr).expect("connect");
         let mut head = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\n",
@@ -510,7 +524,7 @@ impl Gonk {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
-        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers).filter(|_| sign) {
             head.push_str(&proof);
         }
         head.push_str(&format!(
@@ -549,6 +563,33 @@ impl Gonk {
                 ("HX-Request", "true".to_string()),
             ],
             "",
+        )
+    }
+
+    /// A same-origin form post from gonk's own page, signed in with `session`: signed with the
+    /// page's proof key when `sign`, as `web/gonk.js` signs every htmx write.
+    fn post_as(&self, path: &str, fields: &[(&str, &str)], session: &str, sign: bool) -> Response {
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.raw_signed(
+            "POST",
+            path,
+            &[
+                ("Accept", "*/*".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("HX-Request", "true".to_string()),
+                (
+                    "Content-Type",
+                    "application/x-www-form-urlencoded".to_string(),
+                ),
+                ("Cookie", format!("{}={session}", identity::SESSION_COOKIE)),
+            ],
+            &body,
+            sign,
         )
     }
 
@@ -863,6 +904,69 @@ fn a_layer_without_say_and_an_identity_that_is_not_a_person_get_no_form() {
     );
     assert_eq!(refused.status, 403, "{refused:?}");
     assert!(!host.entries("talk").contains("as a machine"));
+}
+
+/// Ledger #4736: a signed-in passkey that holds `say` NAVIGATES to a channel layer. A navigation
+/// carries no proof of possession, so the door holds `say` back and leaves its
+/// `urn:iki:gonk:door:unproven:` marker (ledger #4543); the page must OFFER the form from either,
+/// as the feed's ask control does, and the signed post holds the scope.
+#[test]
+fn a_navigated_channel_offers_its_form_to_a_passkey_that_may_post() {
+    let host = Host::open();
+    host.message("bobby", "talk", "say something");
+    // Nothing anonymous: every scope below is the passkey's.
+    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), Vec::new());
+    let poster = gonk.sign_in("poster", &tokens());
+    let talk = gonk.page_as("/layers/talk", &poster);
+    assert_eq!(talk.status, 200, "{talk:?}");
+    assert!(talk.body.contains("say something"), "{}", talk.body);
+    assert!(
+        talk.body.contains("id='say'"),
+        "a navigation offers the form to a passkey that may post: {}",
+        talk.body
+    );
+    assert!(talk.body.contains(">Reply<"), "{}", talk.body);
+    assert!(!talk.body.contains("include posting"), "{}", talk.body);
+    // The form's post, signed as the page signs it, holds the scope and posts.
+    let posted = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "signed and posted")],
+        &poster,
+        true,
+    );
+    assert_eq!(posted.status, 200, "{posted:?}");
+    assert!(host.entries("talk").contains("signed and posted"));
+    // The cookie alone still posts nothing.
+    let copied = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "copied cookie")],
+        &poster,
+        false,
+    );
+    assert_eq!(copied.status, 403, "{copied:?}");
+    assert!(!host.entries("talk").contains("copied cookie"));
+
+    // A passkey that reads the layers and does not hold `say` is not offered the form and is
+    // told why, and its signed post is refused.
+    let reader = gonk.sign_in("reader", &[CAP_READ.to_string()]);
+    let talk = gonk.page_as("/layers/talk", &reader);
+    assert_eq!(talk.status, 200, "{talk:?}");
+    assert!(!talk.body.contains("id='say'"), "{}", talk.body);
+    assert!(!talk.body.contains(">Reply<"), "{}", talk.body);
+    assert!(
+        talk.body
+            .contains("Your passkey&apos;s grant doesn&apos;t include posting here"),
+        "{}",
+        talk.body
+    );
+    let refused = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "not granted")],
+        &reader,
+        true,
+    );
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(!host.entries("talk").contains("not granted"));
 }
 
 #[test]

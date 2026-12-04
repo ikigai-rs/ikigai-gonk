@@ -15,6 +15,10 @@
 //! caller is handed the page's two tokens here, which the real server never does; the tests in
 //! `tests/layers_page_1675.rs` hold the real rule. Every 30 seconds `bobby` says something on
 //! `talk`, so an open page shows a live update.
+//!
+//! With `--passkeys` the anonymous caller holds neither token and the preview prints an invite
+//! for a passkey that reads and posts (`poster`) and one that only reads (`reader`), so a browser
+//! check signs in through a virtual authenticator (`tests/browser/layers_say_offer_4736.mjs`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -144,8 +148,14 @@ fn call(door: &As, verb: Verb, iri: &str, content: &str) {
 }
 
 fn main() {
-    let port: u16 = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `--passkeys` (ledger #4736): the anonymous caller gets NOT the page's tokens, and two
+    // invites are printed instead, one for a passkey that reads and posts and one for a passkey
+    // that only reads, so a browser check signs in as the real server's callers do.
+    let with_passkeys = args.iter().any(|a| a == "--passkeys");
+    let port: u16 = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
         .map(|p| p.parse().expect("a port"))
         .unwrap_or(0);
     let config = tempfile::tempdir().unwrap();
@@ -264,10 +274,8 @@ fn main() {
     let addr = listener.local_addr().unwrap();
     let gonk_config = tempfile::tempdir().unwrap();
     let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
-    let passkeys = Arc::new(Passkeys::new(
-        quic::Layout::in_config_home(gonk_config.path()),
-        addr.port(),
-    ));
+    let layout = quic::Layout::in_config_home(gonk_config.path());
+    let passkeys = Arc::new(Passkeys::new(layout.clone(), addr.port()));
     let face = Arc::new(web::Web {
         hub: Arc::clone(&hub),
         ledgers: vec!["default".to_string()],
@@ -289,7 +297,9 @@ fn main() {
     let mut anonymous =
         ikigai_gonk::grants::anonymous_http_grants(&["default".to_string()]).unwrap();
     // ⚠ The fixture: the real server mints these for NO anonymous caller.
-    anonymous.extend([CAP_READ.to_string(), CAP_SAY.to_string()]);
+    if !with_passkeys {
+        anonymous.extend([CAP_READ.to_string(), CAP_SAY.to_string()]);
+    }
     let door = doors::HttpDoor {
         anonymous,
         bind: addr,
@@ -311,6 +321,23 @@ fn main() {
         }
     });
     println!("http://localhost:{}/layers", addr.port());
+    if with_passkeys {
+        for (name, scopes) in [
+            ("poster", vec![CAP_READ.to_string(), CAP_SAY.to_string()]),
+            ("reader", vec![CAP_READ.to_string()]),
+        ] {
+            let code = ikigai_gonk::identity::invite(
+                &layout,
+                name,
+                &scopes,
+                false,
+                30,
+                ikigai_gonk::identity::now_seconds(),
+            )
+            .expect("an invite");
+            println!("{name} http://localhost:{}/#invite={code}", addr.port());
+        }
+    }
     runtime.block_on(async {
         let error = ikigai_web::serve_with_listener(
             http,
