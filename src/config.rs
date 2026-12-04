@@ -4311,8 +4311,8 @@ mod tests {
 
     #[test]
     fn cache_entry_bound_overrides_only_the_entry_default() {
-        let mut expected = ikigai_core::cache::CacheBound::default();
-        expected.max_entries = 1234;
+        let expected =
+            ikigai_core::CacheBound::new(1234, ikigai_core::CacheBound::default().max_bytes);
         assert_eq!(
             configured_cache("gonk.cache.max_entries = 1_234 # entries\n").capacity(),
             expected
@@ -4321,8 +4321,8 @@ mod tests {
 
     #[test]
     fn cache_byte_bound_overrides_only_the_byte_default() {
-        let mut expected = ikigai_core::cache::CacheBound::default();
-        expected.max_bytes = 1_048_576;
+        let expected =
+            ikigai_core::CacheBound::new(ikigai_core::CacheBound::default().max_entries, 1_048_576);
         assert_eq!(
             configured_cache("gonk.cache.max_bytes = 1_048_576\n").capacity(),
             expected
