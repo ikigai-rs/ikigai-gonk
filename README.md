@@ -4777,6 +4777,40 @@ unbound name with a 500, and it is gone now that the library answers 404.) The o
 `gonk.mount`: a remote whose arrangement lives in another process, which `ikigai-resolve` does
 not yet forward. `tests/topology.rs` sources the resource through every door and walks it.
 
+### Tune the hub cache
+
+An operator's report described large read answers crowding small, frequently read answers
+out of the hub's in-memory cache. To change its policy or bounds, put dotted keys in the
+config home's `config.toml` (or the file passed with `--config`) and restart gonk:
+
+```toml
+gonk.cache.policy = "scan-resistant"
+gonk.cache.max_entries = 16384
+gonk.cache.max_bytes = 536870912
+gonk.cache.protected_percent = 80
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entries = 8192 }
+```
+
+- `policy` takes a name from core's `CACHE_POLICIES`. If a name is unknown, the startup
+  error lists the names supported by the installed version.
+- `max_entries` and `max_bytes` are positive integers for the whole cache, including
+  its partitions. The byte limit counts resident cached payload, not process memory.
+- `protected_percent` is optional and applies only to the scan-resistant policy.
+  It takes an integer from 1 to 99.
+- Repeat `gonk.cache.partition` once per IRI prefix, using one inline table per line.
+  Each table needs a distinct, nonempty `prefix` and a positive `max_bytes`. It can also
+  set `max_entries`, `policy`, and `protected_percent`. Core uses the longest matching
+  prefix. By default a partition gets the same share of entries as bytes (rounded down,
+  at least one entry) and inherits the main cache's policy. The partition budgets are
+  taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
+  A partition separates answers by IRI prefix, not by their measured size.
+
+Omitted settings use core's defaults. With no cache keys, the hub still uses LRU with
+4,096 entries and 64 MiB. Invalid settings stop startup and identify the line or lines
+to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
+`urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
+change only the hub's in-memory cache, not the store or any persisted data.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
