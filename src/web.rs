@@ -5372,8 +5372,12 @@ fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
 /// passed, or for a grant that only reads), and `restore`, the scopes a fresh sign-in by the
 /// same passkey would give back. A page grays out its write controls when `writeSeconds`
 /// reaches 0, and tells "write lapsed" (`restore` not empty) from "this passkey never could".
-pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
-    json!({
+pub fn session_answer(
+    who: &identity::Identity,
+    labels: &std::collections::BTreeMap<String, String>,
+    now: u64,
+) -> Value {
+    let mut answer = json!({
         "label": who.enrolled.label,
         "grant": who.enrolled.grant_names(),
         "grants": who.enrolled.grants,
@@ -5381,7 +5385,24 @@ pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
         "seconds": who.expires.saturating_sub(now),
         "writeSeconds": who.write_seconds(now),
         "restore": who.restore,
-    })
+    });
+    if let Some(person) = session_person(&who.enrolled.person, labels) {
+        answer["person"] = person;
+    }
+    answer
+}
+
+/// ★ The signed-in PERSON (ledger #4745): `{ "iri", "label" }`, the person a write through
+/// the HTTP door is stamped with ([`crate::doors::http_principal`]) and the label an item it
+/// authors reads as ([`enrich_authors`]: the person's current label, or the IRI's id when
+/// `clients.json` could not be read). Every passkey of one person answers the same, whatever
+/// its own `label`. It grants nothing: authority stays the session's `scopes`. A passkey
+/// naming no person answers `None`, and the answer has no `person` at all, never an invented
+/// one.
+fn session_person(iri: &str, labels: &std::collections::BTreeMap<String, String>) -> Option<Value> {
+    let id = identity::person_id(iri)?;
+    let label = labels.get(iri).map_or(id, String::as_str);
+    Some(json!({ "iri": iri, "label": label }))
 }
 
 fn json_repr(value: Value) -> Representation {
@@ -5464,7 +5485,7 @@ impl Endpoint for PasskeyDoor {
             }
             return match self.passkeys.signed_in(door, now) {
                 Some(who) => {
-                    let mut answer = session_answer(&who, now);
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                     // ★ Ledger #4543: the nonce the page's next write signs, spent by that
                     // write. This GET is what the page asks before each signed write.
                     if let Ok(nonce) = self.passkeys.proof_nonce(now) {
@@ -5652,7 +5673,7 @@ impl Endpoint for PasskeyDoor {
                     .reassert_at(&site, content.as_bytes(), door, now)
                     .map_err(|m| Error::Denied(m.into()))?;
                 let seconds = who.expires.saturating_sub(now);
-                let mut answer = session_answer(&who, now);
+                let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                 answer["sessionId"] = json!(identity::session_id(&token));
                 with_cookie(json_repr(answer), &site.session_cookie(&token, seconds))
             }
@@ -5714,7 +5735,7 @@ impl Endpoint for PasskeyDoor {
                 token => self.passkeys.identity(token, now),
             } {
                 Some(who) => {
-                    let mut answer = session_answer(&who, now);
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                     // ★ Ledger #4543: the nonce the page's next write signs, spent by that write.
                     if let Ok(nonce) = self.passkeys.proof_nonce(now) {
                         answer["proofNonce"] = Value::String(nonce);

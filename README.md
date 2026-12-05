@@ -217,7 +217,12 @@ What you will see:
    scope ends there. Both bounds count from the sign-in and are never moved by use: an open
    page polls, so a sliding bound would keep write alive in any open tab, or for a stolen
    cookie that polls. `/auth/session` answers `writeSeconds`, the write left (0 once it has
-   lapsed), and `restore`, the scopes a fresh sign-in would give back. A fresh assertion by
+   lapsed), and `restore`, the scopes a fresh sign-in would give back. It also answers
+   `person: { "iri", "label" }` (ledger #4745), the signed-in person: the IRI a write is
+   stamped with and the label an item that person authors reads as. Every passkey of one
+   person answers the same `person`, on the local and the public listener alike, while
+   `label` stays the passkey's own, so a page can tell "mine" from a second device. It grants
+   nothing; authority is `scopes`. A passkey that names no person answers no `person`. A fresh assertion by
    the SAME passkey reopens write without signing out (`/auth/reassert-options`, then
    `/auth/reassert`, ledger #3816): it replaces only the session the body names (`session`,
    or the `sessionId` the sign-in answered; with neither, the passkey's only session) with
