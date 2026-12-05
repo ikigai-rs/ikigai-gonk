@@ -260,10 +260,41 @@ fn bridge_door(
     quic.unwrap_or_else(|| ikigai_gonk::bridge::Door::Socket(read_settings(flags).socket))
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_malloc_arenas() -> String {
+    use std::os::unix::ffi::OsStrExt;
+
+    const ARENAS: libc::c_int = 2;
+    // glibc reads both settings at process startup. Preserve the operator's setting,
+    // including 0 (glibc's CPU-based default), rather than parsing or rewriting it.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() {
+        "leaving the glibc malloc arena limit to MALLOC_ARENA_MAX".into()
+    } else if std::env::var_os("GLIBC_TUNABLES").is_some_and(|value| {
+        value
+            .as_bytes()
+            .split(|&byte| byte == b':')
+            .any(|entry| entry.starts_with(b"glibc.malloc.arena_max="))
+    }) {
+        "leaving the glibc malloc arena limit to GLIBC_TUNABLES".into()
+    // SAFETY: mallopt takes two integers and no pointers. We call it on the startup
+    // thread before opening the store or creating any request-serving threads.
+    } else if unsafe { libc::mallopt(libc::M_ARENA_MAX, ARENAS) } == 1 {
+        format!("set the glibc malloc arena limit to {ARENAS}")
+    } else {
+        format!("could not set the glibc malloc arena limit to {ARENAS}")
+    }
+}
+
 fn serve(flags: &config::Flags) -> ! {
+    // Do not print yet: log setup may start a rotation thread, so tune malloc before
+    // log setup and report the result after it has made the log private.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let allocator = configure_malloc_arenas();
     // Before any line is written: the log names each caller, so it is owner-only and rotated
     // daily, 14 kept (ledger #3159).
     ikigai_gonk::logfile::narrow_and_rotate();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    eprintln!("gonk: {allocator}");
     // Ledger #375: this process's instance id, drawn before anything can render a page.
     let instance = ikigai_gonk::instance::id();
     let homes = Homes::resolve(flags).unwrap_or_else(|e| fail(&e));

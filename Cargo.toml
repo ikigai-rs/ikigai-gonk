@@ -1566,6 +1566,10 @@ rustix = { version = "1", features = ["fs", "stdio"] }
 # resets at `exec`, so the git and `gh` this process spawns still stop on a signal.
 signal-hook = "0.4"
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# The binary sets glibc's malloc arena limit before opening the store.
+libc = "0.2"
+
 [dev-dependencies]
 # The authz benchmark reads the Linux thread CPU clock outside latency samples.
 libc = "0.2"
