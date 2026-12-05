@@ -45,7 +45,8 @@ build-provenance attestation. Check both before you run it:
 T=ledger-v0.27.0
 gh release download "$T" -R ikigai-rs/ikigai-gonk -p "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz*"
 shasum -a 256 -c "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz.sha256"
-gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk
+gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk \
+  --signer-workflow ikigai-rs/.github/.github/workflows/release-binaries.yml
 tar -xzf "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz"
 install -m 755 ikigai-gonk ~/.cargo/bin/   # or any directory on your PATH
 ```
