@@ -4418,7 +4418,7 @@ mod tests {
         let writer = session_as(&rp, "d3JpdGU", "writer", Authority::Write, 1_000);
         let reader = session_as(&rp, "cmVhZA", "reader", Authority::Read, 1_000);
         let answer = |token: &str, now: u64| {
-            crate::web::session_answer(&rp.identity(token, now).unwrap(), now)
+            crate::web::session_answer(&rp.identity(token, now).unwrap(), &rp.labels(), now)
         };
         let end = 1_000 + 240 * 3_600;
         let write = 1_000 + SESSION_SECONDS;
@@ -4452,6 +4452,37 @@ mod tests {
         assert_eq!(never["writeSeconds"], 0, "{never}");
         assert_eq!(never["restore"], json!([]), "{never}");
         assert_eq!(never["seconds"], end - 1_060);
+    }
+
+    /// ★ Ledger #4745: the session answer names its passkey's person as `{ iri, label }`, the
+    /// label being the person's as an authored item shows it, or the IRI's id when no label is
+    /// known; a passkey that names no person answers no `person` at all, never a null.
+    #[test]
+    fn the_session_answer_names_the_person_or_omits_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rp = Passkeys::new_at(Layout::in_config_home(dir.path()), 1060, 1_000);
+        let token = session_as(&rp, "d3JpdGU", "writer", Authority::Write, 1_000);
+        let mut who = rp.identity(&token, 1_000).unwrap();
+        let iri = who.enrolled.person.clone();
+        let labels = rp.labels();
+        let answer = crate::web::session_answer(&who, &labels, 1_000);
+        assert_eq!(
+            answer["person"],
+            json!({ "iri": iri, "label": labels[&iri] }),
+            "{answer}"
+        );
+        assert_eq!(answer["label"], "d3JpdGU", "the passkey's own label stays");
+
+        let unread = crate::web::session_answer(&who, &BTreeMap::new(), 1_000);
+        assert_eq!(
+            unread["person"]["label"],
+            person_id(&iri).unwrap(),
+            "{unread}"
+        );
+
+        who.enrolled.person = String::new();
+        let none = crate::web::session_answer(&who, &labels, 1_000);
+        assert!(none.get("person").is_none(), "{none}");
     }
 
     /// ★ A grant with no read scope has nothing left past the write bound (ledger #3815): its

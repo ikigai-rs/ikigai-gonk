@@ -426,6 +426,101 @@ fn a_phone_passkey_joins_the_person_at_the_public_relying_party() {
     );
 }
 
+/// Ledger [#4745](http://localhost:1062/l/default/item/4745): the session answer names the
+/// signed-in PERSON as `person: { iri, label }`, the IRI a write is stamped with and the label
+/// an item it authors reads as. A laptop's passkey signed in at the local listener and a
+/// phone's passkey of the same person signed in at the public listener answer one person,
+/// while each keeps its own passkey `label`; another person's passkey answers another.
+#[test]
+fn the_session_answer_names_the_signed_in_person_on_both_listeners() {
+    let server = Server::start();
+    let (laptop, phone, desk) = (
+        Authenticator::named("laptop"),
+        Authenticator::named("phone"),
+        Authenticator::named("desk"),
+    );
+    let person = enroll_laptop(&server, &laptop);
+    let now = identity::now_seconds();
+    let (invite, _, _) = identity::invite_person(&server.layout, &person, 30, now).unwrap();
+    let (c, _) = challenge_of(&server.public_json("/auth/register-options", "{}"));
+    let got = server.public_json(
+        "/auth/register",
+        &phone.register_body_labeled(&c, &invite, ORIGIN, "phone"),
+    );
+    assert_eq!(got.status, 200, "{got:?}");
+
+    // Another person: a plain invite enrolls a passkey with a person of its own.
+    let scopes = grants_for("default", Authority::Read).unwrap();
+    let invite = identity::invite(&server.layout, "viewer", &scopes, false, 30, now).unwrap();
+    let (c, _) = challenge_of(&server.local_json("/auth/register-options", "{}"));
+    let got = server.local_json(
+        "/auth/register",
+        &desk.register_body_labeled(&c, &invite, &server.local_origin(), "desk"),
+    );
+    assert_eq!(got.status, 200, "{got:?}");
+
+    let sign_in_local = |auth: &Authenticator| {
+        let (c, _) = challenge_of(&server.local_json("/auth/login-options", "{}"));
+        let got = server.local_json(
+            "/auth/login",
+            &auth.login_body(&c, &server.local_origin(), 1),
+        );
+        assert_eq!(got.status, 200, "{got:?}");
+        common::session_cookie(&got.head).expect("a session cookie")
+    };
+    let laptop_token = sign_in_local(&laptop);
+    let desk_token = sign_in_local(&desk);
+    let (c, _) = challenge_of(&server.public_json("/auth/login-options", "{}"));
+    let got = server.public_json("/auth/login", &phone.login_body_at(&c, ORIGIN, HOST, 1));
+    assert_eq!(got.status, 200, "{got:?}");
+    let phone_token = common::session_cookie(&got.head).expect("a session cookie");
+
+    let local_host = format!("localhost:{}", server.local.port());
+    let session = |to: SocketAddr, host: &str, token: &str| {
+        let got = server.get(to, host, "/auth/session", Some(token));
+        assert_eq!(got.status, 200, "{got:?}");
+        json(&got)
+    };
+    let at_laptop = session(server.local, &local_host, &laptop_token);
+    let at_phone = session(server.public, HOST, &phone_token);
+    let at_desk = session(server.local, &local_host, &desk_token);
+
+    // The label the ledger shows for an item this person authors.
+    let shown = server.passkeys.labels()[&person].clone();
+    let expected = serde_json::json!({ "iri": person, "label": shown });
+    assert_eq!(at_laptop["person"], expected, "{at_laptop}");
+    assert_eq!(at_phone["person"], expected, "{at_phone}");
+    assert_ne!(
+        at_laptop["label"], at_phone["label"],
+        "each passkey's own label"
+    );
+    assert_eq!(at_phone["label"], "phone", "{at_phone}");
+
+    let desk_person = identity::read_passkeys(&server.layout)
+        .unwrap()
+        .into_values()
+        .find(|e| e.label == "desk")
+        .expect("the desk's passkey")
+        .person;
+    assert_ne!(desk_person, person);
+    assert_eq!(at_desk["person"]["iri"], desk_person.as_str(), "{at_desk}");
+    assert_ne!(at_desk["person"]["iri"], at_laptop["person"]["iri"]);
+    assert_eq!(
+        at_desk["person"]["label"],
+        server.passkeys.labels()[&desk_person].as_str(),
+        "{at_desk}"
+    );
+
+    // It grants nothing: the person IRI is no scope.
+    for answer in [&at_laptop, &at_phone, &at_desk] {
+        let scopes = answer["scopes"].as_array().unwrap();
+        assert!(
+            !scopes.iter().any(|s| s == &answer["person"]["iri"]),
+            "{answer}"
+        );
+    }
+}
+
 #[test]
 fn each_config_error_refuses_the_start() {
     use ikigai_gonk::config::public_http;
