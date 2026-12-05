@@ -3542,7 +3542,11 @@ impl Endpoint for LayerPage {
             attributes.push(("model", model_word(&found.info)));
             attributes.push(("verbs", verbs_sentence(&found.info)));
             attributes.extend(me_attributes(&snapshot));
-            let posts = may_post(&snapshot, &found.info) && inv.capability.allows(CAP_SAY);
+            // `offers`, not `allows` (ledger #4543): a page load carries no proof, so the say scope
+            // arrives as its unproven marker. The form is offered on the marker; the POST itself
+            // still requires CAP_SAY, which only a signed request holds.
+            let posts =
+                may_post(&snapshot, &found.info) && crate::admit::offers(inv.capability, CAP_SAY);
             if posts {
                 let reply = crate::web::optional_nonblank(inv, "reply")?;
                 if reply.as_deref().is_some_and(|id| !is_entry_id(id)) {
@@ -3568,7 +3572,7 @@ impl Endpoint for LayerPage {
             } else if found.info.holds("say") && found.info.model == Model::Channel {
                 attributes.push((
                     "no-post",
-                    if !inv.capability.allows(CAP_SAY) {
+                    if !crate::admit::offers(inv.capability, CAP_SAY) {
                         format!("Your passkey's grant doesn't include posting here ({CAP_SAY}).")
                     } else {
                         "The identity this page is configured with is not a person, so the page \
