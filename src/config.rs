@@ -2743,7 +2743,6 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     })
 }
 
-/// The key that turns the store's word index of the ledgers off (ledger #4130).
 const CACHE_POLICY_KEY: &str = "gonk.cache.policy";
 const CACHE_ENTRIES_KEY: &str = "gonk.cache.max_entries";
 const CACHE_BYTES_KEY: &str = "gonk.cache.max_bytes";
@@ -2871,6 +2870,7 @@ fn cache_policy(text: &str) -> Result<Option<HubCachePolicy>, String> {
         })
 }
 
+/// The key that turns the store's word index of the ledgers off (ledger #4130).
 pub const TEXT_INDEX_KEY: &str = "gonk.store.text_index";
 
 /// `gonk.store.text_index`: `true` (also no line) or `false`, once. Anything else stops the
