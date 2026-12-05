@@ -3572,7 +3572,12 @@ this line.
   `urn:layers:feed after=<cursor> wait=50` for every layer the identity follows, on a QUIC
   connection of its own (a door answers one call per connection at a time, so a post must
   not queue behind a 50-second wait), and reads only what an event says is new
-  (`entries after=<last read>`; never from 0 on every load). An open page asks gonk's copy
+  (`entries after=<last read>`; never from 0 on every load). A layer it has no feed position
+  for, and a filtered feed, it reads by asking for the newest it keeps (`entries last=50`), and
+  a feed's newest entry for `/feed` by `entries last=1`, so the layer host must be ikigai-layers
+  0.14.1 or newer (ledger #4758). On a host whose `[entries] max_bytes` budget ends an answer
+  early, the view continues from the answer's `layers:continueAfter` until it has every entry.
+  An open page asks gonk's copy
   every 3 seconds (`/layers/~/wait`, answered at once, so an open tab holds none of the
   browser's six connections to gonk between asks) and gets the new entries, a sentence for
   its live region, and the banner when the door's state changed. If an ask fails (a network
