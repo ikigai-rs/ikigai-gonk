@@ -71,6 +71,7 @@ fn served(
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     (runtime, hub, http, config)

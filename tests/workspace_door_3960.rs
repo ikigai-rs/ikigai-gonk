@@ -3,13 +3,19 @@
 //! (`web::space_with`), and the door's capability ([`doors::http_cap`]) gives each live passkey
 //! session read and write on `urn:cap:ui:workspace:{read,write}:person:{their own person}` only
 //! (`grants::workspace_grants`).
+//!
+//! ★ Both need the session's proof of possession (ledger #4543): every request here carries a
+//! `Gonk-Proof` signed by the key the browser bound at its sign-in, as the page's script signs
+//! its writes, and a cookie alone neither reads nor saves a workspace.
 
 mod common;
 
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use common::Authenticator;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
+use common::{Authenticator, ProofKey};
 use futures::executor::block_on;
 use ikigai_core::{ArgRef, Capability, Error, Iri, Kernel, Request, Verb};
 use ikigai_gonk::grants::{grants_for, Authority};
@@ -17,6 +23,7 @@ use ikigai_gonk::identity::{self, Passkeys, Purpose};
 use ikigai_gonk::workspace_store::Versions;
 use ikigai_gonk::{doors, quic, web};
 use ikigai_store::DurableStore;
+use p256::ecdsa::{signature::Signer, Signature};
 
 struct Gonk {
     _home: tempfile::TempDir,
@@ -68,7 +75,8 @@ fn gonk() -> Gonk {
     }
 }
 
-/// A person of their own: an invite, an enrollment, and a live session's cookie.
+/// A person of their own: an invite, an enrollment, and a live session's cookie, bound at the
+/// sign-in to [`ProofKey::new`], the key the browser signs with.
 fn person(g: &Gonk, name: &str) -> (String, String) {
     let auth = Authenticator::named(name);
     let scopes = grants_for("default", Authority::Write).unwrap();
@@ -86,7 +94,9 @@ fn person(g: &Gonk, name: &str) -> (String, String) {
     let challenge = g.rp.challenge(Purpose::Login, now).unwrap();
     let token =
         g.rp.login(
-            auth.login_body(&challenge, g.rp.origin(), 1).as_bytes(),
+            ProofKey::new()
+                .bind(&auth.login_body(&challenge, g.rp.origin(), 1))
+                .as_bytes(),
             now,
         )
         .expect("signs in")
@@ -94,14 +104,37 @@ fn person(g: &Gonk, name: &str) -> (String, String) {
     (enrolled.person, token)
 }
 
-/// The capability the HTTP door computes for a loopback `method` carrying `token`'s cookie.
-fn door_cap(g: &Gonk, method: &str, token: Option<&str>) -> Capability {
+/// A `Gonk-Proof` for `method` to `/k` by the browser's key, over a fresh door-issued nonce.
+fn proof(g: &Gonk, method: &str) -> String {
+    let now = identity::now_seconds();
+    let nonce = g.rp.proof_nonce(now).unwrap();
+    let message = identity::proof_message(method, "/k", now, &nonce);
+    let signature: Signature = ProofKey::new().key.sign(message.as_bytes());
+    format!(
+        "{now}.{nonce}.{}",
+        URL_SAFE_NO_PAD.encode(signature.to_bytes())
+    )
+}
+
+/// How a request proves its session: signed, as the page's script signs, or the cookie alone.
+#[derive(Clone, Copy, PartialEq)]
+enum Proof {
+    Signed,
+    CookieOnly,
+}
+
+/// The capability the HTTP door computes for a loopback `method` carrying `token`'s cookie,
+/// signed or not.
+fn door_cap(g: &Gonk, method: &str, token: Option<&str>, how: Proof) -> Capability {
     let mut headers = vec![("host".to_string(), "localhost:1062".to_string())];
     if let Some(token) = token {
         headers.push((
             "cookie".to_string(),
             format!("{}={token}", identity::SESSION_COOKIE),
         ));
+        if how == Proof::Signed {
+            headers.push((identity::PROOF_HEADER.to_string(), proof(g, method)));
+        }
     }
     let request = ikigai_web::HttpRequest {
         method: method.into(),
@@ -126,17 +159,33 @@ fn atom(label: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn save(g: &Gonk, token: Option<&str>, iri: &str, label: &str) -> Result<String, Error> {
+fn save_as(
+    g: &Gonk,
+    token: Option<&str>,
+    how: Proof,
+    iri: &str,
+    label: &str,
+) -> Result<String, Error> {
     let request = Request::new(Verb::Sink, Iri::parse(iri).unwrap())
         .with_arg("content", ArgRef::Inline(atom(label)));
-    block_on(g.kernel.issue(request, &door_cap(g, "POST", token)))
+    block_on(g.kernel.issue(request, &door_cap(g, "POST", token, how)))
         .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
 }
 
-fn read(g: &Gonk, token: Option<&str>, iri: &str) -> Result<String, Error> {
+fn read_as(g: &Gonk, token: Option<&str>, how: Proof, iri: &str) -> Result<String, Error> {
     let request = Request::new(Verb::Source, Iri::parse(iri).unwrap());
-    block_on(g.kernel.issue(request, &door_cap(g, "GET", token)))
+    block_on(g.kernel.issue(request, &door_cap(g, "GET", token, how)))
         .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+}
+
+/// A signed save, as the page's script makes one.
+fn save(g: &Gonk, token: Option<&str>, iri: &str, label: &str) -> Result<String, Error> {
+    save_as(g, token, Proof::Signed, iri, label)
+}
+
+/// A signed read, as the page's script makes one.
+fn read(g: &Gonk, token: Option<&str>, iri: &str) -> Result<String, Error> {
+    read_as(g, token, Proof::Signed, iri)
 }
 
 fn denied(result: Result<String, Error>, what: &str) {
@@ -197,4 +246,30 @@ fn a_caller_with_no_session_holds_no_workspace() {
     // The anonymous loopback caller writes the ledger here, and still holds no workspace.
     denied(read(&g, None, &mine), "anonymous reads alice's");
     denied(save(&g, None, &mine, "Theirs"), "anonymous writes alice's");
+}
+
+/// ★ Ledger #4543 under the store: a copied cookie with no proof of possession neither saves
+/// nor reads even its own person's workspace, and nothing is written; the same session, signed,
+/// does both.
+#[test]
+fn a_cookie_alone_neither_saves_nor_reads_a_workspace() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    denied(
+        save_as(&g, Some(&at_alice), Proof::CookieOnly, &mine, "Copied"),
+        "an unsigned save of alice's own",
+    );
+    assert!(
+        !g.data.path().join("workspaces").exists(),
+        "an unsigned save wrote nothing"
+    );
+    save(&g, Some(&at_alice), &mine, "Mine").expect("a signed save lands");
+    denied(
+        read_as(&g, Some(&at_alice), Proof::CookieOnly, &mine),
+        "an unsigned read of alice's own",
+    );
+    assert!(read(&g, Some(&at_alice), &mine)
+        .unwrap()
+        .contains("\"Mine\""));
 }

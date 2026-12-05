@@ -834,26 +834,31 @@ fn proof_gated(
     Some(identity)
 }
 
-/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus the save on the
-/// person's OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]) while
-/// the session's write bound holds, then [`proof_gated`]. ★ The save joins the session's
-/// scopes BEFORE the proof gate, so a browser save to the workspace store needs the same
-/// signed request ([`identity::PROOF_HEADER`], ledger #4543) as every other write: a cookie
-/// alone gets only the unproven marker for it, never the scope.
+/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus the person's
+/// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
+/// [`proof_gated`]. The read lasts the session; the save lapses with its write bound, as every
+/// other write a session holds does.
+///
+/// ★ Both join the session's scopes BEFORE the proof gate, so a browser save to the workspace
+/// store needs the same signed request ([`identity::PROOF_HEADER`], ledger #4543) as every
+/// other write. The read needs it too: `urn:cap:ui:workspace:read:…` is not spelled as one of
+/// the reads a bare cookie keeps ([`identity::split_unproven`]), so a copied cookie reads
+/// nobody's workspace, as it opens no Cache tab. A cookie alone gets only the unproven
+/// markers for them, never the scopes.
 fn http_proven_identity(
     door: &HttpDoor,
     request: &HttpRequest,
     now: u64,
 ) -> Option<identity::Identity> {
     let identity = http_identity(door, request, now).map(|mut identity| {
-        if now < identity.write_expires {
-            let saves: Vec<String> = crate::grants::workspace_grants(&identity.enrolled.person)
-                .into_iter()
-                .filter(|scope| scope.starts_with(crate::workspace_store::WRITE))
-                .filter(|scope| !identity.scopes.contains(scope))
-                .collect();
-            identity.scopes.extend(saves);
-        }
+        let own: Vec<String> = crate::grants::workspace_grants(&identity.enrolled.person)
+            .into_iter()
+            .filter(|scope| {
+                now < identity.write_expires || !scope.starts_with(crate::workspace_store::WRITE)
+            })
+            .filter(|scope| !identity.scopes.contains(scope))
+            .collect();
+        identity.scopes.extend(own);
         identity
     });
     proof_gated(door, request, identity, now)
@@ -1246,22 +1251,9 @@ fn http_scopes_for(
     let granted = identity
         .map(|identity| identity.scopes.as_slice())
         .unwrap_or(&[]);
-    // ★ Ledger #3960: a signed-in person reads their OWN workspaces, and nobody else's
-    // ([`crate::grants::workspace_grants`]), on the cookie alone, as they read a ledger. The
-    // save is not here: [`http_proven_identity`] put it among the session's scopes, so it
-    // needs the same proof of possession as every other browser write.
-    let workspaces: Vec<String> = identity
-        .map(|identity| {
-            crate::grants::workspace_grants(&identity.enrolled.person)
-                .into_iter()
-                .filter(|scope| scope.starts_with(crate::workspace_store::READ))
-                .collect()
-        })
-        .unwrap_or_default();
     let added: Vec<String> = public
         .iter()
         .chain(granted)
-        .chain(&workspaces)
         .filter(|scope| seen.insert(scope.as_str()))
         .cloned()
         .collect();

@@ -168,27 +168,26 @@ fn deleted_or_malformed_file_never_uses_stale_authority() {
 }
 
 /// The door's scopes without the session's own workspace grants (ledger #3960), asserted to be
-/// exactly ONE person's partition: the read, and the save held back as the unproven marker,
-/// since these requests carry no proof of possession (ledger #4543).
+/// exactly ONE person's partition, read and save, each held back as its unproven marker, since
+/// these requests carry no proof of possession (ledger #4543).
 fn granted_scopes(scopes: Vec<String>) -> Vec<String> {
     use ikigai_gonk::admit::UNPROVEN_PREFIX;
     use ikigai_gonk::workspace_store::{READ as WS_READ, WRITE as WS_WRITE};
-    let unproven_save = format!("{UNPROVEN_PREFIX}{WS_WRITE}");
-    let (workspaces, rest): (Vec<String>, Vec<String>) = scopes.into_iter().partition(|s| {
-        s.starts_with(WS_READ) || s.starts_with(WS_WRITE) || s.starts_with(&unproven_save)
-    });
-    let read = workspaces
+    let marked_read = format!("{UNPROVEN_PREFIX}{WS_READ}");
+    let (workspaces, rest): (Vec<String>, Vec<String>) = scopes
+        .into_iter()
+        .partition(|s| s.contains(WS_READ) || s.contains(WS_WRITE));
+    let person = workspaces
         .iter()
-        .find(|s| s.starts_with(WS_READ))
-        .expect("a live session holds its own workspace read");
-    let person = read.strip_prefix(WS_READ).unwrap();
+        .find_map(|s| s.strip_prefix(&marked_read))
+        .expect("a live session is offered its own workspace");
     assert_eq!(
         workspaces,
         [
+            format!("{UNPROVEN_PREFIX}{WS_READ}{person}"),
             format!("{UNPROVEN_PREFIX}{WS_WRITE}{person}"),
-            format!("{WS_READ}{person}"),
         ],
-        "the session's own partition, and its save only as the unproven marker"
+        "the session's own partition, each only as its unproven marker"
     );
     rest
 }
