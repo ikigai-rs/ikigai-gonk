@@ -1602,14 +1602,24 @@ the SELECT has at least one row. If the script is absent, not published or error
 filed and the attempt is reported as a failure. A harness script named by a schedule is
 taken off the shared sensor tick. Unnamed scripts keep their existing sensor cadence, ledger,
 edge-triggered logging and labels. Turning off the legacy tick does not turn off named schedules.
+One timer checks the schedules in sequence, so a slow condition can delay the schedules
+behind it.
 
 Each schedule adds the reserved label `schedule:<name>` to its configured labels. An open item
-with this label in the target ledger suppresses new filings. The newest live item filed by the
-schedule, including a closed one, supplies the phase through its filing time. Keep its identity
-label to preserve that phase. A new schedule is due immediately, and after downtime it tries
-at most the current slot without filing a backlog. The ledger's durable `append key=` keeps
-each slot from filing twice. There is no new state file. A skipped or failed check does not move
-the durable phase, and the next check and consecutive failure count are kept only in memory.
+with this label in the target ledger suppresses new filings. For a schedule with `when=`, an
+open legacy item labeled both `sensor` and the script name also blocks filing in that ledger.
+If you move a sensor to a different ledger, close its open item in the old ledger before
+enabling the schedule.
+
+The newest live item filed by the schedule, including a closed one, supplies the phase through
+its filing time. Keep its identity label to preserve that phase. A new schedule is due
+immediately, and after downtime it tries at most the current slot without filing a backlog.
+If the clock moves backward, the timer waits at most one interval to try again. After an
+error, the timer retries in five minutes or one interval, whichever is shorter. A retry in
+the same slot uses the same durable `append key=`, which keeps the slot from filing twice.
+If the slot has passed, the timer only tries the current one. A skipped or failed check does
+not move the durable phase. The next check and consecutive failure count are kept only in
+memory.
 
 An unconditional hourly schedule can file roughly **8,700 items a year** even with at most
 one open item at a time. Use a dedicated ledger for recurring work to keep that volume out
