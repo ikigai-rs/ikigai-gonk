@@ -5034,8 +5034,10 @@ automatic fallback requires both full answer grants.
 
 A snapshot is a private `gonk-chunks-<timestamp>-<milliseconds>/` directory under
 `gonk.backup.dir`, containing `manifest.json`, numbered `00000000.nq.gz` pieces,
-`workspaces.json` when workspaces are configured, and `scripts.json.gz` when scripts are configured. The `gonk-chunks/1` manifest records each
-piece's expanded size, compressed SHA-256 and graph count, and the complete graph counts.
+`workspaces.json` when there are saved versions, `workspaces.meta.json` with workspace counts
+for status, and `scripts.json.gz` when scripts are configured. The `gonk-chunks/1` manifest
+records each piece's expanded size, compressed SHA-256 and graph count, and the complete
+graph counts.
 Files are synced before the completed directory is renamed into place. Failed exports remove
 their temporary directories. The configured `gonk.backup.keep` retains that many chunked
 snapshots independently of the single-file rotation. Status and startup scheduling recognize
@@ -5050,8 +5052,9 @@ per-graph counts with the manifest. Blank-node labels are preserved across all p
 renaming them independently would corrupt shared nodes. Missing pieces, digest/length/count
 mismatches, invalid gzip and repeated quads across pieces all prevent publication, leave the
 target absent or empty, and permit a retry. Metadata is bounded to 16 MiB and 100,000 pieces;
-there is no 1 GiB bound on the complete snapshot. The workspace document itself is limited to
-1 GiB, and a backup that exceeds that limit is refused. Store-loader working memory is configured
+there is no 1 GiB bound on the complete snapshot. The chunked backup's `workspaces.json`
+file, including the base64-encoded versions and JSON overhead, must fit in 1 GiB. A backup
+that exceeds that limit is refused. Store-loader working memory is configured
 at 128 MB across two threads, in addition to the bounded piece and the store's own caches.
 The optional scripts archive's digest is checked during the store drill. Restore and verify
 scripts separately with `urn:iki:gonk:restore:scripts`, piping that snapshot's `scripts.json.gz`
@@ -5137,19 +5140,34 @@ ikigai --connect ~/.ikigai/gonk.sock -c \
    | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
 
-Backups also include every saved workspace version. The single-file archive carries the
-workspace tree in an N-Quads comment; chunked backups carry it in `workspaces.json` with a
-digest in the manifest. Restore writes these files under `workspaces` beside the new store
-(e.g. `into=/tmp/recovery/store` restores to `/tmp/recovery/workspaces`). To choose a different
-data home, pass `workspaces-into=/path/to/data-home/workspaces` to either restore endpoint.
-Directories are private (`0700`) and files are private (`0600`). If a destination already has
-a different version at the same path, restore refuses and asks you to use an empty data home
-or reconcile that version; it never overwrites it. An identical version is retained. If an I/O
-error or a concurrent write interrupts publication, already copied versions can remain; a retry
-checks them again. Restore
-from a backup made before workspace backups existed still works and reports that it held no
-workspaces on stderr and in the restore answer. Stop writers while preparing and adopting a
-restore, and copy both the restored store and workspace tree into the intended data home.
+Backups also include every saved workspace version. A single-file archive puts each version
+on its own N-Quads comment line. If a version's line would reach the N-Quads reader's 16 MiB
+limit, backup names the version and tells you to use `urn:iki:gonk:backup:chunks`. The
+single-file backup's 1 GiB expanded ceiling covers both the quads and the comments. A chunked
+backup stores the versions in `workspaces.json` and checks its digest against the manifest.
+
+Backup skips entries outside the workspace layout and reports how many it left out. It does
+not follow symlinks where it expects a workspace directory or version file. Although a save
+can write through a symlinked `workspaces` root, backup refuses that layout. Move the workspace
+data into real directories before retrying.
+
+Restore defaults to `workspaces` beside the new store (e.g. `into=/tmp/recovery/store`
+restores to `/tmp/recovery/workspaces`). If that default would touch the live workspace tree,
+restore refuses. Pass `workspaces-into=/path/to/recovery/workspaces` to either restore
+endpoint to choose a separate directory. Restore creates new directories with mode `0700`
+and new files with mode `0600`. It does not change the permissions of existing directories
+or identical versions. A differing version at the same path causes a refusal before any
+versions are written. Use an empty recovery directory, or reconcile the differing version
+before retrying. The restore report counts versions written and identical versions kept.
+
+If an I/O error or a concurrent write interrupts publication, already copied versions can
+remain. A retry checks them again. If publishing the store fails after the workspace copy,
+the refusal says what workspace versions remain. An older backup that held no workspaces
+still restores without creating a workspace directory and says so on stderr and in the
+restore answer. Older gonk releases can restore the RDF store from new single-file backups,
+but ignore workspace comments. They reject new chunked backups containing saved versions
+because those manifests have a workspace digest. Stop writers while preparing and adopting
+a restore, and copy both the restored store and workspace tree into the intended data home.
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
 per-graph counts it verified. Adopting it is an operator's act, with the server stopped:
@@ -5166,7 +5184,7 @@ builds the hub and every door kernel with a base of 64 MiB (ikigai-core's defaul
 gets with no grant) and a ceiling of **1 GiB** (`STREAM_MEMORY_CEILING`), which is what root gets
 and the most a grant `urn:cap:stream:memory:<bytes>` can raise a caller to. The ceiling is the
 restore bound, `RESTORE_MAX_BYTES`, and a compile-time assert in `src/backup.rs` keeps it at
-least that, so every archive a backup can write fits its own restore. Before (ledger #3715) the
+least that, so the stream memory ceiling does not cut a restore off below its byte bound. Before (ledger #3715) the
 ceiling was core's 64 MiB, and a backup past 64 MiB of N-Quads was refused by its restore ("over
 budget ... at least 67125248 needed"); `tests/backup.rs` restores a gzip archive past 64 MiB on
 every run.

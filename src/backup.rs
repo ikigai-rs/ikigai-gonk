@@ -436,6 +436,7 @@ struct Dump {
     nquads_bytes: u64,
     nquads_sha256: String,
     graphs: BTreeMap<String, u64>,
+    workspaces: workspaces::Summary,
 }
 
 impl Dump {
@@ -564,17 +565,14 @@ fn graph_key(graph: &GraphName) -> String {
 /// time, the dump stops and nothing is written.
 #[cfg(test)]
 fn dump(dataset: &Dataset, bounds: Bounds) -> Result<Dump> {
-    dump_with_workspaces(dataset, bounds, None)
+    dump_with_workspaces(dataset, bounds, None, workspaces::Summary::default())
 }
-
-// A final N-Quads comment keeps the archive readable by older RDF tools. It is inside the
-// gzip checksum and the ordinary byte bound, and contains every immutable workspace file.
-const WORKSPACE_MARKER: &[u8] = b"# gonk-workspaces/1 ";
 
 fn dump_with_workspaces(
     dataset: &Dataset,
     bounds: Bounds,
-    workspaces: Option<&[u8]>,
+    workspaces: Option<&workspaces::Snapshot>,
+    workspace_summary: workspaces::Summary,
 ) -> Result<Dump> {
     use ikigai_store::budget::Measure;
     let deadline = Instant::now() + bounds.time;
@@ -608,9 +606,7 @@ fn dump_with_workspaces(
     let buffered = writer.finish().map_err(failed)?;
     let mut tee = buffered.into_inner().map_err(|e| failed(e.into_error()))?;
     if let Some(workspaces) = workspaces {
-        tee.write_all(WORKSPACE_MARKER).map_err(failed)?;
-        tee.write_all(workspaces).map_err(failed)?;
-        tee.write_all(b"\n").map_err(failed)?;
+        workspaces.write_comments(&mut tee).map_err(failed)?;
     }
     if Instant::now() >= deadline {
         return Err(past_time(bounds.time));
@@ -626,6 +622,7 @@ fn dump_with_workspaces(
         nquads_bytes,
         nquads_sha256,
         graphs,
+        workspaces: workspace_summary,
     })
 }
 
@@ -634,21 +631,28 @@ fn dump_with_workspaces(
 async fn dump_off_thread(
     dataset: Dataset,
     bounds: Bounds,
-    workspaces: Option<Vec<u8>>,
+    workspace_root: Option<PathBuf>,
 ) -> Result<Dump> {
+    backup_worker("gonk-backup-dump", move || {
+        let (snapshot, summary) = workspaces::capture(workspace_root.as_deref(), true)?;
+        dump_with_workspaces(&dataset, bounds, snapshot.as_ref(), summary)
+    })
+    .await
+}
+
+async fn backup_worker<T: Send + 'static>(
+    name: &'static str,
+    f: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
-        .name("gonk-backup-dump".to_string())
+        .name(name.into())
         .spawn(move || {
-            let _ = tx.send(dump_with_workspaces(
-                &dataset,
-                bounds,
-                workspaces.as_deref(),
-            ));
+            let _ = tx.send(f());
         })
-        .map_err(|e| Error::Endpoint(format!("no thread for the backup's dump: {e}")))?;
+        .map_err(|e| Error::Endpoint(format!("starting {name} worker: {e}")))?;
     rx.await
-        .map_err(|_| Error::Endpoint("the backup's dump panicked".to_string()))?
+        .map_err(|_| Error::Endpoint(format!("{name} worker panicked")))?
 }
 
 /// `urn:iki:store:select`, which the backup's after-count and the restore's verifier read.
@@ -1099,32 +1103,32 @@ impl TakeBackup {
         // header `urn:compress:gzip` pins, rather than being held whole and handed to it. The
         // archive is the same bytes either way (`tests/backup.rs` pins that); what is no longer
         // held is the dataset, two or three times over.
-        let workspaces = settings
-            .workspaces
-            .as_deref()
-            .map(workspaces::snapshot)
-            .transpose()?;
-        let workspace_document = workspaces.as_ref().map(workspaces::encode).transpose()?;
         let bounds = Bounds::for_caller(&self.backups.dataset, inv.capability);
-        let dump =
-            match dump_off_thread(self.backups.dataset.clone(), bounds, workspace_document).await {
-                Ok(dump) => dump,
-                Err(error)
-                    if bounds.bytes == JOB_ANSWER_BYTES_MAX
-                        && bounds.rows == JOB_ANSWER_ROWS_MAX
-                        && (matches!(&error, Error::InvalidArgument { name, detail }
+        let dump = match dump_off_thread(
+            self.backups.dataset.clone(),
+            bounds,
+            settings.workspaces.clone(),
+        )
+        .await
+        {
+            Ok(dump) => dump,
+            Err(error)
+                if bounds.bytes == JOB_ANSWER_BYTES_MAX
+                    && bounds.rows == JOB_ANSWER_ROWS_MAX
+                    && (matches!(&error, Error::InvalidArgument { name, detail }
                     if name == "query" && detail.contains("answer exceeds"))
                         || matches!(&error, Error::Timeout(_))
                         // ikigai-store 0.6.5 / 0.7.0 answers a dump past its time budget with
                         // `OverBudget` (ledger #4504): still "outgrown one answer", so chunk.
                         || crate::dashboard::past_time_budget(&error)) =>
-                {
-                    // A full-authority scheduled/owner backup has outgrown a single answer.
-                    // Restart from a NEW consistent snapshot in bounded per-graph pieces.
-                    return chunked::backup(&self.backups, inv).await;
-                }
-                Err(error) => return Err(error),
-            };
+            {
+                // A full-authority scheduled/owner backup has outgrown a single answer.
+                // Restart from a NEW consistent snapshot in bounded per-graph pieces.
+                return chunked::backup(&self.backups, inv).await;
+            }
+            Err(error) => return Err(error),
+        };
+        let workspace_summary = dump.workspaces;
         let quads = dump.quads();
         let nquads_digest = dump.nquads_sha256.clone();
         let nquads_bytes = usize::try_from(dump.nquads_bytes).unwrap_or(usize::MAX);
@@ -1171,6 +1175,7 @@ impl TakeBackup {
             archive_sha256: &archive_digest,
             archive_content_id: &archive_id,
             store_quads_after_dump: after,
+            workspaces: workspace_summary,
             scripts: match (&scripts, &scripts_archive) {
                 (Some(snapshot), Some(archive)) => Some(ScriptsMeta {
                     archive: &scripts_name,
@@ -1217,9 +1222,7 @@ impl TakeBackup {
 
         let mut report = String::new();
         report.push_str(&format!("backup {name}\n"));
-        if workspaces.is_some() {
-            report.push_str("  workspaces included in the archive\n");
-        }
+        report.push_str(&format!("  workspaces {workspace_summary}\n"));
 
         report.push_str(&format!(
             "  {quads} quads in {} graph(s), {nquads_bytes} bytes of N-Quads -> {} bytes gzipped\n",
@@ -1519,6 +1522,15 @@ impl Status {
                                 }
                             }
                             out.push_str(&format!("    graphs         {}\n", graph_line(meta)));
+                            let workspace_summary = serde_json::from_str::<serde_json::Value>(meta)
+                                .ok()
+                                .and_then(|mut doc| doc.as_object_mut()?.remove("workspaces"))
+                                .and_then(|counts| {
+                                    serde_json::from_value::<workspaces::Summary>(counts).ok()
+                                });
+                            if let Some(summary) = workspace_summary {
+                                out.push_str(&format!("    workspaces     {summary}\n"));
+                            }
                             match field(meta, "scripts_archive") {
                             Some(scripts) => out.push_str(&format!(
                                 "    scripts        {scripts}: {} script(s), {} file(s)\n",
@@ -2098,17 +2110,6 @@ impl Endpoint for Restore {
     }
 }
 
-fn workspace_from_nquads(nquads: &[u8]) -> Result<Option<workspaces::Snapshot>> {
-    let line = nquads
-        .split(|b| *b == b'\n')
-        .rev()
-        .find(|line| !line.is_empty());
-    match line.and_then(|line| line.strip_prefix(WORKSPACE_MARKER)) {
-        Some(bytes) => workspaces::decode(bytes).map(Some),
-        None => Ok(None),
-    }
-}
-
 /// Open the NEW store a restore builds, at `into`, with its load cap raised to
 /// [`RESTORE_MAX_BYTES`] so that every document the decompressor hands over can be loaded
 /// (ledger [#1664](http://localhost:1062/l/default/item/1664)). Only this store: the live
@@ -2124,6 +2125,8 @@ impl Restore {
     async fn restore(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
+        let workspace_target =
+            workspaces::Target::from_invocation(inv, &into, &self.backups.settings)?;
         let content = inv.inline_arg("content")?;
         check_restore_input(content)?;
         let (nquads, how) = if content.starts_with(&[0x1f, 0x8b]) {
@@ -2142,13 +2145,13 @@ impl Restore {
         } else {
             (content.to_vec(), "plain n-quads")
         };
-        let workspace_snapshot = workspace_from_nquads(&nquads)?;
-        let workspace_into = inv
-            .inline_str("workspaces-into")
-            .ok()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| into.parent().unwrap_or(Path::new(".")).join("workspaces"));
-        let expected = blank_graphs_by_shape(counts_in_nquads(&nquads)?);
+        let (nquads, workspace_snapshot, expected) =
+            backup_worker("gonk-restore-read", move || {
+                let snapshot = workspaces::from_comments(&nquads)?;
+                let expected = blank_graphs_by_shape(counts_in_nquads(&nquads)?);
+                Ok((nquads, snapshot, expected))
+            })
+            .await?;
         let expected_total: u64 = expected.values().sum();
 
         // ★ Built under a temporary name beside `into`, renamed to `into` only once it has
@@ -2158,25 +2161,18 @@ impl Restore {
         // MERGE by `check_target`.
         let staging = Staging::begin(&into)?;
         let actual = load_and_verify(staging.path(), nquads, &expected, expected_total).await?;
-        let workspace_report = match workspace_snapshot {
-            Some(snapshot) => format!(
-                "  restored {} workspace version(s) into {}\n",
-                workspaces::restore(&snapshot, &workspace_into)?,
-                workspace_into.display()
-            ),
-            None => {
-                eprintln!("This backup held no workspaces; none were restored.");
-                "  this backup held no workspaces; none were restored\n".to_string()
-            }
-        };
-        staging.finish(&into)?;
+        let workspace_report = backup_worker("gonk-restore-workspaces", move || {
+            workspace_target.restore(workspace_snapshot)
+        })
+        .await?;
+        staging.finish_after_workspaces(&into, workspace_report.written.as_ref())?;
 
         let mut report = format!(
             "restored {expected_total} quads into {} ({how}, sha256 {})\n",
             into.display(),
             digest(content)
         );
-        report.push_str(&workspace_report);
+        report.push_str(&workspace_report.text);
         for (graph, count) in &actual {
             report.push_str(&format!("  {count:>8}  {}\n", shown(graph)));
         }
@@ -2303,10 +2299,25 @@ impl Staging {
     /// ([`Restore::check_target`]), and POSIX `rename` replaces an empty directory and refuses
     /// a non-empty one, so a directory filled meanwhile by someone else is refused here, not
     /// merged, and this restore's copy is removed.
-    fn finish(mut self, into: &Path) -> Result<()> {
+    fn finish(self, into: &Path) -> Result<()> {
+        self.finish_after_workspaces(into, None)
+    }
+
+    fn finish_after_workspaces(
+        mut self,
+        into: &Path,
+        workspaces: Option<&(PathBuf, usize)>,
+    ) -> Result<()> {
         std::fs::rename(&self.temporary, into).map_err(|e| {
+            let remaining = match workspaces {
+                Some((path, count)) => format!(
+                    "{count} newly written workspace version(s) remain at {}. The staged store was not published",
+                    path.display()
+                ),
+                None => "Nothing was left behind".into(),
+            };
             Error::Endpoint(format!(
-                "moving the restored store from {} to {}: {e}. Nothing was left behind",
+                "moving the restored store from {} to {}: {e}. {remaining}",
                 self.temporary.display(),
                 into.display()
             ))
@@ -2967,6 +2978,7 @@ struct MetaFields<'a> {
     archive_content_id: &'a str,
     store_quads_after_dump: u64,
     scripts: Option<ScriptsMeta<'a>>,
+    workspaces: workspaces::Summary,
 }
 
 /// What a sidecar records of the scripts archive taken with the store's.
@@ -3009,7 +3021,7 @@ fn meta_json(fields: &MetaFields<'_>) -> String {
         "{{\"archive\":{},\"taken_at\":{},\"taken_at_ms\":{},\"quads\":{},\
          \"graphs\":{{{}}},\"nquads_bytes\":{},\"nquads_sha256\":{},\
          \"archive_bytes\":{},\"archive_sha256\":{},\"archive_content_id\":{},\
-         \"store_quads_after_dump\":{}{}}}\n",
+         \"store_quads_after_dump\":{},\"workspaces\":{}{}}}\n",
         quote(fields.archive),
         quote(fields.taken_at),
         fields.taken_at_ms,
@@ -3021,6 +3033,7 @@ fn meta_json(fields: &MetaFields<'_>) -> String {
         quote(fields.archive_sha256),
         quote(fields.archive_content_id),
         fields.store_quads_after_dump,
+        serde_json::to_string(&fields.workspaces).expect("workspace counts serialize"),
         scripts,
     )
 }
@@ -3557,6 +3570,7 @@ mod tests {
             archive_sha256: "def",
             archive_content_id: "b3:00",
             store_quads_after_dump: 2850,
+            workspaces: workspaces::Summary::default(),
             scripts: Some(ScriptsMeta {
                 archive: "gonk-scripts-2026-09-16T172813Z.json.gz",
                 names: 3,

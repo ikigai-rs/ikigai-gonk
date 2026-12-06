@@ -78,12 +78,19 @@ pub(super) fn newest(dir: &Path) -> Option<Latest> {
         let quads = total(&manifest.graphs).ok()?;
         let name = path.file_name()?.to_str()?.to_string();
         let sha256 = digest(&bytes);
-        let text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len());
-        let json = serde_json::json!({
+        let workspace_summary = read_archive_bytes(&path.join("workspaces.meta.json"), 4096)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<workspaces::Summary>(&bytes).ok());
+        let mut text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len());
+        let mut json = serde_json::json!({
             "format": FORMAT, "archive": name, "taken_at": stamp_iso(manifest.taken_at_ms),
             "taken_at_ms": manifest.taken_at_ms, "quads": quads,
             "graphs": manifest.graphs, "pieces": manifest.pieces.len(), "manifest_sha256": sha256,
         });
+        if let Some(summary) = workspace_summary {
+            text.push_str(&format!("    workspaces     {summary}\n"));
+            json["workspaces"] = serde_json::json!(summary);
+        }
         Some(Latest { name, taken_at_ms: manifest.taken_at_ms, text, json })
     })
 }
@@ -145,18 +152,15 @@ impl Endpoint for RestoreChunks {
             backups: self.backups.clone(),
         }
         .check_target(&into)?;
-        let workspace_into = inv
-            .inline_str("workspaces-into")
-            .ok()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| into.parent().unwrap_or(Path::new(".")).join("workspaces"));
+        let workspace_target =
+            workspaces::Target::from_invocation(inv, &into, &self.backups.settings)?;
         let from = self.backups.settings.dir.join(&name);
         // Serialize reading against rotation for the entire drill. A pruned snapshot must
         // never turn into a short successful restore. The filesystem lock works across processes.
         let rotation_dir = self.backups.settings.dir.clone();
         off_thread(move || {
             let _rotation = lock_rotation(&rotation_dir)?;
-            restore_with_workspaces(&from, &into, &workspace_into)
+            restore_with_workspaces(&from, &into, workspace_target)
         })
         .await
         .map(plain)
@@ -181,15 +185,7 @@ impl Endpoint for RestoreChunks {
 async fn off_thread<T: Send + 'static>(
     f: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("gonk-backup-chunks".into())
-        .spawn(move || {
-            let _ = tx.send(f());
-        })
-        .map_err(|e| Error::Endpoint(format!("starting chunked backup worker: {e}")))?;
-    rx.await
-        .map_err(|_| Error::Endpoint("chunked backup worker panicked".into()))?
+    backup_worker("gonk-backup-chunks", f).await
 }
 
 fn total(counts: &BTreeMap<String, u64>) -> Result<u64> {
@@ -272,18 +268,17 @@ fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Res
         .as_deref()
         .map(snapshot_scripts)
         .transpose()?;
-    let workspaces = settings
-        .workspaces
-        .as_deref()
-        .map(workspaces::snapshot)
-        .transpose()?;
+    let (workspaces, workspace_summary) =
+        workspaces::capture(settings.workspaces.as_deref(), false)?;
     let mut manifest = export(dataset, staging.path(), bounds, now)?;
     if let Some(snapshot) = workspaces {
         let bytes = workspaces::encode(&snapshot)?;
-        check_bytes(bytes.len() as u64, RESTORE_MAX_BYTES)?;
         manifest.workspaces_sha256 = Some(digest(&bytes));
         persist(&staging.path().join("workspaces.json"), &bytes)?;
     }
+    // Status counts are informational and don't extend the strict restore manifest.
+    let counts = serde_json::to_vec(&workspace_summary).expect("workspace counts serialize");
+    persist(&staging.path().join("workspaces.meta.json"), &counts)?;
     if let Some(scripts) = scripts {
         let mut encoder =
             flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(GZIP_LEVEL));
@@ -316,7 +311,7 @@ fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Res
             .map_err(|e| Error::Endpoint(format!("pruning {}: {e}", old.display())))?;
     }
     Ok(format!(
-        "backup {name}\n  {} quads in {} graph(s), {} bounded pieces\n  manifest sha256 {}\n",
+        "backup {name}\n  {} quads in {} graph(s), {} bounded pieces\n  manifest sha256 {}\n  workspaces {workspace_summary}\n",
         manifest.graphs.values().sum::<u64>(),
         manifest.graphs.len(),
         manifest.pieces.len(),
@@ -449,14 +444,14 @@ fn finish_piece(
 
 #[cfg(test)]
 fn restore(from: &Path, into: &Path) -> Result<String> {
-    restore_with_workspaces(
-        from,
-        into,
-        &into.parent().unwrap_or(Path::new(".")).join("workspaces"),
-    )
+    restore_with_workspaces(from, into, workspaces::Target::beside(into, None))
 }
 
-fn restore_with_workspaces(from: &Path, into: &Path, workspace_into: &Path) -> Result<String> {
+fn restore_with_workspaces(
+    from: &Path,
+    into: &Path,
+    workspace_target: workspaces::Target,
+) -> Result<String> {
     if std::fs::symlink_metadata(from)
         .map_err(|e| Error::Endpoint(e.to_string()))?
         .file_type()
@@ -538,23 +533,23 @@ fn restore_with_workspaces(from: &Path, into: &Path, workspace_into: &Path) -> R
             return Err(invalid("scripts archive digest mismatch"));
         }
     }
-    let workspace_report = if let Some(expected) = manifest.workspaces_sha256 {
-        let bytes = read_archive_bytes(&from.join("workspaces.json"), RESTORE_MAX_BYTES)?;
+    let workspace_snapshot = if let Some(expected) = manifest.workspaces_sha256 {
+        let bytes = workspaces::read_document(&from.join("workspaces.json"))?;
         if digest(&bytes) != expected {
-            return Err(invalid("workspace archive digest mismatch"));
+            return Err(invalid(
+                "workspace archive digest mismatch; use an intact backup",
+            ));
         }
-        let snapshot = workspaces::decode(&bytes)?;
-        format!(
-            "  restored {} workspace version(s) into {}\n",
-            workspaces::restore(&snapshot, workspace_into)?,
-            workspace_into.display()
-        )
+        Some(workspaces::decode(&bytes)?)
     } else {
-        eprintln!("This backup held no workspaces; none were restored.");
-        "  this backup held no workspaces; none were restored\n".to_string()
+        None
     };
+    let workspaces::RestoreReport {
+        text: workspace_report,
+        written,
+    } = workspace_target.restore(workspace_snapshot)?;
     drop(store);
-    staging.finish(into)?;
+    staging.finish_after_workspaces(into, written.as_ref())?;
     Ok(format!("{workspace_report}restored {} quads in {} graph(s) into {}\n  every piece digest and graph count verified\n  graph set and per-graph counts match the snapshot exactly\n  this server still holds the LIVE store; stop gonk before swapping directories\n", actual.values().sum::<u64>(), actual.len(), into.display()))
 }
 
