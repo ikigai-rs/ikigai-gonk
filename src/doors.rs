@@ -834,7 +834,8 @@ fn proof_gated(
     Some(identity)
 }
 
-/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus the person's
+/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus, when the session
+/// can write ([`writes_somewhere`]), the person's
 /// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
 /// [`proof_gated`]. The read lasts the session; the save lapses with its write bound, as every
 /// other write a session holds does, and then joins [`identity::Identity::restore`], the scopes
@@ -852,6 +853,10 @@ fn http_proven_identity(
     now: u64,
 ) -> Option<identity::Identity> {
     let identity = http_identity(door, request, now).map(|mut identity| {
+        if !writes_somewhere(&identity) {
+            // Writers only (Brian, 2026-12-05): a read-only session holds no workspace.
+            return identity;
+        }
         let lapsed = now >= identity.write_expires;
         for scope in crate::grants::workspace_grants(&identity.enrolled.person) {
             let held = if lapsed && scope.starts_with(crate::workspace_store::WRITE) {
@@ -866,6 +871,30 @@ fn http_proven_identity(
         identity
     });
     proof_gated(door, request, identity, now)
+}
+
+/// Whether the session's WHOLE grant can change state somewhere: [`identity::Identity::scopes`]
+/// together with [`identity::Identity::restore`], judged by [`identity::split_unproven`] ("is
+/// anything here not a read?"). Only such a session is given its own workspace partition
+/// (writers only, Brian 2026-12-05); a read-only invite gets no workspace grant at all, neither
+/// the save nor the read of its own partition. A workspace shared with it would arrive through
+/// a separate shared-read grant, which nothing mints yet.
+///
+/// ⚠ `restore` counts: past the write bound, [`identity::Passkeys::identity`] has already moved
+/// a writer's writes there, and judging `scopes` alone would take that writer's own workspace
+/// READ away with them. And ⚠ not [`identity::read_only`]: it wants `read` in the fourth
+/// segment, so it counts read-last reads (`urn:cap:gonk:layers:read`) and kept families
+/// (`urn:cap:net:`) as writes, which [`identity::split_unproven`] does not. The one scope
+/// [`identity::split_unproven`] holds back that changes no state, `urn:cap:kernel:inspect`
+/// (ledger #4731), is an operator's, and no read-only invite grants it.
+fn writes_somewhere(identity: &identity::Identity) -> bool {
+    let all: Vec<String> = identity
+        .scopes
+        .iter()
+        .chain(&identity.restore)
+        .cloned()
+        .collect();
+    !identity::split_unproven(&all).1.is_empty()
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {

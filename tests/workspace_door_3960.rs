@@ -1,8 +1,9 @@
 //! Ledger #3960 (workspace proposal 17), through the HTTP door: a signed-in person reads and
 //! saves their OWN workspaces, and nobody else's. The store is bound in the page space
 //! (`web::space_with`), and the door's capability ([`doors::http_cap`]) gives each live passkey
-//! session read and write on `urn:cap:ui:workspace:{read,write}:person:{their own person}` only
-//! (`grants::workspace_grants`).
+//! session whose grant can write read and write on
+//! `urn:cap:ui:workspace:{read,write}:person:{their own person}` only
+//! (`grants::workspace_grants`); a read-only session gets neither (writers only, 2026-12-05).
 //!
 //! ★ Both need the session's proof of possession (ledger #4543): every request here carries a
 //! `Gonk-Proof` signed by the key the browser bound at its sign-in, as the page's script signs
@@ -104,8 +105,13 @@ fn backdate_and_reopen(g: &mut Gonk, seconds: u64) {
 /// A person of their own: an invite, an enrollment, and a live session's cookie, bound at the
 /// sign-in to [`ProofKey::new`], the key the browser signs with.
 fn person(g: &Gonk, name: &str) -> (String, String) {
+    person_with(g, name, Authority::Write)
+}
+
+/// [`person`], invited with `authority` on the `default` ledger.
+fn person_with(g: &Gonk, name: &str, authority: Authority) -> (String, String) {
     let auth = Authenticator::named(name);
-    let scopes = grants_for("default", Authority::Write).unwrap();
+    let scopes = grants_for("default", authority).unwrap();
     let code =
         identity::invite(&g.layout, name, &scopes, false, 30, identity::now_seconds()).unwrap();
     let now = identity::now_seconds();
@@ -322,4 +328,91 @@ fn past_the_write_bound_the_save_is_denied_and_the_read_still_works() {
         read(&g, Some(&at_alice), &format!("{mine}:version:2")).is_err(),
         "nothing was saved past the bound"
     );
+}
+
+/// ★ The session's own workspace scopes the door gives `token`, signed: those that name the
+/// workspace store's read or write family.
+fn workspace_scopes(g: &Gonk, token: &str) -> Vec<String> {
+    let mut headers = vec![
+        ("host".to_string(), "localhost:1062".to_string()),
+        (
+            "cookie".to_string(),
+            format!("{}={token}", identity::SESSION_COOKIE),
+        ),
+    ];
+    headers.push((identity::PROOF_HEADER.to_string(), proof(g, "GET")));
+    let request = ikigai_web::HttpRequest {
+        method: "GET".into(),
+        path: "/k".into(),
+        raw_target: "/k".into(),
+        query: Vec::new(),
+        headers,
+        body: Vec::new(),
+        peer: Some("127.0.0.1".parse::<IpAddr>().unwrap()),
+    };
+    doors::http_scopes(&g.door, &request, identity::now_seconds())
+        .into_iter()
+        .filter(|s| {
+            s.contains(ikigai_gonk::workspace_store::READ)
+                || s.contains(ikigai_gonk::workspace_store::WRITE)
+        })
+        .collect()
+}
+
+/// ★ Writers only (Brian, 2026-12-05): a session whose grant cannot write anywhere, here a
+/// read-only invite, is given NO workspace grant: no scope (nor unproven marker) for its own
+/// partition, and a signed read and a signed save of it are both `Denied`, writing nothing.
+#[test]
+fn a_read_only_invite_holds_no_workspace_neither_read_nor_save() {
+    let g = gonk();
+    let (reader, at_reader) = person_with(&g, "reader", Authority::Read);
+    assert_eq!(
+        workspace_scopes(&g, &at_reader),
+        Vec::<String>::new(),
+        "a read-only session holds no workspace scope"
+    );
+    let mine = workspace(&reader);
+    // The sentence the person sees names the grant the session lacks.
+    let refused = save(&g, Some(&at_reader), &mine, "Mine").unwrap_err();
+    assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
+    assert!(
+        refused
+            .to_string()
+            .contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
+        "{refused}"
+    );
+    let refused = read(&g, Some(&at_reader), &mine).unwrap_err();
+    assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
+    assert!(
+        refused
+            .to_string()
+            .contains("capability does not grant `urn:cap:ui:workspace:read:*`"),
+        "{refused}"
+    );
+    assert!(
+        !g.data.path().join("workspaces").exists(),
+        "a read-only session wrote nothing"
+    );
+    // A writer on the same door still holds both, for its own partition alone.
+    let (_, at_writer) = person(&g, "writer");
+    assert_eq!(workspace_scopes(&g, &at_writer).len(), 2);
+}
+
+/// ★ Writers only judges the session's WHOLE grant: a writer past its write bound, whose writes
+/// the door has moved to `restore`, keeps its own workspace READ (the save lapses,
+/// [`past_the_write_bound_the_save_is_denied_and_the_read_still_works`]).
+#[test]
+fn a_writer_past_the_write_bound_keeps_its_workspace_read() {
+    let mut g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Before").expect("a save before the write bound lands");
+    backdate_and_reopen(&mut g, identity::SESSION_SECONDS + 3_600);
+    assert_eq!(
+        workspace_scopes(&g, &at_alice),
+        [format!("{}{alice}", ikigai_gonk::workspace_store::READ)],
+        "past the write bound, the read alone"
+    );
+    let latest = read(&g, Some(&at_alice), &mine).expect("the lapsed writer reads its own");
+    assert!(latest.contains("\"Before\""), "{latest}");
 }
