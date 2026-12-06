@@ -167,6 +167,7 @@ fn hub_with_space(dir: &Path, keep: usize) -> (Kernel, Arc<dyn Space>) {
                 // Nothing in these tests opens it; it is the path a restore refuses.
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -720,6 +721,7 @@ fn restoring_over_the_live_store_is_refused() {
                 every: None,
                 store_path: PathBuf::from("/Users/nobody/.ikigai/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -1036,6 +1038,7 @@ fn a_restart_does_not_postpone_the_next_backup_and_the_status_says_when_it_is_du
         every: Some(day),
         store_path: PathBuf::from("/nonexistent/live/store"),
         scripts: None,
+        workspaces: None,
     });
     let (jobs, first) = backup::registry(&settings, day, &next);
     assert_eq!(
@@ -1285,6 +1288,7 @@ fn hub_over(store: DurableStore, handle: Arc<Store>, dir: &Path) -> Arc<Kernel> 
                 every: Some(std::time::Duration::from_secs(86_400)),
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -2074,4 +2078,227 @@ fn chunked_endpoints_restore_verify_report_status_and_rotate() {
             0o600
         );
     }
+}
+
+#[test]
+fn a_backup_restores_saved_workspaces() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("workspaces");
+    let versions = ikigai_gonk::workspace_store::Versions::at(&root);
+    let name = "urn:iki:ui:workspace:person:urn:person:alice:name:item";
+    let atom = br#"{"label":"Test","layout":{"split":"row","children":[{"share":300,"pane":"dashboard"},{"share":700,"pane":"item"}]},"panes":{"dashboard":{"label":"Dashboard","content":"lens:gonk-dashboard:resource:urn:iki:ledger:default","emits":"item"},"item":{"label":"Item","content":"lens:gonk-item:resource:{item}","follows":"item"}},"selection":{"item":"urn:iki:ledger:default:item:1"}}"#;
+    let bob = "urn:iki:ui:workspace:person:urn:person:bob:name:item";
+    for person in [name, bob] {
+        versions
+            .save(person, atom, chrono::Utc::now(), None)
+            .unwrap();
+        let second = String::from_utf8(atom.to_vec())
+            .unwrap()
+            .replace("Test", "Second");
+        versions
+            .save(person, second.as_bytes(), chrono::Utc::now(), None)
+            .unwrap();
+    }
+    let (store, dataset) = shared_dataset();
+    let (hub, _) = compose_serving_with_space(
+        store,
+        None,
+        Vec::new(),
+        Vec::new(),
+        Some(Backups {
+            settings: Arc::new(backup::Settings {
+                dir: home.path().join("backups"),
+                keep: 5,
+                every: None,
+                store_path: home.path().join("store"),
+                scripts: None,
+                workspaces: Some(root.clone()),
+            }),
+            jobs: None,
+            next: Default::default(),
+            dataset,
+        }),
+        None,
+        None,
+        None,
+    );
+    issue(&hub, Verb::Source, backup::BACKUP, &[]);
+    let archive = newest_archive(&hub, &home.path().join("backups"));
+    let target = tempfile::tempdir().unwrap();
+    let store = target.path().join("store");
+    issue(
+        &hub,
+        Verb::Sink,
+        backup::RESTORE,
+        &[
+            ("content", &archive),
+            ("into", store.to_str().unwrap().as_bytes()),
+        ],
+    );
+    let restored = ikigai_gonk::workspace_store::Versions::at(target.path().join("workspaces"));
+    for person in [name, bob] {
+        assert_eq!(
+            restored.list(person).unwrap(),
+            versions.list(person).unwrap()
+        );
+    }
+    #[cfg(unix)]
+    assert_eq!(
+        workspace_tree(&root),
+        workspace_tree(&target.path().join("workspaces"))
+    );
+
+    // A differing version refuses before the store is published and leaves existing bytes alone.
+    let conflict_home = tempfile::tempdir().unwrap();
+    let conflict_versions =
+        ikigai_gonk::workspace_store::Versions::at(conflict_home.path().join("workspaces"));
+    let other = String::from_utf8(atom.to_vec())
+        .unwrap()
+        .replace("Test", "Different");
+    conflict_versions
+        .save(name, other.as_bytes(), chrono::Utc::now(), None)
+        .unwrap();
+    let before = conflict_versions.list(name).unwrap();
+    let conflict_store = conflict_home.path().join("store");
+    let error = try_issue(
+        &hub,
+        Verb::Sink,
+        backup::RESTORE,
+        &[
+            ("content", &archive),
+            ("into", conflict_store.to_str().unwrap().as_bytes()),
+        ],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("different version") && error.contains("empty data home"),
+        "{error}"
+    );
+    assert!(!conflict_store.exists());
+    assert_eq!(before, conflict_versions.list(name).unwrap());
+
+    // The chunked fallback carries the same workspace tree.
+    let report = issue(&hub, Verb::Source, "urn:iki:gonk:backup:chunks", &[]);
+    let snapshot = report
+        .lines()
+        .next()
+        .unwrap()
+        .strip_prefix("backup ")
+        .unwrap();
+    let chunk_home = tempfile::tempdir().unwrap();
+    let chunk_store = chunk_home.path().join("store");
+    issue(
+        &hub,
+        Verb::Sink,
+        "urn:iki:gonk:restore:chunks",
+        &[
+            ("content", snapshot.as_bytes()),
+            ("into", chunk_store.to_str().unwrap().as_bytes()),
+        ],
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        workspace_tree(&root),
+        workspace_tree(&chunk_home.path().join("workspaces"))
+    );
+    let conflict_chunk_store = conflict_home.path().join("chunk-store");
+    let error = try_issue(
+        &hub,
+        Verb::Sink,
+        "urn:iki:gonk:restore:chunks",
+        &[
+            ("content", snapshot.as_bytes()),
+            ("into", conflict_chunk_store.to_str().unwrap().as_bytes()),
+        ],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("different version"), "{error}");
+    assert!(!conflict_chunk_store.exists());
+    assert_eq!(before, conflict_versions.list(name).unwrap());
+    std::fs::write(
+        home.path()
+            .join("backups")
+            .join(snapshot)
+            .join("workspaces.json"),
+        b"corrupt",
+    )
+    .unwrap();
+    let corrupt_home = tempfile::tempdir().unwrap();
+    let corrupt_store = corrupt_home.path().join("store");
+    let error = try_issue(
+        &hub,
+        Verb::Sink,
+        "urn:iki:gonk:restore:chunks",
+        &[
+            ("content", snapshot.as_bytes()),
+            ("into", corrupt_store.to_str().unwrap().as_bytes()),
+        ],
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("workspace archive digest mismatch"),
+        "{error}"
+    );
+    assert!(!corrupt_store.exists());
+}
+
+#[cfg(unix)]
+fn workspace_tree(root: &Path) -> std::collections::BTreeMap<PathBuf, (u32, Vec<u8>)> {
+    use std::os::unix::fs::PermissionsExt;
+    fn visit(
+        root: &Path,
+        path: &Path,
+        out: &mut std::collections::BTreeMap<PathBuf, (u32, Vec<u8>)>,
+    ) {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        let mode = meta.permissions().mode() & 0o777;
+        let bytes = if meta.is_dir() {
+            assert_eq!(mode, 0o700);
+            for entry in std::fs::read_dir(path).unwrap() {
+                visit(root, &entry.unwrap().path(), out);
+            }
+            Vec::new()
+        } else {
+            assert_eq!(mode, 0o600);
+            std::fs::read(path).unwrap()
+        };
+        out.insert(
+            path.strip_prefix(root).unwrap().to_path_buf(),
+            (mode, bytes),
+        );
+    }
+    let mut out = std::collections::BTreeMap::new();
+    visit(root, root, &mut out);
+    out
+}
+
+#[test]
+fn current_release_backup_without_workspaces_still_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub(dir.path(), 5);
+    // A backup of the empty store with the release's settings has these exact bytes.
+    issue(&hub, Verb::Source, backup::BACKUP, &[]);
+    assert_eq!(
+        newest_archive(&hub, dir.path()),
+        include_bytes!("fixtures/backup-before-workspaces.nq.gz")
+    );
+    let target = tempfile::tempdir().unwrap();
+    let store = target.path().join("store");
+    let answer = issue(
+        &hub,
+        Verb::Sink,
+        backup::RESTORE,
+        &[
+            (
+                "content",
+                include_bytes!("fixtures/backup-before-workspaces.nq.gz"),
+            ),
+            ("into", store.to_str().unwrap().as_bytes()),
+        ],
+    );
+    assert!(answer.contains("held no workspaces"), "{answer}");
+    assert!(!target.path().join("workspaces").exists());
 }

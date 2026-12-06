@@ -5033,8 +5033,8 @@ larger than the window is refused. The legacy path still refuses smaller caller 
 automatic fallback requires both full answer grants.
 
 A snapshot is a private `gonk-chunks-<timestamp>-<milliseconds>/` directory under
-`gonk.backup.dir`, containing `manifest.json`, numbered `00000000.nq.gz` pieces, and
-`scripts.json.gz` when scripts are configured. The `gonk-chunks/1` manifest records each
+`gonk.backup.dir`, containing `manifest.json`, numbered `00000000.nq.gz` pieces,
+`workspaces.json` when workspaces are configured, and `scripts.json.gz` when scripts are configured. The `gonk-chunks/1` manifest records each
 piece's expanded size, compressed SHA-256 and graph count, and the complete graph counts.
 Files are synced before the completed directory is renamed into place. Failed exports remove
 their temporary directories. The configured `gonk.backup.keep` retains that many chunked
@@ -5050,7 +5050,8 @@ per-graph counts with the manifest. Blank-node labels are preserved across all p
 renaming them independently would corrupt shared nodes. Missing pieces, digest/length/count
 mismatches, invalid gzip and repeated quads across pieces all prevent publication, leave the
 target absent or empty, and permit a retry. Metadata is bounded to 16 MiB and 100,000 pieces;
-there is no 1 GiB bound on the complete snapshot. Store-loader working memory is configured
+there is no 1 GiB bound on the complete snapshot. The workspace document itself is limited to
+1 GiB, and a backup that exceeds that limit is refused. Store-loader working memory is configured
 at 128 MB across two threads, in addition to the bounded piece and the store's own caches.
 The optional scripts archive's digest is checked during the store drill. Restore and verify
 scripts separately with `urn:iki:gonk:restore:scripts`, piping that snapshot's `scripts.json.gz`
@@ -5135,6 +5136,20 @@ ikigai --connect ~/.ikigai/gonk.sock -c \
   'source urn:iki:gonk:backup:archive:gonk-store-2026-09-16T172813Z.nq.gz \
    | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
+
+Backups also include every saved workspace version. The single-file archive carries the
+workspace tree in an N-Quads comment; chunked backups carry it in `workspaces.json` with a
+digest in the manifest. Restore writes these files under `workspaces` beside the new store
+(e.g. `into=/tmp/recovery/store` restores to `/tmp/recovery/workspaces`). To choose a different
+data home, pass `workspaces-into=/path/to/data-home/workspaces` to either restore endpoint.
+Directories are private (`0700`) and files are private (`0600`). If a destination already has
+a different version at the same path, restore refuses and asks you to use an empty data home
+or reconcile that version; it never overwrites it. An identical version is retained. If an I/O
+error or a concurrent write interrupts publication, already copied versions can remain; a retry
+checks them again. Restore
+from a backup made before workspace backups existed still works and reports that it held no
+workspaces on stderr and in the restore answer. Stop writers while preparing and adopting a
+restore, and copy both the restored store and workspace tree into the intended data home.
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
 per-graph counts it verified. Adopting it is an operator's act, with the server stopped:

@@ -35,6 +35,8 @@ struct Manifest {
     pieces: Vec<Piece>,
     graphs: BTreeMap<String, u64>,
     scripts_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspaces_sha256: Option<String>,
 }
 
 pub(super) fn bind(space: EndpointSpace, backups: Backups) -> EndpointSpace {
@@ -143,13 +145,18 @@ impl Endpoint for RestoreChunks {
             backups: self.backups.clone(),
         }
         .check_target(&into)?;
+        let workspace_into = inv
+            .inline_str("workspaces-into")
+            .ok()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| into.parent().unwrap_or(Path::new(".")).join("workspaces"));
         let from = self.backups.settings.dir.join(&name);
         // Serialize reading against rotation for the entire drill. A pruned snapshot must
         // never turn into a short successful restore. The filesystem lock works across processes.
         let rotation_dir = self.backups.settings.dir.clone();
         off_thread(move || {
             let _rotation = lock_rotation(&rotation_dir)?;
-            restore(&from, &into)
+            restore_with_workspaces(&from, &into, &workspace_into)
         })
         .await
         .map(plain)
@@ -166,6 +173,7 @@ impl Endpoint for RestoreChunks {
             .verb(Verb::Sink).verb(Verb::Meta).requires(CAP_RESTORE)
             .input(ArgSpec::new("content").summary("the gonk-chunks directory name in the backup directory").class(XSD_STRING))
             .input(ArgSpec::new("into").summary("a NEW store directory, absent or empty").class(XSD_STRING))
+            .input(ArgSpec::new("workspaces-into").summary("workspace directory to restore; defaults to workspaces beside the new store").class(XSD_STRING).optional())
             .output("text/plain")
     }
 }
@@ -264,7 +272,18 @@ fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Res
         .as_deref()
         .map(snapshot_scripts)
         .transpose()?;
+    let workspaces = settings
+        .workspaces
+        .as_deref()
+        .map(workspaces::snapshot)
+        .transpose()?;
     let mut manifest = export(dataset, staging.path(), bounds, now)?;
+    if let Some(snapshot) = workspaces {
+        let bytes = workspaces::encode(&snapshot)?;
+        check_bytes(bytes.len() as u64, RESTORE_MAX_BYTES)?;
+        manifest.workspaces_sha256 = Some(digest(&bytes));
+        persist(&staging.path().join("workspaces.json"), &bytes)?;
+    }
     if let Some(scripts) = scripts {
         let mut encoder =
             flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(GZIP_LEVEL));
@@ -328,6 +347,7 @@ fn export(dataset: &Dataset, dir: &Path, bounds: Bounds, now: u64) -> Result<Man
         pieces: Vec::new(),
         graphs: BTreeMap::new(),
         scripts_sha256: None,
+        workspaces_sha256: None,
     };
     // Group a bounded window by graph: every piece belongs to exactly one graph,
     // but a large graph may have any number of pieces. The whole window (not each
@@ -427,7 +447,16 @@ fn finish_piece(
     Ok(())
 }
 
+#[cfg(test)]
 fn restore(from: &Path, into: &Path) -> Result<String> {
+    restore_with_workspaces(
+        from,
+        into,
+        &into.parent().unwrap_or(Path::new(".")).join("workspaces"),
+    )
+}
+
+fn restore_with_workspaces(from: &Path, into: &Path, workspace_into: &Path) -> Result<String> {
     if std::fs::symlink_metadata(from)
         .map_err(|e| Error::Endpoint(e.to_string()))?
         .file_type()
@@ -509,9 +538,24 @@ fn restore(from: &Path, into: &Path) -> Result<String> {
             return Err(invalid("scripts archive digest mismatch"));
         }
     }
+    let workspace_report = if let Some(expected) = manifest.workspaces_sha256 {
+        let bytes = read_archive_bytes(&from.join("workspaces.json"), RESTORE_MAX_BYTES)?;
+        if digest(&bytes) != expected {
+            return Err(invalid("workspace archive digest mismatch"));
+        }
+        let snapshot = workspaces::decode(&bytes)?;
+        format!(
+            "  restored {} workspace version(s) into {}\n",
+            workspaces::restore(&snapshot, workspace_into)?,
+            workspace_into.display()
+        )
+    } else {
+        eprintln!("This backup held no workspaces; none were restored.");
+        "  this backup held no workspaces; none were restored\n".to_string()
+    };
     drop(store);
     staging.finish(into)?;
-    Ok(format!("restored {} quads in {} graph(s) into {}\n  every piece digest and graph count verified\n  graph set and per-graph counts match the snapshot exactly\n  this server still holds the LIVE store; stop gonk before swapping directories\n", actual.values().sum::<u64>(), actual.len(), into.display()))
+    Ok(format!("{workspace_report}restored {} quads in {} graph(s) into {}\n  every piece digest and graph count verified\n  graph set and per-graph counts match the snapshot exactly\n  this server still holds the LIVE store; stop gonk before swapping directories\n", actual.values().sum::<u64>(), actual.len(), into.display()))
 }
 
 #[cfg(test)]
@@ -676,6 +720,7 @@ mod tests {
             every: None,
             store_path: scratch.path().join("live"),
             scripts: Some(scripts.path().to_path_buf()),
+            workspaces: None,
         };
         assert!(take(
             &source,

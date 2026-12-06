@@ -116,6 +116,7 @@ impl Fixture {
                 every: None,
                 store_path: dir.path().join("store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
