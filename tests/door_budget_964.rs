@@ -120,6 +120,7 @@ impl Server {
             public: Vec::new(),
             anonymous_sparql_budget_ms: door_ms,
             public_origin: None,
+            workspaces: None,
         };
         let served = Arc::clone(&http);
         let served_door = door.clone();

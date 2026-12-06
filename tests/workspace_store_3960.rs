@@ -360,3 +360,18 @@ fn the_cap_counts_one_persons_versions_on_disk_across_their_workspaces() {
     let roomy = kernel(Versions::at(&root).with_cap(4));
     save(&roomy, atom("Three"), Some("2"), &alice()).expect("under a cap of 4");
 }
+
+/// Ledger #4768: `has_saved` answers whether a person saved any version, on disk and in
+/// memory, and only for that person.
+#[test]
+fn has_saved_answers_for_one_person_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    for versions in [Versions::at(dir.path().join("w")), Versions::in_memory()] {
+        assert!(!versions.has_saved(ALICE).unwrap(), "nothing yet");
+        versions
+            .save(WS, &atom("Mine"), chrono::Utc::now(), None)
+            .unwrap();
+        assert!(versions.has_saved(ALICE).unwrap());
+        assert!(!versions.has_saved("urn:person:bob").unwrap(), "not bob");
+    }
+}

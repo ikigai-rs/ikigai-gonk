@@ -361,6 +361,16 @@ the passkey was created with until it is re-created.
   refused (`passkey revoke` removes a passkey). It appends a `gonk:PasskeyGrantRemoved … removed=…`
   line, and takes effect at the passkey's next request. `passkey remove-grant <label> --grant
   <name>`, the name #3388 shipped, still works and is the same command.
+- **What a downgrade does to saved workspaces** (ledger #4768). Only a person whose grant can
+  write is given their own workspace partition (`<data home>/workspaces/`): its save and its
+  read. When you downgrade a writer to read-only (`passkey grant add` a read-only grant, then
+  `passkey grant remove` the write one), the versions they saved stay on disk, nothing deletes
+  or exports them, and they KEEP THE READ of their own workspaces: they can still list and open
+  every version they saved, from their next request on. They cannot save more: a save is
+  refused, naming the workspace write grant it needs (`urn:cap:ui:workspace:write:*`). They
+  never read anyone else's workspaces. A read-only person who never saved anything holds no
+  workspace grant at all, as before. Upgrade them back to write and they save again, the next
+  version on top of the ones they kept.
 - **List and revoke** (ledger #313). `ikigai-gonk passkey list` prints every enrolled passkey:
   its label, grants, credential id and IRI, then each grant's scopes as stored (ledger #3401).
   `ikigai-gonk passkey revoke <label>` (or `--credential <id>`, which a label two passkeys share

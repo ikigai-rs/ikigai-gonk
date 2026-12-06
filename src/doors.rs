@@ -695,6 +695,11 @@ pub struct HttpDoor {
     /// caller holds only what its signed-in person holds; `Host` must be the origin's host, a
     /// write's `Origin` the origin, and a passkey signs in only if it was registered there.
     pub public_origin: Option<identity::Site>,
+    /// The workspace store the page space binds (`<data home>/workspaces`, ledger #3960), the
+    /// same one [`crate::web::Web::workspaces`] holds, or `None` when none is bound. The door
+    /// asks it one thing: whether a person who can no longer write has saved anything, and so
+    /// keeps the read of their own partition ([`http_proven_identity`], ledger #4768).
+    pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
 /// The HTTP door's capability: a function of the REQUEST, not a constant.
@@ -837,9 +842,13 @@ fn proof_gated(
 /// The session's identity as [`http_cap`] judges it: [`http_identity`], plus, when the session
 /// can write ([`writes_somewhere`]), the person's
 /// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
-/// [`proof_gated`]. The read lasts the session; the save lapses with its write bound, as every
-/// other write a session holds does, and then joins [`identity::Identity::restore`], the scopes
-/// a fresh sign-in gives back, as the bound's other lapsed writes do.
+/// [`proof_gated`]. A session that cannot write gets no workspace grant, except that a person
+/// who has saved versions ([`has_saved`]), a writer since downgraded, keeps the READ of their
+/// own partition alone: never the save, and never anyone else's (ledger #4768, Brian
+/// 2026-12-06). Upgraded back to write, they hold both again and save on top of what they kept.
+/// The read lasts the session; the save lapses with its write bound, as every other write a
+/// session holds does, and then joins [`identity::Identity::restore`], the scopes a fresh
+/// sign-in gives back, as the bound's other lapsed writes do.
 ///
 /// ★ Both join the session's scopes BEFORE the proof gate, so a browser save to the workspace
 /// store needs the same signed request ([`identity::PROOF_HEADER`], ledger #4543) as every
@@ -854,7 +863,19 @@ fn http_proven_identity(
 ) -> Option<identity::Identity> {
     let identity = http_identity(door, request, now).map(|mut identity| {
         if !writes_somewhere(&identity) {
-            // Writers only (Brian, 2026-12-05): a read-only session holds no workspace.
+            // Writers only (Brian, 2026-12-05): a read-only session holds no workspace, unless
+            // the person saved some while they could write (ledger #4768, Brian 2026-12-06).
+            // Then they keep the READ of their own partition, and never the save.
+            if has_saved(door, &identity.enrolled.person) {
+                let read = format!(
+                    "{}{}",
+                    crate::workspace_store::READ,
+                    identity.enrolled.person
+                );
+                if !identity.scopes.contains(&read) {
+                    identity.scopes.push(read);
+                }
+            }
             return identity;
         }
         let lapsed = now >= identity.write_expires;
@@ -877,7 +898,8 @@ fn http_proven_identity(
 /// together with [`identity::Identity::restore`], judged by [`identity::split_unproven`] ("is
 /// anything here not a read?"). Only such a session is given its own workspace partition
 /// (writers only, Brian 2026-12-05); a read-only invite gets no workspace grant at all, neither
-/// the save nor the read of its own partition. A workspace shared with it would arrive through
+/// the save nor the read of its own partition, unless it has saved versions ([`has_saved`],
+/// ledger #4768), when it gets the read alone. A workspace shared with it would arrive through
 /// a separate shared-read grant, which nothing mints yet.
 ///
 /// ⚠ `restore` counts: past the write bound, [`identity::Passkeys::identity`] has already moved
@@ -895,6 +917,15 @@ fn writes_somewhere(identity: &identity::Identity) -> bool {
         .cloned()
         .collect();
     !identity::split_unproven(&all).1.is_empty()
+}
+
+/// Whether `person` has saved at least one workspace version in the door's store (ledger
+/// #4768). No store bound: `false`. A store that cannot be read answers `false` too, so a
+/// broken disk takes away a downgraded person's read and never widens anyone's grant.
+fn has_saved(door: &HttpDoor, person: &str) -> bool {
+    door.workspaces
+        .as_ref()
+        .is_some_and(|versions| versions.has_saved(person).unwrap_or(false))
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
@@ -2089,6 +2120,7 @@ mod tests {
             passkeys: None,
             anonymous_sparql_budget_ms: 1_000,
             public_origin: None,
+            workspaces: None,
         };
         let admit = super::http_admit_with(door, Some(log));
         for method in ["GET", "HEAD", "POST", "DELETE"] {

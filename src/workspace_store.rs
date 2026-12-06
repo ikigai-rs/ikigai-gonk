@@ -278,6 +278,37 @@ impl Versions {
         Ok(count)
     }
 
+    /// Whether `person` (a person IRI, as in their workspaces' names) has saved at least one
+    /// version of any workspace (ledger #4768: a writer later downgraded to read-only keeps
+    /// reading what they saved). Stops at the first version found; an absent partition is
+    /// `false`.
+    pub fn has_saved(&self, person: &str) -> Result<bool> {
+        let Some(root) = &self.root else {
+            let memory = self.memory.lock().expect("the versions lock");
+            return Ok(memory.iter().any(|(k, v)| {
+                !v.is_empty() && workspace::parse_name(k).is_some_and(|(p, _)| p == person)
+            }));
+        };
+        let person_dir = root.join(digest(person));
+        let entries = match std::fs::read_dir(&person_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(io(&person_dir, e)),
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| io(&person_dir, e))?.path();
+            if !path.is_dir() {
+                continue;
+            }
+            for file in std::fs::read_dir(&path).map_err(|e| io(&path, e))? {
+                if number(&file.map_err(|e| io(&path, e))?.file_name()).is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// The latest version of `workspace`, if any.
     pub fn latest(&self, workspace: &str) -> Result<Option<Saved>> {
         match self.latest_number(workspace)? {
