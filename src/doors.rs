@@ -698,7 +698,7 @@ pub struct HttpDoor {
     /// The workspace store the page space binds (`<data home>/workspaces`, ledger #3960), the
     /// same one [`crate::web::Web::workspaces`] holds, or `None` when none is bound. The door
     /// asks it one thing: whether a person who can no longer write has saved anything, and so
-    /// keeps the read of their own partition ([`http_proven_identity`], ledger #4768).
+    /// keeps the read of their own partition (`http_proven_identity`, ledger #4768).
     pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
