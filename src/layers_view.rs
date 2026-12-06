@@ -1654,7 +1654,6 @@ impl LayersView {
     ) -> std::result::Result<(Vec<Entry>, u64), String> {
         let iri = format!("urn:layer:{layer}:entries");
         let prefix = format!("urn:layer:{layer}:entry:");
-        let continue_after = ikigai_layers::rdf::layers_continue_after();
         let (mut after, mut window) = match start {
             Start::After(after) => (after, None),
             // An ignored `last=` is told by an answer longer than asked for, so only fewer
@@ -1687,30 +1686,18 @@ impl LayersView {
                 self.without_last(layer, true);
                 continue;
             }
-            let cursor = graph
-                .subjects
-                .iter()
-                .find_map(|s| graph.value(s, &continue_after))
-                .and_then(|v| v.parse::<u64>().ok());
+            let cursor = graph.continue_after();
             let full = page.len() as u64 >= PAGE;
             let empty = page.is_empty();
             let top = page.iter().map(|e| e.seq).max().unwrap_or(after);
             read.extend(page);
-            let next = match cursor {
-                _ if empty => break,
-                Some(cursor) => cursor,
-                None if last.is_some() || !full => {
+            match entries_next(after, top, cursor, empty, full, last.is_some()) {
+                Ok(Some(next)) => after = next,
+                Ok(None) | Err(_) => {
                     after = after.max(top);
                     break;
                 }
-                None => top,
-            };
-            // A `last=` answer starts nowhere in particular: its first page advances from 0.
-            if next <= after {
-                after = after.max(top);
-                break;
             }
-            after = next;
         }
         if let Start::Last(n) = start {
             // Paged from the start, from a host that does not answer `last=`.
@@ -2358,16 +2345,39 @@ fn door_refusal(e: Error, prefix: &str) -> Error {
     }
 }
 
+/// Decide whether an entries answer needs another page. A cursor must advance.
+pub(crate) fn entries_next(
+    after: u64,
+    top: u64,
+    cursor: Option<u64>,
+    empty: bool,
+    full: bool,
+    last: bool,
+) -> std::result::Result<Option<u64>, String> {
+    if empty {
+        return Ok(None);
+    }
+    if let Some(cursor) = cursor {
+        if cursor <= after {
+            return Err(format!(
+                "entries cursor {cursor} does not advance past {after}"
+            ));
+        }
+        return Ok(Some(cursor));
+    }
+    Ok((!last && full && top > after).then_some(top))
+}
+
 // ------------------------------------------------------------------------------ parsing
 
 /// A Turtle answer, by subject.
-struct Graph {
+pub(crate) struct Graph {
     subjects: Vec<String>,
     by: BTreeMap<String, Vec<(String, Term)>>,
 }
 
 impl Graph {
-    fn parse(bytes: &[u8]) -> std::result::Result<Graph, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> std::result::Result<Graph, String> {
         let mut graph = Graph {
             subjects: Vec::new(),
             by: BTreeMap::new(),
@@ -2388,6 +2398,14 @@ impl Graph {
                 .push((quad.predicate.as_str().to_string(), quad.object));
         }
         Ok(graph)
+    }
+
+    pub(crate) fn continue_after(&self) -> Option<u64> {
+        let predicate = ikigai_layers::rdf::layers_continue_after();
+        self.subjects
+            .iter()
+            .find_map(|subject| self.value(subject, &predicate))
+            .and_then(|value| value.parse().ok())
     }
 
     fn values(&self, subject: &str, predicate: &str) -> Vec<String> {
@@ -5152,6 +5170,22 @@ impl Endpoint for File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_cursor_must_advance() {
+        assert!(entries_next(7, 8, Some(7), false, false, false).is_err());
+        assert!(entries_next(7, 8, Some(6), false, false, false).is_err());
+        assert_eq!(
+            entries_next(7, 8, Some(8), false, false, false).unwrap(),
+            Some(8)
+        );
+        assert_eq!(entries_next(7, 7, None, true, false, false).unwrap(), None);
+        assert_eq!(entries_next(7, 8, None, false, false, false).unwrap(), None);
+        assert_eq!(
+            entries_next(7, 8, None, false, true, false).unwrap(),
+            Some(8)
+        );
+    }
 
     /// A door that refuses like a host that no longer knows this certificate.
     struct Expired;

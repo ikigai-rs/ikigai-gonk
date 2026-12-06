@@ -169,6 +169,10 @@ struct Edge {
 
 impl Edge {
     fn new(controller: &str, controller_key: &str) -> Edge {
+        Self::with_budget(controller, controller_key, false)
+    }
+
+    fn with_budget(controller: &str, controller_key: &str, budget: bool) -> Edge {
         let config = tempfile::tempdir().unwrap();
         let write = |rel: &str, text: &str| {
             let path = config.path().join(rel);
@@ -215,6 +219,11 @@ impl Edge {
                  controller_key = \"controller.pub.pem\"\ntrust_dir = \"trust\"\ntrust_reload = \"live\"\n"
             ),
         );
+        if budget {
+            let path = config.path().join("layers.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, format!("{text}\n[entries]\nmax_bytes = \"32KiB\"\n")).unwrap();
+        }
         let state = tempfile::tempdir().unwrap();
         let key = layers_key::state_key(config.path());
         let host = ikigai_layers::Host::open(config.path(), state.path(), &key).expect("the host");
@@ -1526,4 +1535,26 @@ fn onboarding_rejects_an_unreadable_face_before_minting_an_invite() {
         before,
         "a bad face did not mint an invite"
     );
+}
+
+#[test]
+fn onboarding_reads_all_entries_from_a_budgeted_host() {
+    let (keys, public) = keystore();
+    let edge = Edge::with_budget("brian", &public, true);
+    let gonk = Gonk::new(&edge, keys, &public);
+    let minted = gonk.onboard.invite("mini", &kinds(&["worker"])).unwrap();
+    for _ in 0..25 {
+        node().request(&edge, &minted.invite.id, &minted.code);
+    }
+    let answer = edge
+        .controller_door()
+        .call(Request::new(
+            Verb::Source,
+            Iri::parse("urn:layer:enroll:entries").unwrap(),
+        ))
+        .unwrap();
+    assert!(String::from_utf8(answer.bytes)
+        .unwrap()
+        .contains("continueAfter"));
+    assert_eq!(gonk.onboard.pending().unwrap().len(), 25);
 }
