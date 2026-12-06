@@ -38,7 +38,7 @@ fn gonk() -> Gonk {
     let home = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let layout = quic::Layout::in_config_home(home.path());
-    let rp = Arc::new(Passkeys::new(layout.clone(), 1062));
+    let rp = relying_party(&layout);
     let hub = Arc::new(ikigai_gonk::compose(DurableStore::in_memory().unwrap()));
     let face = Arc::new(web::Web {
         hub: Arc::clone(&hub),
@@ -73,6 +73,32 @@ fn gonk() -> Gonk {
         rp,
         door,
     }
+}
+
+/// The relying party on `layout`, its sessions lasting [`SESSION_HOURS`]: past the write bound
+/// ([`identity::SESSION_SECONDS`]) a session still reads.
+fn relying_party(layout: &quic::Layout) -> Arc<Passkeys> {
+    Arc::new(Passkeys::new(layout.clone(), 1062).with_max_seconds(SESSION_HOURS * 3_600))
+}
+
+/// `gonk.http.session_max_hours` here: longer than the write bound.
+const SESSION_HOURS: u64 = 240;
+
+/// Move every session back by `seconds`, as if it had signed in that much earlier, and open
+/// the door again on the same config home, as a restart does: it reads `sessions.json` afresh.
+fn backdate_and_reopen(g: &mut Gonk, seconds: u64) {
+    let path = g.layout.sessions_json();
+    let mut doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    for session in doc["sessions"].as_object_mut().unwrap().values_mut() {
+        for field in ["issued", "expires"] {
+            let at = session[field].as_u64().unwrap();
+            session[field] = serde_json::Value::from(at - seconds);
+        }
+    }
+    std::fs::write(&path, doc.to_string()).unwrap();
+    g.rp = relying_party(&g.layout);
+    g.door.passkeys = Some(Arc::clone(&g.rp));
 }
 
 /// A person of their own: an invite, an enrollment, and a live session's cookie, bound at the
@@ -272,4 +298,28 @@ fn a_cookie_alone_neither_saves_nor_reads_a_workspace() {
     assert!(read(&g, Some(&at_alice), &mine)
         .unwrap()
         .contains("\"Mine\""));
+}
+
+/// ★ The save lapses with the session's write bound, as every other write a session holds does
+/// (`doors::http_proven_identity`), and the read lasts the session: past the bound, a signed
+/// save of the person's own workspace is `Denied` and writes nothing, and a signed read still
+/// answers the version saved before.
+#[test]
+fn past_the_write_bound_the_save_is_denied_and_the_read_still_works() {
+    let mut g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Before").expect("a save before the write bound lands");
+
+    backdate_and_reopen(&mut g, identity::SESSION_SECONDS + 3_600);
+    denied(
+        save(&g, Some(&at_alice), &mine, "After"),
+        "a signed save past the write bound",
+    );
+    let latest = read(&g, Some(&at_alice), &mine).expect("the read outlasts the write bound");
+    assert!(latest.contains("\"Before\""), "{latest}");
+    assert!(
+        read(&g, Some(&at_alice), &format!("{mine}:version:2")).is_err(),
+        "nothing was saved past the bound"
+    );
 }

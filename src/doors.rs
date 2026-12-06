@@ -837,7 +837,8 @@ fn proof_gated(
 /// The session's identity as [`http_cap`] judges it: [`http_identity`], plus the person's
 /// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
 /// [`proof_gated`]. The read lasts the session; the save lapses with its write bound, as every
-/// other write a session holds does.
+/// other write a session holds does, and then joins [`identity::Identity::restore`], the scopes
+/// a fresh sign-in gives back, as the bound's other lapsed writes do.
 ///
 /// ★ Both join the session's scopes BEFORE the proof gate, so a browser save to the workspace
 /// store needs the same signed request ([`identity::PROOF_HEADER`], ledger #4543) as every
@@ -851,14 +852,17 @@ fn http_proven_identity(
     now: u64,
 ) -> Option<identity::Identity> {
     let identity = http_identity(door, request, now).map(|mut identity| {
-        let own: Vec<String> = crate::grants::workspace_grants(&identity.enrolled.person)
-            .into_iter()
-            .filter(|scope| {
-                now < identity.write_expires || !scope.starts_with(crate::workspace_store::WRITE)
-            })
-            .filter(|scope| !identity.scopes.contains(scope))
-            .collect();
-        identity.scopes.extend(own);
+        let lapsed = now >= identity.write_expires;
+        for scope in crate::grants::workspace_grants(&identity.enrolled.person) {
+            let held = if lapsed && scope.starts_with(crate::workspace_store::WRITE) {
+                &mut identity.restore
+            } else {
+                &mut identity.scopes
+            };
+            if !held.contains(&scope) {
+                held.push(scope);
+            }
+        }
         identity
     });
     proof_gated(door, request, identity, now)
