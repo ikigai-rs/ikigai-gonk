@@ -66,6 +66,7 @@ impl Server {
             toolbox: false,
             faces: face::listed(&faces),
             inquiry: None,
+            workspaces: None,
         });
         let public: Vec<String> = faces.iter().flat_map(Face::grants).collect();
         let http = Arc::new(doors::http_kernel_serving(

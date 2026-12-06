@@ -166,6 +166,7 @@ fn shell(hub: &Arc<Kernel>, start: &str, cap: &Capability) -> String {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let http = doors::http_kernel(Arc::clone(hub), web::space(face));
     read(

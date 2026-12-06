@@ -189,6 +189,11 @@ pub struct Web {
     /// [`crate::inquiry`], ledger [#3695](http://localhost:1062/l/default/item/3695)), so the
     /// header offers it to a caller holding that owner's read token. `None`: no client, no link.
     pub inquiry: Option<String>,
+    /// The workspace store (ledger [#3960](http://localhost:1062/l/default/item/3960),
+    /// [`crate::workspace_store`]): every version of every person's workspace atoms, kept under
+    /// gonk's data directory (`<data home>/workspaces`). `None`: no workspace name is bound,
+    /// and a read or a save of one answers `404` as before.
+    pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
 /// Bind the face.
@@ -554,6 +559,13 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
     // The item lens and the Dashboard lens (ledger #3959, [`crate::lenses`]): the data of the
     // item and Dashboard views above, so bound with them, in the pages and not the hub.
     let space = crate::lenses::bind(space);
+    // The workspace store (ledger #3960): bound only when this server keeps one, under its
+    // data directory. Each read and save is judged under the caller's own grant, and a person
+    // holds one on their own partition alone ([`crate::grants::workspace_grants`]).
+    let space = match &web.workspaces {
+        Some(versions) => crate::workspace_store::bind(space, versions.clone()),
+        None => space,
+    };
     crate::dashboard::bind_operator(space, &operator_web)
         .named(crate::spaces::iri(crate::spaces::PAGES))
 }
@@ -6089,6 +6101,7 @@ mod tests {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);

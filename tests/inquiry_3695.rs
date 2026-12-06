@@ -116,6 +116,7 @@ impl Gonk {
             toolbox: false,
             faces: Vec::new(),
             inquiry: inquiry.as_ref().map(|i| i.owner().to_string()),
+            workspaces: None,
         });
         let pages = web::door_space(Arc::clone(&face), None, inquiry);
         let (http, page_space) =
