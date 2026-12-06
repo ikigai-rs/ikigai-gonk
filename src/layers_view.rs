@@ -1602,9 +1602,19 @@ impl LayersView {
     }
 
     /// A feed's newest entry, read at the door (`last=1`): for a feed the follower is not
-    /// reading.
+    /// reading. A host known not to answer `last=` is read from just before its feed position
+    /// instead, as before ikigai-layers 0.14.1, and from the start only when the view holds no
+    /// feed position there (no feed grant).
     fn newest_of(&self, info: &LayerInfo) -> Option<Entry> {
-        let (read, _) = self.read_entries(&info.name, Start::Last(1), &[]).ok()?;
+        let start = if self.without_last(&info.name, false) {
+            match self.feed_last(info).ok()? {
+                u64::MAX => Start::After(0),
+                last => Start::After(last.saturating_sub(1)),
+            }
+        } else {
+            Start::Last(1)
+        };
+        let (read, _) = self.read_entries(&info.name, start, &[]).ok()?;
         read.into_iter().max_by_key(|e| e.seq)
     }
 
@@ -5270,6 +5280,21 @@ mod tests {
                 Some(ArgRef::Inline(bytes)) => std::str::from_utf8(bytes).ok()?.parse().ok(),
                 _ => None,
             };
+            if request.target.as_str() == "urn:layer:t:feed" {
+                // The feed position: the newest entry the scripted layer holds.
+                let mut top = 0;
+                while let Some(next) = (self.answer)(Some(top), None).0.into_iter().max() {
+                    if next <= top {
+                        break;
+                    }
+                    top = next;
+                }
+                lock(&self.asked).push("feed".to_string());
+                return Ok(Representation::new(
+                    ReprType::new("application/json"),
+                    format!("{{\"last\":{top}}}").into_bytes(),
+                ));
+            }
             let (after, last) = (arg("after"), arg("last"));
             lock(&self.asked).push(match (after, last) {
                 (_, Some(n)) => format!("last={n}"),
@@ -5316,6 +5341,8 @@ mod tests {
     }
 
     /// A view over a [`Scripted`] host, and the host.
+    // The returned pair names the scripted host's generic answer type; an alias would hide
+    // the `F` the caller passes in.
     #[allow(clippy::type_complexity)]
     fn scripted_view<F>(answer: F, refuse_last: bool) -> (Arc<LayersView>, Arc<Scripted<F>>)
     where
@@ -5372,9 +5399,19 @@ mod tests {
                 public: false,
                 kind: None,
             };
+            // Without the feed grant there is no feed position: it pages from the start.
             let newest = view.newest_of(&info).expect("the newest entry");
             assert_eq!(newest.seq, 150, "refuse_last={refuse_last}");
             assert_eq!(*lock(&door.asked), ["after=0", "after=100"]);
+            // With it, it reads from just before the feed position, as before 0.14.1.
+            lock(&door.asked).clear();
+            let fed = LayerInfo {
+                verbs: BTreeSet::from(["feed".to_string()]),
+                ..info
+            };
+            let newest = view.newest_of(&fed).expect("the newest entry");
+            assert_eq!(newest.seq, 150, "refuse_last={refuse_last}");
+            assert_eq!(*lock(&door.asked), ["feed", "after=149"]);
         }
         // A small layer, whole in an old host's first page: the same newest, never more.
         let (view, door) = scripted_view(before_last(7), false);
