@@ -360,3 +360,137 @@ fn the_cap_counts_one_persons_versions_on_disk_across_their_workspaces() {
     let roomy = kernel(Versions::at(&root).with_cap(4));
     save(&roomy, atom("Three"), Some("2"), &alice()).expect("under a cap of 4");
 }
+
+// ---- The screen's write Sinks (ledger #4577, workspace.md section 5A) ----
+
+fn sink(
+    k: &Kernel,
+    iri: &str,
+    args: &[(&str, &str)],
+    cap: &Capability,
+) -> ikigai_core::Result<String> {
+    let req = args.iter().fold(
+        Request::new(Verb::Sink, Iri::parse(iri).unwrap()),
+        |r, (n, v)| r.with_arg(*n, ArgRef::Inline(v.as_bytes().to_vec())),
+    );
+    block_on(k.issue(req, cap)).map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+}
+
+#[test]
+fn edit_saves_the_next_version_and_refuses_a_stale_or_missing_if_version() {
+    let k = kernel(Versions::in_memory());
+    save(&k, atom("One"), None, &alice()).unwrap();
+    let edit = format!("{WS}:edit");
+    let said = sink(
+        &k,
+        &edit,
+        &[("op", "collapse"), ("pane", "dashboard"), ("if-version", "1")],
+        &alice(),
+    )
+    .expect("an edit against the latest version");
+    assert!(said.contains("data-ui-said"), "{said}");
+    assert!(get(&k, &format!("{WS}:version:2"), &alice())
+        .unwrap()
+        .contains("\"collapsed\""));
+    assert!(!get(&k, &format!("{WS}:version:1"), &alice())
+        .unwrap()
+        .contains("\"collapsed\""));
+    // Stale: made against 1, the latest is 2.
+    let stale = sink(
+        &k,
+        &edit,
+        &[("op", "expand"), ("pane", "dashboard"), ("if-version", "1")],
+        &alice(),
+    )
+    .unwrap_err();
+    assert!(matches!(stale, Error::Conflict(_)), "{stale:?}");
+    assert!(
+        stale.to_string().contains("changed in another window"),
+        "{stale}"
+    );
+    // No if-version at all.
+    let missing = sink(&k, &edit, &[("op", "expand"), ("pane", "dashboard")], &alice())
+        .unwrap_err();
+    assert!(matches!(missing, Error::InvalidArgument { .. }), "{missing:?}");
+    assert!(get(&k, &format!("{WS}:version:3"), &alice()).is_err());
+}
+
+#[test]
+fn revert_writes_the_earlier_content_as_the_next_version() {
+    let k = kernel(Versions::in_memory());
+    save(&k, atom("One"), None, &alice()).unwrap();
+    save(&k, atom("Two"), Some("1"), &alice()).unwrap();
+    let revert = format!("{WS}:revert");
+    let said = sink(
+        &k,
+        &revert,
+        &[("to-version", "1"), ("if-version", "2")],
+        &alice(),
+    )
+    .unwrap();
+    assert!(said.contains("Reverted to version 1, saved as version 3."), "{said}");
+    assert!(get(&k, WS, &alice()).unwrap().contains("\"One\""));
+    assert!(get(&k, &format!("{WS}:version:2"), &alice())
+        .unwrap()
+        .contains("\"Two\""));
+    for (args, what) in [
+        (vec![("to-version", "9")], "a version that does not exist"),
+        (vec![("to-version", "0")], "version 0"),
+        (vec![], "no to-version"),
+        (
+            vec![("to-version", "1"), ("if-version", "1")],
+            "a stale if-version",
+        ),
+    ] {
+        assert!(sink(&k, &revert, &args, &alice()).is_err(), "{what}");
+    }
+    assert!(get(&k, &format!("{WS}:version:4"), &alice()).is_err());
+}
+
+#[test]
+fn copy_saves_version_one_in_the_callers_own_partition_and_never_the_owners() {
+    let k = kernel(Versions::in_memory());
+    save(&k, atom("One"), None, &alice()).unwrap();
+    let bob = cap("urn:person:bob");
+    // Bob holds no read of Alice's workspace: refused.
+    let denied = sink(&k, &format!("{WS}:copy"), &[], &bob).unwrap_err();
+    assert!(matches!(denied, Error::Denied(_)), "{denied:?}");
+    // Alice copies her own.
+    let said = sink(&k, &format!("{WS}:copy"), &[("label", "My Copy")], &alice()).unwrap();
+    assert!(
+        said.contains("urn:iki:ui:workspace:person:urn:person:alice:name:my-copy"),
+        "{said}"
+    );
+    let copy = "urn:iki:ui:workspace:person:urn:person:alice:name:my-copy";
+    assert!(get(&k, copy, &alice()).unwrap().contains("\"My Copy\""));
+    // A name already taken gets -2.
+    sink(&k, &format!("{WS}:copy"), &[("label", "My Copy")], &alice()).unwrap();
+    assert!(get(&k, &format!("{copy}-2"), &alice()).is_ok());
+    // A holder of a shared read copies into their OWN partition.
+    let shared = Capability::scoped([
+        format!("{}{}:name:item", ikigai_gonk::workspace_store::READ, ALICE),
+        format!("{}urn:person:bob", ikigai_gonk::workspace_store::WRITE),
+    ]);
+    let said = sink(&k, &format!("{WS}:copy"), &[], &shared).unwrap();
+    assert!(said.contains("person:urn:person:bob:name:one-copy"), "{said}");
+    assert!(get(&k, WS, &alice()).unwrap().contains("\"One\""));
+    assert!(get(&k, &format!("{WS}:version:2"), &alice()).is_err());
+}
+
+#[test]
+fn the_sinks_need_the_partitions_write() {
+    let k = kernel(Versions::in_memory());
+    save(&k, atom("One"), None, &alice()).unwrap();
+    let bob = cap("urn:person:bob");
+    for (suffix, args) in [
+        ("edit", vec![("op", "collapse"), ("pane", "dashboard"), ("if-version", "1")]),
+        ("revert", vec![("to-version", "1")]),
+    ] {
+        let e = sink(&k, &format!("{WS}:{suffix}"), &args, &bob).unwrap_err();
+        assert!(matches!(e, Error::Denied(_)), "{suffix}: {e:?}");
+    }
+    // A workspace called `edit` is a workspace, not the Sink.
+    let called_edit = "urn:iki:ui:workspace:person:urn:person:alice:name:edit";
+    save_to(&k, called_edit, atom("E"), None, &alice()).unwrap();
+    assert!(get(&k, called_edit, &alice()).unwrap().contains("\"E\""));
+}
