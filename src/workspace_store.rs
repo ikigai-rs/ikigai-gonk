@@ -564,12 +564,10 @@ fn not_writer(base: &str, person: &str) -> Error {
 fn parse_version(inv: &Invocation<'_>, name: &str) -> Result<Option<u64>> {
     inv.optional_str(name)?
         .map(|n| {
-            n.trim()
-                .parse::<u64>()
-                .map_err(|_| Error::InvalidArgument {
-                    name: name.into(),
-                    detail: format!("`{n}` is not a version number"),
-                })
+            n.trim().parse::<u64>().map_err(|_| Error::InvalidArgument {
+                name: name.into(),
+                detail: format!("`{n}` is not a version number"),
+            })
         })
         .transpose()
 }
@@ -637,9 +635,7 @@ fn edit_sink(
         return Err(not_writer(base, person));
     }
     let args = text_args(inv);
-    let latest = versions
-        .latest(base)?
-        .ok_or_else(|| not_found(base))?;
+    let latest = versions.latest(base)?.ok_or_else(|| not_found(base))?;
     workspace::check_version(&args, latest.n)?;
     let current = workspace::validate(latest.atom.as_bytes())?;
     let edited = workspace::apply_with(&current, &args, &[])?;
@@ -817,7 +813,9 @@ pub fn bind(space: EndpointSpace, versions: Versions) -> EndpointSpace {
                             ArgSpec::new("to-version")
                                 .class(XSD_INTEGER)
                                 .optional()
-                                .summary("`:revert`: the version whose content is saved as the next"),
+                                .summary(
+                                    "`:revert`: the version whose content is saved as the next",
+                                ),
                         )
                         .input(
                             ArgSpec::new("label")

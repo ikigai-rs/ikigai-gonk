@@ -556,6 +556,8 @@ pub fn http_kernel_serving_with_space(
     let mut layers: Vec<Arc<dyn Space>> =
         vec![Arc::new(pages), Arc::new(UiShared(ikigai_ui::space()))];
     layers.extend(faces);
+    // The workspace page (ledger #4577): ikigai-ui's `Pages` family over gonk's header.
+    layers.extend(crate::workspace_page::spaces());
     let mut forwarding = HubSpace::new(hub);
     forwarding.page_views = true;
     layers.push(Arc::new(forwarding));
@@ -1811,6 +1813,21 @@ fn routes() -> Vec<Route> {
             "urn:iki:gonk:fragment:item:{ledger}:{id}",
         ),
         route("/act", "urn:iki:gonk:act"),
+        // Ledger #4577: a workspace as a page in ikigai-ui's shell (`crate::workspace_page`),
+        // the shell's own artifacts by the paths its template links, and the screen's forms.
+        route(
+            crate::workspace_page::PAGE_PATH,
+            crate::workspace_page::PAGE_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::SINK_PATH,
+            crate::workspace_page::SINK_TEMPLATE,
+        ),
+        route("/ui/tokens.css", ikigai_ui::TOKENS_CSS),
+        route("/ui/shell.js", "urn:iki:ui:shell.js"),
+        route("/ui/htmx", "urn:iki:ui:htmx"),
+        route("/ui/scene-renderer.js", "urn:iki:ui:scene-renderer.js"),
+        route("/ui/base.css", "urn:iki:ui:base.css"),
         route("/sparql", "urn:iki:gonk:sparql"),
         route("/sparql/results", "urn:iki:gonk:fragment:sparql"),
         route("/render-rules", "urn:iki:gonk:render-rules"),

@@ -384,7 +384,11 @@ fn edit_saves_the_next_version_and_refuses_a_stale_or_missing_if_version() {
     let said = sink(
         &k,
         &edit,
-        &[("op", "collapse"), ("pane", "dashboard"), ("if-version", "1")],
+        &[
+            ("op", "collapse"),
+            ("pane", "dashboard"),
+            ("if-version", "1"),
+        ],
         &alice(),
     )
     .expect("an edit against the latest version");
@@ -409,9 +413,17 @@ fn edit_saves_the_next_version_and_refuses_a_stale_or_missing_if_version() {
         "{stale}"
     );
     // No if-version at all.
-    let missing = sink(&k, &edit, &[("op", "expand"), ("pane", "dashboard")], &alice())
-        .unwrap_err();
-    assert!(matches!(missing, Error::InvalidArgument { .. }), "{missing:?}");
+    let missing = sink(
+        &k,
+        &edit,
+        &[("op", "expand"), ("pane", "dashboard")],
+        &alice(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(missing, Error::InvalidArgument { .. }),
+        "{missing:?}"
+    );
     assert!(get(&k, &format!("{WS}:version:3"), &alice()).is_err());
 }
 
@@ -428,7 +440,10 @@ fn revert_writes_the_earlier_content_as_the_next_version() {
         &alice(),
     )
     .unwrap();
-    assert!(said.contains("Reverted to version 1, saved as version 3."), "{said}");
+    assert!(
+        said.contains("Reverted to version 1, saved as version 3."),
+        "{said}"
+    );
     assert!(get(&k, WS, &alice()).unwrap().contains("\"One\""));
     assert!(get(&k, &format!("{WS}:version:2"), &alice())
         .unwrap()
@@ -472,7 +487,10 @@ fn copy_saves_version_one_in_the_callers_own_partition_and_never_the_owners() {
         format!("{}urn:person:bob", ikigai_gonk::workspace_store::WRITE),
     ]);
     let said = sink(&k, &format!("{WS}:copy"), &[], &shared).unwrap();
-    assert!(said.contains("person:urn:person:bob:name:one-copy"), "{said}");
+    assert!(
+        said.contains("person:urn:person:bob:name:one-copy"),
+        "{said}"
+    );
     assert!(get(&k, WS, &alice()).unwrap().contains("\"One\""));
     assert!(get(&k, &format!("{WS}:version:2"), &alice()).is_err());
 }
@@ -483,7 +501,14 @@ fn the_sinks_need_the_partitions_write() {
     save(&k, atom("One"), None, &alice()).unwrap();
     let bob = cap("urn:person:bob");
     for (suffix, args) in [
-        ("edit", vec![("op", "collapse"), ("pane", "dashboard"), ("if-version", "1")]),
+        (
+            "edit",
+            vec![
+                ("op", "collapse"),
+                ("pane", "dashboard"),
+                ("if-version", "1"),
+            ],
+        ),
         ("revert", vec![("to-version", "1")]),
     ] {
         let e = sink(&k, &format!("{WS}:{suffix}"), &args, &bob).unwrap_err();
