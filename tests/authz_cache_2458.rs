@@ -167,6 +167,23 @@ fn deleted_or_malformed_file_never_uses_stale_authority() {
     }
 }
 
+/// The door's scopes, asserted to hold NO workspace grant (ledger #3960): every session here
+/// holds a grant that only reads, and a session that cannot write anywhere is given no
+/// workspace, neither its own read nor its save, nor their unproven markers (writers only,
+/// Brian 2026-12-05).
+fn granted_scopes(scopes: Vec<String>) -> Vec<String> {
+    use ikigai_gonk::workspace_store::{READ as WS_READ, WRITE as WS_WRITE};
+    let workspaces: Vec<&String> = scopes
+        .iter()
+        .filter(|s| s.contains(WS_READ) || s.contains(WS_WRITE))
+        .collect();
+    assert!(
+        workspaces.is_empty(),
+        "a read-only session holds no workspace: {workspaces:?}"
+    );
+    scopes
+}
+
 #[test]
 fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
     let mut f = Fixture::new();
@@ -188,7 +205,10 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
         }
         // The HTTP door's own marker comes last (ledger #4543).
         old.push(doors::HTTP_DOOR_MARKER.to_string());
-        assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
+        assert_eq!(
+            granted_scopes(doors::http_scopes(&f.door, &f.request, NOW)),
+            old
+        );
         // Existing anonymous duplicates also retain their positions.
         f.door.anonymous.push(granted[0].clone());
         let mut old = f.door.anonymous.clone();
@@ -199,7 +219,10 @@ fn http_set_union_preserves_the_old_order_on_benchmark_scope_fixtures() {
         }
         // The HTTP door's own marker comes last (ledger #4543).
         old.push(doors::HTTP_DOOR_MARKER.to_string());
-        assert_eq!(doors::http_scopes(&f.door, &f.request, NOW), old);
+        assert_eq!(
+            granted_scopes(doors::http_scopes(&f.door, &f.request, NOW)),
+            old
+        );
     }
 }
 
@@ -228,7 +251,7 @@ fn cached_configuration_keeps_principals_separate() {
         assert_eq!(name, "person");
         assert!(capability.allows(READ));
         assert!(!capability.allows("urn:cap:ledger:read:second"));
-        let scopes = doors::http_scopes(&f.door, &f.request, NOW);
+        let scopes = granted_scopes(doors::http_scopes(&f.door, &f.request, NOW));
         assert_eq!(scopes, [READ, doors::HTTP_DOOR_MARKER]);
     }
 }

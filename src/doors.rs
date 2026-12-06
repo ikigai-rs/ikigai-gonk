@@ -743,7 +743,7 @@ pub struct HttpDoor {
 pub fn http_cap(door: HttpDoor) -> CapFn {
     Arc::new(move |request: &HttpRequest| {
         let now = identity::now_seconds();
-        let identity = proof_gated(&door, request, http_identity(&door, request, now), now);
+        let identity = http_proven_identity(&door, request, now);
         let capability = Capability::scoped(http_scopes_for(&door, request, identity.as_ref()));
         match identity.map(|who| who.enrolled.person) {
             // A person IRI is always an absolute IRI with no `*`, so this cannot fail; if it
@@ -832,6 +832,69 @@ fn proof_gated(
         identity.restore.extend(writes);
     }
     Some(identity)
+}
+
+/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus, when the session
+/// can write ([`writes_somewhere`]), the person's
+/// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
+/// [`proof_gated`]. The read lasts the session; the save lapses with its write bound, as every
+/// other write a session holds does, and then joins [`identity::Identity::restore`], the scopes
+/// a fresh sign-in gives back, as the bound's other lapsed writes do.
+///
+/// ★ Both join the session's scopes BEFORE the proof gate, so a browser save to the workspace
+/// store needs the same signed request ([`identity::PROOF_HEADER`], ledger #4543) as every
+/// other write. The read needs it too: `urn:cap:ui:workspace:read:…` is not spelled as one of
+/// the reads a bare cookie keeps ([`identity::split_unproven`]), so a copied cookie reads
+/// nobody's workspace, as it opens no Cache tab. A cookie alone gets only the unproven
+/// markers for them, never the scopes.
+fn http_proven_identity(
+    door: &HttpDoor,
+    request: &HttpRequest,
+    now: u64,
+) -> Option<identity::Identity> {
+    let identity = http_identity(door, request, now).map(|mut identity| {
+        if !writes_somewhere(&identity) {
+            // Writers only (Brian, 2026-12-05): a read-only session holds no workspace.
+            return identity;
+        }
+        let lapsed = now >= identity.write_expires;
+        for scope in crate::grants::workspace_grants(&identity.enrolled.person) {
+            let held = if lapsed && scope.starts_with(crate::workspace_store::WRITE) {
+                &mut identity.restore
+            } else {
+                &mut identity.scopes
+            };
+            if !held.contains(&scope) {
+                held.push(scope);
+            }
+        }
+        identity
+    });
+    proof_gated(door, request, identity, now)
+}
+
+/// Whether the session's WHOLE grant can change state somewhere: [`identity::Identity::scopes`]
+/// together with [`identity::Identity::restore`], judged by [`identity::split_unproven`] ("is
+/// anything here not a read?"). Only such a session is given its own workspace partition
+/// (writers only, Brian 2026-12-05); a read-only invite gets no workspace grant at all, neither
+/// the save nor the read of its own partition. A workspace shared with it would arrive through
+/// a separate shared-read grant, which nothing mints yet.
+///
+/// ⚠ `restore` counts: past the write bound, [`identity::Passkeys::identity`] has already moved
+/// a writer's writes there, and judging `scopes` alone would take that writer's own workspace
+/// READ away with them. And ⚠ not [`identity::read_only`]: it wants `read` in the fourth
+/// segment, so it counts read-last reads (`urn:cap:gonk:layers:read`) and kept families
+/// (`urn:cap:net:`) as writes, which [`identity::split_unproven`] does not. The one scope
+/// [`identity::split_unproven`] holds back that changes no state, `urn:cap:kernel:inspect`
+/// (ledger #4731), is an operator's, and no read-only invite grants it.
+fn writes_somewhere(identity: &identity::Identity) -> bool {
+    let all: Vec<String> = identity
+        .scopes
+        .iter()
+        .chain(&identity.restore)
+        .cloned()
+        .collect();
+    !identity::split_unproven(&all).1.is_empty()
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
@@ -1185,7 +1248,7 @@ pub fn http_scopes(door: &HttpDoor, request: &HttpRequest, now: u64) -> Vec<Stri
     if let Some(marker) = http_refusal(door, request) {
         return vec![marker.to_string()];
     }
-    let identity = proof_gated(door, request, http_identity(door, request, now), now);
+    let identity = http_proven_identity(door, request, now);
     http_scopes_for(door, request, identity.as_ref())
 }
 

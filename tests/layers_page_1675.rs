@@ -387,6 +387,7 @@ impl Gonk {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view);
         let (http, page_space) =

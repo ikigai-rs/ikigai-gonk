@@ -150,6 +150,7 @@ fn door_and_hub(
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     (
         doors::http_kernel(Arc::clone(&hub), web::space(face)),
@@ -2197,6 +2198,7 @@ fn door_counting(dir: &TempDir, review: Trigger) -> Counting {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     Counting {
         door: doors::http_kernel(Arc::clone(&hub), web::space(face)),

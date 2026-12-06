@@ -96,6 +96,7 @@ fn served(dir: &TempDir) -> Served {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     // The watch, applying what the platform reports, as `main` runs it.
     watch.spawn(Arc::clone(&hub));

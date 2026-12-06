@@ -1200,6 +1200,11 @@ fn serve(flags: &config::Flags) -> ! {
             faces: ikigai_gonk::face::listed(&settings.faces),
             // The header offers the inquiry client to a holder of its read token (ledger #3695).
             inquiry: settings.inquiry.clone(),
+            // Every version of every person's workspace atoms, under the data directory
+            // (ledger #3960). The directories are made `0700` at the first save.
+            workspaces: Some(ikigai_gonk::workspace_store::Versions::at(
+                homes.data.join("workspaces"),
+            )),
         });
         let pages = web::door_space_with(
             Arc::clone(&face),
