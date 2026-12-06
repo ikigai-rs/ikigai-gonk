@@ -91,16 +91,16 @@ wrote the same shapes.
 | `ledger-v0.26.3` to `ledger-v0.27.2` (and `main`) | as above | format 2: adds `proof_key` | as above |
 
 `grants.json` (grant name → scope list) has the same shape at every tag. `passkeys.log` is
-appended at every tag. Its line classes grew over time: revoke and sessions-ended first, then
-grant added and removed (`ledger-v0.21.7`), then attached (`ledger-v0.25.1`).
+appended at every tag. Its line classes grew over time, each first seen by `git grep` at the
+tag named: `gonk:PasskeyRevoked` and `gonk:PasskeySessionsEnded` (`ledger-v0.18.0`),
+`gonk:PasskeyGrantAdded` and `gonk:PasskeyGrantRemoved` (`ledger-v0.21.7`), then
+`gonk:PasskeyAttached` (`ledger-v0.25.1`).
 
 **What could not be confirmed:**
 
 - **The crates.io releases.** `Cargo.toml` says `0.1.3`, and the changelog has a `0.1.3`
   section, but no `v0.1.x` tag exists in this repository and the crate is not in the local
   registry. Whether a crates.io release wrote a shape not listed here was not checked.
-- **The exact tag each log line class first appeared at.** This was dated by grep counts, not
-  confirmed line by line.
 - **A conflict with an existing test's comment.** `tests/upgrade_from_tags.rs` says
   `v0.24.1` and `v0.24.2` wrote a passkey with one `grant`. At those tags `write_passkey`
   writes `grants` (the change is at `ledger-v0.21.7`). The test still passes, because a
