@@ -28,7 +28,7 @@ fn state_key(dir: &std::path::Path) -> ikigai_layers::StateKey {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
         .expect("secure the test state key directory");
-    let identity = age::x25519::Identity::generate();
+    let identity = age::pq::Identity::generate();
     let path = dir.join("state.key");
     let mut key = std::fs::OpenOptions::new()
         .write(true)

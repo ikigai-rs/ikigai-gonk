@@ -1758,7 +1758,8 @@ fn the_layers_overview_poll_does_not_read_a_bad_seen_count_as_zero() {
 #[test]
 fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
     let host = Host::open();
-    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), tokens());
+    let view = view_as(&host, "brian", None);
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
     let first = host.message("bobby", "talk", "A message to reply to");
     let id = first.rsplit(':').next().unwrap();
     let req = Request::new(
@@ -1770,6 +1771,16 @@ fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
     let ordinary = gonk.page("/layers/talk");
     assert_eq!(ordinary.status, 200, "{ordinary:?}");
     assert!(ordinary.body.contains("id='say'"), "{ordinary:?}");
+    // The reply form names its target only once the follower has read it (the page above
+    // started the follower); asking at once raced it on a loaded CI runner.
+    assert!(
+        eventually(Duration::from_secs(20), || view
+            .snapshot()
+            .layers
+            .get("talk")
+            .is_some_and(|l| l.entries.iter().any(|e| e.iri == first))),
+        "the follower reads the new message"
+    );
     let reply = gonk.page(&format!("/layers/talk?reply={id}"));
     assert_eq!(reply.status, 200, "{reply:?}");
     assert!(reply.body.contains(&first), "{reply:?}");

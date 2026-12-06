@@ -85,6 +85,7 @@ const PARTICIPANTS: &str = r#"@prefix foaf: <http://xmlns.com/foaf/0.1/> .
 <urn:collab:participant:bobby> a foaf:Person .
 <urn:collab:participant:chris> a foaf:Person .
 <urn:collab:participant:dana> a foaf:Person .
+<urn:collab:participant:erin> a foaf:Person .
 "#;
 
 const CREW: &str = r#"[[mount]]
@@ -93,6 +94,7 @@ brian = ["read", "feed", "say"]
 bobby = ["read", "feed", "say"]
 chris = ["read", "feed"]
 dana = ["read", "feed", "say"]
+erin = ["read"]
 
 [[mount]]
 layer = "ops"
@@ -109,6 +111,11 @@ dana = ["read", "feed"]
 
 fn scopes(slug: &str) -> Vec<String> {
     let mut held = vec!["urn:cap:collab:read:crew".to_string()];
+    if slug == "erin" {
+        // Reads `talk` without its feed: the view reads it with no feed position to count from.
+        held.push("urn:cap:layer:read:talk".to_string());
+        return held;
+    }
     let talk: &[&str] = if slug == "chris" {
         &["read", "feed"]
     } else {
@@ -175,11 +182,27 @@ struct Host {
 
 impl Host {
     fn open() -> Host {
+        Host::with_budget(None)
+    }
+
+    /// A host whose entries answers end at `max_bytes` (`[entries] max_bytes` in its
+    /// `layers.toml`, ikigai-layers 0.14.1), each layer's `entry_max` lowered to 1KiB so a small
+    /// budget is a valid one; `None`, the host of every other test here.
+    fn with_budget(max_bytes: Option<&str>) -> Host {
         let config = tempfile::tempdir().unwrap();
         let write = |rel: &str, text: &str| {
             let path = config.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
+        };
+        let entry_max = if let Some(max_bytes) = max_bytes {
+            write(
+                "layers.toml",
+                &format!("[entries]\nmax_bytes = \"{max_bytes}\"\n"),
+            );
+            "entry_max = \"1KiB\"\n"
+        } else {
+            ""
         };
         write("layers/talk.shapes.ttl", &channel_shapes());
         write("layers/feed.shapes.ttl", &feed_shapes());
@@ -187,15 +210,15 @@ impl Host {
         write("layers/releases.scheme.ttl", SCHEME);
         write(
             "layers/talk.toml",
-            "model = \"channel\"\nlabel = \"Talk\"\nshapes = \"talk.shapes.ttl\"\ncontext = \"c.context.jsonld\"\n",
+            &format!("model = \"channel\"\nlabel = \"Talk\"\nshapes = \"talk.shapes.ttl\"\ncontext = \"c.context.jsonld\"\n{entry_max}"),
         );
         write(
             "layers/ops.toml",
-            "model = \"channel\"\nlabel = \"Ops\"\nshapes = \"talk.shapes.ttl\"\ncontext = \"c.context.jsonld\"\n",
+            &format!("model = \"channel\"\nlabel = \"Ops\"\nshapes = \"talk.shapes.ttl\"\ncontext = \"c.context.jsonld\"\n{entry_max}"),
         );
         write(
             "layers/releases.toml",
-            "model = \"channel\"\nlabel = \"Releases\"\nshapes = \"feed.shapes.ttl\"\ncontext = \"c.context.jsonld\"\nfeed = true\npublic = true\npublishers = [\"bobby\"]\nscheme = \"releases.scheme.ttl\"\n",
+            &format!("model = \"channel\"\nlabel = \"Releases\"\nshapes = \"feed.shapes.ttl\"\ncontext = \"c.context.jsonld\"\nfeed = true\npublic = true\npublishers = [\"bobby\"]\nscheme = \"releases.scheme.ttl\"\n{entry_max}"),
         );
         write("participants.ttl", PARTICIPANTS);
         write("collabs/crew.toml", CREW);
@@ -241,6 +264,18 @@ impl Host {
             .with_arg("content", ArgRef::Inline(content.into_bytes()));
         let answer = self.door("bobby").call(request).expect("a publisher says");
         String::from_utf8(answer.bytes).unwrap().trim().to_string()
+    }
+
+    /// Say a message on `talk` as Bobby.
+    fn talk(&self, body: &str) {
+        let content = format!(
+            "@prefix ik: <https://ikigai-rs.dev/ns#> .\n<urn:layer:new> a ik:Message ; ik:body \"{body}\" .\n"
+        );
+        let request = Request::new(Verb::Sink, Iri::parse("urn:layer:talk:say").unwrap())
+            .with_arg("content", ArgRef::Inline(content.into_bytes()));
+        self.door("bobby")
+            .call(request)
+            .expect("Bobby says on talk");
     }
 
     fn entries(&self, layer: &str) -> String {
@@ -925,4 +960,93 @@ fn the_feed_token_moves_with_the_copy_and_stands_without() {
 
     let stranger = Gonk::start(Some(view_as(&host, "brian", None)), Vec::new());
     assert_eq!(feed_rev(&stranger), "-", "no read grant, no token");
+}
+
+/// Some text to make each entry a few hundred bytes, so a 3KiB budget holds only a few.
+const PADDING: &str = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod \
+     tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud \
+     exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.";
+
+/// Ledger #4758: every place the Layers view pages a layer's entries reads all of them, whether
+/// or not the host's byte budget ends its answers early (`layers:continueAfter`).
+///
+/// - `releases` (a feed, 30 entries): its newest on the Feeds page before anyone subscribes
+///   (`last=1`), every entry once subscribed (paged from a feed position), and every entry
+///   under one concept once filtered (`last=` with `concept=`).
+/// - `talk` (60 entries, more than the view keeps), read by `erin`, who holds no feed grant: the
+///   view asks for the newest it keeps (`last=`) and has every one of them.
+fn every_entry_is_read(budget: Option<&str>) {
+    let host = Host::with_budget(budget);
+    let title = |n: usize| format!("Entry {n:02}");
+    for n in 1..=30 {
+        let concept = if n % 2 == 0 { RELEASE } else { FEATURE };
+        let content = format!(
+            "@prefix ik: <https://ikigai-rs.dev/ns#> .\n@prefix dcterms: <http://purl.org/dc/terms/> .\n\
+             <urn:layer:new> a ik:Message ; dcterms:subject <{concept}> ; dcterms:title \"{}\" ; \
+             ik:body \"{PADDING}\" .\n",
+            title(n)
+        );
+        let request = Request::new(Verb::Sink, Iri::parse("urn:layer:releases:say").unwrap())
+            .with_arg("content", ArgRef::Inline(content.into_bytes()));
+        host.door("bobby").call(request).expect("a publisher says");
+    }
+    for n in 1..=60 {
+        host.talk(&format!("Talk {n:02}. {PADDING}"));
+    }
+    // The budget really ends an answer early, or there is nothing to follow.
+    let continued = host.entries("releases").contains("continueAfter");
+    assert_eq!(continued, budget.is_some(), "{}", host.entries("releases"));
+
+    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), tokens());
+    let feeds = gonk.page("/feed").body;
+    assert!(feeds.contains("Entry 30"), "the newest entry: {feeds}");
+    assert!(!feeds.contains("Entry 29"), "only the newest: {feeds}");
+
+    subscribe(&gonk);
+    let whole = gonk.page("/layers/releases").body;
+    for n in 1..=30 {
+        assert!(whole.contains(&title(n)), "{}: {whole}", title(n));
+    }
+
+    let answer = gonk.post(
+        "/feed/subscribe",
+        &[
+            ("feed", "releases"),
+            ("action", "filter"),
+            ("concept", RELEASE),
+        ],
+    );
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let filtered = gonk.page("/layers/releases").body;
+    assert!(filtered.contains("Showing only Release"), "{filtered}");
+    for n in 1..=30 {
+        assert_eq!(
+            filtered.contains(&title(n)),
+            n % 2 == 0,
+            "{}: {filtered}",
+            title(n)
+        );
+    }
+
+    let erin = view_as(&host, "erin", None);
+    let snapshot = erin.snapshot();
+    let talk = &snapshot.layers["talk"];
+    let bodies: Vec<String> = talk
+        .entries
+        .iter()
+        .map(|e| e.body.clone().unwrap_or_default()[..7].to_string())
+        .collect();
+    let newest: Vec<String> = (11..=60).map(|n| format!("Talk {n:02}")).collect();
+    assert_eq!(bodies, newest, "the newest the view keeps, every one");
+    assert_eq!(talk.last, talk.entries.last().unwrap().seq);
+}
+
+#[test]
+fn a_budget_cut_answer_is_followed_to_every_entry() {
+    every_entry_is_read(Some("3KiB"));
+}
+
+#[test]
+fn without_a_budget_every_entry_is_read_as_before() {
+    every_entry_is_read(None);
 }
