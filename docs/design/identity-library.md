@@ -353,7 +353,10 @@ pub struct Host {
     /// The local site and the public site, if any. Each has an rp_id, an origin and Secure.
     pub local_site: Site,
     pub public_site: Option<Site>,
-    /// The session bounds read from the host's config (`gonk.http.session_*`).
+    /// The host's config prefix, `gonk.` for gonk: used to NAME a key in a refusal
+    /// (`gonk.http.session_max_hours = … is not …`). The host still reads its own file.
+    pub config_prefix: String,
+    /// The session bounds, built by `Bounds::parse` from the host's two values.
     pub bounds: Bounds,
     /// How scopes are classified for the write bound and the proof gate.
     pub scope_policy: Arc<dyn ScopePolicy>,
@@ -361,7 +364,16 @@ pub struct Host {
     pub audit: Option<Arc<dyn AuditSink>>,
 }
 
-pub struct Bounds { pub write_seconds: u64, pub max_seconds: u64, pub idle_seconds: u64 }
+/// No free fields: today the write bound is DERIVED, `min(max, 12 h)`
+/// (`Passkeys::write_seconds`, `src/identity.rs:2286`), and the two others are validated
+/// (`src/config.rs:2885` to `:2935`). `parse` moves that validation into the library, so a
+/// second host cannot set a write bound past 12 h or an idle bound past the absolute one.
+pub struct Bounds { max_seconds: u64, idle_seconds: u64 }
+impl Bounds {
+    /// `max_hours`: 1 to 720, absent 12. `idle_minutes`: 1 to the absolute end, absent 60.
+    pub fn parse(config_prefix: &str, max_hours: Option<&str>, idle_minutes: Option<&str>) -> Result<Bounds, IdentityError>;
+    pub fn write_seconds(&self) -> u64; // min(max_seconds, 12 h)
+}
 
 pub trait ScopePolicy: Send + Sync {
     /// Kept past the write bound (gonk: `identity::read_only` per scope).
@@ -522,6 +534,54 @@ used, for the reasons below. That is why each has narrow limits.
 | What it authorizes | READS under the person's grants, for its lifetime. Writes need a proof by the key bound at sign-in. | Enrolling ONE passkey: under its grant (a new person), under an existing person (`--person`), or adding its grant to the signed-in person (`add-grant`). |
 | Why it cannot be bound to a holder | The browser presents it with no key of its own. The proof binds WRITES to a non-extractable WebCrypto key, but a cookie copied from the browser still reads, because a navigation cannot sign. | It is the trust anchor before there is any key to bind to. Whoever opens the link is the enrollee, by design (no attestation). |
 | Its limits | 256 random bits (`random_b64(32)`); only its SHA-256 is stored; `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` at the public site; at most 16 per passkey; ends at idle (`gonk.http.session_idle_minutes`, default 60 min), at the absolute end (`gonk.http.session_max_hours`, a whole number of hours from 1 to 720, default 12, `src/config.rs:2885`), and at revoke or logout (deleted, never just refused); never accepted in a body or a URL over HTTP; writes lapse at the write bound, 12 h or the absolute end if that is shorter (`Passkeys::write_seconds`, `src/identity.rs:2286`); a cookie without a proof keeps its reads, every scope under `urn:cap:net:`, `urn:cap:script:run:` and `urn:cap:store:answer:` (`UNPROVEN_KEEPS`, `src/identity.rs:361`) and gonk's `urn:cap:gonk:…:read`, and loses the rest. | 192 random bits (`random_b64(24)`); only its SHA-256 is stored; single-use, with the redemption race closed under the invites lock (`tests/invite_redeem_race_2777.rs`); 30 minutes by default; rides in the URL fragment. A registration checks the sealed challenge, three fields of `clientDataJSON` (its type, challenge and origin, `check_client_data`, `src/identity.rs:3599`) and that the public key parses as ES256 (`register_at`, `src/identity.rs:2606` to `:2626`). It verifies NO signature and no authenticator flag: user verification is required on assertions only (`require_user_verified: true`, `src/identity.rs:2780`). So whoever holds the code enrolls any ES256 key they can present at the site's origin, and that passkey's first sign-in is the first check of its flags. |
+
+**Where each is accepted, and what the proof covers.**
+
+| Credential | Accepted at | Refused at |
+| ---------- | ----------- | ---------- |
+| Session token | the `gonk_session` cookie on BOTH HTTP listeners (`gonk.bind` and `gonk.http.public_bind`), when the request carries exactly one such cookie (`session_token`, `src/doors.rs:1615`); a `session` field in a JSON body on the owner's Unix socket (`gonk.socket`) | a body token over HTTP (`names_a_body_token`, refused by the `urn:iki:gonk:door:http` marker); a token in a URL (`carries_token_in_url`, marker `urn:iki:gonk:door:refused:token-in-url`); QUIC, which authenticates by certificate |
+| Invite code | the `invite` field of the JSON body of four operations: `register-options` (optional, to name the grant before the ceremony, `src/web.rs:5563`), `register` (`src/identity.rs:2626`), `add-grant-options` (`src/web.rs:5608`) and `add-grant` (`src/identity.rs:3007`), at every door that reaches `urn:iki:gonk:passkey:{op}` | a URL: the link carries it in the fragment, which no request line holds |
+
+The proof (`gonk-proof: <timestamp>.<nonce>.<signature>`) signs
+`gonk-proof-1\n<METHOD>\n<target>\n<timestamp>\n<nonce>` (`proof_message`,
+`src/identity.rs:1853`), where the target is the path up to any `?`. It covers the method, the
+path without the query, a timestamp within 120 s and a door-issued nonce spent on first use. It
+does NOT cover the query or the body. It is required on every method, `GET` and `HEAD`
+included, for anything beyond what a cookie alone keeps (`src/doors.rs:790` to `:800`).
+
+**Limits that live in host code today.** Each is either the library's, `ikigai-web`'s, or on
+the second host's list, so a second host does not silently go without it:
+
+| Limit | Where today | Placed |
+| ----- | ----------- | ------ |
+| An invite lasts 1 to 1440 minutes (24 h) | `--minutes` parsing, `src/config.rs:2227`, `:2284` | the library: `invite` refuses past 24 h |
+| Session bounds: 1 to 720 h, idle 1 min to the absolute end, write at most 12 h | `src/config.rs:2885` to `:2935`, `src/identity.rs:2286` | the library: `Bounds::parse` |
+| Exactly one session cookie, else no session | `session_token`, `src/doors.rs:1615` | the library: `SessionToken::from_cookie_header(name, headers)` |
+| A session token in an HTTP body or a URL is refused | `names_a_body_token`, `carries_token_in_url` | the library exports the two checks; the host's door calls them (the second host's list) |
+| Cross-site and foreign-page refusals (`REFUSED_CROSS_SITE`, `REFUSED_FOREIGN_HOST`, `foreign_page_scopes`) | `src/admit.rs:214`, `:248` | the second host's list: they are door policy over a capability, not identity. Whether `ikigai-web` should own them is a question for that crate, not this extraction |
+
+**`check_client_data` moves to `ikigai-passkey`, not into the new crate.** It repeats
+`ikigai-passkey`'s `clientDataJSON` checks (type, challenge, origin) for registration
+(`src/identity.rs:3599`), without the `crossOrigin` and `topOrigin` refusals
+`ikigai-passkey`'s own check has. The plan: `ikigai-passkey` exports its check for a
+`webauthn.create` ceremony, the library calls it, and registration gains those two refusals.
+That is a behavior change, so it is its own item, before item 1, not part of the adoption.
+
+**When `scopes` fails.** Today a request's principal is stamped only when its grants resolve:
+`http_principal_of` returns the person only through `http_identity`, which is `None` when
+`scopes_of_all` fails (`src/doors.rs:785` to `:788`, `src/identity.rs:3551`). With
+`authenticate` split from `scopes`, the host keeps that: when `scopes` fails it treats the
+request as having no session, stamps no principal, and does not touch the session (the
+session is not ended, as it is not today).
+
+**Strings that name the host.** Today they are literals:
+
+| String | Where | Decided |
+| ------ | ----- | ------- |
+| Refusals naming `ikigai-gonk passkey …` (for example `src/identity.rs:1283`, `:1354`, `:1400`) | operator functions | a `Host::cli_name` (`ikigai-gonk`), so gonk's text is byte for byte today's |
+| The refusal naming `gonk.http.public_origin` | `check_client_data`, `src/identity.rs:3612` to `:3618` | built from `Host::config_prefix` |
+| The stderr prefixes `gonk:` and `ikigai-gonk:` (`src/identity.rs:2236`, `:2320`) | startup and save failures | a `Host::log_prefix`; both of today's spellings are kept where they are |
+| `gonk-proof-1` and the header name `gonk-proof` | `proof_message`, `PROOF_HEADER` | the header name is a `Host` field; the domain separator too, so a proof made for one host never verifies at another; gonk passes today's values |
 
 **The extraction changes neither, and the tests check that.** The library's tests carry over
 the cases that pin these limits today: `passkey_sessions_1824`, `session_proof_4543`,
