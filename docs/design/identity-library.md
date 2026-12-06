@@ -21,16 +21,20 @@ Each has a recommendation first and can be answered in one line.
 3. **Are the IRI spellings a parameter?** Recommend yes, as one `IriScheme` of prefixes. gonk
    passes its own, so its people stay `urn:iki:gonk:person:id:<id>`, its passkeys
    `urn:iki:gonk:passkey:<id>` and its certificates `urn:iki:host:gonk:client:<fingerprint>`
-   (with the legacy `urn:iki:gonk:client:` still read), byte for byte. A second host passes its own, so its people never collide with gonk's in a
-   ledger both of them write.
+   (with the legacy `urn:iki:gonk:client:` still read), byte for byte. A second host passes
+   its own, so its people never collide with gonk's in a ledger both of them write.
 4. **Do the `passkeys.log` line classes (`gonk:PasskeyRevoked` and the rest) stay literal?**
    Recommend yes. They are a file format inside a host's own state directory, not IRIs any
    other process reads. Making them a parameter only adds a migration.
 5. **Does the session proof's verification move to `ikigai-sign`?** Recommend no, for now. The
-   proof is a raw P-256 P1363 signature over a fixed string. `ikigai-sign` 0.7 verifies
-   signature graphs through the kernel and has no raw P1363 verifier, so the library calls
-   `p256` directly, as gonk does today (`identity.rs::proof_verifies`). If `ikigai-sign`
-   later gains a raw verify, the library switches to it.
+   proof is a raw P-256 P1363 signature over a fixed string. `ikigai-sign` 0.7.1 verifies
+   signature graphs through the kernel. Its one P-256 verifier, `verify_es256` (`lib.rs`
+   around line 1103), is private, and it refuses a high-S signature by design (its comment cites ledger #857).
+   WebCrypto's ECDSA does not normalize S, and gonk's `proof_verifies` accepts either S
+   (`p256`'s `VerifyingKey::verify`). Routed through a low-S-only check, browser proofs with
+   a high S would fail. By that reasoning that is about half of them; it was not measured.
+   So the library calls `p256` directly, as gonk does today. If `ikigai-sign` later exports a
+   raw verify that accepts either S, the library switches to it.
 6. **Do two hosts on one machine ever share people?** Recommend no. Each host has its own state
    directory, cookie, relying party (or port) and IRI namespace. If one person should be one
    identity across both hosts, that is a later item about federation, not this extraction.
@@ -199,6 +203,19 @@ Constants that are not config today: `CHALLENGE_SECONDS` (5 min), `INVITE_MINUTE
 - Scope classification as a policy the host supplies (`ScopePolicy`, below). The library ships
   the default for `read_only`. gonk's `urn:cap:gonk:` rule is gonk's.
 
+**Taken from the sibling crates, not reimplemented:**
+
+| Need | Provided by | What the library does |
+| ---- | ----------- | --------------------- |
+| WebAuthn assertion verification (signature, rp id hash, flags, sign count) | `ikigai-passkey::verify`, `RegisteredCredential`, `Assertion`, `Policy` | Calls it, as `identity.rs` does today. It parses no authenticator data of its own beyond what registration needs to build a `RegisteredCredential`. |
+| Carrying `Set-Cookie` on an answer, with its header-injection check and its cacheability rule | `ikigai-web::with_headers` and `EndpointHeader::SetCookie` (0.7.0, `entity.rs`) | Returns the cookie VALUE only (`cookie()`, `clear_cookie()`). The host attaches it with `with_headers`, as `web.rs` does at line 5378 today. |
+| Signature graphs, `urn:sign:` | `ikigai-sign` | Nothing. The session proof is not a signature graph (decision 5). |
+
+The private atomic write, the per-file locks and the random source (`getrandom`) have no
+equivalent in those three crates (checked by `grep` over `ikigai-web` 0.7.0, `ikigai-sign`
+0.7.1 and `ikigai-passkey` 0.7.0 in the local registry), so they move from `quic.rs` into the
+library.
+
 **The host**:
 
 - Route paths (`/auth/{op}`), the kernel resource and its IRIs, the pages and the browser
@@ -215,7 +232,7 @@ Constants that are not config today: `CHALLENGE_SECONDS` (5 min), `INVITE_MINUTE
 
 | Option | What it costs at release time |
 | ------ | ----------------------------- |
-| **`ikigai-identity` in the `ikigai-cli` workspace** (recommended) | It is one more crate in a workspace that already releases `ikigai-passkey` and `ikigai-web` together. Its version moves with that workspace's release train, and a fix lands in one PR beside the verifier it calls. Cost: every identity fix waits for an `ikigai-cli` release, and gonk takes a pin bump for it (it does so already for `ikigai-passkey` 0.6 to 0.7). |
+| **`ikigai-identity` in the `ikigai-cli` workspace** (recommended) | It is one more crate in a workspace that already releases `ikigai-passkey` and `ikigai-web` together. Its version moves with that workspace's release train, and a fix lands in one PR beside the verifier it calls. Cost: every identity fix waits for an `ikigai-cli` release, and gonk takes a pin bump for it. gonk pins `ikigai-passkey = "0.6.0"` today while `0.7.0` is published, so that lag already exists. |
 | A repository of its own (`ikigai-rs/ikigai-identity`) | It gets its own release cadence, tags and CI. Cost: one more repository to tag, sign and verify (the shared signer workflow), and a second place `ikigai-passkey` breaking changes must be chased. |
 | A workspace member inside `ikigai-gonk` | It needs the least work on day one. Cost: gonk's repository becomes the second host's dependency, gonk's release becomes its release, and the name says gonk. |
 
@@ -289,6 +306,7 @@ impl Identity {
     /// The two-bound and proof filters, by the host's ScopePolicy.
     pub fn clamp(&self, who: &Authenticated, scopes: Vec<String>, proven: bool, now: u64) -> Clamped;
 
+    /// The `Set-Cookie` VALUE. The host carries it with `ikigai_web::with_headers`.
     pub fn cookie(&self, site: &Site, token: &SessionToken, seconds: u64) -> String;
     pub fn clear_cookie(&self, site: &Site) -> String;
 
@@ -383,7 +401,7 @@ used, for the reasons below. That is why each has narrow limits.
 | - | - | - |
 | What it authorizes | READS under the person's grants, for its lifetime. Writes need a proof by the key bound at sign-in. | Enrolling ONE passkey: under its grant (a new person), under an existing person (`--person`), or adding its grant to the signed-in person (`add-grant`). |
 | Why it cannot be bound to a holder | The browser presents it with no key of its own. The proof binds WRITES to a non-extractable WebCrypto key, but a cookie copied from the browser still reads, because a navigation cannot sign. | It is the trust anchor before there is any key to bind to. Whoever opens the link is the enrollee, by design (no attestation). |
-| Its limits | 256 bits; only its SHA-256 is stored; `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` at the public site; at most 16 per passkey; ends at idle (60 min), at the absolute end (12 h to 30 days), and at revoke or logout (deleted, never just refused); never accepted in a body or a URL over HTTP; writes lapse at 12 h; a cookie without a proof keeps only reads. | Only its SHA-256 is stored; single-use, with the redemption race closed under the invites lock (`tests/invite_redeem_race_2777.rs`); 30 minutes by default; rides in the URL fragment; a registration still needs a WebAuthn ceremony with user verification at the site's relying party. |
+| Its limits | 256 random bits (`random_b64(32)`); only its SHA-256 is stored; `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` at the public site; at most 16 per passkey; ends at idle (60 min), at the absolute end (12 h to 30 days), and at revoke or logout (deleted, never just refused); never accepted in a body or a URL over HTTP; writes lapse at 12 h; a cookie without a proof keeps only reads. | 192 random bits (`random_b64(24)`); only its SHA-256 is stored; single-use, with the redemption race closed under the invites lock (`tests/invite_redeem_race_2777.rs`); 30 minutes by default; rides in the URL fragment; a registration still needs a WebAuthn ceremony with user verification at the site's relying party. |
 
 **The extraction changes neither, and the tests check that.** The library's tests carry over
 the cases that pin these limits today: `passkey_sessions_1824`, `session_proof_4543`,
@@ -421,7 +439,9 @@ own item.
 
 ## The order of work
 
-Each item is sized for one worker. Items 1 and 2 have draft text below.
+Each item is sized for one worker. Items 1 and 2, the library and gonk's adoption, have draft
+text below. Item 0 comes first because item 2 needs something to compare against, so it has a
+short draft too.
 
 0. **Snapshots first (gonk).** Add the route, file and CLI snapshots of
    [Proof of no change in behavior](#proof-of-no-change-in-behavior), items 2, 3 and 5, with
@@ -436,6 +456,21 @@ Each item is sized for one worker. Items 1 and 2 have draft text below.
    script is exported by the library, and `web/gonk.js` loads it, with no visible change.
 5. **The second host adopts it.** This is that host's item, against the list in
    [What a second host must supply](#what-a-second-host-must-supply).
+
+### Draft: item 0, snapshots before anything moves
+
+> **Snapshot gonk's identity routes, stored files and CLI output before the extraction**
+>
+> Repository: `ikigai-rs/ikigai-gonk`. Design: `docs/design/identity-library.md`, "Proof of no
+> change in behavior", points 2, 3 and 5.
+>
+> Add a test-only clock and `Rng` seam to `src/identity.rs`, with no change to what a running
+> server does. Drive the sequence in point 2 with a software authenticator. Commit three kinds
+> of snapshot: each `/auth/{op}` answer (status, headers, body), the five identity files after
+> each step byte for byte, and the CLI output of `passkey list`, `passkey invite`,
+> `passkey revoke` and `grant set`. Random values are replaced by stable names.
+>
+> Done when CI is green, the snapshots are committed, and no existing test file changes.
 
 ### Draft: item 1, the library lands with its tests
 
