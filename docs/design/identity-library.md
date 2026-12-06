@@ -90,7 +90,18 @@ wrote the same shapes.
 | `ledger-v0.25.1` to `ledger-v0.26.2` | `person`, `rp_id` and the mirrored `grants`, beside a `people` map (`label`, `grants`) | format 1 with `grants` | adds `person` for a second device's invite |
 | `ledger-v0.26.3` to `ledger-v0.27.2` (and `main`) | as above | format 2: adds `proof_key` | as above |
 
-`grants.json` (grant name → scope list) has the same shape at every tag. `passkeys.log` is
+`grants.json` (grant name → scope list, or an object with `scopes`) has the same shape at every
+tag. Its rewrites leave backups named `grants.json.bak-{stamp}-refresh` (from
+`ledger-v0.23.1`) and `-exec-split` and `-grant-set` (from `ledger-v0.24.2`). Starting at
+`ledger-v0.24.2`, `refresh::respell_exec` rewrites `urn:cap:exec:git` and `urn:cap:exec:gh` to
+`urn:cap:exec:read:git` and `urn:cap:exec:read:gh` at every start (`grants.rs` `RETIRED_EXEC`).
+That rewrite is a sixth migration. It is grant data, so it moves with `GrantStore`, and the
+scope spellings come from the host's `ScopePolicy`.
+
+**A downgrade risk.** Tags up to `ledger-v0.21.6` read only `grant`. `mirror_grants` writes
+`grant` only for a person with exactly one grant. So a person with several grants cannot be
+loaded after a downgrade to `ledger-v0.21.6` or older. This comes from reading the code and
+was not tested. The library keeps today's behavior and its tests say so. `passkeys.log` is
 appended at every tag. Its line classes grew over time, each first seen by `git grep` at the
 tag named: `gonk:PasskeyRevoked` and `gonk:PasskeySessionsEnded` (`ledger-v0.18.0`),
 `gonk:PasskeyGrantAdded` and `gonk:PasskeyGrantRemoved` (`ledger-v0.21.7`), then
