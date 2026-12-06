@@ -302,3 +302,61 @@ fn reads_and_saves_need_the_partitions_grants() {
         .unwrap()
         .contains("\"One\""));
 }
+
+/// ★ The cap on disk: one person's partition counts the version files of all of their
+/// workspaces' directories, and nothing else (not another person's, not a stray file or a
+/// temporary), and a save past it is refused and writes nothing.
+#[test]
+fn the_cap_counts_one_persons_versions_on_disk_across_their_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    // A root two directories down that does not exist yet: the first save creates it.
+    let root = dir.path().join("data").join("workspaces");
+    let k = kernel(Versions::at(&root).with_cap(3));
+    let other = "urn:iki:ui:workspace:person:urn:person:alice:name:other";
+    save(&k, atom("One"), None, &alice()).unwrap();
+    save_to(&k, other, atom("Other"), None, &alice()).unwrap();
+    // Bob's versions are his own partition's, and never count against Alice's.
+    let bob = cap("urn:person:bob");
+    let bobs = "urn:iki:ui:workspace:person:urn:person:bob:name:item";
+    for label in ["B1", "B2", "B3"] {
+        save_to(&k, bobs, atom(label), None, &bob).unwrap();
+    }
+    // A stray file beside Alice's workspaces, and a temporary and a non-version file in one,
+    // are not versions.
+    let mut found = Vec::new();
+    #[cfg(unix)]
+    modes(&root, &mut found);
+    let one = found
+        .iter()
+        .find(|(p, _)| {
+            p.file_name().is_some_and(|n| n == "1.json")
+                && String::from_utf8(std::fs::read(p).unwrap())
+                    .unwrap()
+                    .contains("One")
+        })
+        .expect("Alice's version 1 on disk")
+        .0
+        .clone();
+    let workspace_dir = one.parent().unwrap();
+    std::fs::write(workspace_dir.join(".3.123.456.tmp"), b"half").unwrap();
+    std::fs::write(workspace_dir.join("notes.txt"), b"x").unwrap();
+    std::fs::write(workspace_dir.parent().unwrap().join("7.json"), b"{}").unwrap();
+
+    save(&k, atom("Two"), Some("1"), &alice()).expect("Alice's third version is in the cap");
+    let full = save(&k, atom("Three"), Some("2"), &alice()).unwrap_err();
+    assert!(matches!(full, Error::Refused(_)), "{full:?}");
+    assert!(full.to_string().contains("nothing was saved"), "{full}");
+    let full = save_to(&k, other, atom("Other two"), Some("1"), &alice()).unwrap_err();
+    assert!(matches!(full, Error::Refused(_)), "{full:?}");
+    assert!(get(&k, &format!("{WS}:version:3"), &alice()).is_err());
+    assert!(get(&k, &format!("{other}:version:2"), &alice()).is_err());
+
+    // A store opened afresh on the same root counts the same files.
+    let reopened = kernel(Versions::at(&root).with_cap(3));
+    let full = save(&reopened, atom("Three"), Some("2"), &alice()).unwrap_err();
+    assert!(matches!(full, Error::Refused(_)), "{full:?}");
+    assert!(save(&reopened, atom("Three"), Some("2"), &alice()).is_err());
+    // With room to spare, the same save lands.
+    let roomy = kernel(Versions::at(&root).with_cap(4));
+    save(&roomy, atom("Three"), Some("2"), &alice()).expect("under a cap of 4");
+}

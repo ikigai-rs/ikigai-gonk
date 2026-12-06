@@ -6,7 +6,7 @@
 //! | Name | Verb | What it answers |
 //! |---|---|---|
 //! | `urn:iki:ui:workspace:person:{person}:name:{name}` | Source | the latest version's atom |
-//! | the same | Sink (`as`, optional `if-version`) | saves the atom as a new version, and answers its number |
+//! | the same | Sink (`content`, optional `if-version`) | saves the atom as a new version, and answers its number |
 //! | `…:name:{name}:version:{n}` | Source | version `n`, never rewritten |
 //! | `…:name:{name}:as-of:{instant}` | Source | the highest version saved at or before the RFC 3339 `instant` |
 //! | `…:name:{name}:versions` | Source | every version's number and when it was saved, as JSON |
@@ -16,7 +16,8 @@
 //! under it (the sha256 hex of the workspace's IRI), so any IRI, however long, is one 64-byte
 //! name. A save writes a private (`0600`) temporary, fsyncs it, and `hard_link`s it to
 //! `{n}.json`, which never replaces a file that exists; then it removes the temporary and fsyncs
-//! the directory. Two saves of the same version, in one process or two, cannot both land: the
+//! the directory. The first save into a person or a workspace also fsyncs the parent of each
+//! directory it created, so a power loss right after it cannot lose them. Two saves of the same version, in one process or two, cannot both land: the
 //! second link finds the name taken and answers `Conflict`. A save is checked by
 //! `ikigai_ui::workspace::validate` first, so nothing that is not an atom is stored, and a
 //! person's partition holds at most [`MAX_VERSIONS`] versions.
@@ -89,6 +90,14 @@ pub enum Asked {
 
 /// Split a name into its workspace IRI, person, name and what it asks for, or `None` when it is
 /// not a workspace's name.
+///
+/// ⚠ For whoever builds shared grants: `ikigai_ui::workspace::parse_name` splits at the LAST
+/// `:name:`, so a person IRI may itself hold `:name:`. A shared-read grant
+/// `{READ}{P}:name:{x}` ([`may_read`]) is then spelled exactly as the whole-partition grant
+/// `{READ}{Q}` of the pseudo-person `Q = {P}:name:{x}`, and whoever holds one holds the other.
+/// Nothing can exploit that today, since this store and gonk's grants mint no shared grant
+/// (`grants::workspace_grants` gives a person only their own partition). Before minting one,
+/// give the two grants spellings that cannot collide, or refuse a person IRI holding `:name:`.
 pub fn parse(iri: &str) -> Option<(String, String, String, Asked)> {
     let (base, asked) = if let Some((base, n)) = iri.rsplit_once(":version:") {
         (base, Asked::Version(n.parse().ok().filter(|n| *n > 0)?))
@@ -353,7 +362,7 @@ impl Versions {
             }
             Some(root) => {
                 let dir = Self::dir(root, workspace)?;
-                crate::backup::create_private_dir(&dir).map_err(|e| io(&dir, e))?;
+                create_dirs_synced(&dir)?;
                 let body = serde_json::to_vec(&saved).expect("a saved version serializes");
                 write_once(&dir, n, &body).map_err(|e| match e {
                     Written::Taken => changed(workspace, n, latest),
@@ -363,6 +372,28 @@ impl Versions {
         }
         Ok(n)
     }
+}
+
+/// Create `dir` and any parent it needs, `0700` ([`crate::backup::create_private_dir`]), and
+/// fsync the parent of each directory created, so the entries that name them are on disk
+/// before a version is saved inside them. A directory another save created first is fsynced
+/// again, which is harmless.
+fn create_dirs_synced(dir: &Path) -> Result<()> {
+    let missing: Vec<PathBuf> = dir
+        .ancestors()
+        .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    crate::backup::create_private_dir(dir).map_err(|e| io(dir, e))?;
+    for created in missing {
+        let Some(parent) = created.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            continue;
+        };
+        std::fs::File::open(parent)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| io(parent, e))?;
+    }
+    Ok(())
 }
 
 enum Written {
