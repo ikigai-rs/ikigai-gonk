@@ -3574,8 +3574,10 @@ this line.
   not queue behind a 50-second wait), and reads only what an event says is new
   (`entries after=<last read>`; never from 0 on every load). A layer it has no feed position
   for, and a filtered feed, it reads by asking for the newest it keeps (`entries last=50`), and
-  a feed's newest entry for `/feed` by `entries last=1`, so the layer host must be ikigai-layers
-  0.14.1 or newer (ledger #4758). On a host whose `[entries] max_bytes` budget ends an answer
+  a feed's newest entry for `/feed` by `entries last=1` (ledger #4758). A layer host older
+  than ikigai-layers 0.14.1 does not know `last=` (it ignores it, or refuses it): the view
+  then pages that host from the start and keeps the newest, and remembers to for the process.
+  On a host whose `[entries] max_bytes` budget ends an answer
   early, the view continues from the answer's `layers:continueAfter` until it has every entry.
   An open page asks gonk's copy
   every 3 seconds (`/layers/~/wait`, answered at once, so an open tab holds none of the

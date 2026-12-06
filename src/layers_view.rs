@@ -254,7 +254,9 @@ const PAGE: u64 = 100;
 enum Start {
     /// After this `ik:seq` (`after=`), a page of [`PAGE`] at a time.
     After(u64),
-    /// The newest this many (`last=`, ikigai-layers 0.14.1).
+    /// The newest this many (`last=`, ikigai-layers 0.14.1), fewer than [`PAGE`]. A host
+    /// that does not answer `last=` is paged from the start instead, keeping the newest this
+    /// many ([`LayersView::read_entries`]).
     Last(usize),
 }
 
@@ -518,6 +520,9 @@ pub struct PublicReader {
     routed: Mutex<BTreeSet<String>>,
     /// Whether this reader's follower is running.
     following: AtomicBool,
+    /// Whether this reader's host answers `entries last=` as a host older than ikigai-layers
+    /// 0.14.1 does (see [`LayersView::read_entries`]).
+    no_last: AtomicBool,
 }
 
 impl PublicReader {
@@ -535,6 +540,7 @@ impl PublicReader {
             layers,
             routed: Mutex::new(BTreeSet::new()),
             following: AtomicBool::new(false),
+            no_last: AtomicBool::new(false),
         })
     }
 
@@ -1139,6 +1145,9 @@ pub struct LayersView {
     sync: Mutex<()>,
     /// Who else writes on this host's side ([`LOCAL_KEY`]).
     local: Mutex<BTreeSet<String>>,
+    /// Whether the view's own host answers `entries last=` as a host older than ikigai-layers
+    /// 0.14.1 does (see [`LayersView::read_entries`]). Decided once, for the process.
+    no_last: AtomicBool,
 }
 
 /// (feed, concepts) → (the feed position they were read at, the newest entries matching).
@@ -1230,6 +1239,7 @@ impl LayersView {
             started: AtomicBool::new(false),
             sync: Mutex::new(()),
             local: Mutex::new(BTreeSet::new()),
+            no_last: AtomicBool::new(false),
         })
     }
 
@@ -1598,6 +1608,18 @@ impl LayersView {
         read.into_iter().max_by_key(|e| e.seq)
     }
 
+    /// Whether the host `layer` is read from is known not to answer `entries last=` (see
+    /// [`LayersView::read_entries`]); with `learned`, record that it does not. One answer per
+    /// host: the view's own, or the joined reader's for a layer it routes.
+    fn without_last(&self, layer: &str, learned: bool) -> bool {
+        let reader = lock(&self.public).clone().filter(|r| r.routes(layer));
+        let flag = reader.as_ref().map_or(&self.no_last, |r| &r.no_last);
+        if learned {
+            flag.store(true, Ordering::Relaxed);
+        }
+        flag.load(Ordering::Relaxed)
+    }
+
     /// Read `layer`'s entries (`urn:layer:{layer}:entries`, with `extra` arguments) from
     /// `start` to the end, page by page, and the highest `ik:seq` read (`0`, or the start's
     /// `after=`, when nothing was).
@@ -1608,6 +1630,12 @@ impl LayersView {
     /// short page with no cursor, on a `last=` answer with no cursor (it is the whole of what
     /// was asked), and on a cursor or page that does not advance past where it was read from:
     /// a host repeating itself is never followed round.
+    ///
+    /// A host older than ikigai-layers 0.14.1 does not know `last=`. One that refuses it as an
+    /// invalid argument, or ignores it and answers its first `after=0` page (more entries
+    /// than were asked for, as 0.13 does), is paged from the start instead, and the newest
+    /// asked for are kept: the same entries. The view remembers that of the host for the
+    /// process and asks it with `after=` from then on.
     fn read_entries(
         &self,
         layer: &str,
@@ -1619,22 +1647,36 @@ impl LayersView {
         let continue_after = ikigai_layers::rdf::layers_continue_after();
         let (mut after, mut window) = match start {
             Start::After(after) => (after, None),
+            // An ignored `last=` is told by an answer longer than asked for, so only fewer
+            // than an old host's first page (its default limit, `PAGE`) is asked for so.
+            Start::Last(n) if n == 0 || n as u64 >= PAGE || self.without_last(layer, false) => {
+                (0, None)
+            }
             Start::Last(n) => (0, Some(n)),
         };
         let mut read = Vec::new();
         loop {
-            let mut args = match window.take() {
+            let last = window.take();
+            let mut args = match last {
                 Some(n) => vec![("last", n.to_string())],
                 None => vec![("after", after.to_string()), ("limit", PAGE.to_string())],
             };
-            let newest = args[0].0 == "last";
             args.extend(extra.iter().cloned());
-            let answer = self
-                .door
-                .call(get(&iri, &args))
-                .map_err(|e| format!("reading {iri}: {e}"))?;
+            let answer = match self.door.call(get(&iri, &args)) {
+                // A host that refuses `last=`: page from the start.
+                Err(Error::InvalidArgument { name, .. }) if last.is_some() && name == "last" => {
+                    self.without_last(layer, true);
+                    continue;
+                }
+                answer => answer.map_err(|e| format!("reading {iri}: {e}"))?,
+            };
             let graph = Graph::parse(&answer.bytes).map_err(|e| format!("{iri}: {e}"))?;
             let page = entries_of(&graph, &prefix);
+            if last.is_some_and(|n| page.len() > n) {
+                // A host that ignored `last=` and answered from the start: page from the start.
+                self.without_last(layer, true);
+                continue;
+            }
             let cursor = graph
                 .subjects
                 .iter()
@@ -1647,7 +1689,7 @@ impl LayersView {
             let next = match cursor {
                 _ if empty => break,
                 Some(cursor) => cursor,
-                None if newest || !full => {
+                None if last.is_some() || !full => {
                     after = after.max(top);
                     break;
                 }
@@ -1659,6 +1701,11 @@ impl LayersView {
                 break;
             }
             after = next;
+        }
+        if let Start::Last(n) = start {
+            // Paged from the start, from a host that does not answer `last=`.
+            read.sort_by_key(|e| e.seq);
+            read.drain(..read.len().saturating_sub(n));
         }
         Ok((read, after))
     }
@@ -5202,13 +5249,15 @@ mod tests {
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     }
 
-    // ------------------------------------------- an entries answer's cursor (#4758)
+    // ------------------------------------------- an entries answer's cursor (ledger #4758)
 
     /// A layer host that answers `urn:layer:t:entries` by `answer(after, last)` (each the
     /// argument, if given): the entries' `ik:seq`s and the truncation cursor. It keeps what it
-    /// was asked, as `after=N` or `last=N`.
+    /// was asked, as `after=N` or `last=N`. With `refuse_last` it refuses `last=` as an
+    /// invalid argument instead.
     struct Scripted<F> {
         answer: F,
+        refuse_last: bool,
         asked: Mutex<Vec<String>>,
     }
 
@@ -5226,6 +5275,12 @@ mod tests {
                 (_, Some(n)) => format!("last={n}"),
                 (after, None) => format!("after={}", after.unwrap_or(0)),
             });
+            if self.refuse_last && last.is_some() {
+                return Err(Error::InvalidArgument {
+                    name: "last".into(),
+                    detail: "not an argument of urn:layer:t:entries".into(),
+                });
+            }
             let (seqs, cursor) = (self.answer)(after, last);
             let mut turtle = String::new();
             if let Some(cursor) = cursor {
@@ -5252,8 +5307,23 @@ mod tests {
         start: Start,
         answer: impl Fn(Option<u64>, Option<u64>) -> (Vec<u64>, Option<u64>) + Send + Sync + 'static,
     ) -> (Vec<u64>, u64, Vec<String>) {
+        let (view, door) = scripted_view(answer, false);
+        let (read, at) = view
+            .read_entries("t", start, &[])
+            .expect("the host answers");
+        let asked = lock(&door.asked).clone();
+        (read.iter().map(|e| e.seq).collect(), at, asked)
+    }
+
+    /// A view over a [`Scripted`] host, and the host.
+    #[allow(clippy::type_complexity)]
+    fn scripted_view<F>(answer: F, refuse_last: bool) -> (Arc<LayersView>, Arc<Scripted<F>>)
+    where
+        F: Fn(Option<u64>, Option<u64>) -> (Vec<u64>, Option<u64>) + Send + Sync + 'static,
+    {
         let door = Arc::new(Scripted {
             answer,
+            refuse_last,
             asked: Mutex::new(Vec::new()),
         });
         let view = LayersView::new(
@@ -5262,11 +5332,63 @@ mod tests {
             None,
             Waits::default(),
         );
-        let (read, at) = view
-            .read_entries("t", start, &[])
-            .expect("the host answers");
-        let asked = lock(&door.asked).clone();
-        (read.iter().map(|e| e.seq).collect(), at, asked)
+        (view, door)
+    }
+
+    /// A host older than ikigai-layers 0.14.1 over a layer of `1..=total`: it knows no
+    /// `last=`, so it answers as if none were given (`after=0`, its default page), as 0.13
+    /// does.
+    fn before_last(total: u64) -> impl Fn(Option<u64>, Option<u64>) -> (Vec<u64>, Option<u64>) {
+        move |after, _| {
+            let from = after.unwrap_or(0);
+            ((from + 1..=total).take(PAGE as usize).collect(), None)
+        }
+    }
+
+    /// Against a host older than ikigai-layers 0.14.1, that refuses `last=` or ignores it,
+    /// the newest are read by paging from the start: the same entries, the same position. The
+    /// host is asked `last=` once: the view remembers its answer.
+    #[test]
+    fn a_host_without_last_is_paged_for_the_same_newest_entries() {
+        for refuse_last in [true, false] {
+            let (view, door) = scripted_view(before_last(150), refuse_last);
+            let (read, at) = view.read_entries("t", Start::Last(5), &[]).unwrap();
+            let seqs: Vec<u64> = read.iter().map(|e| e.seq).collect();
+            assert_eq!(seqs, [146, 147, 148, 149, 150], "refuse_last={refuse_last}");
+            assert_eq!(at, 150);
+            assert_eq!(
+                *lock(&door.asked),
+                ["last=5", "after=0", "after=100"],
+                "refuse_last={refuse_last}"
+            );
+            // Next time, and for the newest entry on /feed, it pages without asking `last=`.
+            lock(&door.asked).clear();
+            let info = LayerInfo {
+                name: "t".to_string(),
+                label: "t".to_string(),
+                model: Model::Channel,
+                verbs: BTreeSet::new(),
+                feed: None,
+                public: false,
+                kind: None,
+            };
+            let newest = view.newest_of(&info).expect("the newest entry");
+            assert_eq!(newest.seq, 150, "refuse_last={refuse_last}");
+            assert_eq!(*lock(&door.asked), ["after=0", "after=100"]);
+        }
+        // A small layer, whole in an old host's first page: the same newest, never more.
+        let (view, door) = scripted_view(before_last(7), false);
+        let (read, at) = view.read_entries("t", Start::Last(5), &[]).unwrap();
+        let seqs: Vec<u64> = read.iter().map(|e| e.seq).collect();
+        assert_eq!((seqs, at), (vec![3, 4, 5, 6, 7], 7));
+        assert_eq!(*lock(&door.asked), ["last=5", "after=0"]);
+        // A host that answers `last=` is asked it again.
+        let (view, door) = scripted_view(budgeted(150, u64::MAX), false);
+        for _ in 0..2 {
+            let (read, _) = view.read_entries("t", Start::Last(5), &[]).unwrap();
+            assert_eq!(read.len(), 5);
+        }
+        assert_eq!(*lock(&door.asked), ["last=5", "last=5"]);
     }
 
     /// A layer of `1..=total` whose answers hold at most `budget` entries, as a byte budget
