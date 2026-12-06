@@ -409,6 +409,16 @@ before any conformance claim.
 | 2026-12-03 | The Dashboard's Cache tab opens again for an operator who signed in in this browser, through a navigation or a switch: the page draws a sentence saying the tab needs this browser's sign-in where the panel goes, the script then loads the panel in its place without moving focus, and the panel keeps that sentence. With no script the sentence stays and says the tab cannot load here. A refusal of the tab says it is this browser's sign-in, with a link to load it again, and does not stop the other tabs' updates | `tests/browser/dashboard_cache_proof_4731.mjs` (Chromium, axe in light and dark) and `tests/dashboard_operator_2972.rs` (ledger #4731) |
 | 2026-10-17 | A task layer's tuple or take that this gonk tracks as an item links to it with the item's ledger and number as the link's visible text ("tracked here as crew #1"), never a bare number | `tests/layer_links_1856.rs` (page shape only; no browser run) ([PR 191](https://github.com/ikigai-rs/ikigai-gonk/pull/191)) |
 
+## Workspace page (ledger #4577)
+
+`/workspace/{+iri}` is ikigai-ui's shell (skip link, landmarks, `<title>`, status region) over
+ikigai-ui's workspace screen, so its structure and contrast are ikigai-ui's. gonk adds the header
+`nav` (labeled) and, for a navigation that carries only the session cookie, a note where the
+workspace goes (`data-workspace-pending`), which `web/workspace.js` replaces with the workspace
+and which says in words when the workspace cannot be loaded. **Not yet covered:** CI's axe pass
+(`examples/axe_site.rs`) fetches pages without a signed-in session, so it does not reach the
+workspace screen itself; a screen reader has not been run on it.
+
 ## Display-rule verification (ledger #3196)
 
 The HTTP regression tests in `tests/web.rs` cover the served table, chip looks and order,

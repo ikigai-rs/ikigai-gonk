@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 mod common;
 
+use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::sync::Arc;
 
@@ -25,14 +26,21 @@ struct Gonk {
     layout: quic::Layout,
     rp: Arc<Passkeys>,
     door: doors::HttpDoor,
-    kernel: Kernel,
+    kernel: Arc<Kernel>,
+    /// The HTTP door, served for real on this address (the same kernel and capability).
+    addr: std::net::SocketAddr,
 }
 
 fn gonk() -> Gonk {
     let home = tempfile::tempdir().unwrap();
     let data = tempfile::tempdir().unwrap();
     let layout = quic::Layout::in_config_home(home.path());
-    let rp = relying_party(&layout);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rp = relying_party(&layout, addr.port());
     let hub = Arc::new(ikigai_gonk::compose(DurableStore::in_memory().unwrap()));
     let face = Arc::new(web::Web {
         hub: Arc::clone(&hub),
@@ -54,13 +62,26 @@ fn gonk() -> Gonk {
     let door = doors::HttpDoor {
         anonymous: grants_for("default", Authority::Write).unwrap(),
         public: Vec::new(),
-        bind: "127.0.0.1:1062".parse().unwrap(),
+        bind: addr,
         passkeys: Some(Arc::clone(&rp)),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
     };
+    let kernel = Arc::new(doors::http_kernel(hub, web::space(face)));
+    {
+        let (kernel, door) = (Arc::clone(&kernel), door.clone());
+        std::thread::spawn(move || {
+            runtime.block_on(ikigai_web::serve_with_listener(
+                kernel,
+                doors::http_cap(door.clone()),
+                listener,
+                doors::edge_config(door),
+            ))
+        });
+    }
     Gonk {
-        kernel: doors::http_kernel(hub, web::space(face)),
+        kernel,
+        addr,
         _home: home,
         data,
         layout,
@@ -71,8 +92,8 @@ fn gonk() -> Gonk {
 
 /// The relying party on `layout`, its sessions lasting [`SESSION_HOURS`]: past the write bound
 /// ([`identity::SESSION_SECONDS`]) a session still reads.
-fn relying_party(layout: &quic::Layout) -> Arc<Passkeys> {
-    Arc::new(Passkeys::new(layout.clone(), 1062).with_max_seconds(SESSION_HOURS * 3_600))
+fn relying_party(layout: &quic::Layout, port: u16) -> Arc<Passkeys> {
+    Arc::new(Passkeys::new(layout.clone(), port).with_max_seconds(SESSION_HOURS * 3_600))
 }
 
 /// `gonk.http.session_max_hours` here: longer than the write bound.
@@ -91,7 +112,7 @@ fn backdate_and_reopen(g: &mut Gonk, seconds: u64) {
         }
     }
     std::fs::write(&path, doc.to_string()).unwrap();
-    g.rp = relying_party(&g.layout);
+    g.rp = relying_party(&g.layout, g.addr.port());
     g.door.passkeys = Some(Arc::clone(&g.rp));
 }
 
@@ -151,7 +172,7 @@ enum Proof {
 /// The capability the HTTP door computes for a loopback `method` carrying `token`'s cookie,
 /// signed or not.
 fn door_cap(g: &Gonk, method: &str, token: Option<&str>, how: Proof) -> Capability {
-    let mut headers = vec![("host".to_string(), "localhost:1062".to_string())];
+    let mut headers = vec![("host".to_string(), format!("localhost:{}", g.addr.port()))];
     if let Some(token) = token {
         headers.push((
             "cookie".to_string(),
@@ -274,4 +295,276 @@ fn person_a_cannot_open_person_bs_workspace_page() {
     }
     let _ = alice;
     assert!(page(&g, &bobs, None).is_err(), "no session, no page");
+}
+
+/// One GET over real HTTP, as a browser sends it: the session cookie, and with `signed` the
+/// `Gonk-Proof` the page's script signs (a navigation carries none). Status and body.
+fn get(g: &Gonk, path: &str, token: Option<&str>, signed: bool) -> (u16, String) {
+    let mut head = format!(
+        "GET {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: text/html,*/*;q=0.8\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n",
+        g.addr.port()
+    );
+    if let Some(token) = token {
+        head.push_str(&format!("Cookie: gonk_session={token}\r\n"));
+        if signed {
+            let (name, value) = ProofKey::new().header(g.addr, token, "GET", path);
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    head.push_str("\r\n");
+    let mut stream = std::net::TcpStream::connect(g.addr).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let response = String::from_utf8_lossy(&raw).into_owned();
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or_else(|| panic!("no status for GET {path}: {response}"));
+    (status, response)
+}
+
+/// One POST over real HTTP, as the shell's form sends it, with the proof when `signed`.
+fn post(g: &Gonk, path: &str, token: &str, signed: bool, body: &str) -> (u16, String) {
+    let mut head = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: text/html,*/*;q=0.8\r\nOrigin: http://localhost:{port}\r\nContent-Type: application/json\r\nSec-Fetch-Site: same-origin\r\nCookie: gonk_session={token}\r\nContent-Length: {len}\r\nConnection: close\r\n",
+        port = g.addr.port(),
+        len = body.len()
+    );
+    if signed {
+        let (name, value) = ProofKey::new().header(g.addr, token, "POST", path);
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    head.push_str(body);
+    let mut stream = std::net::TcpStream::connect(g.addr).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let response = String::from_utf8_lossy(&raw).into_owned();
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or_else(|| panic!("no status for POST {path}: {response}"));
+    (status, response)
+}
+
+fn save(g: &Gonk, person: &str, token: &str, label: &str) -> String {
+    let ws = workspace(person);
+    issue(
+        g,
+        Verb::Sink,
+        &ws,
+        &[("content", std::str::from_utf8(&atom(label)).unwrap())],
+        Some(token),
+    )
+    .unwrap();
+    ws
+}
+
+fn path_of(ws: &str) -> String {
+    format!("/workspace/{ws}")
+}
+
+#[test]
+fn a_navigation_with_only_the_cookie_gets_the_shell_and_a_signed_fetch_gets_the_workspace() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    // The navigation: the cookie, no proof. The shell and a note, never the workspace.
+    let (status, nav) = get(&g, &path_of(&ws), Some(&at_alice), false);
+    assert_eq!(status, 200, "{nav}");
+    assert!(nav.contains("data-workspace-pending"), "{nav}");
+    assert!(nav.contains("/static/workspace.js"), "{nav}");
+    assert!(!nav.contains("First pane"), "{nav}");
+    // The region, as the page's script asks for it: refused unsigned, served signed.
+    let region = format!("/workspace-region/resource/{ws}");
+    let (status, _) = get(&g, &region, Some(&at_alice), false);
+    assert_eq!(status, 403, "the cookie alone reads no workspace");
+    let (status, body) = get(&g, &region, Some(&at_alice), true);
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("First pane") && body.contains("Second pane"),
+        "{body}"
+    );
+    // The page itself, signed, is the whole workspace.
+    let (status, body) = get(&g, &path_of(&ws), Some(&at_alice), true);
+    assert_eq!(status, 200);
+    assert!(body.contains("First pane"), "{body}");
+    // No session: no workspace, and no shell with a note to be filled in.
+    let (status, body) = get(&g, &path_of(&ws), None, false);
+    assert_eq!(status, 403, "{body}");
+    assert!(!body.contains("data-workspace-pending"), "{body}");
+}
+
+#[test]
+fn person_a_cannot_read_person_bs_workspace_through_the_route() {
+    let g = gonk();
+    let (_alice, at_alice) = person(&g, "alice");
+    let (bob, at_bob) = person(&g, "bob");
+    let bobs = save(&g, &bob, &at_bob, "Bob's secret desk");
+    for path in [path_of(&bobs), format!("/workspace-region/resource/{bobs}")] {
+        let (status, body) = get(&g, &path, Some(&at_alice), true);
+        assert_eq!(status, 403, "{path}: {body}");
+        assert!(!body.contains("secret"), "{path}: {body}");
+    }
+}
+
+fn sink_path(ws: &str, op: &str) -> String {
+    format!("/workspace-sink/resource/{ws}:{op}")
+}
+
+#[test]
+fn an_unsigned_save_post_is_refused_today() {
+    // ★ Saving from the page waits on ikigai-ui's host fetch hook (ledger #4771): the shell's own
+    // fetch carries the cookie and no proof, so its save is refused. Pinned so the day the hook
+    // is wired this test is the one to change.
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let unsigned = post(
+        &g,
+        &sink_path(&ws, "edit"),
+        &at_alice,
+        false,
+        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+    );
+    assert_eq!(unsigned.0, 403, "{unsigned:?}");
+    let latest = issue(&g, Verb::Source, &ws, &[], Some(&at_alice)).unwrap();
+    assert!(
+        latest.contains("Alice's desk") && !latest.contains("collapsed"),
+        "{latest}"
+    );
+}
+
+#[test]
+fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let (bob, at_bob) = person(&g, "bob");
+    let bobs = save(&g, &bob, &at_bob, "Bob's secret desk");
+    // Alice, signed, posts an edit of Bob's workspace: refused, and Bob's is still version 1.
+    let (status, body) = post(
+        &g,
+        &sink_path(&bobs, "edit"),
+        &at_alice,
+        true,
+        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+    );
+    assert_eq!(status, 403, "{body}");
+    let versions = issue(
+        &g,
+        Verb::Source,
+        &format!("{bobs}:versions"),
+        &[],
+        Some(&at_bob),
+    )
+    .unwrap();
+    assert_eq!(versions.matches("\"version\"").count(), 1, "{versions}");
+    // Nor can she copy it: it is not shared with her.
+    let (status, body) = post(
+        &g,
+        &sink_path(&bobs, "copy"),
+        &at_alice,
+        true,
+        r#"{"label":"Mine"}"#,
+    );
+    assert_eq!(status, 403, "{body}");
+    // The owner's own edit goes through the route, signed, and a stale one is a Conflict.
+    let mine = save(&g, &alice, &at_alice, "Alice's desk");
+    let (status, body) = post(
+        &g,
+        &sink_path(&mine, "edit"),
+        &at_alice,
+        true,
+        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = post(
+        &g,
+        &sink_path(&mine, "edit"),
+        &at_alice,
+        true,
+        r#"{"op":"expand","pane":"a","if-version":"1"}"#,
+    );
+    assert_eq!(status, 409, "{body}");
+    assert!(body.contains("changed in another window"), "{body}");
+    // A copy is a new workspace of her own.
+    let (status, body) = post(
+        &g,
+        &sink_path(&mine, "copy"),
+        &at_alice,
+        true,
+        r#"{"label":"Alice second desk"}"#,
+    );
+    assert_eq!(status, 200, "{body}");
+}
+
+/// What an anonymous caller is served by name: none of ikigai-ui's operations, forms, outline
+/// compilers or descriptors. ★ The screens and the example lenses the page draws are resolved
+/// through the same names the page's own rendering uses, so those (and the static example data
+/// they read) stay reachable by name; a lens reads under the caller's capability and says so in
+/// words when it may not.
+#[test]
+fn an_anonymous_caller_is_served_none_of_ikigais_space_by_name() {
+    let g = gonk();
+    for path in ["/iki/ui/lens/name/operations", "/iki/ui/outline/compile"] {
+        let (status, body) = get(&g, path, None, false);
+        assert!(
+            matches!(status, 403 | 404),
+            "anonymous `{path}` answered {status}: {body}"
+        );
+    }
+}
+
+/// Every link and form of the page resolves: none answers 404 at the door.
+#[test]
+fn every_href_and_form_action_on_the_page_resolves() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let (status, page) = get(&g, &path_of(&ws), Some(&at_alice), true);
+    assert_eq!(status, 200);
+    let attr = |name: &str| -> Vec<String> {
+        page.split(&format!(" {name}=\""))
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .map(|v| v.replace("&amp;", "&"))
+            .collect()
+    };
+    let mut seen = 0;
+    for href in attr("href").into_iter().chain(attr("src")) {
+        if href.starts_with('#') || !href.starts_with('/') {
+            continue;
+        }
+        seen += 1;
+        let (status, body) = get(&g, &href, Some(&at_alice), true);
+        assert_ne!(status, 404, "href `{href}` answers 404: {body}");
+    }
+    assert!(
+        seen >= 5,
+        "the page links its stylesheets and scripts: {seen}"
+    );
+    for action in attr("action") {
+        let (status, body) = post(&g, &action, &at_alice, true, "");
+        assert_ne!(status, 404, "form action `{action}`: {body}");
+    }
+    // Lensed views, as a page: a lens by name is served at the route the page links to.
+    let lens = "/lens/name/contact-list/resource/urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact";
+    let (status, body) = get(&g, lens, Some(&at_alice), true);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("/ui/shell.js"), "{body}");
+}
+
+#[test]
+fn the_page_draws_ikigai_uis_example_lenses_in_its_panes() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let (_, body) = get(&g, &path_of(&ws), Some(&at_alice), true);
+    // The contact list lens draws the example contacts; the graph lens draws its scene.
+    assert!(body.contains("Second pane"), "{body}");
+    assert!(body.to_lowercase().contains("contact"), "{body}");
 }

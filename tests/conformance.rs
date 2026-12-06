@@ -452,16 +452,53 @@ const WEB_IDS: [&str; 65] = [
 /// `ikigai_ui::space()` in the HTTP door (ledger #2834): the shared UI artifacts, inherited like
 /// the store's and the ledger's, and walked by `ikigai-ui`'s own suite.
 // 0.4.1 adds the family-aware chooser resolver (ledger #2902).
-const UI_IDS: [&str; 15] = [
-    // The workspace page (ledger #4577): gonk's header, Sink and html target, and ikigai-ui's
-    // `Pages` family with workspaces on (its aliased header is listed under its IRI).
+const UI_IDS: [&str; 50] = [
+    // The workspace page (ledger #4577): gonk's header, page, region, Sink and html target,
+    // ikigai-ui's `Pages` family with workspaces and lenses on (its aliased header is listed
+    // under its IRI), and exactly the names of ikigai-ui's space the page draws with
+    // (`workspace_page::UI_SERVED`, `EXAMPLE_SERVED`).
     "gonk-workspace-header",
     "gonk-workspace-html-target",
+    "gonk-workspace-page",
+    "gonk-workspace-region",
     "gonk-workspace-sink",
+    "gonk-workspace-waiting",
+    "gonk-workspace-waiting-title",
     "ui-head-gonk-workspace",
     "ui-page-gonk-workspace",
+    "ui-page-lens-gonk-workspace",
     "ui-page-workspace-gonk-workspace",
     "urn:iki:ui:header:gonk-workspace",
+    "ui-base-css",
+    "ui-example-graph",
+    "ui-html-child",
+    "ui-html-empty",
+    "ui-html-model",
+    "ui-html-node",
+    "ui-html-property",
+    "ui-html-screen",
+    "ui-lens-contact-graph",
+    "ui-lens-contact-graph-query",
+    "ui-lens-contact-list",
+    "ui-lens-contact-list-query",
+    "ui-lens-contact-table",
+    "ui-lens-contact-table-query",
+    "ui-lens-instance-contact",
+    "ui-lens-prepare",
+    "ui-lens-prepared",
+    "ui-lens-result",
+    "ui-lens-title",
+    "ui-renderer",
+    "ui-scene-renderer-js",
+    "ui-screen-lens",
+    "ui-setting-name",
+    "ui-target-name",
+    "ui-template-hint",
+    "ui-template-kind",
+    "ui-view-resource",
+    "ui-workspace-face",
+    "ui-workspace-screen",
+    "ui-workspace-title",
     "ui-chooser",
     "ui-htmx",
     "ui-shell-js",

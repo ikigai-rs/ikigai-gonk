@@ -639,7 +639,7 @@ fn edit_sink(
     workspace::check_version(&args, latest.n)?;
     let current = workspace::validate(latest.atom.as_bytes())?;
     let edited = workspace::apply_with(&current, &args, &[])?;
-    let n = versions
+    versions
         .save(
             base,
             &workspace::atom(&edited.workspace),
@@ -647,7 +647,6 @@ fn edit_sink(
             Some(latest.n),
         )
         .map_err(elsewhere)?;
-    let _ = n;
     Ok(html(workspace::edited_html(
         base,
         edited.pane.as_deref(),
@@ -744,18 +743,36 @@ fn copy_sink(
         None => workspace::copy_label(&source.label),
     };
     let copy = workspace::copied(&source, &label)?;
-    let iri = workspace::copy_name(&caller, &label, |iri| {
-        versions.latest_number(iri).map_or(true, |n| n > 0)
+    // `copy_name` asks only whether a name is taken; a read that fails is kept and returned,
+    // never taken for "taken" (which would ask again for ever).
+    let failed = std::cell::RefCell::new(None);
+    let iri = workspace::copy_name(&caller, &label, |iri| match versions.latest_number(iri) {
+        Ok(n) => n > 0,
+        Err(e) => {
+            failed.borrow_mut().get_or_insert(e);
+            false
+        }
     })?;
+    if let Some(e) = failed.into_inner() {
+        return Err(e);
+    }
     versions
         .save(&iri, &workspace::atom(&copy), chrono::Utc::now(), Some(0))
         .map_err(elsewhere)?;
     let said = if caller == owner {
         format!("Saved as a new workspace, \u{201c}{label}\u{201d}.")
     } else {
-        workspace::shared_sentence(owner, &label)
+        workspace::shared_sentence(person_name(owner), &label)
     };
     Ok(html(workspace::copied_html(&iri, &said)))
+}
+
+/// What a person's IRI is called in a sentence: its last segment (`urn:person:alice` is `alice`).
+fn person_name(person: &str) -> &str {
+    person
+        .rsplit([':', '/'])
+        .find(|s| !s.is_empty())
+        .unwrap_or(person)
 }
 
 fn rest() -> ArgSpec {

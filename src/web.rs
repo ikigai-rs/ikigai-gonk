@@ -5884,9 +5884,15 @@ impl Endpoint for RenderRules {
 
 // ------------------------------------------------------------------------------ assets
 
-const ASSETS: [(&str, &str, &str); 3] = [
+const ASSETS: [(&str, &str, &str); 4] = [
     ("gonk.css", "text/css", include_str!("../web/gonk.css")),
     ("gonk.js", "text/javascript", include_str!("../web/gonk.js")),
+    // The workspace page's signed read (ledger #4577).
+    (
+        "workspace.js",
+        "text/javascript",
+        include_str!("../web/workspace.js"),
+    ),
     // The per-browser safe-mode gate (ledger #3379, [`crate::page_assets::GATE`]).
     (
         crate::page_assets::GATE,

@@ -1820,8 +1820,20 @@ fn routes() -> Vec<Route> {
             crate::workspace_page::PAGE_TEMPLATE,
         ),
         route(
+            crate::workspace_page::REGION_PATH,
+            crate::workspace_page::REGION_TEMPLATE,
+        ),
+        route(
             crate::workspace_page::SINK_PATH,
             crate::workspace_page::SINK_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::VIEW_PATH,
+            crate::workspace_page::VIEW_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::LENS_PATH,
+            crate::workspace_page::LENS_TEMPLATE,
         ),
         route("/ui/tokens.css", ikigai_ui::TOKENS_CSS),
         route("/ui/shell.js", "urn:iki:ui:shell.js"),
