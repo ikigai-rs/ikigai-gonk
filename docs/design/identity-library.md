@@ -709,20 +709,58 @@ library unchanged. Three checks are new:
 1. **gonk's existing tests pass with no edit** after adoption: every `tests/*.rs` that names
    `identity::` or `/auth/`, and `src/identity.rs`'s unit tests moved to the library.
    `git diff --stat tests/` on the adoption PR shows no change to an existing test file.
-2. **Add before adoption, in a PR of its own: a snapshot of every identity route.** For each
-   op of `/auth/{op}`, the test drives a fixed sequence (invite, register, login, session,
-   add-grant, reassert, logout, logout-all, site) with a fixed clock, a fixed seed for the
-   random bytes (behind a test-only `Rng` seam) and a software authenticator. It records
+2. **Add before adoption, in a PR of its own: a snapshot of every identity route.** The test
+   drives a fixed sequence (invite, register-options, register, login-options, login,
+   session, add-grant-options, add-grant, reassert-options, reassert, logout, logout-all,
+   site) with a fixed clock, fixed random bytes and a software authenticator. It records
    status, headers (`Set-Cookie` included) and body, with random values replaced by stable
    names. The snapshot is committed BEFORE the library exists and must be unchanged after.
-3. **Add before adoption: the stored files after each operation, byte for byte.** The same
-   sequence snapshots `clients.json`, `grants.json`, `invites.json`, `sessions.json` and
-   `passkeys.log` after each step. JSON key order is pinned by the snapshot, so a serializer
-   change shows up as a diff.
-4. **The upgrade fixtures** (above) run against gonk before adoption and against the library
+3. **Refusals, each snapshotted the same way.** At least one request per refusal the door or
+   the resource makes today: an expired, spent and foreign challenge; an expired, spent and
+   unknown invite; a passkey of another relying party; an invite already redeemed in a race;
+   two `gonk_session` cookies; a body token over HTTP in each of its two forms
+   (`names_a_body_token`); a `content=` query on `/auth/…`; a cross-site write and a foreign
+   host (`http_refusal`, `src/doors.rs:937` to `:948`); a write without a proof, with a stale
+   timestamp, with a spent nonce and with a wrong signature; a session past its write bound,
+   past its idle bound and past its absolute end; a revoked passkey's session; a grant that
+   `grant_refusal` refuses.
+4. **The stored files after each operation, byte for byte.** The same sequence snapshots
+   `clients.json`, `grants.json`, `invites.json`, `sessions.json` and `passkeys.log` after each
+   step, and the backup files each migration leaves (`clients.json.before-people`, the stamped
+   one, `sessions.json.format-1.bak`, `grants.json.bak-<stamp>-exec-split`), with their names.
+   JSON key order is pinned by the snapshot, so a serializer change shows up as a diff. On
+   Unix, the mode of every file and directory is asserted too (`0600` files and lock files,
+   `0700` directories, as in [Persisted files](#persisted-files)).
+5. **The log lines.** The access-log entries for sign-in, sign-out and session end
+   (`ikigai_log::Entry` values today, `src/identity.rs:2365` to `:2372`; through `AuditSink`
+   after), and every stderr line the sequence and the upgrade fixtures print (the `gonk:` and
+   `ikigai-gonk:` lines in [Strings that name the host](#tokens)), byte for byte.
+6. **The QUIC side that decision 2 moves.** For the certificate map: a connection with an
+   enrolled certificate under each of the three `clients` forms and under `"default"`, one
+   with an unknown certificate, and one after `client remove`, each snapshotting the grant
+   the QUIC door resolved and the stderr line `minter` prints; and whether a QUIC caller
+   reaches `urn:iki:gonk:passkey:{op}` (the open question in the Tokens table).
+7. **Every CLI command that touches identity**, run as the built binary in a subprocess with
+   its stdout, stderr, exit status and the files after: `passkey list`, `passkey invite`
+   (by grant and `--person`), `passkey revoke`, `passkey logout`, `passkey logout-all`,
+   `passkey remove-grant`, `passkey attach`, `passkey grant add`, `passkey grant remove`,
+   `client add`, `client list`, `client remove`, `client refresh` (with and without
+   `--write`) and `grant set`, each in its success case and in each refusal its parser or
+   its function makes.
+8. **The upgrade fixtures** (above) run against gonk before adoption and against the library
    after it, with the same expected bytes.
-5. **The CLI's output**: `passkey list`, `passkey invite`, `passkey revoke` and `grant set`
-   are snapshotted the same way.
+
+**How an integration test reaches the random and the clock.** A test in `tests/` links gonk as
+an outside crate, so a `#[cfg(test)]` seam is invisible to it, and CI runs a plain `cargo
+test`, so a cargo feature would leave the tests off. Item 0 therefore adds one `pub` but
+`#[doc(hidden)]` constructor, `Passkeys::with_random(layout, port, now, random)`, where
+`random` is an `Arc<dyn Fn(&mut [u8]) + Send + Sync>`, and routes the three `getrandom::fill`
+calls (`src/identity.rs:2533`, `:2540`, `:3660`) through it; `Passkeys::new_at` passes the
+OS source, so a running server is unchanged. The clock already is a parameter (`now` on every
+call), except in the backup's stamp (`people_backup_of`), whose name the snapshot replaces by
+a stable one. The CLI runs in a subprocess, which no seam reaches: its random values (the
+invite code, 32 base64url characters) and stamps are replaced by stable names in its
+snapshots. In the library the seam is a `Host` field, `random: Arc<dyn Random>`.
 
 If any snapshot changes in the adoption PR, the change is a behavior change, and it needs its
 own item.
@@ -734,14 +772,19 @@ text below. Item 0 comes first because item 2 needs something to compare against
 short draft too.
 
 0. **Snapshots first (gonk).** Add the route, file and CLI snapshots of
-   [Proof of no change in behavior](#proof-of-no-change-in-behavior), items 2, 3 and 5, with
-   the `Rng` and clock seams they need. No behavior change. Without this, item 2 has nothing
+   [Proof of no change in behavior](#proof-of-no-change-in-behavior), points 2 to 7, with
+   the random seam they need. No behavior change. Without this, item 2 has nothing
    to prove against.
 1. **The library lands with its tests** (draft below).
 2. **gonk adopts it** (draft below).
-3. **The old code is deleted.** Remove what item 2 left as forwarding shims in
-   `src/identity.rs` and the identity half of `src/quic.rs`. Keep
-   `pub use ikigai_identity::…` only where a test or a doc example names the old path.
+3. **The old code is deleted.** Item 2 keeps an ADAPTER with today's names and signatures,
+   because 53 calls of `identity::invite(` in 41 test files and 94 of `Passkeys::new` or
+   `new_at` in 79 call today's signatures. So item 3 cannot delete the adapter without editing
+   tests, and it does edit them: each call is rewritten to the library's form
+   (`identity::invite(&layout, …)` → `operator::invite(&host, …)`), mechanically, with no
+   assertion line changed and no snapshot file changed. Then the adapter in `src/identity.rs`
+   and the identity half of `src/quic.rs` are deleted. The proof is that `git diff` on
+   `tests/` touches only call lines, and every snapshot from item 0 is unchanged.
 4. **The browser half becomes an asset** (only if decision 7 is taken). The ceremony and proof
    script is exported by the library, and `web/gonk.js` loads it, with no visible change.
 5. **The second host adopts it.** This is that host's item, against the list in
