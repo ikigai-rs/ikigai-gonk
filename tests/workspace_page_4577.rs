@@ -842,8 +842,10 @@ fn every_link_and_form_on_the_page_works_as_a_browser_uses_it() {
 fn every_lens_offered_is_served_and_no_other() {
     use ikigai_gonk::workspace_page::LENSES;
     let g = gonk();
-    let (_alice, at_alice) = person(&g, "alice");
+    let (alice, at_alice) = person(&g, "alice");
     let any = "urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact";
+    // Her workspace, so that each route below has something to answer for a served lens.
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
     for lens in LENSES {
         let path = format!("/lens/name/{lens}/resource/{any}");
         let (status, body) = get(&g, &path, Some(&at_alice), true);
@@ -887,6 +889,11 @@ fn every_lens_offered_is_served_and_no_other() {
             format!("/lens/name/contact-list/resource/{any}?lens={lens}"),
             format!("/ui/view/resource/urn:iki:ledger:default:items?lens={lens}"),
             format!("/ui/view/resource/{any}?lens={lens}"),
+            // The workspace page and its region forward their arguments too: each checked on
+            // its own (with the check gone from one, that route answers 200 signed in, 403
+            // anonymous).
+            format!("{}?lens={lens}", path_of(&ws)),
+            format!("/workspace-region/resource/{ws}?lens={lens}"),
         ] {
             for (token, signed) in [(None, false), (Some(at_alice.as_str()), true)] {
                 let (status, body) = get(&g, &path, token, signed);
@@ -902,6 +909,26 @@ fn every_lens_offered_is_served_and_no_other() {
                 );
             }
         }
+        // A pane naming it, stored by another writer: the workspace opens, the pane says the
+        // lens is not served here, and the lens is not drawn.
+        let odd = atom_with(
+            "Stored elsewhere",
+            &format!("lens:{lens}:resource:{}", ikigai_ui::scene::EXAMPLE_GRAPH),
+        );
+        issue(&g, Verb::Sink, &ws, &[("content", &odd)], Some(&at_alice)).unwrap();
+        let (status, body) = get(
+            &g,
+            &format!("/workspace-region/resource/{ws}"),
+            Some(&at_alice),
+            true,
+        );
+        assert_eq!(status, 200, "a pane naming `{lens}`: {body}");
+        assert!(body.contains("First pane"), "{body}");
+        assert!(
+            body.contains("which this page does not serve") && body.contains(lens),
+            "a pane naming `{lens}` says so: {body}"
+        );
+        assert!(!drew_operations(&body), "{body}");
     }
     // A served lens in the query is still served.
     for lens in LENSES {
@@ -1167,6 +1194,36 @@ fn the_shells_artifacts_answer_as_what_they_are() {
             content_type(&response)
         );
     }
+    // What each routed artifact is DECLARED as (`ARTIFACTS`, which names its endpoint and its
+    // description's output) is what its file is: the response above is right whatever the
+    // declaration says, so the declaration is pinned here, by the file's extension and by the
+    // endpoint the door lists for it.
+    let entries = ikigai_gonk::workspace_page::inside_entries();
+    for (path, file, _, declared) in ikigai_gonk::workspace_page::ARTIFACTS {
+        let expected = if file.ends_with(".css") {
+            "text/css"
+        } else if file.ends_with(".js") {
+            "text/javascript"
+        } else {
+            panic!("`{file}`: an artifact of a kind this test does not know")
+        };
+        assert_eq!(declared, expected, "`{path}` is declared as what it is");
+        let (_, response) = get(&g, path, None, false);
+        assert!(content_type(&response).starts_with(declared), "`{path}`");
+        let endpoint = entries
+            .iter()
+            .find(|e| e.pattern == format!("urn:iki:gonk:ui:door:artifact:{file}"))
+            .unwrap_or_else(|| panic!("`{path}` is routed"))
+            .endpoint
+            .as_str()
+            .to_string();
+        let kind = if expected == "text/css" { "css" } else { "js" };
+        assert_eq!(
+            endpoint,
+            format!("gonk-workspace-artifact-{kind}"),
+            "`{path}`'s endpoint"
+        );
+    }
     // Cached as the shared ones are, for the same caller: the two routed through the door's
     // `artifact` names answer the `Cache-Control` `/ui/tokens.css` answers.
     let (_alice, at_alice) = person(&g, "alice");
@@ -1188,6 +1245,181 @@ fn the_shells_artifacts_answer_as_what_they_are() {
             "/ui/htmx",
         ] {
             assert_eq!(cache(path, token), shared, "`{path}`");
+        }
+    }
+}
+
+/// The lenses ikigai-ui knows and this door does not serve, as the review drew them: one
+/// ikigai-ui's own space would draw (`operations`), one nothing here binds (`contact-dashboard`).
+const UNSERVED: [&str; 2] = ["operations", "contact-dashboard"];
+
+/// An atom whose first pane is a served lens and whose second names `second` as its content.
+fn atom_with(label: &str, second: &str) -> String {
+    format!(
+        r#"{{"label":"{label}","layout":{{"split":"row","children":[{{"share":400,"pane":"a"}},{{"share":600,"pane":"b"}}]}},"panes":{{"a":{{"label":"First pane","content":"lens:contact-graph:resource:urn:iki:ui:example:graph:contact"}},"b":{{"label":"Odd pane","content":"{second}"}}}}}}"#
+    )
+}
+
+/// What ikigai-ui's Operations lens draws, which a pane naming it must never show here.
+fn drew_operations(body: &str) -> bool {
+    body.contains("Drop resources or literals") || body.contains("Lens operations")
+}
+
+fn version_count(g: &Gonk, ws: &str, token: &str) -> usize {
+    issue(g, Verb::Source, &format!("{ws}:versions"), &[], Some(token))
+        .unwrap()
+        .matches("\"version\"")
+        .count()
+}
+
+/// ★ A save through the page's Sink route whose pane names a lens this page does not serve is
+/// refused in words (the lens, the pane and the lenses served) and writes nothing: the bare
+/// name's JSON save, `:revert` to a version holding one, and `:copy` of a workspace holding one.
+/// Cookie-only, the same posts are 403 and write nothing either.
+#[test]
+fn a_save_naming_a_lens_this_page_does_not_serve_is_refused_and_writes_nothing() {
+    use ikigai_gonk::workspace_page::LENSES;
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    for lens in UNSERVED {
+        for content in [
+            format!("lens:{lens}:resource:urn:iki:ledger:default:items"),
+            format!("urn:iki:ui:screen:name:lens:{lens}:resource:urn:iki:ledger:default:items"),
+        ] {
+            let before = version_count(&g, &ws, &at_alice);
+            let body = atom_with("Odd desk", &content);
+            let path = format!("/workspace-sink/resource/{ws}");
+            let (status, answer) = post(&g, &path, &at_alice, true, JSON, &body);
+            assert_eq!(status, 400, "`{content}`: {answer}");
+            assert!(
+                answer.contains(&format!("`{lens}`")) && answer.contains(&LENSES.join(", ")),
+                "names the lens and the served ones: {answer}"
+            );
+            assert!(answer.contains("Nothing was saved"), "{answer}");
+            let (status, answer) = post(&g, &path, &at_alice, false, JSON, &body);
+            assert_eq!(status, 403, "cookie-only: {answer}");
+            assert_eq!(version_count(&g, &ws, &at_alice), before, "nothing written");
+        }
+    }
+    // A served lens through the same route is saved.
+    let served = atom_with(
+        "Served desk",
+        "lens:contact-table:resource:urn:iki:ui:example:graph:contact",
+    );
+    let (status, answer) = post(
+        &g,
+        &format!("/workspace-sink/resource/{ws}"),
+        &at_alice,
+        true,
+        JSON,
+        &served,
+    );
+    assert_eq!(status, 200, "{answer}");
+    // Another writer stored one (the store's own name takes any lens): reverting to it, or
+    // copying it, through the page's route is refused and writes nothing.
+    for lens in UNSERVED {
+        let odd = atom_with(
+            "Stored elsewhere",
+            &format!("lens:{lens}:resource:urn:iki:ledger:default:items"),
+        );
+        issue(&g, Verb::Sink, &ws, &[("content", &odd)], Some(&at_alice)).unwrap();
+        let odd_version = version_count(&g, &ws, &at_alice);
+        issue(
+            &g,
+            Verb::Sink,
+            &ws,
+            &[("content", &served)],
+            Some(&at_alice),
+        )
+        .unwrap();
+        let before = version_count(&g, &ws, &at_alice);
+        let (status, answer) = post(
+            &g,
+            &sink_path(&ws, "revert"),
+            &at_alice,
+            true,
+            FORM,
+            &format!("to-version={odd_version}"),
+        );
+        assert_eq!(status, 400, "revert: {answer}");
+        assert!(answer.contains(&format!("`{lens}`")), "{answer}");
+        assert_eq!(version_count(&g, &ws, &at_alice), before, "revert wrote");
+        issue(&g, Verb::Sink, &ws, &[("content", &odd)], Some(&at_alice)).unwrap();
+        let copy = format!("urn:iki:ui:workspace:person:{alice}:name:odd-copy");
+        let (status, answer) = post(
+            &g,
+            &sink_path(&ws, "copy"),
+            &at_alice,
+            true,
+            FORM,
+            "label=Odd+copy",
+        );
+        assert_eq!(status, 400, "copy: {answer}");
+        assert!(answer.contains(&format!("`{lens}`")), "{answer}");
+        assert!(
+            issue(&g, Verb::Source, &copy, &[], Some(&at_alice)).is_err(),
+            "copy wrote"
+        );
+        // Closing the pane that names it is an edit whose result names none: saved.
+        let latest = version_count(&g, &ws, &at_alice);
+        let (status, answer) = post(
+            &g,
+            &sink_path(&ws, "edit"),
+            &at_alice,
+            true,
+            FORM,
+            &format!("op=close&pane=b&if-version={latest}"),
+        );
+        assert_eq!(status, 200, "closing the odd pane: {answer}");
+        issue(
+            &g,
+            Verb::Sink,
+            &ws,
+            &[("content", &served)],
+            Some(&at_alice),
+        )
+        .unwrap();
+    }
+}
+
+/// ★ A workspace already stored with a pane naming a lens this page does not serve still opens:
+/// that pane says in words that the lens is not served here, the other pane draws, and the
+/// unserved lens is never drawn. Signed: the page and the region are 200. Cookie-only: the page
+/// is the shell and its note (200), the region 403, and neither draws the lens.
+#[test]
+fn a_stored_pane_naming_an_unserved_lens_says_so_and_the_page_still_opens() {
+    use ikigai_gonk::workspace_page::unserved_words;
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = workspace(&alice);
+    for lens in UNSERVED {
+        for content in [
+            format!("lens:{lens}:resource:urn:iki:ledger:default:items"),
+            format!("urn:iki:ui:screen:name:lens:{lens}:resource:urn:iki:ledger:default:items"),
+        ] {
+            // Another writer: the store's own name, which keeps any lens.
+            let odd = atom_with("Stored elsewhere", &content);
+            issue(&g, Verb::Sink, &ws, &[("content", &odd)], Some(&at_alice)).unwrap();
+            let words = unserved_words(lens);
+            for path in [path_of(&ws), format!("/workspace-region/resource/{ws}")] {
+                let (status, body) = get(&g, &path, Some(&at_alice), true);
+                assert_eq!(status, 200, "`{path}` with `{content}`: {body}");
+                assert!(body.contains("First pane"), "the other pane draws: {body}");
+                assert!(body.contains("Odd pane"), "the pane is there: {body}");
+                let said =
+                    body.contains(&words) || body.contains(&words.replace('\u{201c}', "&#8220;"));
+                assert!(said, "the pane says why, in words: {body}");
+                assert!(!drew_operations(&body), "drew the lens: {body}");
+            }
+            let (status, nav) = get(&g, &path_of(&ws), Some(&at_alice), false);
+            assert_eq!(status, 200, "cookie-only: {nav}");
+            assert!(nav.contains("data-workspace-pending"), "{nav}");
+            assert!(!drew_operations(&nav), "{nav}");
+            let region = format!("/workspace-region/resource/{ws}");
+            let (status, body) = get(&g, &region, Some(&at_alice), false);
+            assert_eq!(status, 403, "cookie-only region: {body}");
+            assert!(!drew_operations(&body), "{body}");
         }
     }
 }

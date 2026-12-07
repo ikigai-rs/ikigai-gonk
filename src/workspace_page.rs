@@ -31,6 +31,13 @@
 //! workspace's owner gets the store's `Denied`, in words, and not the page
 //! (`tests/workspace_page_4577.rs`). The forms post to the store's Sink with `if-version`.
 //!
+//! ★ **A pane names only a served lens, and one that does not still opens.** A save through
+//! [`SINK_PATH`] carries the store's `served-lenses` argument set to [`LENSES`], so the store
+//! refuses in words, writing nothing, any atom whose pane names another lens. The store has
+//! other writers (its own name keeps any lens), so a workspace may already hold such a pane:
+//! the level's first space (`Unserved`) answers that pane's screen with a sentence saying the
+//! lens is not served here, so the lens is never drawn and the other panes still draw.
+//!
 //! ★ **Where gonk's own lenses go.** The panes are lenses. This ships ikigai-ui's own contact
 //! example lenses ([`EXAMPLE_SERVED`]) and its default lens, `graph`; gonk's item and Dashboard
 //! lenses are separate items (proposals 14 and 15). Their place is the layer marked in
@@ -155,7 +162,7 @@ pub const EXAMPLE_SERVED: [&str; 6] = [
 /// door's public `Mount`, the `Level` behind it, the `Fallback` the level holds, then in it
 /// gonk's own names, ikigai-ui's `Pages` family, gonk's lens lists, the narrowed ikigai-ui
 /// space and example lenses, and last the endpoints the family's alias holds.
-pub const SPACE_IDS: [&str; 9] = [
+pub const SPACE_IDS: [&str; 10] = [
     "urn:iki:gonk:space:ui-workspace-door",
     "urn:iki:gonk:space:ui-workspace-level",
     "urn:iki:gonk:space:ui-workspace-inside",
@@ -167,6 +174,9 @@ pub const SPACE_IDS: [&str; 9] = [
     // The endpoints ikigai-ui's `Pages::build` wraps in the family's alias, which it leaves
     // unnamed: named here, in the topology, by [`Inner`].
     "urn:iki:gonk:space:ui-workspace-family-pages",
+    // First in the level: a pane's screen whose lens is not one of [`LENSES`], answered in
+    // words ([`Unserved`]).
+    "urn:iki:gonk:space:ui-workspace-unserved-lenses",
 ];
 
 /// `inner` narrowed to the endpoints named in `served`, under an id of its own. Its entries and
@@ -208,6 +218,86 @@ impl Space for Narrowed {
         }
         topology.id = self.id();
         topology
+    }
+}
+
+/// The lensed screen names, `urn:iki:ui:screen:name:lens:{lens}:…`, whose lens is not one of
+/// [`LENSES`]: a pane of a workspace saved through another door (the store has other writers)
+/// may name one. Ahead of everything else in the level, so such a pane is never drawn by the
+/// lens it names (ikigai-ui's space would draw `operations`) and never fails the whole page
+/// (a lens nobody binds would be not found): it says in words that the lens is not served
+/// here, and the other panes draw.
+struct Unserved(EndpointSpace);
+
+/// The lens a screen name asks for, when it is a lensed screen whose lens is not served.
+fn unserved_lens(target: &str) -> Option<&str> {
+    let rest = target.strip_prefix(UNSERVED_PREFIX)?;
+    let lens = rest.split(':').next().unwrap_or(rest);
+    (!LENSES.contains(&lens)).then_some(lens)
+}
+
+const UNSERVED_PREFIX: &str = "urn:iki:ui:screen:name:lens:";
+
+impl Unserved {
+    fn new() -> Unserved {
+        let words = FnEndpoint::new("gonk-workspace-unserved-lens", |inv: &Invocation<'_>| {
+            let lens = unserved_lens(inv.request.target.as_str()).unwrap_or_default();
+            let node = serde_json::json!({
+                "kind": "text",
+                "properties": {"content": unserved_words(lens)},
+            });
+            Ok(Representation::new(
+                ReprType::new(ikigai_ui::model::MEDIA_TYPE),
+                node.to_string().into_bytes(),
+            ))
+        })
+        .with_description(
+            Description::new("gonk-workspace-unserved-lens")
+                .title("A pane whose lens this page does not serve")
+                .summary(
+                    "In place of a pane's lensed screen whose lens is not one this page serves:                      a sentence that says so, and nothing the lens would draw.",
+                )
+                .verb(Verb::Source)
+                .output(ikigai_ui::model::MEDIA_TYPE),
+        );
+        Unserved(
+            EndpointSpace::new()
+                .bind(
+                    UriTemplate::parse(format!("{UNSERVED_PREFIX}{{rest}}")).expect("a template"),
+                    words,
+                )
+                .named(space_id(SPACE_IDS[9])),
+        )
+    }
+}
+
+/// What a pane whose lens is not served says.
+pub fn unserved_words(lens: &str) -> String {
+    format!(
+        "This pane names the lens \u{201c}{lens}\u{201d}, which this page does not serve, so \
+         nothing of it is drawn here. This page serves {}.",
+        LENSES.join(", ")
+    )
+}
+
+impl Space for Unserved {
+    fn resolve(&self, request: &Request, scope: &Scope) -> Resolution {
+        match unserved_lens(request.target.as_str()) {
+            Some(_) => self.0.resolve(request, scope),
+            None => Resolution::Miss,
+        }
+    }
+
+    fn entries(&self) -> Option<Vec<SpaceEntry>> {
+        self.0.entries()
+    }
+
+    fn id(&self) -> Option<Iri> {
+        self.0.id()
+    }
+
+    fn topology(&self) -> Topology {
+        self.0.topology()
     }
 }
 
@@ -573,6 +663,13 @@ fn sink() -> AsyncFnEndpoint {
                         .map_err(|e| Error::Endpoint(format!("`{resource}`: {e}")))?,
                 );
                 request.args = form_args(inv)?;
+                // The page draws only `LENSES`, so a save through it names no other: the
+                // store refuses it in words and writes nothing. The caller's own value, if
+                // any, is replaced.
+                request.args.insert(
+                    crate::workspace_store::SERVED_LENSES.into(),
+                    ikigai_core::ArgRef::Inline(LENSES.join(" ").into_bytes()),
+                );
                 inv.issue(request).await
             })
         },
@@ -778,6 +875,7 @@ pub fn inside() -> Fallback {
         )
         .named(space_id(SPACE_IDS[5]));
     Fallback::new(vec![
+        Arc::new(Unserved::new()),
         Arc::new(own),
         Arc::new(Inner {
             inner: Arc::new(family),

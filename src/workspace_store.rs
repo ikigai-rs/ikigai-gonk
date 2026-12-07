@@ -14,6 +14,9 @@
 //! | `…:name:{name}:revert` | Sink (`to-version` required, `if-version` checked when given) | the content of version `to-version`, saved as the next |
 //! | `…:name:{name}:copy` | Sink (`label`, optional) | the latest version, saved as version 1 of a new name in the CALLER's own partition |
 //!
+//! Every Sink also takes an optional `served-lenses` ([`SERVED_LENSES`]): with it, an atom
+//! whose pane names any other lens is refused in words and nothing is saved.
+//!
 //! **Kept, never rewritten.** Each version is its own file, `{n}.json`, under a `0700`
 //! directory per person (named by the sha256 hex of the person's IRI) and one per workspace
 //! under it (the sha256 hex of the workspace's IRI), so any IRI, however long, is one 64-byte
@@ -56,6 +59,14 @@ pub const WRITE: &str = "urn:cap:ui:workspace:write:person:";
 pub const READ_ANY: &str = "urn:cap:ui:workspace:read:*";
 /// What a Sink declares: any workspace write grant (the floor); the person is checked after.
 pub const WRITE_ANY: &str = "urn:cap:ui:workspace:write:*";
+/// The Sink argument that narrows the lenses a saved atom's panes may name: the lens names
+/// separated by spaces. A door that draws only some lenses sets it on every save it forwards
+/// (`crate::workspace_page`'s Sink route sets it to its `LENSES`), so a save through that door
+/// never stores a pane the door could not draw. Without it any lens is kept, as before: the
+/// store draws nothing, and gonk's other lenses (`gonk-item`, `gonk-dashboard`) are saved
+/// through the store's own name. It only narrows, so a caller who sends it narrows only its
+/// own save.
+pub const SERVED_LENSES: &str = "served-lenses";
 /// The most versions one person's partition keeps, across all of its workspaces.
 pub const MAX_VERSIONS: u64 = 10_000;
 /// The saved record's schema.
@@ -583,6 +594,7 @@ fn save_latest(
         return Err(not_writer(base, person));
     }
     let body = inv.inline_arg("content")?;
+    check_served(&workspace::validate(body)?, &served_lenses(inv)?)?;
     let if_version = parse_version(inv, "if-version")?;
     let n = versions.save(base, body, chrono::Utc::now(), if_version)?;
     Ok(Representation::new(
@@ -593,6 +605,47 @@ fn save_latest(
         }))
         .expect("an answer serializes"),
     ))
+}
+
+/// The lens a pane's content names, if it names one: `lens:{lens}:…`, or the same under
+/// `urn:iki:ui:screen:name:` (what ikigai-ui's `workspace::content` reads it as).
+pub fn pane_lens(content: &str) -> Option<&str> {
+    let screen = content
+        .strip_prefix("urn:iki:ui:screen:name:")
+        .unwrap_or(content);
+    let rest = screen.strip_prefix("lens:")?;
+    Some(rest.split(':').next().unwrap_or(rest))
+}
+
+/// The request's [`SERVED_LENSES`], if it carries the argument.
+fn served_lenses(inv: &Invocation<'_>) -> Result<Option<Vec<String>>> {
+    Ok(inv
+        .optional_str(SERVED_LENSES)?
+        .map(|s| s.split_whitespace().map(str::to_string).collect()))
+}
+
+/// `atom` when every lens its panes name is one of `served` (or nothing narrows them); else
+/// refused in words, naming the pane, its lens and the lenses served, and nothing is saved.
+fn check_served(atom: &workspace::Workspace, served: &Option<Vec<String>>) -> Result<()> {
+    let Some(served) = served else {
+        return Ok(());
+    };
+    for (key, pane) in &atom.panes {
+        if let Some(lens) = pane_lens(&pane.content) {
+            if !served.iter().any(|s| s == lens) {
+                return Err(Error::InvalidArgument {
+                    name: "content".into(),
+                    detail: format!(
+                        "pane `{key}` (\u{201c}{}\u{201d}) names the lens `{lens}`, which this \
+                         page does not serve; it serves {}. Nothing was saved.",
+                        pane.label,
+                        served.join(", ")
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn html(body: String) -> Representation {
@@ -613,7 +666,7 @@ fn text_args(inv: &Invocation<'_>) -> BTreeMap<String, String> {
     inv.request
         .args
         .iter()
-        .filter(|(k, _)| k.as_str() != "rest")
+        .filter(|(k, _)| k.as_str() != "rest" && k.as_str() != SERVED_LENSES)
         .filter_map(|(k, v)| match v {
             ikigai_core::ArgRef::Inline(b) => {
                 Some((k.clone(), std::str::from_utf8(b).ok()?.to_string()))
@@ -639,6 +692,7 @@ fn edit_sink(
     workspace::check_version(&args, latest.n)?;
     let current = workspace::validate(latest.atom.as_bytes())?;
     let edited = workspace::apply_with(&current, &args, &[])?;
+    check_served(&edited.workspace, &served_lenses(inv)?)?;
     versions
         .save(
             base,
@@ -682,6 +736,10 @@ fn revert_sink(
             name: "to-version".into(),
             detail: format!("`{to}` is not a version of this workspace (1 to {latest})"),
         })?;
+    check_served(
+        &workspace::validate(earlier.atom.as_bytes())?,
+        &served_lenses(inv)?,
+    )?;
     let n = versions
         .save(
             base,
@@ -743,6 +801,7 @@ fn copy_sink(
         None => workspace::copy_label(&source.label),
     };
     let copy = workspace::copied(&source, &label)?;
+    check_served(&copy, &served_lenses(inv)?)?;
     let iri = copy_iri(&caller, &label, |iri| versions.latest_number(iri))?;
     versions
         .save(&iri, &workspace::atom(&copy), chrono::Utc::now(), Some(0))
@@ -850,6 +909,15 @@ pub fn bind(space: EndpointSpace, versions: Versions) -> EndpointSpace {
                         .open_arguments(
                             "`:edit`: `op` and the op's own arguments (ikigai-ui \
                              `docs/design/workspace.md` section 5A)",
+                        )
+                        .input(
+                            ArgSpec::new(SERVED_LENSES)
+                                .class(XSD_STRING)
+                                .optional()
+                                .summary(
+                                    "the lens names a saved atom's panes may name, separated by \
+                                     spaces; a save naming any other is refused",
+                                ),
                         )
                         .input(
                             ArgSpec::new("if-version")

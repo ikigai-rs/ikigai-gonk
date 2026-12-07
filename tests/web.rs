@@ -1054,7 +1054,13 @@ fn a_browser_gets_html_pages_and_a_readable_404() {
             .starts_with("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>"),
         "a fragment is the section alone, no page around it: {fragment:?}"
     );
-    for asset in ["gonk.css", "gonk.js", "htmx.min.js"] {
+    for asset in [
+        "gonk.css",
+        "gonk.js",
+        "htmx.min.js",
+        "proof.js",
+        "workspace.js",
+    ] {
         let got = server.raw("GET", &format!("/static/{asset}"), &[], "");
         assert_eq!(got.status, 200, "{asset}: {got:?}");
     }

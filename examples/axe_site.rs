@@ -1119,9 +1119,11 @@ fn main() {
         framed,
     ));
     // Ledger #4577: a workspace as a page, as a signed-in person's browser shows it once
-    // `web/workspace.js` has fetched it signed (a static site has no sign-in, so the page is
-    // drawn with the fixture's root capability: the shell over the workspace, its panes the
-    // contact lenses), with the shell's artifacts at the paths it links them.
+    // `web/workspace.js` has fetched it signed (a static site has no sign-in: the fixture's
+    // root capability only saves the workspace, and the page is drawn under the owner's scoped
+    // workspace read, the anonymous grants plus `urn:cap:ui:workspace:read:person:urn:person:axe`;
+    // the shell over the workspace, its panes the contact lenses), with the shell's artifacts at
+    // the paths it links them.
     bodies.push((
         "workspace.html".to_string(),
         "text/html; charset=utf-8",
