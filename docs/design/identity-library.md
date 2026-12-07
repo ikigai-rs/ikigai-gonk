@@ -20,6 +20,13 @@ be answered in one line.
 2. **Does the library own the QUIC certificate map (`clients.json` → `"clients"`)?** Recommend
    yes. It is in the same file, under the same lock, as the passkeys and people, and it maps
    to the same grant names. Leaving it in the host would mean two writers of one file.
+   Its three writers (`enrol`, `unenrol`, `rotate_enrolment`) keep today's behavior in the
+   library: they read the file with `read_object` and do NOT run the people step (see
+   [Upgrade from older versions](#upgrade-from-older-versions)). Running it there too would
+   have one cost and one gain. The cost: a `client add`, `client remove` or onboard write
+   would then rewrite an unmigrated file's passkeys and write `clients.json.before-people`,
+   which is a change of behavior that item 0's snapshots would flag, so it would need an item
+   of its own. The gain: every writer would behave the same way.
 3. **Are the IRI spellings a parameter?** Recommend yes, as one `IriScheme` of prefixes. gonk
    passes its own, so its people stay `urn:iki:gonk:person:id:<id>`, its passkeys
    `urn:iki:gonk:passkey:<id>` and its certificates `urn:iki:host:gonk:client:<fingerprint>`
@@ -327,9 +334,15 @@ Constants that are not config today: `CHALLENGE_SECONDS` (5 min), `INVITE_MINUTE
    (`src/main.rs:356` to `:381`); `respell_exec` itself writes no log.
    `tests/upgrade_from_tags.rs` runs it in this order (`start`, `:101` to `:104`).
 1. **People** (`identity::migrate`, `migrate_locked`, `migrate_doc`; ledger #4305 and ledger #4368).
-   It runs at every start (`Passkeys::new_at`) and before every write to `clients.json`:
-   each writer reads through `Staged::read`, which migrates in memory, and the migrated file
-   is written only together with the writer's own change (`Staged::commit`). It is idempotent, and
+   It runs at every start (`Passkeys::new_at`) and before each identity write to
+   `clients.json`: those writers read through `Staged::read` (the six sites in
+   `src/identity.rs`, `:722`, `:968`, `:1092`, `:1271`, `:1342`, `:1438`), which migrates in
+   memory, and the migrated file is written only together with the writer's own change
+   (`Staged::commit`). The three certificate writers do NOT run it: `quic::unenrol`
+   (`src/quic.rs:411` to `:423`), `rotate_enrolment` (`:439` to `:478`) and `enrol`
+   (`:1522` to `:1551`) read the file with `read_object` and write it back with
+   `write_private`, leaving its passkeys as they found them. `client add`, `client remove`
+   and onboard reach them. It is idempotent, and
    it backs up `clients.json` once before its first rewrite (`people_backup_of`). It runs
    second at a start, inside `Passkeys::new_at` (`src/identity.rs:2230`). It gives
    each passkey without a `person` a person of its own, and it mirrors `grants` (and a single
@@ -534,7 +547,10 @@ impl Identity {
     ///    (`Session::over`, `:3495` to `:3513`): removed, saved, and one session-end record
     ///    through `AuditSink` (`why` `idle` or `expired`). `Ok(None)`.
     /// 3. It ends EVERY session of a passkey no longer enrolled (`:3522` to `:3548`), with a
-    ///    record (`why` `unenrolled`). `Ok(None)`.
+    ///    record (`why` `unenrolled`). `Ok(None)`. When `clients.json` cannot be read at this
+    ///    step, today's `current_passkeys().ok()?` (`:3525`) returns `None` and ends nothing;
+    ///    the library returns `Err(IdentityError::ClientsUnreadable)`, which the host treats
+    ///    as no session, and neither this session nor any other is ended.
     /// 4. Only then does it resolve the grant's scopes (`:3549`), to compute the lifetime.
     ///    When that fails it returns `Err(IdentityError::GrantUnresolved)` and does nothing
     ///    more: steps 1 to 3 have already run, but this session is not ended and its idle
@@ -603,6 +619,53 @@ pub mod migration {
     pub fn respell_grants(host: &Host, now_millis: u64) -> Result<Option<(Vec<Respelling>, PathBuf)>, IdentityError>;
 }
 
+/// The QUIC certificate map in `clients.json` (decision 2) and the grant write beside it,
+/// today's `src/quic.rs` functions over `&Host` in place of `&Layout`. None runs the people
+/// step: each reads `clients.json` as an object and writes it back, as today.
+pub mod certificate {
+    pub fn parse_enrolment(text: &str) -> Result<Enrolment, IdentityError>;            // `:740`
+    pub fn enrol_refusal(host: &Host, grant: &GrantName, fingerprint: Option<&str>, scopes: &[String], force: bool) -> Result<GrantDiff, IdentityError>; // `:1478`
+    pub fn enrol(host: &Host, grant: &GrantName, fingerprint: &str, scopes: &[String], force: bool) -> Result<(), IdentityError>; // `:1522`
+    pub fn unenrol(host: &Host, fingerprint: &str) -> Result<bool, IdentityError>;      // `:411`
+    pub fn rotate_enrolment(host: &Host, old: &str, new: &str) -> Result<Option<GrantName>, IdentityError>; // `:439`
+    pub fn remove_client(host: &Host, key: &str, by_name: bool) -> Result<Removed, IdentityError>; // `:552`
+    pub fn client_iri(host: &Host, fingerprint: &str) -> String;                       // `:626`
+    pub fn client_iri_of(host: &Host, name: &str) -> Result<String, IdentityError>;    // `:345`
+}
+// `operator::put_grant(host, grant, scopes, force) -> Result<(), IdentityError>` is today's
+// `quic::put_grant` (`src/quic.rs:1358`): `grant_refusal` through `ScopePolicy::refuse`,
+// then a refusal unless `force` when it would replace a different grant, under `lock_grants`.
+
+pub trait Random: Send + Sync { fn fill(&self, bytes: &mut [u8]); }
+
+/// Today's `identity::Which` (`src/identity.rs:1044`) and `SignedIn` (`:258`), unchanged.
+pub enum Which<'a> { Label(&'a str), Credential(&'a str) }
+pub enum SignedIn<'a> {
+    Token(&'a str),
+    Principal(Option<&'a str>),
+    Session { key: &'a str, principal: Option<&'a str> },
+}
+
+/// What `authenticate` answers. Its fields are `pub` except the scopes it read for THIS
+/// request, which only `Identity::scopes` hands out.
+pub struct Authenticated {
+    pub person: PersonId,
+    pub passkey: Passkey,           // today's `Identity::enrolled`
+    pub session: SessionHash,       // the session's key, SHA-256 of the token, hex
+    pub issued: u64,
+    pub expires: u64,               // the absolute end
+    pub write_expires: u64,         // the write bound, never past `expires`
+    pub proof_bound: bool,
+    grant_scopes: Vec<String>,      // private: read at step 4, for this request only
+}
+
+/// What `scopes` answers: today's `Identity::scopes` and `Identity::restore` (`:2139`, `:2148`).
+pub struct Scoped { pub scopes: Vec<String>, pub restore: Vec<String> }
+/// What `gate` answers: what a request without a proof keeps, and what it held back.
+pub struct Gated { pub kept: Vec<String>, pub unproven: Vec<String> }
+/// What `AuditSink` is given: the session's principal, its passkey, its key, and the op.
+pub struct SessionRecord { pub principal: String, pub credential: CredentialId, pub session: SessionHash, pub op: &'static str }
+
 /// `GrantSet` is today's `refresh::GrantSet`: `change: GrantDiff`, `wrote: bool`,
 /// `backup: Option<PathBuf>`. `MigrationReport` holds, per step, what it rewrote and the
 /// backup's path: the respelling's `Vec<Respelling>`, the people step's `migrated` and
@@ -617,8 +680,10 @@ pub mod migration {
 `GrantDiff` and `GrantLogLine`. gonk's adapter (item 2) keeps both old names as aliases.
 
 **A session caches authentication, never authority.** `authenticate` returns a person, a
-credential, a session key, `issued`, the write bound and whether a proof key is bound. It
-returns no scope. For every request, the host:
+credential, a session key, `issued`, the write bound and whether a proof key is bound. The
+host reads no scope from it: the scopes read at its step 4 are carried inside the returned
+value, private to the library, and reach the host only through `scopes`, for this request
+only; the session never stores them. For every request, the host:
 
 1. calls `authenticate`, which runs today's `identity_at` steps in today's order: the log
    tail, the end of a session past its idle bound or stored end, the end of an unenrolled
@@ -665,13 +730,23 @@ often:
   `grants.json` (its one caller, `src/main.rs:354`), then `Passkeys::new` (`src/main.rs:1170`),
   which runs people over `clients.json` (`src/identity.rs:2230`) and then sessions format 1
   to 2 (`:2241`, `load_sessions`'s one caller). In the library all three run in
-  `Identity::open`, in that order (the first only if decision 11 is taken; otherwise gonk
-  runs it before `Identity::open`, as today).
-- **Before an operator write to `clients.json`, people only.** Every writer reads through
-  `Staged::read` (`src/identity.rs:722`, `:968`, `:1092`, `:1271`, `:1342`, `:1438`), which
-  migrates in memory; the migrated file is written only together with the command's own
-  change (`Staged::commit`, `:785` to `:797`), and a refused command writes nothing. The
-  library's operator functions do the same.
+  `Identity::open`, in that order (the first only if decision 11 is taken). gonk runs the
+  respelling before `Identity::open` either way: under decision 11 through the adapter
+  `refresh::respell_exec`, which calls `migration::respell_grants`, kept at
+  `src/main.rs:354` so its stderr lines and access-log entries stay where they are, after
+  which `Identity::open`'s step finds nothing to rewrite; otherwise with its own body, as
+  today.
+- **Before an identity write to `clients.json`, people only.** The identity writers read
+  through `Staged::read` (`src/identity.rs:722`, `:968`, `:1092`, `:1271`, `:1342`,
+  `:1438`), which migrates in memory; the migrated file is written only together with the
+  command's own change (`Staged::commit`, `:785` to `:797`), and a refused command writes
+  nothing. The library's operator functions do the same.
+- **Never before a certificate write.** `quic::unenrol` (`src/quic.rs:411` to `:423`),
+  `rotate_enrolment` (`:439` to `:478`) and `enrol` (`:1522` to `:1551`), which `client
+  add`, `client remove` and onboard reach, read `clients.json` with `read_object` and write it
+  with `write_private`, so they run no migration and leave the passkeys as they were. The
+  library's certificate-map functions keep that (decision 2 gives the cost of the other
+  choice).
 - **Never from an operator command: the exec respelling and the sessions migration.** The
   library keeps that. `sessions.json` has no file lock (its one writer is the server's
   in-process `Mutex`), so a CLI rewrite of it could be undone by the server's next save; and a
@@ -789,7 +864,10 @@ With `authenticate` split from `scopes`, the host keeps that: on
 `Err(IdentityError::GrantUnresolved)` it treats the request as having no session and stamps
 no principal. What `authenticate` did before the resolution (the log tail and the ends of
 idle, expired and unenrolled sessions) has happened, as today; this session is not ended
-and its idle clock does not advance, as today.
+and its idle clock does not advance, as today. `Err(IdentityError::ClientsUnreadable)`
+(`clients.json` unreadable at the unenrolled check, today `current_passkeys().ok()?`,
+`src/identity.rs:3525`) is treated the same way, and by then nothing of the unenrolled check
+has been done.
 
 **Strings that name the host.** Today they are literals:
 
@@ -825,9 +903,11 @@ library unchanged. Three checks are new:
 2. **Add before adoption, in a PR of its own: a snapshot of every identity route.** The test
    drives a fixed sequence (invite, register-options, register, login-options, login,
    session, add-grant-options, add-grant, reassert-options, reassert, logout, logout-all,
-   site) with a fixed clock, fixed random bytes and a software authenticator. It records
-   status, headers (`Set-Cookie` included) and body, with random values replaced by stable
-   names. The snapshot is committed BEFORE the library exists and must be unchanged after.
+   site) with fixed random bytes (`Passkeys::with_random`) and a software authenticator, on
+   the wall clock, which the routes read and no test fixes (`src/web.rs:5431`; see the table
+   below). It records status, headers (`Set-Cookie` included) and body, with any value left
+   random and every clock-derived value replaced by a stable name, and their relations
+   asserted. The snapshot is committed BEFORE the library exists and must be unchanged after.
 3. **Refusals, each snapshotted the same way.** At least one request per refusal the door or
    the resource makes today: an expired, spent and foreign challenge; an expired, spent and
    unknown invite; a passkey of another relying party; an invite already redeemed in a race;
@@ -862,7 +942,7 @@ library unchanged. Three checks are new:
    `--write`) and `grant set`, each in its success case and in each refusal its parser or
    its function makes.
    And `onboard` (`Command::Onboard`, `src/config.rs:804`, and the controller it configures):
-   `Controller::apply` (`src/onboard.rs:2074`), which the server runs on a thread of its own
+   `Onboard::apply` (`pub struct Onboard`, `src/onboard.rs:453`; `apply`, `:2074`), which the server runs on a thread of its own
    (`start`, `:1075`) and the `urn:iki:onboard:*` resource's apply operation calls (`:2500`),
    enrolls a certificate and its grant through `enroll` (`:2142`: `quic::enrol_refusal`,
    `unenrol` of a rotated fingerprint, `enrol`) and removes one through `unenroll` (`:2197`).
@@ -887,6 +967,8 @@ read, and how a test fixes it:
 | an expired challenge (sealed under an in-memory key, `now + CHALLENGE_SECONDS`) | not reachable at the route without waiting 5 minutes | snapshotted one level down, a `Passkeys` method called with a `now` past the challenge's end; the route answer for it is NOT covered |
 | `access::now()` stamping each sign-in and session-end entry (`src/identity.rs:2370`), even when the method was given a `now` | the access-log snapshot | the entry's time is replaced by a stable name; its class, fields and their order are compared byte for byte, its time is not |
 | `now_seconds()` in the stamped people backup's name (`people_backup_of`, `src/identity.rs:807`) | the backup snapshot | the stamp in the name is replaced by a stable one |
+| `ikigai_quic::generate()` in `client add` (`src/quic.rs:318`: a new client certificate and key, so a random fingerprint, the `clients.json` key) and in `server_identity` (`:220`, the server's certificate, made on first use) | the CLI subprocess and the QUIC snapshots | NOT fixed: no seam reaches it. The fingerprint is replaced by a stable name everywhere it appears (the `clients` key, the stdout line, the certificate's IRI), and the PEM files are compared by presence and mode, not bytes; a test that needs a known fingerprint imports a committed certificate with `client add --cert` |
+| the CLI's clock, `identity::now_seconds()` passed to `invite_person` and `invite` (`src/main.rs:2775`, `:2906`), and so the invite's `expires` and the `passkeys.log` stamps a CLI command writes | the CLI subprocess | NOT fixed: replaced by stable names, with relations asserted (`expires` minus the command's start is the `--minutes` asked, within the run's duration) |
 
 So the proof does not cover the exact clock values gonk writes, nor the route's answer for an
 expired challenge. In the library the random seam is a `Host` field, `random: Arc<dyn
@@ -947,8 +1029,14 @@ short draft too.
 > every `/auth/{op}` answer in a fixed sequence (status, headers, body); one request per
 > refusal the door or the passkey resource makes; the identity files, the backups and their
 > modes after each step, byte for byte; the access-log entries and stderr lines; the QUIC
-> certificate map's resolved grants; and every `passkey`, `client` and `grant set` command
-> as a subprocess. Random values and stamps are replaced by stable names.
+> certificate map's resolved grants; every `passkey`, `client` and `grant set` command
+> as a subprocess; and onboard, in-process: `Onboard::apply` (`pub struct Onboard`,
+> `src/onboard.rs:453`; `apply`, `:2074`) called from a fixed verified entitlement through
+> each path it takes, enrolling through `enroll` (`:2142`: `quic::enrol_refusal`, the
+> `unenrol` of a rotated fingerprint, `enrol`) and removing through `unenroll` (`:2197`),
+> refusals included, recording `clients.json`, `grants.json`, any backup and the stderr lines
+> after each. Random values, certificate fingerprints and stamps are replaced by stable
+> names.
 >
 > Done when CI is green, the snapshots are committed, and no existing test file changes
 > (`git diff --stat origin/main -- tests/` shows only added files).
@@ -1027,12 +1115,73 @@ snapshots is dropped from this item and item 2 takes the snapshots before it swi
 >   grant-change line of `passkeys.log`), `GrantSet` (`change: GrantDiff`, `wrote`, `backup`),
 >   `SessionToken::from_cookie_header(name, headers)` (exactly one cookie of that name, else
 >   none), and the two checks `names_a_body_token` and `carries_token_in_url`.
+> - `certificate`, the QUIC certificate map, and `operator::put_grant`, which `ikigai-gonk`'s
+>   `src/quic.rs` will call in place of its own bodies. Each keeps today's arguments, with
+>   `&Host` for `&Layout`. None runs the people step: like today's `src/quic.rs`, each reads
+>   `clients.json` as a plain object and writes it back, leaving its passkeys as they were.
+>   `Enrolment` and `Removed` are today's `quic::Enrolment` (`src/quic.rs:679`) and
+>   `quic::Removed` (`:540`), field for field.
+>
+> ```rust
+> pub mod certificate {
+>     pub fn parse_enrolment(text: &str) -> Result<Enrolment, IdentityError>;
+>     pub fn enrol_refusal(host: &Host, grant: &GrantName, fingerprint: Option<&str>, scopes: &[String], force: bool) -> Result<GrantDiff, IdentityError>;
+>     pub fn enrol(host: &Host, grant: &GrantName, fingerprint: &str, scopes: &[String], force: bool) -> Result<(), IdentityError>;
+>     pub fn unenrol(host: &Host, fingerprint: &str) -> Result<bool, IdentityError>;
+>     pub fn rotate_enrolment(host: &Host, old: &str, new: &str) -> Result<Option<GrantName>, IdentityError>;
+>     pub fn remove_client(host: &Host, key: &str, by_name: bool) -> Result<Removed, IdentityError>;
+>     pub fn client_iri(host: &Host, fingerprint: &str) -> String;
+>     pub fn client_iri_of(host: &Host, name: &str) -> Result<String, IdentityError>;
+> }
+> // In `operator`: refused by `ScopePolicy::refuse`, then unless `force` when it would replace
+> // a different grant; written under the grants lock.
+> pub fn put_grant(host: &Host, grant: &GrantName, scopes: &[String], force: bool) -> Result<(), IdentityError>;
+>
+> pub trait ScopePolicy: Send + Sync {
+>     fn keeps_past_write_bound(&self, scope: &str) -> bool;
+>     fn keeps_without_proof(&self, scope: &str) -> bool;
+>     fn refuse(&self, grant: &GrantName, scopes: &[String]) -> Result<(), String>;
+>     fn respelling(&self, scope: &str) -> Option<String>;
+> }
+> pub trait AuditSink: Send + Sync {
+>     fn login(&self, record: &SessionRecord);
+>     fn logout(&self, record: &SessionRecord, why: &str); // "idle", "expired", "unenrolled", or the op
+> }
+> pub trait Random: Send + Sync { fn fill(&self, bytes: &mut [u8]); }
+>
+> pub enum Which<'a> { Label(&'a str), Credential(&'a str) }
+> pub enum SignedIn<'a> {
+>     Token(&'a str),
+>     Principal(Option<&'a str>),
+>     Session { key: &'a str, principal: Option<&'a str> },
+> }
+> pub struct Authenticated {
+>     pub person: PersonId,
+>     pub passkey: Passkey,
+>     pub session: SessionHash,
+>     pub issued: u64,
+>     pub expires: u64,
+>     pub write_expires: u64,
+>     pub proof_bound: bool,
+>     grant_scopes: Vec<String>, // private: read for this request only, handed out by `scopes`
+> }
+> pub struct Scoped { pub scopes: Vec<String>, pub restore: Vec<String> }
+> pub struct Gated { pub kept: Vec<String>, pub unproven: Vec<String> }
+> pub struct SessionRecord { pub principal: String, pub credential: CredentialId, pub session: SessionHash, pub op: &'static str }
+> ```
+>
+> `Which` and `SignedIn` are today's `identity::Which` and `identity::SignedIn`, with the
+> same variants and meaning: `Which` names a passkey by its label (refused unless exactly one)
+> or its credential id; `SignedIn::Session` is the HTTP door's session key and principal,
+> answering that session only, and `SignedIn::Principal` answers no session at all.
 >
 > A session caches authentication, never authority: `Identity::authenticate` returns who,
 > which passkey, the bounds and whether a proof key is bound, and no scope the host reads. It
 > runs today's `identity_at` in today's order: it tails `passkeys.log`; it ends the session
 > when it is past its idle bound or its stored end, with a session-end record; it ends every
-> session of a passkey no longer enrolled, with a record; only then it resolves the grant's
+> session of a passkey no longer enrolled, with a record (when `clients.json` cannot be read
+> there, it returns `Err(IdentityError::ClientsUnreadable)` and ends nothing, as today's
+> `current_passkeys().ok()?` does); only then it resolves the grant's
 > scopes, to compute the lifetime, and when that fails it returns
 > `Err(IdentityError::GrantUnresolved)` and does nothing more; it ends the session past the
 > absolute end, with a record; and last it advances the idle clock. `Identity::scopes` takes
@@ -1060,12 +1209,30 @@ snapshots is dropped from this item and item 2 takes the snapshots before it swi
 > backup `clients.json.before-people` once, or `clients.json.before-people-<stamp>` on a
 > re-upgrade); sessions format 1 to 2 (backup `sessions.json.format-1.bak` once). An
 > `operator` function that writes `clients.json` runs the people step in memory first and
-> writes its result only with its own change, as gonk does today; no `operator` function runs
+> writes its result only with its own change, as gonk does today; the `certificate`
+> functions (`enrol`, `unenrol`, `rotate_enrolment`, `remove_client`) do NOT run it, as gonk's
+> do not today, so a certificate write leaves an unmigrated file's passkeys unmigrated and
+> writes no people backup; no `operator` function runs
 > the exec respelling or the sessions step (`sessions.json` has no file lock, and its one
 > writer is the open `Identity`). Each step is idempotent (a second run writes nothing,
 > checked by bytes and mtime) and atomic (temporary, sync, rename, under the file's lock).
 > Fixtures, one directory per shape under `tests/fixtures/tag/`, generated by running each
-> tag's own binary (the script and the tag it ran recorded beside each): `ledger-v0.18.0`,
+> tag's own binary (the script and the tag it ran recorded beside each). The worker on THIS
+> item writes the generator, in `crates/ikigai-identity/tools/fixture-tag/` (a script plus a
+> small Rust binary that is a software authenticator: it makes an ES256 key, answers the
+> registration and login options with `none` attestation, and signs the `gonk-proof` header
+> where the tag asks for a proof key). For each tag it checks out `ikigai-rs/ikigai-gonk` at
+> the tag in a scratch directory, builds it with `cargo build --locked`, and runs it with
+> `HOME` and `XDG_CONFIG_HOME` pointed at an empty scratch directory (so its state directory
+> is `<scratch>/ikigai/gonk`, never the machine's) and umask `077`; it creates the invite
+> with that binary's `passkey invite` CLI, registers and logs in over HTTP at
+> `http://localhost:<port>/auth/{op}`, runs `passkey revoke` on a second passkey, stops the
+> binary, and copies the state directory's identity files into the fixture. It is run by
+> hand once, not in CI, and its output is committed. Where a tag lacks a step (no sessions
+> file at `ledger-v0.18.0`, no `--person` before `ledger-v0.25.1`), the generator skips it and
+> says so beside the fixture. That `/auth/` exists at every tag was checked at
+> `ledger-v0.18.0`, `ledger-v0.21.7` and `ledger-v0.25.1` only; the generator confirms the
+> rest. The fixtures: `ledger-v0.18.0`,
 > `ledger-v0.20.0`, `ledger-v0.21.6`, `ledger-v0.21.7`, `ledger-v0.25.0`, `ledger-v0.25.1`,
 > `ledger-v0.26.2`, `ledger-v0.26.3`, `ledger-v0.27.2`, a public-site enrollment, and torn
 > files (an empty `clients.json`, `log_seen` past the log's end, an unknown sessions format).
@@ -1133,9 +1300,13 @@ they do not change after it.
 > (`src/main.rs:354`, before `check_grants` at `:385`), and prints the same `ikigai-gonk:`
 > lines and writes the same access-log entries from its answer; then `Identity::open`, where
 > `Passkeys::new` is today, runs the chain, whose respelling step finds nothing left to
-> rewrite, then people, then sessions. Before a CLI write to `clients.json`: people only, in
-> memory, written with the command's change. The exec respelling and the sessions step never
-> run from the CLI. The same backups are left under the same names. Its upgrade tests
+> rewrite, then people, then sessions. Before an identity write to `clients.json` (the
+> `passkey` commands, through the library's `operator` functions, which read through what is
+> today `Staged::read`, `src/identity.rs:722`, `:968`, `:1092`, `:1271`, `:1342`, `:1438`):
+> people only, in memory, written with the command's change. Before a certificate write
+> (`client add`, `client remove` and onboard, through `certificate::enrol`, `unenrol` and
+> `rotate_enrolment`, today `src/quic.rs:1522`, `:411`, `:439`): no migration at all, as
+> today. The exec respelling and the sessions step never run from the CLI. The same backups are left under the same names. Its upgrade tests
 > (`tests/upgrade_from_tags.rs`, `tests/exec_split_3820.rs`, the
 > `tests/fixtures/sessions_4543/` sessions) stay in gonk with their fixtures and run unedited
 > through the adapter, which proves the adopted chain reads them as gonk's own did; the
