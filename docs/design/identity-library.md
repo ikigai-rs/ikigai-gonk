@@ -13,7 +13,7 @@ it was read from. A fact that could not be confirmed says so where it appears.
 Each has a recommendation first and can be answered in one line.
 
 1. **Where does the crate live?** Recommend a new crate, `ikigai-identity`, in the `ikigai-cli`
-   workspace beside `ikigai-passkey` and `ikigai-web`. The other choices are a repository of
+   workspace beside `ikigai-passkey` and `ikigai-web`, with its own version line (decision 8). The other choices are a repository of
    its own or a module left in gonk. See [The crate's name and home](#the-crates-name-and-home).
 2. **Does the library own the QUIC certificate map (`clients.json` → `"clients"`)?** Recommend
    yes. It is in the same file, under the same lock, as the passkeys and people, and it maps
@@ -409,6 +409,16 @@ pub struct Host {
     pub scope_policy: Arc<dyn ScopePolicy>,
     /// Where login, logout and session-end records go (gonk: `access::Record`).
     pub audit: Option<Arc<dyn AuditSink>>,
+    /// The words that name the host in refusals and stderr (Strings that name the host):
+    /// `ikigai-gonk`, `ikigai-gonk:` and `gonk:` for gonk.
+    pub cli_name: String,
+    pub log_prefix: String,
+    pub log_prefix_short: String,
+    /// The proof's header name and domain separator: `gonk-proof` and `gonk-proof-1`.
+    pub proof_header: String,
+    pub proof_domain: String,
+    /// The random source (the OS for a server; fixed bytes in a snapshot test).
+    pub random: Arc<dyn Random>,
 }
 
 /// No free fields: today the write bound is DERIVED, `min(max, 12 h)`
@@ -564,6 +574,11 @@ write bound ran after step 3 instead, the workspace READ scope
 12 hours after sign-in, a change of behavior. The absolute end still depends on the grant:
 `authenticate` resolves the grant's scopes to compute the session's lifetime
 (`Passkeys::lifetime`, `src/identity.rs:2293`, used at `:3552`), but it returns none of them.
+When that resolution fails, `authenticate` returns `Err(IdentityError::GrantUnresolved)` and
+changes nothing: today `scopes_of_all(…).ok()?` (`:3549`) returns before the expiry check and
+before `last_seen` advances (`:3585` to `:3590`), so the idle clock does not run, the session
+is not ended, and nothing is saved. The library keeps that order; the host treats the `Err` as
+no session (see [When `scopes` fails](#tokens)).
 
 ## Upgrade from older versions
 
