@@ -541,7 +541,12 @@ fn a_copy_whose_name_check_cannot_be_read_answers_that_error_and_saves_nothing()
     std::fs::write(root.join(hex(ALICE)).join(hex(copy)), b"not a directory").unwrap();
     let said = sink(&k, &format!("{WS}:copy"), &[("label", "My Copy")], &alice());
     let err = said.expect_err("the name check failed, so the copy failed");
-    assert!(!matches!(err, Error::Conflict(_)), "{err}");
+    // The read's own error: the store unavailable at the copy's directory. (That the copy then
+    // tries no save is `workspace_store`'s unit test: a save into the same name fails alike.)
+    assert!(
+        matches!(&err, Error::Unavailable(said) if said.contains(&hex(copy))),
+        "{err}"
+    );
     assert!(
         get(&k, &format!("{copy}-2"), &alice()).is_err(),
         "no copy was saved under the next name"

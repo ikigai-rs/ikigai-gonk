@@ -743,19 +743,7 @@ fn copy_sink(
         None => workspace::copy_label(&source.label),
     };
     let copy = workspace::copied(&source, &label)?;
-    // `copy_name` asks only whether a name is taken; a read that fails is kept and returned,
-    // never taken for "taken" (which would ask again for ever).
-    let failed = std::cell::RefCell::new(None);
-    let iri = workspace::copy_name(&caller, &label, |iri| match versions.latest_number(iri) {
-        Ok(n) => n > 0,
-        Err(e) => {
-            failed.borrow_mut().get_or_insert(e);
-            false
-        }
-    })?;
-    if let Some(e) = failed.into_inner() {
-        return Err(e);
-    }
+    let iri = copy_iri(&caller, &label, |iri| versions.latest_number(iri))?;
     versions
         .save(&iri, &workspace::atom(&copy), chrono::Utc::now(), Some(0))
         .map_err(elsewhere)?;
@@ -765,6 +753,25 @@ fn copy_sink(
         workspace::shared_sentence(person_name(owner), &label)
     };
     Ok(html(workspace::copied_html(&iri, &said)))
+}
+
+/// The name a copy is saved under: `workspace::copy_name`'s first name in `caller`'s partition
+/// that `latest` says holds no version. `copy_name` asks only whether a name is taken, so a read
+/// that fails is kept and answered, never taken for "taken" (which would ask again for ever) nor
+/// for "free" (which would save into a name nobody could read).
+fn copy_iri(caller: &str, label: &str, latest: impl Fn(&str) -> Result<u64>) -> Result<String> {
+    let failed = std::cell::RefCell::new(None);
+    let iri = workspace::copy_name(caller, label, |iri| match latest(iri) {
+        Ok(n) => n > 0,
+        Err(e) => {
+            failed.borrow_mut().get_or_insert(e);
+            false
+        }
+    })?;
+    match failed.into_inner() {
+        Some(e) => Err(e),
+        None => Ok(iri),
+    }
 }
 
 /// What a person's IRI is called in a sentence: its last segment (`urn:person:alice` is `alice`).
@@ -858,4 +865,34 @@ pub fn bind(space: EndpointSpace, versions: Versions) -> EndpointSpace {
                 ),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name check that cannot be read answers the read's own error, and names no workspace to
+    /// save into: the copy never reaches `Versions::save`.
+    #[test]
+    fn a_copy_name_whose_check_fails_answers_the_checks_error_and_no_name() {
+        let asked = std::cell::Cell::new(0);
+        let answer = copy_iri("urn:person:alice", "My Copy", |iri| {
+            asked.set(asked.get() + 1);
+            assert!(iri.ends_with(":name:my-copy"), "{iri}");
+            Err(Error::Unavailable("the name check's own error".into()))
+        });
+        match answer {
+            Err(Error::Unavailable(said)) => assert_eq!(said, "the name check's own error"),
+            other => panic!("the check's error, and no name to save into: {other:?}"),
+        }
+        assert_eq!(asked.get(), 1, "asked once, never again for the next name");
+        // A check that reads: the first free name.
+        assert_eq!(
+            copy_iri("urn:person:alice", "My Copy", |iri| Ok(u64::from(
+                iri.ends_with(":name:my-copy")
+            )))
+            .unwrap(),
+            "urn:iki:ui:workspace:person:urn:person:alice:name:my-copy-2"
+        );
+    }
 }

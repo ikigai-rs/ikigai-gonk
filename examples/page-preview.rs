@@ -69,6 +69,8 @@ fn main() {
         ("tokens.css", ikigai_ui::TOKENS_CSS),
         ("gonk.css", "urn:iki:gonk:asset:gonk.css"),
         ("shell.js", "urn:iki:ui:shell.js"),
+        // The proof client gonk.js uses, loaded before it (ledger #4577).
+        ("proof.js", "urn:iki:gonk:asset:proof.js"),
         ("gonk.js", "urn:iki:gonk:asset:gonk.js"),
         ("htmx.min.js", "urn:iki:ui:htmx"),
         ("style.css", "urn:repo:style"),
@@ -193,6 +195,7 @@ fn local(page: &str) -> String {
         ("/static/tokens.css".to_string(), "tokens.css"),
         ("/static/shell.js".to_string(), "shell.js"),
         ("/static/gonk.css".to_string(), "gonk.css"),
+        ("/static/proof.js".to_string(), "proof.js"),
         ("/static/gonk.js".to_string(), "gonk.js"),
         ("/static/htmx.min.js".to_string(), "htmx.min.js"),
         (k("source urn:repo:style"), "style.css"),

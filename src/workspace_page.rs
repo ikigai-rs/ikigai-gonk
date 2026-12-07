@@ -7,7 +7,7 @@
 //! | `GET /workspace/{+iri}` | `urn:iki:gonk:ui:door:page:workspace:{+iri}` | the workspace at `iri`, in ikigai-ui's shell: its atom read from [`crate::workspace_store`] under the CALLER's capability, its panes drawn as lenses. A navigation that carries only the session cookie gets the shell with a note where the workspace goes |
 //! | `GET /workspace-region/resource/{+iri}` | `urn:iki:gonk:ui:door:region:workspace:resource:{+iri}` | the workspace's screen alone, which `web/workspace.js` asks for with the session's proof of possession and puts where the note was |
 //! | `POST /workspace-sink/resource/{+resource}` | `urn:iki:gonk:ui:door:sink:workspace:resource:{+resource}` | the screen's forms (layout `:edit`, `:revert`, `:copy`), forwarded to the store's Sink under the caller's capability |
-//! | `GET /lens/name/{lens}/resource/{+iri}` | `urn:iki:gonk:ui:door:lens:{lens}:resource:{+iri}` | one lensed view as a page in the shell (ikigai-ui `Pages::lenses`), where a pane's "Open alone" goes; a lens this door does not serve ([`LENSES`]) is 404 |
+//! | `GET /lens/name/{lens}/resource/{+iri}` | `urn:iki:gonk:ui:door:lens:{lens}:resource:{+iri}` | one lensed view as a page in the shell (ikigai-ui `Pages::lenses`), where a pane's "Open alone" goes; a lens this door does not serve ([`LENSES`]) is 404, in the path or in a `lens=` argument (on every route here) |
 //! | `GET /ui/view/resource/{+iri}` | `urn:iki:gonk:ui:door:view:resource:{+iri}` | where the screen links a resource (`ikigai_ui::view::href`): the resource through the default lens, `graph`, as a page in the shell |
 //! | `/ui/{base.css,scene-renderer.js}` | `urn:iki:gonk:ui:door:artifact:{…}` | the two artifacts the shell links beyond gonk's shared ones (`/ui/{tokens.css,shell.js,htmx}`, [`crate::doors::UI_SERVED`]) |
 //!
@@ -85,12 +85,19 @@ pub const VIEW_LENS: &str = "graph";
 
 /// The shell's artifacts this module routes, and the names inside the level they forward to;
 /// the template links them by these paths.
-pub const ARTIFACTS: [(&str, &str, &str); 2] = [
-    ("/ui/base.css", "base.css", "urn:iki:ui:base.css"),
+/// Each is `(path, file, name inside, media type)`.
+pub const ARTIFACTS: [(&str, &str, &str, &str); 2] = [
+    (
+        "/ui/base.css",
+        "base.css",
+        "urn:iki:ui:base.css",
+        "text/css",
+    ),
     (
         "/ui/scene-renderer.js",
         "scene-renderer.js",
         "urn:iki:ui:scene-renderer.js",
+        "text/javascript",
     ),
 ];
 
@@ -103,7 +110,9 @@ pub const LENSES: [&str; 4] = ["contact-graph", "contact-table", "contact-list",
 /// The endpoints of `ikigai_ui::space()` the workspace page draws with, beyond
 /// [`crate::doors::UI_SERVED`]: the screen of a workspace and of a lens, and what draws them.
 /// Inside the level only: `tests/workspace_page_4577.rs` pins that no caller is served any of
-/// these by name, and that `urn:kernel:topology` lists exactly these.
+/// these by name, and that from inside the level no other name of `ikigai_ui::space()` resolves;
+/// `tests/topology.rs` (`the_workspace_page_names_every_space_and_lists_only_what_it_serves`)
+/// pins that `urn:kernel:topology` lists exactly these.
 pub const UI_SERVED: [&str; 25] = [
     "ui-base-css",
     "ui-scene-renderer-js",
@@ -143,16 +152,21 @@ pub const EXAMPLE_SERVED: [&str; 6] = [
 ];
 
 /// The ids of the layers of the workspace page, as `urn:kernel:topology` names them: the
-/// door's public `Mount`, the `Level` behind it, then inside it gonk's own names, ikigai-ui's
-/// `Pages` family, gonk's lens lists, and the narrowed ikigai-ui space and example lenses.
-pub const SPACE_IDS: [&str; 7] = [
+/// door's public `Mount`, the `Level` behind it, the `Fallback` the level holds, then in it
+/// gonk's own names, ikigai-ui's `Pages` family, gonk's lens lists, the narrowed ikigai-ui
+/// space and example lenses, and last the endpoints the family's alias holds.
+pub const SPACE_IDS: [&str; 9] = [
     "urn:iki:gonk:space:ui-workspace-door",
     "urn:iki:gonk:space:ui-workspace-level",
+    "urn:iki:gonk:space:ui-workspace-inside",
     "urn:iki:gonk:space:ui-workspace-own",
     "urn:iki:gonk:space:ui-workspace-family",
     "urn:iki:gonk:space:ui-workspace-lens-lists",
     "urn:iki:gonk:space:ui-workspace",
     "urn:iki:gonk:space:ui-lenses",
+    // The endpoints ikigai-ui's `Pages::build` wraps in the family's alias, which it leaves
+    // unnamed: named here, in the topology, by [`Inner`].
+    "urn:iki:gonk:space:ui-workspace-family-pages",
 ];
 
 /// `inner` narrowed to the endpoints named in `served`, under an id of its own. Its entries and
@@ -197,6 +211,38 @@ impl Space for Narrowed {
     }
 }
 
+/// `inner`, its topology naming the spaces it encloses that name themselves nothing
+/// (`ikigai_ui::Pages::build` returns an alias over endpoints it does not name), so that
+/// `urn:kernel:topology` gives every space of the workspace page an id of gonk's.
+struct Inner {
+    inner: Arc<dyn Space>,
+    child: &'static str,
+}
+
+impl Space for Inner {
+    fn resolve(&self, request: &Request, scope: &Scope) -> Resolution {
+        self.inner.resolve(request, scope)
+    }
+
+    fn entries(&self) -> Option<Vec<SpaceEntry>> {
+        self.inner.entries()
+    }
+
+    fn id(&self) -> Option<Iri> {
+        self.inner.id()
+    }
+
+    fn topology(&self) -> Topology {
+        let mut topology = self.inner.topology();
+        for child in &mut topology.children {
+            if child.id.is_none() {
+                child.id = Some(space_id(self.child));
+            }
+        }
+        topology
+    }
+}
+
 /// A fixed answer: `body` as `media`, under `title` and `summary`.
 fn fixed(
     id: &'static str,
@@ -227,9 +273,11 @@ fn forward(
     (title, summary): (&'static str, &'static str),
     binding: &'static str,
     media: &'static str,
-    to: fn(&Invocation<'_>) -> Result<String, Error>,
+    to: impl Fn(&Invocation<'_>) -> Result<String, Error> + Send + Sync + 'static,
 ) -> AsyncFnEndpoint {
+    let to = Arc::new(to);
     AsyncFnEndpoint::new(id, move |inv: &Invocation<'_>| -> InvokeFuture<'_> {
+        let to = Arc::clone(&to);
         Box::pin(async move {
             let name = to(inv)?;
             let mut request = Request::new(
@@ -261,33 +309,43 @@ fn forward(
     })
 }
 
-/// `GET /lens/name/{lens}/resource/{+iri}`: the family's lensed page, for a lens in [`LENSES`].
-fn lens_page(inv: &Invocation<'_>) -> Result<String, Error> {
-    let lens = inv.bindings.get("lens").unwrap_or_default();
-    if !LENSES.contains(&lens) {
-        return Err(Error::NotFound(format!(
+/// `lens` unless it is one of [`LENSES`]: not found, in words.
+fn served(lens: &str) -> Result<(), Error> {
+    if LENSES.contains(&lens) {
+        Ok(())
+    } else {
+        Err(Error::NotFound(format!(
             "`{lens}` is not a lens this door serves; it serves {}",
             LENSES.join(", ")
-        )));
+        )))
     }
+}
+
+/// The request's `lens` argument, if it has one, checked against [`LENSES`]: ikigai-ui's
+/// `lens::fold` lets a request's `lens=` replace the lens a screen names, so every route that
+/// forwards its arguments checks it as the path's `{lens}` is checked.
+fn served_lens_argument(inv: &Invocation<'_>) -> Result<(), Error> {
+    if inv.request.args.contains_key("lens") {
+        served(inv.inline_str("lens")?)?;
+    }
+    Ok(())
+}
+
+/// `GET /lens/name/{lens}/resource/{+iri}`: the family's lensed page, for a lens in [`LENSES`]
+/// (the path's and any `lens=` argument's).
+fn lens_page(inv: &Invocation<'_>) -> Result<String, Error> {
+    served(inv.bindings.get("lens").unwrap_or_default())?;
+    served_lens_argument(inv)?;
+    let lens = inv.bindings.get("lens").unwrap_or_default();
     let iri = workspace_iri(inv, "iri")?;
     Ok(format!("{SHELL}page:lens:{lens}:resource:{iri}"))
 }
 
 /// `GET /ui/view/resource/{+iri}`: the resource through [`VIEW_LENS`], as a page.
 fn view_page(inv: &Invocation<'_>) -> Result<String, Error> {
+    served_lens_argument(inv)?;
     let iri = workspace_iri(inv, "iri")?;
     Ok(format!("{SHELL}page:lens:{VIEW_LENS}:resource:{iri}"))
-}
-
-/// `/ui/{artifact}`: the artifact [`ARTIFACTS`] names.
-fn artifact(inv: &Invocation<'_>) -> Result<String, Error> {
-    let file = inv.bindings.get("file").unwrap_or_default();
-    ARTIFACTS
-        .iter()
-        .find(|(_, f, _)| *f == file)
-        .map(|(_, _, name)| name.to_string())
-        .ok_or_else(|| Error::NotFound(format!("`{file}` is not an artifact of the shell")))
 }
 
 /// The `html` target's descriptor with its `submit` rule set to [`SINK_PATH`]: the compiled-in
@@ -326,14 +384,6 @@ fn descriptor() -> AsyncFnEndpoint {
             .verb(Verb::Source)
             .output("application/json"),
     )
-}
-
-/// `text` as HTML text.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 /// The header: where else gonk's pages are.
@@ -377,6 +427,7 @@ fn page() -> AsyncFnEndpoint {
         "gonk-workspace-page",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
+                served_lens_argument(inv)?;
                 let iri = workspace_iri(inv, "iri")?;
                 let name = if waits_for_proof(inv.capability, iri) {
                     format!("{SHELL}page:waiting")
@@ -420,6 +471,7 @@ fn region() -> AsyncFnEndpoint {
         "gonk-workspace-region",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
+                served_lens_argument(inv)?;
                 let iri = workspace_iri(inv, "iri")?;
                 let face = ikigai_ui::workspace::page_screen(inv, iri)?;
                 let get = |name: String| {
@@ -441,7 +493,7 @@ fn region() -> AsyncFnEndpoint {
                     .await?;
                 let mut html = format!(
                     "<template id=\"workspace-title\">{}</template>",
-                    escape(&String::from_utf8_lossy(&title.bytes))
+                    ikigai_fn::html::html_text(&String::from_utf8_lossy(&title.bytes))
                 )
                 .into_bytes();
                 html.extend_from_slice(&screen.bytes);
@@ -494,17 +546,7 @@ fn form_args(
         detail: detail.into(),
     };
     let text = std::str::from_utf8(&body).map_err(|_| bad("the form is not UTF-8"))?;
-    let fields = text
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-            let one = |t: &str| {
-                ikigai_fn::html::percent_decode(t, true).map_err(|_| bad("a bad %-escape"))
-            };
-            Ok((one(k)?, one(v)?))
-        })
-        .collect::<Result<Vec<(String, String)>, Error>>()?;
+    let fields = ikigai_fn::html::form_pairs(text).map_err(|e| bad(&format!("the form: {e}")))?;
     args.remove("content");
     args.remove("content-type");
     for (k, v) in fields {
@@ -578,8 +620,17 @@ pub fn spaces() -> Vec<Arc<dyn Space>> {
     vec![Arc::new(door())]
 }
 
-/// [`spaces`]' one layer.
+/// [`spaces`]' one layer: the `Mount` on [`DOOR`] over the `Level` that holds [`inside`].
 fn door() -> Door {
+    let level = Level::new(space_id(SPACE_IDS[1]), Arc::new(inside()));
+    Door(Mount::new(DOOR, Arc::new(level)).named(space_id(SPACE_IDS[0])))
+}
+
+/// What the level holds, as an endpoint found inside the level resolves names: gonk's own
+/// names, the `Pages` family, gonk's lens lists, and ikigai-ui's space and example lenses
+/// narrowed to [`UI_SERVED`] and [`EXAMPLE_SERVED`]. Public so a test can ask it, as an
+/// endpoint inside would, for a name of ikigai-ui's that is not served.
+pub fn inside() -> Fallback {
     let door = |title, summary| (title, summary);
     let own = EndpointSpace::new()
         .bind(
@@ -663,22 +714,38 @@ fn door() -> Door {
                 "text/html",
                 view_page,
             ),
-        )
-        .bind(
-            UriTemplate::parse(format!("{ARTIFACT_PREFIX}{{file}}")).expect("a template"),
-            forward(
-                "gonk-workspace-artifact",
-                door(
-                    "The shell's base stylesheet and scene renderer",
-                    "ikigai-ui's `base.css` and `scene-renderer.js`, which the shell links \
-                     under `/ui/`.",
+        );
+    // The shell's two artifacts, each under its own name and declared as what it is.
+    let own = ARTIFACTS
+        .iter()
+        .fold(own, |own, &(_, file, inner, media)| {
+            own.bind(
+                Exact::new(format!("{ARTIFACT_PREFIX}{file}")),
+                forward(
+                    if media == "text/css" {
+                        "gonk-workspace-artifact-css"
+                    } else {
+                        "gonk-workspace-artifact-js"
+                    },
+                    if media == "text/css" {
+                        door(
+                            "The shell's base stylesheet",
+                            "ikigai-ui's `base.css`, which the shell links as `/ui/base.css`.",
+                        )
+                    } else {
+                        door(
+                            "The shell's scene renderer",
+                            "ikigai-ui's `scene-renderer.js`, which the shell links as \
+                             `/ui/scene-renderer.js`.",
+                        )
+                    },
+                    "",
+                    media,
+                    move |_| Ok(inner.to_string()),
                 ),
-                "",
-                "text/css",
-                artifact,
-            ),
-        )
-        .named(space_id(SPACE_IDS[2]));
+            )
+        })
+        .named(space_id(SPACE_IDS[3]));
     let family = ikigai_ui::Pages::new(FAMILY, SHELL)
         .workspaces(true)
         .lenses(true)
@@ -688,7 +755,7 @@ fn door() -> Door {
         .session("/auth/session")
         .build()
         .expect("a valid family")
-        .named(space_id(SPACE_IDS[3]));
+        .named(space_id(SPACE_IDS[4]));
     // ★ Where gonk's lenses go (the item lens, proposal 14; the Dashboard lens, proposal 15):
     // bind `urn:iki:ui:lens:name:{lens}` (and its `:query`) here, and its name in `LENSES`.
     let lens_lists = EndpointSpace::new()
@@ -709,24 +776,26 @@ fn door() -> Door {
                 CONTACT_LENSES.to_string(),
             ),
         )
-        .named(space_id(SPACE_IDS[4]));
-    let inside = Fallback::new(vec![
+        .named(space_id(SPACE_IDS[5]));
+    Fallback::new(vec![
         Arc::new(own),
-        Arc::new(family),
+        Arc::new(Inner {
+            inner: Arc::new(family),
+            child: SPACE_IDS[8],
+        }),
         Arc::new(lens_lists),
         Arc::new(Narrowed {
             inner: Box::new(ikigai_ui::space()),
             served: &UI_SERVED,
-            id: SPACE_IDS[5],
+            id: SPACE_IDS[6],
         }),
         Arc::new(Narrowed {
             inner: Box::new(ikigai_ui::lens::examples()),
             served: &EXAMPLE_SERVED,
-            id: SPACE_IDS[6],
+            id: SPACE_IDS[7],
         }),
-    ]);
-    let level = Level::new(space_id(SPACE_IDS[1]), Arc::new(inside));
-    Door(Mount::new(DOOR, Arc::new(level)).named(space_id(SPACE_IDS[0])))
+    ])
+    .named(space_id(SPACE_IDS[2]))
 }
 
 /// Every name inside the level, public or not, with its endpoint: what the door lists of the

@@ -702,25 +702,38 @@ fn content_type(response: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Every link and form of the page, followed and submitted the way a browser does: each link a
-/// GET (a page it links is HTML), each `method="get"` form a GET with its fields in the query,
-/// once per option of its chooser, each `method="post"` form a POST of its fields as a form.
-/// None answers 404, and a page answers HTML.
+/// Every link and form of the page, followed and submitted the way a browser does. The page is
+/// what a browser holds: the shell a navigation gets (the session cookie, no proof), with the
+/// region `web/workspace.js` fetches signed put where the note was. Each link is a navigation or
+/// a subresource load, so it carries the cookie alone, and answers 200 (a page it links is HTML
+/// in the shell). Each `method="get"` form is a navigation too, with its fields in the query,
+/// once per option of its chooser, and answers 200. Each `method="post"` form is posted as the
+/// shell posts it today, with the cookie alone, and answers exactly 403 (saving waits on ledger
+/// #4771); posted signed, as the host fetch hook will, from a fresh region each time (so its
+/// `if-version` is the latest), it answers exactly 200.
 #[test]
 fn every_link_and_form_on_the_page_works_as_a_browser_uses_it() {
     let g = gonk();
     let (alice, at_alice) = person(&g, "alice");
     let ws = save(&g, &alice, &at_alice, "Alice's desk");
-    let (status, page) = get(&g, &path_of(&ws), Some(&at_alice), true);
-    assert_eq!(status, 200, "{page}");
+    let (status, shell) = get(&g, &path_of(&ws), Some(&at_alice), false);
+    assert_eq!(status, 200, "{shell}");
+    assert!(shell.contains("data-workspace-pending"), "{shell}");
+    let region_path = format!("/workspace-region/resource/{ws}");
+    let region = |g: &Gonk| {
+        let (status, region) = get(g, &region_path, Some(&at_alice), true);
+        assert_eq!(status, 200, "{region}");
+        region
+    };
+    let page = format!("{shell}{}", region(&g));
     let mut links = 0;
     for href in attrs(&page, "href").into_iter().chain(attrs(&page, "src")) {
         if href.starts_with('#') || !href.starts_with('/') {
             continue;
         }
         links += 1;
-        let (status, body) = get(&g, &href, Some(&at_alice), true);
-        assert_eq!(status, 200, "`{href}`: {body}");
+        let (status, body) = get(&g, &href, Some(&at_alice), false);
+        assert_eq!(status, 200, "`{href}`, the cookie alone: {body}");
         if href.starts_with("/lens/") || href.starts_with("/ui/view/") {
             assert!(
                 content_type(&body).starts_with("text/html"),
@@ -736,17 +749,20 @@ fn every_link_and_form_on_the_page_works_as_a_browser_uses_it() {
         links >= 5,
         "the page links its stylesheets and scripts: {links}"
     );
-    let forms = forms(&page);
+    let drawn = forms(&page);
     assert!(
-        !forms.is_empty(),
+        drawn.iter().any(|f| f.method == "get") && drawn.iter().any(|f| f.method == "post"),
         "the page draws the chooser and the layout forms"
     );
     let mut lenses_offered = std::collections::BTreeSet::new();
-    for form in &forms {
-        let action = if form.action.is_empty() {
-            path_of(&ws)
-        } else {
-            form.action.clone()
+    let (mut gets, mut posts) = (0, 0);
+    for form in &drawn {
+        let action = |form: &Form| {
+            if form.action.is_empty() {
+                path_of(&ws)
+            } else {
+                form.action.clone()
+            }
         };
         for fields in &form.submissions {
             for (k, v) in fields {
@@ -754,24 +770,58 @@ fn every_link_and_form_on_the_page_works_as_a_browser_uses_it() {
                     lenses_offered.insert(v.clone());
                 }
             }
-            let (status, body) = if form.method == "post" {
-                post(&g, &action, &at_alice, true, FORM, &urlencode(fields))
-            } else {
-                let sep = if action.contains('?') { '&' } else { '?' };
-                get(
+            if form.method == "post" {
+                let (status, body) = post(
                     &g,
-                    &format!("{action}{sep}{}", urlencode(fields)),
-                    Some(&at_alice),
-                    true,
-                )
-            };
-            assert!(
-                status != 404 && status < 500,
-                "form `{action}` ({}) with {fields:?} answers {status}: {body}",
-                form.method
-            );
+                    &action(form),
+                    &at_alice,
+                    false,
+                    FORM,
+                    &urlencode(fields),
+                );
+                assert_eq!(
+                    status,
+                    403,
+                    "form `{}` with {fields:?}, the cookie alone: {body}",
+                    action(form)
+                );
+                // Signed, as the host fetch hook will send it, to the layout the form was drawn
+                // over: that layout saved again as the newest version (an earlier submission
+                // changed it), at the version a region drawn now carries.
+                save(&g, &alice, &at_alice, "Alice's desk");
+                let latest = forms(&region(&g))
+                    .iter()
+                    .flat_map(|f| f.submissions.iter().flatten())
+                    .find(|(k, _)| k == "if-version")
+                    .map(|(_, v)| v.clone());
+                let fields: Vec<(String, String)> = fields
+                    .iter()
+                    .map(|(k, v)| match (k.as_str(), &latest) {
+                        ("if-version", Some(now)) => (k.clone(), now.clone()),
+                        _ => (k.clone(), v.clone()),
+                    })
+                    .collect();
+                let fields = &fields;
+                let (status, body) =
+                    post(&g, &action(form), &at_alice, true, FORM, &urlencode(fields));
+                assert_eq!(
+                    status,
+                    200,
+                    "form `{}` with {fields:?}, signed: {body}",
+                    action(form)
+                );
+                posts += 1;
+            } else {
+                let action = action(form);
+                let sep = if action.contains('?') { '&' } else { '?' };
+                let path = format!("{action}{sep}{}", urlencode(fields));
+                let (status, body) = get(&g, &path, Some(&at_alice), false);
+                assert_eq!(status, 200, "form `{path}`, the cookie alone: {body}");
+                gets += 1;
+            }
         }
     }
+    assert!(gets > 0 && posts > 0, "{gets} navigations, {posts} posts");
     // The chooser offers exactly the lenses this door serves.
     assert_eq!(
         lenses_offered
@@ -830,7 +880,83 @@ fn every_lens_offered_is_served_and_no_other() {
             true,
         );
         assert_eq!(status, 404, "`{lens}` is not served: {body}");
+        // ikigai-ui's `lens::fold` lets a request's `lens=` replace the screen's lens: the
+        // query form is checked as the path's is, on both routes, anonymous and signed in.
+        for path in [
+            format!("/lens/name/graph/resource/urn:iki:ledger:default:items?lens={lens}"),
+            format!("/lens/name/contact-list/resource/{any}?lens={lens}"),
+            format!("/ui/view/resource/urn:iki:ledger:default:items?lens={lens}"),
+            format!("/ui/view/resource/{any}?lens={lens}"),
+        ] {
+            for (token, signed) in [(None, false), (Some(at_alice.as_str()), true)] {
+                let (status, body) = get(&g, &path, token, signed);
+                assert_eq!(
+                    status,
+                    404,
+                    "`{path}` ({}): {body}",
+                    if signed { "signed in" } else { "anonymous" }
+                );
+                assert!(
+                    body.contains("is not a lens this door serves"),
+                    "`{path}`: {body}"
+                );
+            }
+        }
     }
+    // A served lens in the query is still served.
+    for lens in LENSES {
+        let path = format!("/ui/view/resource/{any}?lens={lens}");
+        let (status, body) = get(&g, &path, Some(&at_alice), true);
+        assert_eq!(status, 200, "`{path}`: {body}");
+    }
+}
+
+/// ★ Inside the level, ikigai-ui's space and its example lenses are narrowed to what the page
+/// draws with: an endpoint found inside the level asks the level's space for every other name
+/// they bind (each one that ikigai-ui's own space answers by that endpoint) and is answered by
+/// none. A `Narrowed` that served all of its inner space would answer each.
+#[test]
+fn inside_the_level_no_name_of_ikigai_ui_beyond_the_served_lists_resolves() {
+    use ikigai_core::{Resolution, Scope, Space};
+    use ikigai_gonk::workspace_page::{inside, EXAMPLE_SERVED, UI_SERVED};
+    let level = inside();
+    let mut asked = Vec::new();
+    for (space, served) in [
+        (
+            Box::new(ikigai_ui::space()) as Box<dyn Space>,
+            &UI_SERVED[..],
+        ),
+        (Box::new(ikigai_ui::lens::examples()), &EXAMPLE_SERVED[..]),
+    ] {
+        let mut from_this = 0;
+        for entry in space.entries().expect("ikigai-ui lists its names") {
+            let endpoint = entry.endpoint.as_str().to_string();
+            if served.contains(&endpoint.as_str()) {
+                continue;
+            }
+            let request = Request::new(Verb::Source, Iri::parse(concrete(&entry.pattern)).unwrap());
+            // Only a name ikigai-ui itself answers by this endpoint says anything here.
+            match space.resolve(&request, &Scope::empty()) {
+                Resolution::Hit(hit) if hit.endpoint.name() == endpoint => {}
+                _ => continue,
+            }
+            if let Resolution::Hit(hit) = level.resolve(&request, &Scope::empty()) {
+                assert_ne!(
+                    hit.endpoint.name(),
+                    endpoint,
+                    "`{}` is served inside the level by `{endpoint}`, which is not in the list",
+                    request.target
+                );
+            }
+            asked.push(endpoint);
+            from_this += 1;
+        }
+        assert!(from_this > 0, "asked for at least one name of each space");
+    }
+    assert!(
+        asked.iter().any(|a| a.starts_with("ui-lens-")),
+        "an example lens not served was asked for: {asked:?}"
+    );
 }
 
 /// A pane's "Open alone" is a lensed view as a page (`Pages::lenses`): the shell, titled by the
@@ -1018,4 +1144,50 @@ fn revert_through_the_route_saves_the_earlier_version_as_the_next() {
         "to-version=2&if-version=3",
     );
     assert_eq!(status, 403, "unsigned: {body}");
+}
+
+/// The shell's artifacts answer as what they are: each stylesheet `text/css`, each script
+/// `text/javascript`, the two the workspace page routes (`/ui/base.css`,
+/// `/ui/scene-renderer.js`) as the shared ones do.
+#[test]
+fn the_shells_artifacts_answer_as_what_they_are() {
+    let g = gonk();
+    for (path, media) in [
+        ("/ui/base.css", "text/css"),
+        ("/ui/scene-renderer.js", "text/javascript"),
+        ("/ui/tokens.css", "text/css"),
+        ("/ui/shell.js", "text/javascript"),
+        ("/ui/htmx", "text/javascript"),
+    ] {
+        let (status, response) = get(&g, path, None, false);
+        assert_eq!(status, 200, "`{path}`: {response}");
+        assert!(
+            content_type(&response).starts_with(media),
+            "`{path}` is {media}: {}",
+            content_type(&response)
+        );
+    }
+    // Cached as the shared ones are, for the same caller: the two routed through the door's
+    // `artifact` names answer the `Cache-Control` `/ui/tokens.css` answers.
+    let (_alice, at_alice) = person(&g, "alice");
+    let cache = |path: &str, token: Option<&str>| {
+        let (_, response) = get(&g, path, token, false);
+        response
+            .lines()
+            .find(|l| l.to_ascii_lowercase().starts_with("cache-control:"))
+            .map(|l| l.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    for token in [None, Some(at_alice.as_str())] {
+        let shared = cache("/ui/tokens.css", token);
+        eprintln!("signed in: {}, /ui/tokens.css: {shared}", token.is_some());
+        for path in [
+            "/ui/base.css",
+            "/ui/scene-renderer.js",
+            "/ui/shell.js",
+            "/ui/htmx",
+        ] {
+            assert_eq!(cache(path, token), shared, "`{path}`");
+        }
+    }
 }

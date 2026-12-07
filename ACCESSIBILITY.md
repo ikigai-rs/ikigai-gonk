@@ -418,10 +418,10 @@ workspace goes (`data-workspace-pending`), which `web/workspace.js` replaces wit
 
 | Check | Result | Evidence |
 |---|---|---|
-| axe (WCAG 2.2 A/AA tags), light theme, the loaded workspace | Pass | `tests/browser/workspace_page_4577.mjs` (Chromium through Playwright 1.64.0, `@axe-core/playwright` 4.13.0, Deno 2.9.7, Chromium build 1248), signed in with a virtual passkey, after the panes arrive |
-| axe, dark theme | Pass | the same run, `?theme=dark` |
-| axe, high-contrast theme | Pass | the same run, `?theme=high-contrast` |
-| The title names the workspace once it loads | Pass | the same run: `document.title` is the workspace's label after the signed fetch; `tests/workspace_page_4577.rs` for the region's title |
+| axe (WCAG 2.2 A/AA tags), light theme, the loaded workspace | Pass | CI's axe job: `examples/axe_site.rs` writes `workspace.html` (the workspace drawn as its owner's signed read draws it) and ikigai-ui's `axe.yml` checks it in every theme under light, dark and more-contrast media. Also a local run of `tests/browser/workspace_page_4577.mjs` (Playwright 1.64.0, `@axe-core/playwright` 4.13.0, Deno 2.9.7, Chromium build 1248), signed in with a virtual passkey; it fails if the panes have not arrived before axe runs |
+| axe, dark theme | Pass | CI's axe job (`workspace.html`, dark), and the same local run, `?theme=dark` |
+| axe, high-contrast theme | Pass | CI's axe job (`workspace.html`, more-contrast), and the same local run, `?theme=high-contrast` |
+| The title names the workspace once it loads | Pass | the same run: `document.title` is the workspace's label after the signed fetch (`tests/browser/workspace_page_4577.mjs`, the check "the title is the workspace's", which reads the region's `<template id="workspace-title">` as `web/workspace.js` sets it) |
 | Loading the workspace does not move focus (as the Dashboard's Cache tab) | Pass | the same run: `document.activeElement` is `body` after the panes arrive |
 | A failure to load is said where the workspace goes and announced in the shell's status region (`role="status"`) | Pass | the same run: a missing workspace of one's own; the sentence and `#status` carry the same words |
 | Another person's workspace shows nothing of it | Pass | the same run (403) and `tests/workspace_page_4577.rs` |

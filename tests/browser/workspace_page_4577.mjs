@@ -153,7 +153,13 @@ try {
   // axe on the loaded workspace, in each theme.
   for (const theme of ["light", "dark", "high-contrast"]) {
     await page.goto(`${base}/workspace/${ws}?theme=${theme}`);
-    await page.getByText("Second pane").first().waitFor({ timeout: 15000 }).catch(() => {});
+    // axe runs only on the loaded workspace: a load that times out fails here, never lets axe
+    // check the waiting note in its place.
+    const loaded = await page.getByText("Second pane").first().waitFor({ timeout: 15000 })
+      .then(() => true, (error) => error);
+    check(loaded === true, `the ${theme} workspace loads before axe runs: ${loaded}`);
+    if (loaded !== true) continue;
+    check(await page.locator("[data-workspace-pending]").count() === 0, `the ${theme} note is gone before axe runs`);
     const { violations } = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
       .analyze();

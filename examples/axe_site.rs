@@ -940,7 +940,8 @@ fn main() {
         faces: vec!["demo".to_string(), "intake".to_string()],
         // The inquiry client's header link, for the fixture's anonymous holder of its token.
         inquiry: Some(inquiry_host::OWNER.to_string()),
-        workspaces: None,
+        // Ledger #4577: a workspace to draw as a page (`workspace.html` below), in memory.
+        workspaces: Some(ikigai_gonk::workspace_store::Versions::in_memory()),
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [
@@ -1019,6 +1020,7 @@ fn main() {
         public_origin: None,
     };
     let edge = doors::edge_config(door.clone());
+    let drawn = Arc::clone(&http);
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
             http,
@@ -1116,6 +1118,27 @@ fn main() {
         "text/html; charset=utf-8",
         framed,
     ));
+    // Ledger #4577: a workspace as a page, as a signed-in person's browser shows it once
+    // `web/workspace.js` has fetched it signed (a static site has no sign-in, so the page is
+    // drawn with the fixture's root capability: the shell over the workspace, its panes the
+    // contact lenses), with the shell's artifacts at the paths it links them.
+    bodies.push((
+        "workspace.html".to_string(),
+        "text/html; charset=utf-8",
+        workspace_page(&drawn),
+    ));
+    for (name, media) in [
+        ("ui/base.css", "text/css"),
+        ("ui/scene-renderer.js", "text/javascript"),
+        ("ui/tokens.css", "text/css"),
+        ("ui/shell.js", "text/javascript"),
+        ("ui/htmx", "text/javascript"),
+        ("static/workspace.js", "text/javascript"),
+    ] {
+        let (status, body) = get(addr, &format!("/{name}"));
+        assert_eq!(status, 200, "/{name}");
+        bodies.push((name.to_string(), media, body));
+    }
     // A browser asks for one on every first load; the checker fails on a 404 in the console.
     bodies.push(("favicon.ico".to_string(), "image/x-icon", Vec::new()));
     // Ledger #3841: every page names its session answer, and the shell reads it on load. The
@@ -1131,4 +1154,35 @@ fn main() {
         .collect();
     ikigai_ui::testkit::site::write(&out, &files).expect("the site");
     println!("{} pages in {}", PAGES.len(), out.display());
+}
+
+/// The workspace page (ledger #4577) for a workspace saved in the fixture's store: the page
+/// `GET /workspace/{+iri}` answers a browser that holds the workspace's read, which here is the
+/// fixture's root capability (the page is the same for its owner's signed read).
+fn workspace_page(http: &Kernel) -> Vec<u8> {
+    let ws = "urn:iki:ui:workspace:person:urn:person:axe:name:desk";
+    let atom = r#"{"label":"Axe desk","layout":{"split":"row","children":[{"share":400,"pane":"a"},{"share":600,"pane":"b"}]},"panes":{"a":{"label":"First pane","content":"lens:contact-graph:resource:urn:iki:ui:example:graph:contact"},"b":{"label":"Second pane","content":"lens:contact-list:resource:urn:iki:ui:example:graph:contact"}}}"#;
+    block_on(
+        http.issue(
+            Request::new(Verb::Sink, Iri::parse(ws).expect("an IRI"))
+                .with_arg("content", ArgRef::Inline(atom.as_bytes().to_vec())),
+            &Capability::root(),
+        ),
+    )
+    .expect("the workspace saves");
+    let page = block_on(http.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse(format!("urn:iki:gonk:ui:door:page:workspace:{ws}")).expect("an IRI"),
+        ),
+        &Capability::root(),
+    ))
+    .expect("the workspace page");
+    let html = page.bytes.to_vec();
+    let text = String::from_utf8_lossy(&html);
+    assert!(
+        text.contains("Second pane") && !text.contains("data-workspace-pending"),
+        "the workspace drawn, not the note: {text}"
+    );
+    html
 }

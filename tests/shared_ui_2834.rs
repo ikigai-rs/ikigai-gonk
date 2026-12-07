@@ -192,8 +192,13 @@ fn every_page_links_the_shared_files_in_order_and_pins_htmx() {
             "<script defer='defer' integrity='{}' src='/static/htmx.min.js'></script>",
             ikigai_ui::HTMX_INTEGRITY
         ));
+        // The proof client gonk.js uses comes just before it (ledger #4577).
+        let proof = at("<script defer='defer' src='/static/proof.js'></script>");
         let own = at("<script defer='defer' src='/static/gonk.js'></script>");
-        assert!(shell < htmx && htmx < own, "{path}: {page}");
+        assert!(
+            shell < htmx && htmx < proof && proof < own,
+            "{path}: {page}"
+        );
     }
 }
 
