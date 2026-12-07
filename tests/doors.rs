@@ -343,6 +343,7 @@ fn the_http_door_grants_its_ledgers_to_loopback_and_nothing_more() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let cap = doors::http_cap(door.clone());
     let edge = doors::edge_config(door.clone());
@@ -512,6 +513,7 @@ fn the_public_http_door_cannot_reach_the_backup_family() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
@@ -607,6 +609,7 @@ fn the_http_door_takes_the_librarys_edge_bounds() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     });
     assert_eq!(config.header_timeout, ikigai_web::DEFAULT_HEADER_TIMEOUT);
     assert_eq!(config.body_timeout, ikigai_web::DEFAULT_BODY_TIMEOUT);
@@ -776,6 +779,7 @@ fn every_route_the_http_door_serves_is_a_gonk_path() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     }));
     assert!(!config.routes.routes.is_empty());
     for route in &config.routes.routes {
