@@ -742,7 +742,7 @@ library unchanged. Three checks are new:
    reaches `urn:iki:gonk:passkey:{op}` (the open question in the Tokens table).
 7. **Every CLI command that touches identity**, run as the built binary in a subprocess with
    its stdout, stderr, exit status and the files after: `passkey list`, `passkey invite`
-   (by grant and `--person`), `passkey revoke`, `passkey logout`, `passkey logout-all`,
+   (by grant and `--person`), `passkey revoke`, `passkey logout` (which ends every session of a passkey),
    `passkey remove-grant`, `passkey attach`, `passkey grant add`, `passkey grant remove`,
    `client add`, `client list`, `client remove`, `client refresh` (with and without
    `--write`) and `grant set`, each in its success case and in each refusal its parser or
@@ -792,79 +792,145 @@ short draft too.
 
 ### Draft: item 0, snapshots before anything moves
 
-> **Snapshot gonk's identity routes, stored files and CLI output before the extraction**
+> **Snapshot gonk's identity routes, refusals, stored files, logs, QUIC map and CLI output
+> before the extraction**
 >
-> Repository: `ikigai-rs/ikigai-gonk`. Design: `docs/design/identity-library.md`, "Proof of no
-> change in behavior", points 2, 3 and 5.
+> Repository: `ikigai-rs/ikigai-gonk`, a branch from `main`. One pull request with green CI
+> (`cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test`); never merge it.
 >
-> Add a test-only clock and `Rng` seam to `src/identity.rs`, with no change to what a running
-> server does. Drive the sequence in point 2 with a software authenticator. Commit three kinds
-> of snapshot: each `/auth/{op}` answer (status, headers, body), the five identity files after
-> each step byte for byte, and the CLI output of `passkey list`, `passkey invite`,
-> `passkey revoke` and `grant set`. Random values are replaced by stable names.
+> Add one `pub`, `#[doc(hidden)]` constructor, `Passkeys::with_random(layout, port, now,
+> random)`, and route the three `getrandom::fill` calls in `src/identity.rs` through it;
+> `Passkeys::new_at` passes the OS source, so a running server does exactly what it did. Then
+> add snapshot tests, committed with their expected files under `tests/snapshots/identity/`:
+> every `/auth/{op}` answer in a fixed sequence (status, headers, body); one request per
+> refusal the door or the passkey resource makes; the identity files, the backups and their
+> modes after each step, byte for byte; the access-log entries and stderr lines; the QUIC
+> certificate map's resolved grants; and every `passkey`, `client` and `grant set` command
+> as a subprocess. Random values and stamps are replaced by stable names.
 >
-> Done when CI is green, the snapshots are committed, and no existing test file changes.
+> Done when CI is green, the snapshots are committed, and no existing test file changes
+> (`git diff --stat origin/main -- tests/` shows only added files).
 
 ### Draft: item 1, the library lands with its tests
 
 > **`ikigai-identity`: people, passkeys, grants, sessions, invites and the session proof as a
 > library**
 >
-> Repository: `ikigai-rs/ikigai-cli` (decision 1), a new crate beside `ikigai-passkey`.
-> Design: `ikigai-gonk` `docs/design/identity-library.md`.
+> Repository: `ikigai-rs/ikigai-cli`, a branch from `main`. A new crate, `crates/ikigai-identity`
+> beside `ikigai-passkey`, with its OWN version line, `version = "0.1.0"` (not
+> `version.workspace = true`). One pull request with green CI; never merge it, never publish.
+> Names are singular with the type first; every partition is by a named key (`PersonId`,
+> `CredentialId`, `SessionHash`, `GrantName`, `InviteHash`); American spelling.
 >
-> Move the logic of `ikigai-gonk`'s `src/identity.rs`, and the identity half of `src/quic.rs`
-> (`Layout`'s identity paths, the locks, `write_private`, the certificate map, grant storage),
-> into a new crate with the API in the design note's "The API" section: `Host`,
-> `Identity::open`, `authenticate` (authentication only, no scopes), `scopes` (with the write
-> bound applied), `gate`, `proven`, the ceremonies, and the operator functions. Every gonk-specific spelling is a
-> `Host` field: the state directory, the IRI namespace, the cookie name, the sites, the bounds,
-> the `ScopePolicy` and the `AuditSink`. The crate depends on `ikigai-passkey` for assertion
-> verification and reimplements none of it. It depends on `ikigai-core` for `Capability` and
-> the principal limits that `principal_refusal` checks today; it does not depend on
-> `ikigai-log` (the host builds its log entries in its `AuditSink`). It runs no kernel server
-> and serves no route.
+> **What moves.** From `ikigai-gonk` at the commit named in this item's filing: the logic of
+> `src/identity.rs` (people, passkeys, the relying-party `Site`, sealed single-use
+> challenges, registration by invite, login, re-assertion, sessions with their idle,
+> absolute and write bounds, the session proof and its nonces, invites, revoke, attach, grant
+> add and remove, `passkeys.log`); from `src/quic.rs` the state-directory paths, the per-file
+> `flock` locks (order: clients, grants, invites), `write_private` (temporary, `sync_all`,
+> rename, `0600`), `read_object`, the certificate map of `clients.json` (`parse_enrolment`,
+> `enrol`, `unenrol`, `rotate_enrolment`, `remove_client`), `put_grant`; from `src/refresh.rs`
+> `respell_exec`; and `src/file_cache.rs`. Copy, do not change: every rule, limit and message
+> stays as it is.
 >
-> Done when the crate builds and its tests pass in the workspace's CI. The tests are:
-> - `src/identity.rs`'s unit tests, ported.
-> - The per-tag upgrade fixtures listed in the design note, each asserting the migrated bytes,
->   the backups, and a second open that writes nothing.
-> - The token tests in the note's Tokens section, including the two-host isolation test.
-> - A test that `Host { iri: gonk's IriScheme, cookie_name: "gonk_session", … }` produces
->   the exact IRIs, cookies and file bytes that gonk's snapshots (item 0) hold.
+> **Rules.** Reimplement nothing `ikigai-passkey` (`verify`, `RegisteredCredential`,
+> `Assertion`, `Policy`), `ikigai-web` (`with_headers`, `EndpointHeader::SetCookie`) or
+> `ikigai-sign` provide. Depend on `ikigai-core` for `Capability` and the principal limits;
+> do not depend on `ikigai-log`. Run no kernel server and serve no route. Everything a host
+> decides is a field of one `Host`: `state_dir`, `iri` (an `IriScheme` of prefixes),
+> `cookie_name`, `local_site` and `public_site: Option<Site>`, `config_prefix` (only to name a
+> key in a refusal), `cli_name`, `log_prefix` and `log_prefix_short`, `proof_header` and the
+> proof's domain separator, `bounds` (`Bounds::parse(config_prefix, max_hours, idle_minutes)`:
+> 1 to 720 h, default 12; idle 1 min to the absolute end, default 60; the write bound derived
+> as `min(max, 12 h)`), `scope_policy: Arc<dyn ScopePolicy>` (`keeps_past_write_bound`,
+> `keeps_without_proof`, `refuse`, `respelling`), `audit: Option<Arc<dyn AuditSink>>` and
+> `random: Arc<dyn Random>`. A session caches authentication, never authority:
+> `Identity::authenticate` returns who, which passkey, the bounds and whether a proof key is
+> bound, and no scope; it resolves the grant only to compute the lifetime, returns an error
+> and touches nothing when that fails, then ends an expired session, and only then advances
+> the idle clock. `Identity::scopes` re-reads `grants.json` at each call and applies the write
+> bound to the grant's scopes; `gate` applies the proof gate. The operator's operations are
+> free functions in `operator`, over `&Host`. Errors are typed (`IdentityError`), and their
+> `Display` renders today's sentences byte for byte from `cli_name` and `config_prefix`.
 >
-> Not published until item 2 is green (decision 8). gonk is not changed in this item.
+> **Tests.** Port `src/identity.rs`'s unit tests and the tests named
+> `passkey_sessions_1824`, `session_proof_4543`, `session_body_4542`,
+> `session_body_routes_4594`, `write_lapse_3841`, `invite_redeem_race_2777`,
+> `invite_scope_3401` and `public_origin_4367`, as far as they test the library and not a
+> route. Add: the exact `Set-Cookie` bytes for each site; that no token or invite code
+> appears in any file, only its SHA-256; two `Host`s over two state directories, where a
+> cookie of one does not authenticate at the other and an invite of one does not register at
+> the other; and that a `Host` with gonk's values produces the IRIs, cookies and file bytes
+> in gonk's item 0 snapshots (copied into this crate's `tests/snapshots/`).
+>
+> ## Upgrade from older versions
+>
+> The crate reads every shape any `ikigai-gonk` release (`ledger-v0.18.0` to
+> `ledger-v0.27.2`) wrote, through this chain, in this order, in `Identity::open` and before
+> every operator write: the exec respelling over `grants.json` (`urn:cap:exec:git` and
+> `urn:cap:exec:gh` to their `read` spellings, through `ScopePolicy::respelling`, backup
+> `grants.json.bak-<stamp>-exec-split`); people over `clients.json` (each passkey without a
+> `person` gets one, grants mirrored onto the passkey, backup `clients.json.before-people`
+> once, or `clients.json.before-people-<stamp>` on a re-upgrade); sessions format 1 to 2
+> (backup `sessions.json.format-1.bak` once). Each step is idempotent (a second run writes
+> nothing, checked by bytes and mtime) and atomic (temporary, sync, rename, under the file's
+> lock). Fixtures, one directory per shape under `tests/fixtures/tag/`: `ledger-v0.18.0`,
+> `ledger-v0.20.0`, `ledger-v0.21.6`, `ledger-v0.21.7`, `ledger-v0.25.0`, `ledger-v0.25.1`,
+> `ledger-v0.26.2`, `ledger-v0.26.3`, `ledger-v0.27.2`, a public-site enrollment, and torn
+> files (an empty `clients.json`, `log_seen` past the log's end, an unknown sessions format).
+> Each test asserts the migrated bytes, the backups, a second open that writes nothing, and
+> that the fixture's sessions still authenticate with unchanged token hashes. Port
+> `a_crash_between_backup_and_rename_finishes_at_the_next_start` and
+> `a_re_upgrade_names_a_fresh_backup` and run them from each fixture.
+>
+> Done when the crate builds and its tests pass in the workspace's CI. `ikigai-gonk` is not
+> changed in this item.
 
 ### Draft: item 2, gonk adopts it
 
 > **gonk adopts `ikigai-identity` with no change in behavior**
 >
-> Repository: `ikigai-rs/ikigai-gonk`. Depends on item 1 and item 0 (the snapshots). The
-> adoption is proved on a branch against the crate as item 1 left it, then the crate is
-> published, then this branch pins the published version and merges.
+> Repository: `ikigai-rs/ikigai-gonk`, a branch from `main`. One pull request with green CI
+> (`cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test`); never merge it. It
+> needs the item 0 snapshots on `main` and `ikigai-identity` published as a pre-release. No
+> git or path dependency: the branch pins `ikigai-identity = "=0.1.0-rc.1"` and is proved
+> green against it; after the owner publishes `0.1.0` from the same source, the branch
+> re-pins `ikigai-identity = "0.1.0"`, is green again, and is handed back. gonk's version line
+> takes a patch bump (no behavior change).
 >
-> Replace the bodies in `src/identity.rs` with calls into `ikigai-identity`, built from one
-> `Host` in `main.rs` and `doors.rs`:
-> - `state_dir` is `<config home>/gonk`, `iri` is gonk's prefixes (`urn:iki:gonk:person:id:`,
->   `urn:iki:gonk:passkey:`, `urn:iki:host:gonk:client:` and the legacy client prefix) and
->   `cookie_name` is `gonk_session`.
-> - The sites come from `gonk.port` and `gonk.http.public_origin`, and the bounds from
->   `gonk.http.session_*`.
-> - `ScopePolicy` is gonk's `read_only`, `split_unproven` and `grant_refusal` rules, and
->   `AuditSink` is `access::Record`.
+> **What changes.** `src/identity.rs` becomes an ADAPTER: every `pub` name and signature it
+> has today stays (`Passkeys`, `Passkeys::new` and `new_at`, `invite(layout, grant, scopes,
+> force, minutes, now)`, `revoke`, `end_sessions`, `attach`, `add_grant`, `remove_grant`,
+> `grant_changes`, `resolve_person`, `passkey_people`, `former_principals`, the `Passkeys`
+> methods `logout_credential`, `reassert_options`, `add_grant_preview`, `check_label`,
+> `invite_grant`, `labels`, `none_enrolled`, `credentials_of`, `bound`, and the rest), each
+> body a call into `ikigai-identity`, and `GrantChange` in both `identity` and `quic` kept as
+> aliases of `GrantLogLine` and `GrantDiff`. Tests call these 53 + 94 times, so re-exports
+> alone cannot keep them compiling. The identity half of `src/quic.rs` calls the library the
+> same way. One `Host` is built in `src/main.rs`: `state_dir` `<config home>/gonk`; `iri`
+> `urn:iki:gonk:person:id:`, `urn:iki:gonk:passkey:`, `urn:iki:host:gonk:client:` and the
+> legacy `urn:iki:gonk:client:`; `cookie_name` `gonk_session`; the sites from `gonk.port` and
+> `gonk.http.public_origin`; `config_prefix` `gonk.`; `cli_name` `ikigai-gonk`; the log
+> prefixes `ikigai-gonk:` and `gonk:`; `proof_header` `gonk-proof` and separator
+> `gonk-proof-1`; the bounds from `gonk.http.session_max_hours` and
+> `gonk.http.session_idle_minutes`; a `ScopePolicy` of gonk's `read_only`, `split_unproven`,
+> `grant_refusal` and `exec_respelling`; an `AuditSink` that builds the `ikigai_log::Entry`
+> lines `access::Record` writes today. `doors::http_proven_identity` and `proof_gated` call
+> `authenticate`, `scopes`, the workspace scopes (only when the grant writes somewhere),
+> `proven` and `gate`, in that order. Unchanged: routes, pages, `web/gonk.js`, CLI words,
+> `src/grants.rs`, `person_claims`, the layers-view re-keying, `minter` and the QUIC door.
 >
-> `doors::http_proven_identity` and `proof_gated` call `authenticate`, `scopes`, `proven` and
-> `gate` in the order the design note gives. gonk's routes, pages, CLI words, grant
-> computation (`grants.rs`), `person_claims` and layers-view migrations are unchanged.
-> Re-exports alone cannot keep the tests compiling, because the library's signatures differ
-> from today's: the tests call `identity::invite(` 53 times in 41 files and
-> `Passkeys::new` or `Passkeys::new_at` 94 times in 79 files (counted by `grep` over
-> `tests/` at `387eab7`). So `src/identity.rs` becomes an ADAPTER with today's names and
-> signatures (`Passkeys`, `invite(layout, grant, scopes, force, minutes, now)`, and the rest),
-> each body a call into `ikigai-identity`. Item 3 deletes the adapter once no caller needs it.
+> ## Upgrade from older versions
 >
-> Done when CI is green with no edit to an existing test file (`git diff --stat tests/` shows
-> only additions), and every snapshot from item 0 is byte for byte unchanged.
+> A gonk upgraded across this change runs the library's chain where it ran its own: the exec
+> respelling, then people, then sessions, at start and before every operator write, with the
+> same backups under the same names. Its upgrade tests (`tests/upgrade_from_tags.rs`, the
+> `tests/fixtures/sessions_4543/` sessions) run unedited and pass. A downgrade to the release
+> before this one reads the files this one writes, because the bytes are the same: the
+> item 0 file snapshots prove it.
+>
+> Done when CI is green with no edit to an existing test file (`git diff --stat origin/main
+> -- tests/` shows only additions) and every item 0 snapshot is byte for byte unchanged.
 
 ## What a second host must supply
 
