@@ -1020,7 +1020,7 @@ fn main() {
         public_origin: None,
     };
     let edge = doors::edge_config(door.clone());
-    let drawn = Arc::clone(&http);
+    let drawn = (Arc::clone(&http), door.anonymous.clone());
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
             http,
@@ -1125,7 +1125,7 @@ fn main() {
     bodies.push((
         "workspace.html".to_string(),
         "text/html; charset=utf-8",
-        workspace_page(&drawn),
+        workspace_page(&drawn.0, &drawn.1),
     ));
     for (name, media) in [
         ("ui/base.css", "text/css"),
@@ -1157,9 +1157,10 @@ fn main() {
 }
 
 /// The workspace page (ledger #4577) for a workspace saved in the fixture's store: the page
-/// `GET /workspace/{+iri}` answers a browser that holds the workspace's read, which here is the
-/// fixture's root capability (the page is the same for its owner's signed read).
-fn workspace_page(http: &Kernel) -> Vec<u8> {
+/// `GET /workspace/{+iri}` answers its owner's signed read, drawn under the fixture's anonymous
+/// grant and the owner's workspace read (`urn:cap:ui:workspace:read:person:{owner}`). Like a
+/// person's session, it holds no read of the example graph, so the panes say that it is withheld.
+fn workspace_page(http: &Kernel, anonymous: &[String]) -> Vec<u8> {
     let ws = "urn:iki:ui:workspace:person:urn:person:axe:name:desk";
     let atom = r#"{"label":"Axe desk","layout":{"split":"row","children":[{"share":400,"pane":"a"},{"share":600,"pane":"b"}]},"panes":{"a":{"label":"First pane","content":"lens:contact-graph:resource:urn:iki:ui:example:graph:contact"},"b":{"label":"Second pane","content":"lens:contact-list:resource:urn:iki:ui:example:graph:contact"}}}"#;
     block_on(
@@ -1170,12 +1171,16 @@ fn workspace_page(http: &Kernel) -> Vec<u8> {
         ),
     )
     .expect("the workspace saves");
+    let owner = Capability::scoped(anonymous.iter().cloned().chain([format!(
+        "{}urn:person:axe",
+        ikigai_gonk::workspace_store::READ
+    )]));
     let page = block_on(http.issue(
         Request::new(
             Verb::Source,
             Iri::parse(format!("urn:iki:gonk:ui:door:page:workspace:{ws}")).expect("an IRI"),
         ),
-        &Capability::root(),
+        &owner,
     ))
     .expect("the workspace page");
     let html = page.bytes.to_vec();
