@@ -3,14 +3,16 @@
 For ledger #4802, on the ledger `default`. A design note with no code: nothing moves in this item. Decided by
 the owner on 2026-12-06: gonk's identity is extracted into one library crate, gonk adopts it
 with no change in behavior, and a second host is its second consumer. This note designs that
-extraction. It ends in build items, each sized for one worker, for the owner to file.
+extraction. It opens with 14 decisions for the owner and ends in build items, each sized for
+one worker, for the owner to file.
 
 Checked on `main` at `387eab7` (2026-12-06). Each fact names the file and the line or symbol
 it was read from. A fact that could not be confirmed says so where it appears.
 
 ## Decisions for the owner
 
-Each has a recommendation first and can be answered in one line.
+There are 14. Each has a recommendation first, then an alternative and what it costs, and can
+be answered in one line.
 
 1. **Where does the crate live?** Recommend a new crate, `ikigai-identity`, in the `ikigai-cli`
    workspace beside `ikigai-passkey` and `ikigai-web`, with its own version line (decision 8). The other choices are a repository of
@@ -22,7 +24,11 @@ Each has a recommendation first and can be answered in one line.
    passes its own, so its people stay `urn:iki:gonk:person:id:<id>`, its passkeys
    `urn:iki:gonk:passkey:<id>` and its certificates `urn:iki:host:gonk:client:<fingerprint>`
    (with the legacy `urn:iki:gonk:client:` still read), byte for byte. A second host passes
-   its own, so its people never collide with gonk's.
+   its own, so its people never collide with gonk's. The alternative is to derive every
+   prefix from one host name (`urn:iki:<name>:…`). Its cost: gonk's own spellings follow no
+   one pattern (`urn:iki:gonk:person:id:` beside `urn:iki:host:gonk:client:` and the legacy
+   `urn:iki:gonk:client:`), so the derivation either special-cases gonk or renames gonk's
+   IRIs, which is a ledger migration of every claim and cursor keyed by them.
 4. **Do the `passkeys.log` line classes (`gonk:PasskeyRevoked` and the rest) stay literal?**
    Recommend yes. They are a file format inside a host's own state directory, not IRIs any
    other process reads. Making them a parameter only adds a migration.
@@ -38,16 +44,24 @@ Each has a recommendation first and can be answered in one line.
    raw verify that accepts either S, the library switches to it.
 6. **Do two hosts on one machine ever share people?** Recommend no. Each host has its own state
    directory, cookie name, relying party and IRI namespace (decision 9 says how two hosts on
-   one machine get separate relying parties and cookies). If one person should be one
-   identity across both hosts, that is a later item about federation, not this extraction.
+   one machine get separate relying parties and cookies). The alternative is one people
+   store both hosts read. Its cost: a file two processes write, so a lock protocol across two
+   binaries; a person would still enroll a passkey per host, because each passkey is bound to
+   one relying party; and one table keyed by a principal would be shared between services,
+   against the rule below. If one person should be one identity across both hosts, that is a
+   later item about federation, not this extraction.
    This also keeps the pairwise-identifier rule (`quic::client_iri`, ledger #4555): no table
    keyed by a principal is shared with another service.
 7. **Does the library ship the browser half (the ceremony and signing script in `web/gonk.js`)?**
    Recommend not in the first two items. The script stays the host's. Once the second host
-   needs the same script, the library exports it as a `&'static str` asset.
+   needs the same script, the library exports it as a `&'static str` asset (item 4). The
+   alternative is to ship it in item 1. Its cost: item 2 then changes what gonk serves to a
+   browser, so the adoption PR carries a page change and its accessibility checks, and the
+   script's interface is fixed in `0.1.0` before any second host has used it.
 8. **Is the crate's first release gated on gonk's adoption, through a pre-release?** Recommend
    yes, and the crate gets its OWN version line in the workspace (as `ikigai-time` has,
-   `version = "0.10.0"`), starting at `0.1.0`, not `version.workspace = true` (as
+   `version = "0.10.0"`), whose first release is `0.1.0`, preceded by the pre-release
+   `0.1.0-rc.1`, not `version.workspace = true` (as
    `ikigai-passkey` and `ikigai-web` have, both at the workspace's `0.7.0` at `ikigai-cli` main
    `3e34075`). No git or path dependency is allowed, so "green on a branch" means: gonk's item 2
    branch pins an exact PRE-RELEASE from crates.io (`ikigai-identity = "=0.1.0-rc.1"`), and
@@ -59,7 +73,10 @@ Each has a recommendation first and can be answered in one line.
    exact source of the rc. Proved only AFTER it: that `0.1.0`'s source is the rc's (the two
    `.crate` archives differ only in their `Cargo.toml` version fields, checked by unpacking
    both and diffing), and gonk's CI is green again on the branch re-pinned to `"0.1.0"`, which
-   is what merges. The alternative is to publish `0.1.0` straight after item 1 and fix forward.
+   is what merges. So the owner publishes twice: `0.1.0-rc.1`, then `0.1.0`. The alternative
+   is to publish `0.1.0` straight after item 1 and fix forward. Its cost: one publish instead
+   of two, but a defect that gonk's adoption finds ships in `0.1.0`, which can only be yanked,
+   and a fix that changes the API is `0.2.0`, a breaking version under `0.x`.
 9. **How do two hosts on one machine keep their sessions and passkeys apart?** Recommend: the
    second host is served at a name of its own (for example `<host>.localhost`), never at
    `localhost` on another port, and gonk stays at `localhost` so no enrolled passkey has to
@@ -84,11 +101,17 @@ Each has a recommendation first and can be answered in one line.
    cheaper but guesses key order and whitespace, and already has one wrong comment (below).
 11. **Does the exec respelling move into the library while `client refresh` stays gonk's?**
    Recommend yes. The respelling is the first step of the migration chain over `grants.json`,
-   which the library owns, so it runs inside `Identity::open` with its backup; the spellings
+   which the library owns, so it runs inside `Identity::open` with its backup (gonk also runs
+   that step alone where it runs today, at its start before it checks its grants; item 2's
+   draft says how); the spellings
    come from the host through a new `ScopePolicy::respelling(&str) -> Option<String>`
    (gonk: `grants::exec_respelling`). `client refresh --write` computes grants from gonk's
    roles, so it stays gonk's and writes through `operator::set_grant`'s store. The
-   alternative is to leave `respell_exec` in gonk, run before `Identity::open`, as today.
+   alternative is to leave `respell_exec` in gonk, run before `Identity::open`, as today. Its
+   cost: a writer of `grants.json` outside the library, so the grants lock and the private
+   write are used from two crates, and the library's fixtures for tags `ledger-v0.24.1` and
+   older, whose grants may hold the old spellings, read as gonk reads them only after gonk's
+   respelling has run first.
 12. **Do typed errors replace today's refusal sentences?** Recommend yes, with today's words
    kept: the library returns `IdentityError` variants that carry the values, and their
    `Display` renders today's sentence with `Host::cli_name` and `Host::config_prefix`, so
@@ -97,7 +120,9 @@ Each has a recommendation first and can be answered in one line.
 13. **Is the site shape fixed at one local site plus an optional public one?** Recommend yes
    for the first release: it is gonk's shape, and the `Secure` cookie, the public-site marker
    and the rp-id check depend on which site is public. The alternative is a list of named
-   sites, a breaking change to `Host` if it comes later.
+   sites now. Its cost: item 1 designs and tests the public marker, `Secure` and the rp-id
+   check for any number of sites, which gonk, with one or two, never exercises, so that code
+   lands with no consumer. (Taken later instead, it is a breaking change to `Host`.)
 14. **Is item 0 (snapshots in gonk before anything moves) its own item?** Recommend yes: item 2
    has nothing to prove against without it. The alternative is to fold it into item 2, where
    the snapshots would be taken by the code they are meant to check.
@@ -294,18 +319,24 @@ Constants that are not config today: `CHALLENGE_SECONDS` (5 min), `INVITE_MINUTE
 ### Migrations that exist today
 
 0. **The exec respelling** (`refresh::respell_exec`, `src/refresh.rs:555`; from
-   `ledger-v0.24.2`). It runs FIRST at every start (`src/main.rs:354`), before the people
-   migration, under `lock_grants`, with a `grants.json.bak-<stamp>-exec-split` backup, and
-   writes an access-log entry for each rewrite. `tests/upgrade_from_tags.rs` runs it in this
-   order (`start`, `:99` to `:101`).
+   `ledger-v0.24.2`). It runs FIRST at a server start and nowhere else: its one caller is
+   `src/main.rs:354`, before `Passkeys::new` (`src/main.rs:1170`). It runs under
+   `lock_grants`, with a `grants.json.bak-<stamp>-exec-split` backup, and returns what it
+   moved. `main.rs` then prints three `ikigai-gonk:` lines and writes one access-log entry per
+   rewritten scope (`Respelling::entry`), or a fourth line when the log is off
+   (`src/main.rs:356` to `:381`); `respell_exec` itself writes no log.
+   `tests/upgrade_from_tags.rs` runs it in this order (`start`, `:101` to `:104`).
 1. **People** (`identity::migrate`, `migrate_locked`, `migrate_doc`; ledger #4305 and ledger #4368).
-   It runs at every start (`Passkeys::new_at`) and before every write. It is idempotent, and
+   It runs at every start (`Passkeys::new_at`) and before every write to `clients.json`:
+   each writer reads through `Staged::read`, which migrates in memory, and the migrated file
+   is written only together with the writer's own change (`Staged::commit`). It is idempotent, and
    it backs up `clients.json` once before its first rewrite (`people_backup_of`). It runs
    second at a start, inside `Passkeys::new_at` (`src/identity.rs:2230`). It gives
    each passkey without a `person` a person of its own, and it mirrors `grants` (and a single
    `grant`) onto the passkey for an older reader.
 2. **Sessions format 1 to 2** (`load_sessions`, `src/identity.rs:1961`; ledger #4543). It runs
-   third, after the people migration, in the same `new_at` (`:2241`). It reads `grant` or `grants`,
+   third, after the people migration, in the same `new_at` (`:2241`, its one caller), so only
+   at a server start. It reads `grant` or `grants`,
    backs up to `sessions.json.format-1.bak` once, and rewrites the sessions without a key.
    Fixtures are in `tests/fixtures/sessions_4543/`.
 3. **Claims from a passkey to its person** (`person_claims::run`). This is a LEDGER migration
@@ -469,12 +500,21 @@ impl Identity {
     /// every session of ONE passkey, since an HttpOnly page cannot name its token. `op` is the
     /// log line's operation. Returns how many ended.
     pub fn logout_credential(&self, credential: &CredentialId, op: &'static str) -> usize;
-    /// The options before a ceremony, each a fresh sealed challenge, spending nothing:
-    /// `reassert_options` (`:3157`) names the session's passkey (`allowCredentials`);
-    /// `add_grant_preview` (`:2894`) refuses before any ceremony when the session is not live,
-    /// the invite is not valid, or the person already holds the grant.
-    pub fn reassert_options(&self, door: SignedIn<'_>, now: u64) -> Result<Challenge, IdentityError>;
-    pub fn add_grant_preview(&self, door: SignedIn<'_>, invite: &InviteCode, now: u64) -> Result<GrantName, IdentityError>;
+    /// The options before a ceremony, spending nothing. Both match today's signatures.
+    /// `reassert_options` (`:3157` to `:3163`) takes what the route passes today
+    /// (`src/web.rs:5673`): the body's `session` token and `sessionId`, each optional, and the
+    /// door; it finds the session to replace (`reassert_target`), authenticates it, and
+    /// returns its passkey's credential id (for `allowCredentials`) and a fresh sealed
+    /// challenge, as today's `(String, String)`.
+    pub fn reassert_options(&self, token: Option<&SessionToken>, session_id: Option<&str>, door: SignedIn<'_>, now: u64) -> Result<(CredentialId, Challenge), IdentityError>;
+    /// Today's `add_grant_preview_as` (`:2904` to `:2917`), which the route calls
+    /// (`src/web.rs:5608`): it refuses before any ceremony when the session is not live, the
+    /// invite names a person, the invite is not valid, or the person already holds the grant;
+    /// it returns the grant and the credential id of the session's passkey, as today's
+    /// `(String, String)`. Today's token-only `add_grant_preview` (`:2894`) is this with
+    /// `SignedIn::Token`, so the library has the one function and gonk's adapter keeps both
+    /// names. The challenge is the route's next call, `challenge(…, Purpose::AddGrant, …)`.
+    pub fn add_grant_preview(&self, signed_in: SignedIn<'_>, invite: &InviteCode, now: u64) -> Result<(GrantName, CredentialId), IdentityError>;
     /// Reads the server makes for its pages and doors:
     pub fn check_label(&self, label: &str) -> Result<(), IdentityError>;      // `:2460`
     pub fn invite_grant(&self, invite: &InviteCode) -> Result<GrantName, IdentityError>; // `:2473`
@@ -486,21 +526,35 @@ impl Identity {
     pub fn bound(&self, token: &SessionToken) -> bool;                         // `:3478`
 
     /// AUTHENTICATION ONLY: who holds this session, which passkey, its bounds and proof key.
-    /// It holds no scope. In today's order (`Passkeys::identity`, `src/identity.rs:3549` to
-    /// `:3590`): it resolves the grant's scopes FIRST, only to compute the lifetime; when that
-    /// fails it returns `Err(IdentityError::GrantUnresolved)` and touches nothing (no idle
-    /// advance, no end, no save). Then it ends an expired session. Only then does it advance
-    /// `last_seen`. So a session whose grant no longer resolves is not kept alive.
+    /// The host reads no scope from it. In today's order (`Passkeys::identity_at`,
+    /// `src/identity.rs:3487` to `:3590`):
+    /// 1. It tails `passkeys.log` (`:3490`), which ends the sessions a CLI revoke or logout
+    ///    named. No session under this key: `Ok(None)`.
+    /// 2. It ENDS this session when it is past its idle bound or its stored end
+    ///    (`Session::over`, `:3495` to `:3513`): removed, saved, and one session-end record
+    ///    through `AuditSink` (`why` `idle` or `expired`). `Ok(None)`.
+    /// 3. It ends EVERY session of a passkey no longer enrolled (`:3522` to `:3548`), with a
+    ///    record (`why` `unenrolled`). `Ok(None)`.
+    /// 4. Only then does it resolve the grant's scopes (`:3549`), to compute the lifetime.
+    ///    When that fails it returns `Err(IdentityError::GrantUnresolved)` and does nothing
+    ///    more: steps 1 to 3 have already run, but this session is not ended and its idle
+    ///    clock does not advance.
+    /// 5. It ends the session past the absolute end that lifetime gives (`:3552`, `:3561`),
+    ///    with a record (`why` `expired`). `Ok(None)`.
+    /// 6. Only then does it advance `last_seen` (`:3584`), saving at most once a minute.
+    /// The scopes read at step 4 stay inside the returned value, for `scopes` on THIS request
+    /// only (one read of `grants.json` per request, as today); the session never stores them.
     pub fn authenticate(&self, token: &SessionToken, now: u64) -> Result<Option<Authenticated>, IdentityError>;
     /// ISSUE a nonce for one signed write, sealed like a challenge (`src/identity.rs:3429`).
     pub fn proof_nonce(&self, now: u64) -> Result<String, IdentityError>;
     /// Verify a proof against the session's bound key and SPEND its nonce (`:3438`).
     pub fn proven(&self, token: &SessionToken, method: &str, target: &str, proof: Option<&str>, now: u64) -> bool;
 
-    /// The person's grants' scopes, re-read from `grants.json` at each call (through the
-    /// `file_cache` stamp), with the WRITE BOUND already applied: past it, `scopes` holds only
-    /// what `ScopePolicy::keeps_past_write_bound` keeps and `restore` the rest, as
-    /// `Passkeys::identity` does today (`src/identity.rs:3554` to `:3558`).
+    /// The person's grants' scopes as `authenticate` read them for this request from
+    /// `grants.json` (through the `file_cache` stamp), with the WRITE BOUND already applied:
+    /// past it, `scopes` holds only what `ScopePolicy::keeps_past_write_bound` keeps and
+    /// `restore` the rest, as
+    /// `Passkeys::identity_at` does today (`src/identity.rs:3554` to `:3558`).
     pub fn scopes(&self, who: &Authenticated, now: u64) -> Result<Scoped, IdentityError>;
     /// The proof gate, by `ScopePolicy::keeps_without_proof`: with `proven == false`, what it
     /// keeps and the rest, which the host turns into its unproven markers.
@@ -520,15 +574,20 @@ pub mod operator {
     /// Writes the grant FIRST (`quic::put_grant`, refused unless `force` when it would replace
     /// a different one), then the invite, as `identity::invite` does (`src/identity.rs:1578`).
     pub fn invite(host: &Host, grant: &GrantName, scopes: &[String], force: bool, minutes: u64, now: u64) -> Result<InviteCode, IdentityError>;
-    pub fn invite_person(host: &Host, person: &PersonId, minutes: u64, now: u64) -> Result<InviteCode, IdentityError>;
+    /// Returns today's triple (`:1611`): the code, the person's IRI and the person, which
+    /// `passkey invite --person` prints. `person` is any key `resolve_person` accepts.
+    pub fn invite_person(host: &Host, person: &str, minutes: u64, now: u64) -> Result<(InviteCode, PersonId, Person), IdentityError>;
     pub fn revoke(host: &Host, which: Which<'_>, now: u64) -> Result<Passkey, IdentityError>;
     pub fn end_sessions(host: &Host, which: Which<'_>, now: u64) -> Result<Passkey, IdentityError>;
     /// Returns the passkey and the person it left (today `(Enrolled, String)`, `:1431`).
     pub fn attach(host: &Host, which: Which<'_>, person: &PersonId, now: u64) -> Result<(Passkey, PersonId), IdentityError>;
     pub fn add_grant(host: &Host, which: Which<'_>, grant: &GrantName, now: u64) -> Result<Passkey, IdentityError>;
     pub fn remove_grant(host: &Host, which: Which<'_>, grant: &GrantName, now: u64) -> Result<Passkey, IdentityError>;
-    /// `ikigai-gonk grant set` (`refresh::set_grant`, `src/refresh.rs:623`).
-    pub fn set_grant(host: &Host, grant: &GrantName, scopes: &[String], force: bool) -> Result<GrantDiff, IdentityError>;
+    /// `ikigai-gonk grant set` (`refresh::set_grant`, `src/refresh.rs:623`), with today's
+    /// `now_millis` (it stamps the `-grant-set` backup's name) and today's answer: `GrantSet`
+    /// (`:594` to `:602`) is the diff (`GrantDiff`), whether the file was written, and the
+    /// backup's path, which the CLI prints.
+    pub fn set_grant(host: &Host, grant: &GrantName, scopes: &[String], force: bool, now_millis: u64) -> Result<GrantSet, IdentityError>;
     /// Reads the CLI and the host's other modules make today:
     pub fn resolve_person(host: &Host, key: &str) -> Result<(PersonId, Person), IdentityError>; // `:1380`
     pub fn grant_changes(host: &Host) -> Result<Vec<GrantLogLine>, IdentityError>;            // `:1213`
@@ -537,24 +596,38 @@ pub mod operator {
     /// The passkey IRIs a person was known by before people (`:2196`), for dispatch cursors.
     pub fn former_principals(host: &Host, principal: &str) -> Vec<String>;
 }
+
+pub mod migration {
+    /// The chain's first step alone, today's `refresh::respell_exec` (`src/refresh.rs:555`):
+    /// what moved and the backup, or `None` when nothing did. `Identity::open` runs it too.
+    pub fn respell_grants(host: &Host, now_millis: u64) -> Result<Option<(Vec<Respelling>, PathBuf)>, IdentityError>;
+}
+
+/// `GrantSet` is today's `refresh::GrantSet`: `change: GrantDiff`, `wrote: bool`,
+/// `backup: Option<PathBuf>`. `MigrationReport` holds, per step, what it rewrote and the
+/// backup's path: the respelling's `Vec<Respelling>`, the people step's `migrated` and
+/// `mirrored` counts, and whether the sessions were rewritten from format 1.
 ```
 
 **`GrantChange` is two types today, and the library names them apart.** `quic::GrantChange`
 (`src/quic.rs:1241`) is the diff a grant write makes (`existed`, `removed`, `added`), and
 `identity::GrantChange` (`src/identity.rs:1191`) is one `gonk:PasskeyGrantAdded` or
 `…Removed` line read back from `passkeys.log` (`at`, `credential_id`, `added`, `grant`,
-`invite`, `by`). In the library they are `GrantDiff` and `GrantLogLine`. gonk's adapter
-(item 2) keeps both old names as aliases.
+`invite`, `by`, `person`, `src/identity.rs:1191` to `:1207`). In the library they are
+`GrantDiff` and `GrantLogLine`. gonk's adapter (item 2) keeps both old names as aliases.
 
 **A session caches authentication, never authority.** `authenticate` returns a person, a
 credential, a session key, `issued`, the write bound and whether a proof key is bound. It
 returns no scope. For every request, the host:
 
-1. calls `authenticate` (the log tail and the idle clock run here, the idle clock only after
-   the grant has resolved, as `Passkeys::identity` does today); an `Err` is no session;
-2. calls `scopes`, which re-reads `grants.json` and `clients.json` through their caches, so a
-   narrowed grant or a revoked passkey takes effect on the next request, and applies the
-   write bound to the GRANT's scopes only;
+1. calls `authenticate`, which runs today's `identity_at` steps in today's order: the log
+   tail, the end of a session past its idle bound or stored end, the end of an unenrolled
+   passkey's sessions, the grant's resolution, the end past the absolute end, and last the
+   idle clock; an `Err` or `None` is no session;
+2. calls `scopes`, which takes the grant's scopes `authenticate` read for this request from
+   `grants.json` and `clients.json` through their caches, so a narrowed grant or a revoked
+   passkey takes effect on the next request, and applies the write bound to the GRANT's
+   scopes only;
 3. adds its own host-derived scopes and decides their lapse itself (gonk:
    `grants::workspace_grants`, added ONLY when the grant writes somewhere, `writes_somewhere`
    at `src/doors.rs:856`, so a read-only session holds no workspace; past the write bound
@@ -565,7 +638,7 @@ returns no scope. For every request, the host:
    `…:unproven:<scope>`, `…:http`) and builds the capability.
 
 **This is today's order, kept on purpose.** The write bound is applied inside
-`Passkeys::identity` (`src/identity.rs:3554` to `:3558`) BEFORE `http_proven_identity` adds
+`Passkeys::identity_at` (`src/identity.rs:3554` to `:3558`) BEFORE `http_proven_identity` adds
 the workspace scopes (`src/doors.rs:856`), and the proof gate runs last (`proof_gated`). If the
 write bound ran after step 3 instead, the workspace READ scope
 `urn:cap:ui:workspace:read:person:<id>` would lapse at the write bound too, because
@@ -573,20 +646,39 @@ write bound ran after step 3 instead, the workspace READ scope
 `src/identity.rs:318` to `:327`), and this scope's fourth part is `workspace`: a signed-in person would stop reading their own workspace
 12 hours after sign-in, a change of behavior. The absolute end still depends on the grant:
 `authenticate` resolves the grant's scopes to compute the session's lifetime
-(`Passkeys::lifetime`, `src/identity.rs:2293`, used at `:3552`), but it returns none of them.
-When that resolution fails, `authenticate` returns `Err(IdentityError::GrantUnresolved)` and
-changes nothing: today `scopes_of_all(…).ok()?` (`:3549`) returns before the expiry check and
-before `last_seen` advances (`:3585` to `:3590`), so the idle clock does not run, the session
-is not ended, and nothing is saved. The library keeps that order; the host treats the `Err` as
-no session (see [When `scopes` fails](#tokens)).
+(`Passkeys::lifetime`, `src/identity.rs:2293`, used at `:3552`), and hands them on only
+through `scopes`. It resolves them AFTER the log tail (`:3490`), the idle and stored-end check
+(`:3495` to `:3513`) and the unenrolled-passkey check (`:3522` to `:3548`), as `identity_at`
+does today. So a session past its idle bound is ended, saved and recorded even when its grant
+no longer resolves. When the resolution fails (`scopes_of_all(…).ok()?`, `:3549`),
+`authenticate` returns `Err(IdentityError::GrantUnresolved)`: the absolute-end check
+(`:3561`) and the `last_seen` advance (`:3584`) do not run, so the request neither ends this
+session nor keeps it alive. The library keeps that order; the host treats the `Err` as no
+session (see [When the grant does not resolve](#tokens)).
 
 ## Upgrade from older versions
 
-The chain moves into the library whole, and it runs in `Identity::open` and before any
-operator write, as it does today, in today's order: the exec respelling over `grants.json`
-(`src/main.rs:354`; in the library if decision 11 is taken), then people over `clients.json`
-(`Passkeys::new_at`, `src/identity.rs:2230`), then sessions format 1 to 2 (`:2241`). It keeps
-these four properties:
+The chain moves into the library whole, and each step runs where it runs today, no more
+often:
+
+- **At a server start, all three, in this order.** Today the exec respelling over
+  `grants.json` (its one caller, `src/main.rs:354`), then `Passkeys::new` (`src/main.rs:1170`),
+  which runs people over `clients.json` (`src/identity.rs:2230`) and then sessions format 1
+  to 2 (`:2241`, `load_sessions`'s one caller). In the library all three run in
+  `Identity::open`, in that order (the first only if decision 11 is taken; otherwise gonk
+  runs it before `Identity::open`, as today).
+- **Before an operator write to `clients.json`, people only.** Every writer reads through
+  `Staged::read` (`src/identity.rs:722`, `:968`, `:1092`, `:1271`, `:1342`, `:1438`), which
+  migrates in memory; the migrated file is written only together with the command's own
+  change (`Staged::commit`, `:785` to `:797`), and a refused command writes nothing. The
+  library's operator functions do the same.
+- **Never from an operator command: the exec respelling and the sessions migration.** The
+  library keeps that. `sessions.json` has no file lock (its one writer is the server's
+  in-process `Mutex`), so a CLI rewrite of it could be undone by the server's next save; and a
+  respelling's stderr lines and access-log entries are written by the server's start. Running
+  either from the CLI would be a change of behavior, so it is not part of the extraction.
+
+It keeps these four properties:
 
 - **It reads every shape any tag wrote.** The fixtures are listed below.
 - **It is idempotent.** A second run makes no write, which the test checks by mtime and by
@@ -641,8 +733,11 @@ Each fixture holds the identity files exactly as that tag wrote them. Each test 
 library `Identity` over a copy and asserts three things: the migrated bytes, the backups, and
 a second open that writes nothing. The test also asserts that a session from the fixture still
 authenticates (or is dropped, for an expired one) and that its token's hash is unchanged. The
-fixtures in `tests/upgrade_from_tags.rs` and `tests/fixtures/sessions_4543/` move to the
-library. gonk keeps a copy only for its ledger-side migrations (`person_claims`, layers-view).
+fixtures in `tests/upgrade_from_tags.rs` and `tests/fixtures/sessions_4543/` are COPIED into
+the library. gonk keeps its own where they are: they run unedited through the adapter in
+item 2, which is how gonk proves the adopted chain reads them as its own did, and they stay
+after item 3 (which edits only their call lines), beside gonk's ledger-side migrations
+(`person_claims`, layers-view).
 
 ## Tokens
 
@@ -687,12 +782,14 @@ the second host's list, so a second host does not silently go without it:
 `webauthn.create` ceremony, the library calls it, and registration gains those two refusals.
 That is a behavior change, so it is its own item, before item 1, not part of the adoption.
 
-**When `scopes` fails.** Today a request's principal is stamped only when its grants resolve:
-`http_principal_of` returns the person only through `http_identity`, which is `None` when
-`scopes_of_all` fails (`src/doors.rs:785` to `:788`, `src/identity.rs:3549`). With
-`authenticate` split from `scopes`, the host keeps that: when `scopes` fails it treats the
-request as having no session, stamps no principal, and does not touch the session (the
-session is not ended, as it is not today).
+**When the grant does not resolve.** Today a request's principal is stamped only when its
+grants resolve: `http_principal_of` returns the person only through `http_identity`, which is
+`None` when `scopes_of_all` fails (`src/doors.rs:785` to `:788`, `src/identity.rs:3549`).
+With `authenticate` split from `scopes`, the host keeps that: on
+`Err(IdentityError::GrantUnresolved)` it treats the request as having no session and stamps
+no principal. What `authenticate` did before the resolution (the log tail and the ends of
+idle, expired and unenrolled sessions) has happened, as today; this session is not ended
+and its idle clock does not advance, as today.
 
 **Strings that name the host.** Today they are literals:
 
@@ -703,6 +800,7 @@ session is not ended, as it is not today).
 | The stderr prefix `gonk:`: `migration_line` (`src/identity.rs:679`, printed at `:1036` by the CLI and `:2233` at a start) and the failed people migration (`:2236`) | the people migration | a `Host::log_prefix_short` (`gonk:`), so both lines stay byte for byte |
 | The stderr prefix `ikigai-gonk:` in `src/identity.rs`: a passkey put back from before people (`:867`), a passkey's `grants` rewritten to its person's (`:904`), the five sessions-loading lines (`:1968`, `:1978`, `:1987`, `:2002`, `:2009`) and `sessions not saved` (`:2320`) | the migration and the sessions store | a `Host::log_prefix` (`ikigai-gonk:`) |
 | The stderr prefix `ikigai-gonk:` in `src/quic.rs`: `quic client … → grant …` (`:1443`) and `REFUSED a trusted client certificate` (`:1454`) | `minter`, the QUIC door's per-connection grant | STAYS the host's: `minter` is the QUIC door, not the certificate map, so decision 2 does not move it |
+| The exec respelling's three `ikigai-gonk:` stderr lines (each rewrite, `wrote … ; the file as it was is …`, and `respelling_summary`), its access-log entries (`Respelling::entry`, one per rewritten scope) and the fourth line when the log is off (`src/main.rs:356` to `:381`) | `main.rs`, around its call of `respell_exec`, which itself writes none of them | STAYS the host's under decision 11. The library's step returns each `Respelling` (`grant`, `from`, `to`) and the backup's path (from `migration::respell_grants`, and in `Identity::open`'s `MigrationReport`). gonk's `main.rs` keeps its call where it is (`:354`, before `check_grants`), through the adapter `refresh::respell_exec`, and prints the same lines and writes the same entries from the answer; `Identity::open` later finds nothing to rewrite. So the library needs no `ikigai-log` and the bytes are today's |
 | `ikigai-gonk client list` in the refusals of `client_iri_of` (`src/quic.rs:350`) and `remove_client` (`:572`) | the certificate map | the library, rendered with `Host::cli_name`: `remove_client` is a writer of the map decision 2 moves |
 | `ikigai-gonk client add` in `open_door`'s refusals (`src/quic.rs:850`, `:869`) and in `minter`'s (`:1456`) | the QUIC door | STAYS the host's, with the door |
 | `ikigai-gonk client refresh --write` in `retired_exec_refusal` (`src/quic.rs:1151`) and `ikigai-gonk grants <ledger> <authority>` in `broad_refusal` (`:1161`) | `grant_refusal`, which is gonk's `ScopePolicy::refuse` | STAYS the host's: these are gonk's own scope rules |
@@ -741,8 +839,9 @@ library unchanged. Three checks are new:
    `grant_refusal` refuses.
 4. **The stored files after each operation, byte for byte.** The same sequence snapshots
    `clients.json`, `grants.json`, `invites.json`, `sessions.json` and `passkeys.log` after each
-   step, and the backup files each migration leaves (`clients.json.before-people`, the stamped
-   one, `sessions.json.format-1.bak`, `grants.json.bak-<stamp>-exec-split`), with their names.
+   step, and the backup files each migration and grant writer leaves
+   (`clients.json.before-people`, the stamped one, `sessions.json.format-1.bak`, and
+   `grants.json.bak-<stamp>-exec-split`, `-refresh` and `-grant-set`), with their names.
    JSON key order is pinned by the snapshot, so a serializer change shows up as a diff. On
    Unix, the mode of every file and directory is asserted too (`0600` files and lock files,
    `0700` directories, as in [Persisted files](#persisted-files)).
@@ -762,20 +861,36 @@ library unchanged. Three checks are new:
    `client add`, `client list`, `client remove`, `client refresh` (with and without
    `--write`) and `grant set`, each in its success case and in each refusal its parser or
    its function makes.
+   And `onboard` (`Command::Onboard`, `src/config.rs:804`, and the controller it configures):
+   `Controller::apply` (`src/onboard.rs:2074`), which the server runs on a thread of its own
+   (`start`, `:1075`) and the `urn:iki:onboard:*` resource's apply operation calls (`:2500`),
+   enrolls a certificate and its grant through `enroll` (`:2142`: `quic::enrol_refusal`,
+   `unenrol` of a rotated fingerprint, `enrol`) and removes one through `unenroll` (`:2197`).
+   Not a subprocess: the snapshot calls `apply` in-process from a fixed verified entitlement,
+   and records `clients.json`, `grants.json`, any backup and the stderr lines after each
+   path, refusals included.
 8. **The upgrade fixtures** (above) run against gonk before adoption and against the library
    after it, with the same expected bytes.
 
 **How an integration test reaches the random and the clock.** A test in `tests/` links gonk as
 an outside crate, so a `#[cfg(test)]` seam is invisible to it, and CI runs a plain `cargo
-test`, so a cargo feature would leave the tests off. Item 0 therefore adds one `pub` but
-`#[doc(hidden)]` constructor, `Passkeys::with_random(layout, port, now, random)`, where
-`random` is an `Arc<dyn Fn(&mut [u8]) + Send + Sync>`, and routes the three `getrandom::fill`
-calls (`src/identity.rs:2533`, `:2540`, `:3660`) through it; `Passkeys::new_at` passes the
-OS source, so a running server is unchanged. The clock already is a parameter (`now` on every
-call), except in the backup's stamp (`people_backup_of`), whose name the snapshot replaces by
-a stable one. The CLI runs in a subprocess, which no seam reaches: its random values (the
-invite code, 32 base64url characters) and stamps are replaced by stable names in its
-snapshots. In the library the seam is a `Host` field, `random: Arc<dyn Random>`.
+test`, so a cargo feature would leave the tests off. Each source of randomness and each clock
+read, and how a test fixes it:
+
+| Site | Reached by | How a test fixes it |
+| ---- | ---------- | ------------------- |
+| `getrandom::fill` for the seal key and a challenge's bytes (`src/identity.rs:2533`, `:2540`), and `random_b64` (`:3660`) when a `Passkeys` method calls it: the session token (`:2805`) and a new person's id (`new_person_id`, `:499`, from `register_at`, `:2659`) | `Passkeys` methods | item 0 adds one `pub`, `#[doc(hidden)]` constructor, `Passkeys::with_random(layout, port, now, random)`, `random` an `Arc<dyn Fn(&mut [u8]) + Send + Sync>`, held by the `Passkeys` and passed down to `random_b64` and `new_person_id`, which take it as an argument; `Passkeys::new_at` passes the OS source |
+| `random_b64` (`:3660`) in the FREE functions `invite` (`:1587`) and `invite_person` (`:1613`), which take only a `&Layout`, so no `Passkeys` constructor reaches them | the CLI, and tests calling them directly | item 0 adds `#[doc(hidden)]` `invite_with_random` and `invite_person_with_random`, each today's function with a `random` argument; `invite` and `invite_person` keep their signatures and call them with the OS source |
+| the CLI's random values (the invite code, 32 base64url characters) | the built binary in a subprocess, which no seam reaches | replaced by stable names in the snapshot |
+| the wall clock in the passkey resource (`identity::now_seconds()`, `src/web.rs:5431`) and in the HTTP door (`src/doors.rs:745`, `:780`) | every route-level snapshot | NOT fixed: the route runs on the wall clock. Each clock-derived value in an answer or a file (`issued`, `expires`, `last_seen`, the `passkeys.log` stamp) is replaced by a stable name, and the snapshot asserts the relations instead (an `expires` minus its `issued` equals the bound) |
+| time passing at the route: idle, the write bound, the absolute end, an expired invite, a stale proof timestamp | route-level refusals | the state is SEEDED in the past: `sessions.json` with an old `issued` or `last_seen`, `invites.json` with a past `expires`, a proof stamped 121 s ago; no waiting |
+| an expired challenge (sealed under an in-memory key, `now + CHALLENGE_SECONDS`) | not reachable at the route without waiting 5 minutes | snapshotted one level down, a `Passkeys` method called with a `now` past the challenge's end; the route answer for it is NOT covered |
+| `access::now()` stamping each sign-in and session-end entry (`src/identity.rs:2370`), even when the method was given a `now` | the access-log snapshot | the entry's time is replaced by a stable name; its class, fields and their order are compared byte for byte, its time is not |
+| `now_seconds()` in the stamped people backup's name (`people_backup_of`, `src/identity.rs:807`) | the backup snapshot | the stamp in the name is replaced by a stable one |
+
+So the proof does not cover the exact clock values gonk writes, nor the route's answer for an
+expired challenge. In the library the random seam is a `Host` field, `random: Arc<dyn
+Random>`, which the operator functions reach through their `&Host`.
 
 If any snapshot changes in the adoption PR, the change is a behavior change, and it needs its
 own item.
@@ -791,14 +906,20 @@ short draft too.
    the random seam they need. No behavior change. Without this, item 2 has nothing
    to prove against.
 1. **The library lands with its tests** (draft below).
-2. **gonk adopts it** (draft below).
+2. **gonk adopts it** (draft below), proved against the pre-release `0.1.0-rc.1`, which the
+   owner publishes from item 1's merge.
+   - **Item 2a, `0.1.0` is released (`ikigai-cli`).** Once item 2's branch is green on the
+     rc: one pull request whose only change is `crates/ikigai-identity/Cargo.toml`'s
+     `version`, `0.1.0-rc.1` → `0.1.0` (and the lock file's line for it); the owner publishes
+     `0.1.0` from its merge, and item 2's branch re-pins `"0.1.0"` (decision 8).
 3. **The old code is deleted.** Item 2 keeps an ADAPTER with today's names and signatures,
    because 53 calls of `identity::invite(` in 41 test files and 94 of `Passkeys::new` or
    `new_at` in 79 call today's signatures. So item 3 cannot delete the adapter without editing
    tests, and it does edit them: each call is rewritten to the library's form
    (`identity::invite(&layout, …)` → `operator::invite(&host, …)`), mechanically, with no
-   assertion line changed and no snapshot file changed. Then the adapter in `src/identity.rs`
-   and the identity half of `src/quic.rs` are deleted. The proof is that `git diff` on
+   assertion line changed and no snapshot file changed; so is each call of
+   `refresh::respell_exec` and `refresh::set_grant`. Then the adapter in `src/identity.rs`,
+   the identity half of `src/quic.rs` and those two adapters in `src/refresh.rs` are deleted. The proof is that `git diff` on
    `tests/` touches only call lines, and every snapshot from item 0 is unchanged.
 4. **The browser half becomes an asset** (only if decision 7 is taken). The ceremony and proof
    script is exported by the library, and `web/gonk.js` loads it, with no visible change.
@@ -814,9 +935,15 @@ short draft too.
 > (`cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test`); never merge it.
 >
 > Add one `pub`, `#[doc(hidden)]` constructor, `Passkeys::with_random(layout, port, now,
-> random)`, and route the three `getrandom::fill` calls in `src/identity.rs` through it;
-> `Passkeys::new_at` passes the OS source, so a running server does exactly what it did. Then
-> add snapshot tests, committed with their expected files under `tests/snapshots/identity/`:
+> random)`, and route the `getrandom::fill` calls that `Passkeys` methods reach through it
+> (the seal key, a challenge, and `random_b64` for the session token and a new person's id);
+> `Passkeys::new_at` passes the OS source. Add `#[doc(hidden)]` `invite_with_random` and
+> `invite_person_with_random`, today's free functions with a `random` argument, which
+> `invite` and `invite_person` call with the OS source. A running server and the CLI do
+> exactly what they did. The routes keep the wall clock: route snapshots replace
+> clock-derived values by stable names and assert their relations, and reach time-based
+> refusals by seeding the files with past times; an expired challenge is snapshotted at the
+> `Passkeys` level only. Then add snapshot tests, committed with their expected files under `tests/snapshots/identity/`:
 > every `/auth/{op}` answer in a fixed sequence (status, headers, body); one request per
 > refusal the door or the passkey resource makes; the identity files, the backups and their
 > modes after each step, byte for byte; the access-log entries and stderr lines; the QUIC
@@ -828,14 +955,25 @@ short draft too.
 
 ### Draft: item 1, the library lands with its tests
 
+**This draft assumes the recommended answers to decisions 10 to 14.** If the owner answers
+otherwise: decision 10 no, the fixtures are written by hand from each tag's source, as
+`tests/upgrade_from_tags.rs` does, and the generator script is dropped; decision 11 no, the
+chain starts at people, `ScopePolicy::respelling` and `migration::respell_grants` are dropped,
+and `respell_exec` stays in gonk; decision 12 no, every error is today's `String` and
+`IdentityError` is dropped; decision 13 no, `Host` takes a list of named sites in place of
+`local_site` and `public_site`; decision 14 no, there is no item 0, so the test against gonk's
+snapshots is dropped from this item and item 2 takes the snapshots before it switches.
+
 > **`ikigai-identity`: people, passkeys, grants, sessions, invites and the session proof as a
 > library**
 >
 > Repository: `ikigai-rs/ikigai-cli`, a branch from `main`. A new crate, `crates/ikigai-identity`
-> beside `ikigai-passkey`, with its OWN version line, `version = "0.1.0"` (not
-> `version.workspace = true`). One pull request with green CI; never merge it, never publish.
-> Names are singular with the type first; every partition is by a named key (`PersonId`,
-> `CredentialId`, `SessionHash`, `GrantName`, `InviteHash`); American spelling.
+> beside `ikigai-passkey`, with its OWN version line, `version = "0.1.0-rc.1"` (not
+> `version.workspace = true`): the owner publishes that pre-release from this item's merge,
+> and gonk's adoption (item 2) is proved against it before `0.1.0` exists. One pull request
+> with green CI; never merge it, and do not publish. Names are singular with the type first;
+> every partition is by a named key (`PersonId`, `CredentialId`, `SessionHash`, `GrantName`,
+> `InviteHash`); American spelling.
 >
 > **What moves.** From `ikigai-gonk` at the commit named in this item's filing: the logic of
 > `src/identity.rs` (people, passkeys, the relying-party `Site`, sealed single-use
@@ -844,9 +982,9 @@ short draft too.
 > add and remove, `passkeys.log`); from `src/quic.rs` the state-directory paths, the per-file
 > `flock` locks (order: clients, grants, invites), `write_private` (temporary, `sync_all`,
 > rename, `0600`), `read_object`, the certificate map of `clients.json` (`parse_enrolment`,
-> `enrol`, `unenrol`, `rotate_enrolment`, `remove_client`), `put_grant`; from `src/refresh.rs`
-> `respell_exec`; and `src/file_cache.rs`. Copy, do not change: every rule, limit and message
-> stays as it is.
+> `enrol`, `unenrol`, `rotate_enrolment`, `remove_client`, `client_iri`, `client_iri_of`,
+> `CLIENT_IRI_PREFIXES`), `put_grant`; from `src/refresh.rs` `respell_exec` and `set_grant`;
+> and `src/file_cache.rs`. Copy, do not change: every rule, limit and message stays as it is.
 >
 > **Rules.** Reimplement nothing `ikigai-passkey` (`verify`, `RegisteredCredential`,
 > `Assertion`, `Policy`), `ikigai-web` (`with_headers`, `EndpointHeader::SetCookie`) or
@@ -859,14 +997,47 @@ short draft too.
 > 1 to 720 h, default 12; idle 1 min to the absolute end, default 60; the write bound derived
 > as `min(max, 12 h)`), `scope_policy: Arc<dyn ScopePolicy>` (`keeps_past_write_bound`,
 > `keeps_without_proof`, `refuse`, `respelling`), `audit: Option<Arc<dyn AuditSink>>` and
-> `random: Arc<dyn Random>`. A session caches authentication, never authority:
-> `Identity::authenticate` returns who, which passkey, the bounds and whether a proof key is
-> bound, and no scope; it resolves the grant only to compute the lifetime, returns an error
-> and touches nothing when that fails, then ends an expired session, and only then advances
-> the idle clock. `Identity::scopes` re-reads `grants.json` at each call and applies the write
-> bound to the grant's scopes; `gate` applies the proof gate. The operator's operations are
-> free functions in `operator`, over `&Host`. Errors are typed (`IdentityError`), and their
-> `Display` renders today's sentences byte for byte from `cli_name` and `config_prefix`.
+> `random: Arc<dyn Random>`. Errors are typed (`IdentityError`), and their `Display` renders
+> today's sentences byte for byte from `cli_name` and `config_prefix`.
+>
+> **The API.** Each item keeps today's arguments and today's answer (named after the arrow
+> where it is more than one value):
+>
+> - `Identity::open(host, now) -> (Identity, MigrationReport)`. `MigrationReport` says, per
+>   step of the chain, what it rewrote and the backup's path: the exec respelling's list of
+>   `Respelling` (`grant`, `from`, `to`), the people migration's counts (`migrated`,
+>   `mirrored`), and whether the sessions were rewritten from format 1.
+> - `Identity` methods: `challenge`, `register`, `login`, `reassert` and `add_grant` (each
+>   returns the new session token, the only copy; `add_grant` also the grant added),
+>   `logout`, `logout_all`, `logout_credential`, `reassert_options(token, session_id, door,
+>   now) -> (CredentialId, Challenge)`, `add_grant_preview(signed_in, invite, now) ->
+>   (GrantName, CredentialId)`, `check_label`, `invite_grant`, `none_enrolled`, `labels`,
+>   `credentials_of`, `bound`, `authenticate`, `proof_nonce`, `proven`, `scopes`, `gate`,
+>   `cookie`, `clear_cookie`.
+> - `operator`, free functions over `&Host` (the CLI runs with no `Identity` open): `invite`
+>   (the grant first, then the invite), `invite_person -> (InviteCode, PersonId, Person)`,
+>   `revoke`, `end_sessions`, `attach -> (Passkey, PersonId)`, `add_grant`, `remove_grant`,
+>   `set_grant(host, grant, scopes, force, now_millis) -> GrantSet`, `resolve_person`,
+>   `grant_changes -> Vec<GrantLogLine>`, `passkey_people`, `former_principals`.
+> - `migration::respell_grants(host, now_millis) -> Option<(Vec<Respelling>, PathBuf)>`, the
+>   chain's first step alone, which a host may run earlier than `Identity::open` (gonk does,
+>   before it checks its grants).
+> - Types: `GrantDiff` (`existed`, `removed`, `added`: what a grant write changes),
+>   `GrantLogLine` (`at`, `credential_id`, `added`, `grant`, `invite`, `by`, `person`: one
+>   grant-change line of `passkeys.log`), `GrantSet` (`change: GrantDiff`, `wrote`, `backup`),
+>   `SessionToken::from_cookie_header(name, headers)` (exactly one cookie of that name, else
+>   none), and the two checks `names_a_body_token` and `carries_token_in_url`.
+>
+> A session caches authentication, never authority: `Identity::authenticate` returns who,
+> which passkey, the bounds and whether a proof key is bound, and no scope the host reads. It
+> runs today's `identity_at` in today's order: it tails `passkeys.log`; it ends the session
+> when it is past its idle bound or its stored end, with a session-end record; it ends every
+> session of a passkey no longer enrolled, with a record; only then it resolves the grant's
+> scopes, to compute the lifetime, and when that fails it returns
+> `Err(IdentityError::GrantUnresolved)` and does nothing more; it ends the session past the
+> absolute end, with a record; and last it advances the idle clock. `Identity::scopes` takes
+> the scopes read for that request and applies the write bound to them; `gate` applies the
+> proof gate.
 >
 > **Tests.** Port `src/identity.rs`'s unit tests and the tests named
 > `passkey_sessions_1824`, `session_proof_4543`, `session_body_4542`,
@@ -875,26 +1046,33 @@ short draft too.
 > route. Add: the exact `Set-Cookie` bytes for each site; that no token or invite code
 > appears in any file, only its SHA-256; two `Host`s over two state directories, where a
 > cookie of one does not authenticate at the other and an invite of one does not register at
-> the other; and that a `Host` with gonk's values produces the IRIs, cookies and file bytes
-> in gonk's item 0 snapshots (copied into this crate's `tests/snapshots/`).
+> the other; that an idle session whose grant no longer resolves is still ended, with its
+> record; and that a `Host` with gonk's values produces the IRIs, cookies and file bytes in
+> gonk's item 0 snapshots (copied into this crate's `tests/snapshots/`).
 >
 > ## Upgrade from older versions
 >
 > The crate reads every shape any `ikigai-gonk` release (`ledger-v0.18.0` to
-> `ledger-v0.27.2`) wrote, through this chain, in this order, in `Identity::open` and before
-> every operator write: the exec respelling over `grants.json` (`urn:cap:exec:git` and
-> `urn:cap:exec:gh` to their `read` spellings, through `ScopePolicy::respelling`, backup
-> `grants.json.bak-<stamp>-exec-split`); people over `clients.json` (each passkey without a
-> `person` gets one, grants mirrored onto the passkey, backup `clients.json.before-people`
-> once, or `clients.json.before-people-<stamp>` on a re-upgrade); sessions format 1 to 2
-> (backup `sessions.json.format-1.bak` once). Each step is idempotent (a second run writes
-> nothing, checked by bytes and mtime) and atomic (temporary, sync, rename, under the file's
-> lock). Fixtures, one directory per shape under `tests/fixtures/tag/`: `ledger-v0.18.0`,
+> `ledger-v0.27.2`) wrote. `Identity::open` runs the chain in this order: the exec respelling
+> over `grants.json` (`urn:cap:exec:git` and `urn:cap:exec:gh` to their `read` spellings,
+> through `ScopePolicy::respelling`, backup `grants.json.bak-<stamp>-exec-split`); people over
+> `clients.json` (each passkey without a `person` gets one, grants mirrored onto the passkey,
+> backup `clients.json.before-people` once, or `clients.json.before-people-<stamp>` on a
+> re-upgrade); sessions format 1 to 2 (backup `sessions.json.format-1.bak` once). An
+> `operator` function that writes `clients.json` runs the people step in memory first and
+> writes its result only with its own change, as gonk does today; no `operator` function runs
+> the exec respelling or the sessions step (`sessions.json` has no file lock, and its one
+> writer is the open `Identity`). Each step is idempotent (a second run writes nothing,
+> checked by bytes and mtime) and atomic (temporary, sync, rename, under the file's lock).
+> Fixtures, one directory per shape under `tests/fixtures/tag/`, generated by running each
+> tag's own binary (the script and the tag it ran recorded beside each): `ledger-v0.18.0`,
 > `ledger-v0.20.0`, `ledger-v0.21.6`, `ledger-v0.21.7`, `ledger-v0.25.0`, `ledger-v0.25.1`,
 > `ledger-v0.26.2`, `ledger-v0.26.3`, `ledger-v0.27.2`, a public-site enrollment, and torn
 > files (an empty `clients.json`, `log_seen` past the log's end, an unknown sessions format).
-> Each test asserts the migrated bytes, the backups, a second open that writes nothing, and
-> that the fixture's sessions still authenticate with unchanged token hashes. Port
+> Copy also gonk's fixtures in `tests/upgrade_from_tags.rs` and
+> `tests/fixtures/sessions_4543/`; gonk keeps its own. Each test asserts the migrated bytes,
+> the backups, a second open that writes nothing, and that the fixture's sessions still
+> authenticate with unchanged token hashes. Port
 > `a_crash_between_backup_and_rename_finishes_at_the_next_start` and
 > `a_re_upgrade_names_a_fresh_backup` and run them from each fixture.
 >
@@ -903,28 +1081,41 @@ short draft too.
 
 ### Draft: item 2, gonk adopts it
 
+**This draft assumes the recommended answers to decisions 10 to 14.** If the owner answers
+otherwise: decision 10 changes nothing here; decision 11 no, `refresh::respell_exec` keeps its
+own body in gonk instead of calling the library; decision 12 no, the adapter passes the
+library's `String` errors through instead of rendering `IdentityError`; decision 13 no, the
+`Host` lists gonk's two sites by name; decision 14 no, this item first commits item 0's
+snapshots against `main`, in a commit of its own before the switch, and the proof is that
+they do not change after it.
+
 > **gonk adopts `ikigai-identity` with no change in behavior**
 >
 > Repository: `ikigai-rs/ikigai-gonk`, a branch from `main`. One pull request with green CI
 > (`cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test`); never merge it. It
-> needs the item 0 snapshots on `main` and `ikigai-identity` published as a pre-release. No
+> needs the item 0 snapshots on `main` and `ikigai-identity` `0.1.0-rc.1` published. No
 > git or path dependency: the branch pins `ikigai-identity = "=0.1.0-rc.1"` and is proved
-> green against it; after the owner publishes `0.1.0` from the same source, the branch
+> green against it; after `0.1.0` is published from the same source (item 2a), the branch
 > re-pins `ikigai-identity = "0.1.0"`, is green again, and is handed back. gonk's version line
 > takes a patch bump (no behavior change).
 >
 > **What changes.** `src/identity.rs` becomes an ADAPTER: every `pub` name and signature it
 > has today stays (`Passkeys`, `Passkeys::new` and `new_at`, `invite(layout, grant, scopes,
-> force, minutes, now)`, `revoke`, `end_sessions`, `attach`, `add_grant`, `remove_grant`,
-> `grant_changes`, `resolve_person`, `passkey_people`, `former_principals`, the `Passkeys`
-> methods `logout_credential`, `reassert_options`, `add_grant_preview`, `check_label`,
-> `invite_grant`, `labels`, `none_enrolled`, `credentials_of`, `bound`, and the rest), each
-> body a call into `ikigai-identity`, and `GrantChange` in both `identity` and `quic` kept as
-> aliases of `GrantLogLine` and `GrantDiff`. Tests call these 53 + 94 times, so re-exports
-> alone cannot keep them compiling. The identity half of `src/quic.rs` calls the library the
-> same way. One `Host` is built in `src/main.rs`: `state_dir` `<config home>/gonk`; `iri`
-> `urn:iki:gonk:person:id:`, `urn:iki:gonk:passkey:`, `urn:iki:host:gonk:client:` and the
-> legacy `urn:iki:gonk:client:`; `cookie_name` `gonk_session`; the sites from `gonk.port` and
+> force, minutes, now)`, `invite_person`, `revoke`, `end_sessions`, `attach`, `add_grant`,
+> `remove_grant`, `grant_changes`, `resolve_person`, `passkey_people`, `former_principals`,
+> the `Passkeys` methods `logout_credential`, `reassert_options`, `add_grant_preview` and
+> `add_grant_preview_as`, `check_label`, `invite_grant`, `labels`, `none_enrolled`,
+> `credentials_of`, `bound`, `identity`, and the rest), each body a call into
+> `ikigai-identity`, and `GrantChange` in both `identity` and `quic` kept as aliases of
+> `GrantLogLine` and `GrantDiff`. `refresh::respell_exec(layout, now_millis)` and
+> `refresh::set_grant` stay too, with today's signatures and answers, calling
+> `migration::respell_grants` and `operator::set_grant`: tests call `respell_exec`
+> (`tests/upgrade_from_tags.rs:102`, `tests/exec_split_3820.rs:89`, `:183`, `:187`). Tests
+> call these names 53 + 94 times and more, so re-exports alone cannot keep them compiling.
+> The identity half of `src/quic.rs` calls the library the same way. One `Host` is built in
+> `src/main.rs`: `state_dir` `<config home>/gonk`; `iri` `urn:iki:gonk:person:id:`,
+> `urn:iki:gonk:passkey:`, `urn:iki:host:gonk:client:` and the legacy
+> `urn:iki:gonk:client:`; `cookie_name` `gonk_session`; the sites from `gonk.port` and
 > `gonk.http.public_origin`; `config_prefix` `gonk.`; `cli_name` `ikigai-gonk`; the log
 > prefixes `ikigai-gonk:` and `gonk:`; `proof_header` `gonk-proof` and separator
 > `gonk-proof-1`; the bounds from `gonk.http.session_max_hours` and
@@ -937,12 +1128,19 @@ short draft too.
 >
 > ## Upgrade from older versions
 >
-> A gonk upgraded across this change runs the library's chain where it ran its own: the exec
-> respelling, then people, then sessions, at start and before every operator write, with the
-> same backups under the same names. Its upgrade tests (`tests/upgrade_from_tags.rs`, the
-> `tests/fixtures/sessions_4543/` sessions) run unedited and pass. A downgrade to the release
-> before this one reads the files this one writes, because the bytes are the same: the
-> item 0 file snapshots prove it.
+> A gonk upgraded across this change runs the library's chain where it ran its own, no more
+> often. At a server start: `main.rs` keeps its call of `refresh::respell_exec` where it is
+> (`src/main.rs:354`, before `check_grants` at `:385`), and prints the same `ikigai-gonk:`
+> lines and writes the same access-log entries from its answer; then `Identity::open`, where
+> `Passkeys::new` is today, runs the chain, whose respelling step finds nothing left to
+> rewrite, then people, then sessions. Before a CLI write to `clients.json`: people only, in
+> memory, written with the command's change. The exec respelling and the sessions step never
+> run from the CLI. The same backups are left under the same names. Its upgrade tests
+> (`tests/upgrade_from_tags.rs`, `tests/exec_split_3820.rs`, the
+> `tests/fixtures/sessions_4543/` sessions) stay in gonk with their fixtures and run unedited
+> through the adapter, which proves the adopted chain reads them as gonk's own did; the
+> library holds copies. A downgrade to the release before this one reads the files this one
+> writes, because the bytes are the same: the item 0 file snapshots prove it.
 >
 > Done when CI is green with no edit to an existing test file (`git diff --stat origin/main
 > -- tests/` shows only additions) and every item 0 snapshot is byte for byte unchanged.
