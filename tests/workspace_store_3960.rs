@@ -519,3 +519,31 @@ fn the_sinks_need_the_partitions_write() {
     save_to(&k, called_edit, atom("E"), None, &alice()).unwrap();
     assert!(get(&k, called_edit, &alice()).unwrap().contains("\"E\""));
 }
+
+/// `copy_name` asks whether a name is taken; when that read fails, the copy answers the read's
+/// error and saves nothing, never taking the name for "taken" (which would pick the next one).
+#[cfg(unix)]
+#[test]
+fn a_copy_whose_name_check_cannot_be_read_answers_that_error_and_saves_nothing() {
+    use sha2::{Digest, Sha256};
+    let hex = |iri: &str| -> String {
+        Sha256::digest(iri.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("workspaces");
+    let k = kernel(Versions::at(&root));
+    save(&k, atom("One"), None, &alice()).unwrap();
+    // Where the copy's name keeps its versions is a FILE, so its versions cannot be listed.
+    let copy = "urn:iki:ui:workspace:person:urn:person:alice:name:my-copy";
+    std::fs::write(root.join(hex(ALICE)).join(hex(copy)), b"not a directory").unwrap();
+    let said = sink(&k, &format!("{WS}:copy"), &[("label", "My Copy")], &alice());
+    let err = said.expect_err("the name check failed, so the copy failed");
+    assert!(!matches!(err, Error::Conflict(_)), "{err}");
+    assert!(
+        get(&k, &format!("{copy}-2"), &alice()).is_err(),
+        "no copy was saved under the next name"
+    );
+}

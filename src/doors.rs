@@ -556,7 +556,8 @@ pub fn http_kernel_serving_with_space(
     let mut layers: Vec<Arc<dyn Space>> =
         vec![Arc::new(pages), Arc::new(UiShared(ikigai_ui::space()))];
     layers.extend(faces);
-    // The workspace page (ledger #4577): ikigai-ui's `Pages` family over gonk's header.
+    // The workspace page (ledger #4577): ikigai-ui's `Pages` family and what it draws with,
+    // inside a level whose only public names are the routed ones (`workspace_page::DOOR`).
     layers.extend(crate::workspace_page::spaces());
     let mut forwarding = HubSpace::new(hub);
     forwarding.page_views = true;
@@ -1838,8 +1839,11 @@ fn routes() -> Vec<Route> {
         route("/ui/tokens.css", ikigai_ui::TOKENS_CSS),
         route("/ui/shell.js", "urn:iki:ui:shell.js"),
         route("/ui/htmx", "urn:iki:ui:htmx"),
-        route("/ui/scene-renderer.js", "urn:iki:ui:scene-renderer.js"),
-        route("/ui/base.css", "urn:iki:ui:base.css"),
+        route(
+            "/ui/scene-renderer.js",
+            "urn:iki:gonk:ui:door:artifact:scene-renderer.js",
+        ),
+        route("/ui/base.css", "urn:iki:gonk:ui:door:artifact:base.css"),
         route("/sparql", "urn:iki:gonk:sparql"),
         route("/sparql/results", "urn:iki:gonk:fragment:sparql"),
         route("/render-rules", "urn:iki:gonk:render-rules"),
@@ -1964,7 +1968,7 @@ fn routes() -> Vec<Route> {
 /// It exists for [`crate::render::rehome`]: a stored link at gonk's old origin is rewritten only
 /// when its path is one of these, so a link to anything else on that port is left alone. `tests/doors.rs` holds it to the route table, so a route added there and
 /// forgotten here fails a test rather than leaving its old links pointing at the old port.
-pub const GONK_PATHS: [&str; 28] = [
+pub const GONK_PATHS: [&str; 33] = [
     "/",
     "/l",
     crate::dashboard::PAGE_PATH,
@@ -1995,6 +1999,12 @@ pub const GONK_PATHS: [&str; 28] = [
     "/script/",
     "/nl/",
     crate::batch::BATCH_PATH,
+    // The workspace page (ledger #4577, [`crate::workspace_page`]) and the shell's artifacts.
+    "/workspace/",
+    "/workspace-region/",
+    "/workspace-sink/",
+    "/lens/",
+    "/ui/",
 ];
 
 /// Whether `path` (no query, no fragment) is one of [`GONK_PATHS`].

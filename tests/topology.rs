@@ -281,7 +281,12 @@ fn the_http_door_is_pages_then_the_hub() {
     assert_eq!(g.kind(spaces::HTTP_DOOR), "Fallback");
     assert_eq!(
         g.layers(spaces::HTTP_DOOR),
-        [spaces::PAGES, ikigai_ui::SPACE_ID, spaces::HUB]
+        [
+            spaces::PAGES,
+            ikigai_ui::SPACE_ID,
+            ikigai_gonk::workspace_page::SPACE_IDS[0],
+            spaces::HUB
+        ]
     );
 
     assert_eq!(g.kind(spaces::PAGES), "EndpointSpace");
@@ -409,6 +414,11 @@ fn the_12_5_walk_reaches_every_served_family_and_closes_the_rest() {
     // is where the status is pinned.
     assert_eq!(
         http.layers(spaces::HTTP_DOOR),
-        [spaces::PAGES, ikigai_ui::SPACE_ID, spaces::HUB]
+        [
+            spaces::PAGES,
+            ikigai_ui::SPACE_ID,
+            ikigai_gonk::workspace_page::SPACE_IDS[0],
+            spaces::HUB
+        ]
     );
 }

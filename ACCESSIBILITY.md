@@ -414,10 +414,21 @@ before any conformance claim.
 `/workspace/{+iri}` is ikigai-ui's shell (skip link, landmarks, `<title>`, status region) over
 ikigai-ui's workspace screen, so its structure and contrast are ikigai-ui's. gonk adds the header
 `nav` (labeled) and, for a navigation that carries only the session cookie, a note where the
-workspace goes (`data-workspace-pending`), which `web/workspace.js` replaces with the workspace
-and which says in words when the workspace cannot be loaded. **Not yet covered:** CI's axe pass
-(`examples/axe_site.rs`) fetches pages without a signed-in session, so it does not reach the
-workspace screen itself; a screen reader has not been run on it.
+workspace goes (`data-workspace-pending`), which `web/workspace.js` replaces with the workspace.
+
+| Check | Result | Evidence |
+|---|---|---|
+| axe (WCAG 2.2 A/AA tags), light theme, the loaded workspace | Pass | `tests/browser/workspace_page_4577.mjs` (Chromium through Playwright 1.64.0, `@axe-core/playwright` 4.13.0, Deno 2.9.7, Chromium build 1248), signed in with a virtual passkey, after the panes arrive |
+| axe, dark theme | Pass | the same run, `?theme=dark` |
+| axe, high-contrast theme | Pass | the same run, `?theme=high-contrast` |
+| The title names the workspace once it loads | Pass | the same run: `document.title` is the workspace's label after the signed fetch; `tests/workspace_page_4577.rs` for the region's title |
+| Loading the workspace does not move focus (as the Dashboard's Cache tab) | Pass | the same run: `document.activeElement` is `body` after the panes arrive |
+| A failure to load is said where the workspace goes and announced in the shell's status region (`role="status"`) | Pass | the same run: a missing workspace of one's own; the sentence and `#status` carry the same words |
+| Another person's workspace shows nothing of it | Pass | the same run (403) and `tests/workspace_page_4577.rs` |
+| With no script, the note says the workspace cannot load here | Pass | `tests/workspace_page_4577.rs` (the cookie-only navigation draws the note; page shape only) |
+| Every link and form on the page works as a browser uses it | Pass | `tests/workspace_page_4577.rs` (`every_link_and_form_on_the_page_works_as_a_browser_uses_it`) |
+| Screen reader (NVDA, JAWS, VoiceOver, Orca) on the workspace page | Blocked | no screen reader in this environment; not run |
+| Saving a layout change from the page | Blocked | waits on ikigai-ui's host fetch hook (ledger #4771): a save from the page is refused with 403 today |
 
 ## Display-rule verification (ledger #3196)
 

@@ -149,12 +149,14 @@ const PAGES: [(&str, &str); 44] = [
     ),
 ];
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("static/tokens.css", "text/css"),
     ("static/gonk.css", "text/css"),
     ("static/gonk-frame.css", "text/css"),
     ("static/shell.js", "text/javascript"),
     ("static/htmx.min.js", "text/javascript"),
+    // The proof client gonk.js uses, loaded before it (ledger #4577).
+    ("static/proof.js", "text/javascript"),
     ("static/gonk.js", "text/javascript"),
 ];
 

@@ -1,7 +1,6 @@
 //! Ledger #4577 (workspace proposal 16): a workspace as a page in gonk's door, ikigai-ui's
 //! shell over the store's atom, read under the CALLER's capability.
 
-#![allow(dead_code)]
 mod common;
 
 use std::io::{Read, Write};
@@ -22,7 +21,7 @@ use p256::ecdsa::{signature::Signer, Signature};
 
 struct Gonk {
     _home: tempfile::TempDir,
-    data: tempfile::TempDir,
+    _data: tempfile::TempDir,
     layout: quic::Layout,
     rp: Arc<Passkeys>,
     door: doors::HttpDoor,
@@ -83,7 +82,7 @@ fn gonk() -> Gonk {
         kernel,
         addr,
         _home: home,
-        data,
+        _data: data,
         layout,
         rp,
         door,
@@ -99,33 +98,12 @@ fn relying_party(layout: &quic::Layout, port: u16) -> Arc<Passkeys> {
 /// `gonk.http.session_max_hours` here: longer than the write bound.
 const SESSION_HOURS: u64 = 240;
 
-/// Move every session back by `seconds`, as if it had signed in that much earlier, and open
-/// the door again on the same config home, as a restart does: it reads `sessions.json` afresh.
-fn backdate_and_reopen(g: &mut Gonk, seconds: u64) {
-    let path = g.layout.sessions_json();
-    let mut doc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    for session in doc["sessions"].as_object_mut().unwrap().values_mut() {
-        for field in ["issued", "expires"] {
-            let at = session[field].as_u64().unwrap();
-            session[field] = serde_json::Value::from(at - seconds);
-        }
-    }
-    std::fs::write(&path, doc.to_string()).unwrap();
-    g.rp = relying_party(&g.layout, g.addr.port());
-    g.door.passkeys = Some(Arc::clone(&g.rp));
-}
-
-/// A person of their own: an invite, an enrollment, and a live session's cookie, bound at the
-/// sign-in to [`ProofKey::new`], the key the browser signs with.
+/// A person of their own, invited to write the `default` ledger: an invite, an enrollment, and
+/// a live session's cookie, bound at the sign-in to [`ProofKey::new`], the key the browser signs
+/// with.
 fn person(g: &Gonk, name: &str) -> (String, String) {
-    person_with(g, name, Authority::Write)
-}
-
-/// [`person`], invited with `authority` on the `default` ledger.
-fn person_with(g: &Gonk, name: &str, authority: Authority) -> (String, String) {
     let auth = Authenticator::named(name);
-    let scopes = grants_for("default", authority).unwrap();
+    let scopes = grants_for("default", Authority::Write).unwrap();
     let code =
         identity::invite(&g.layout, name, &scopes, false, 30, identity::now_seconds()).unwrap();
     let now = identity::now_seconds();
@@ -162,25 +140,16 @@ fn proof(g: &Gonk, method: &str) -> String {
     )
 }
 
-/// How a request proves its session: signed, as the page's script signs, or the cookie alone.
-#[derive(Clone, Copy, PartialEq)]
-enum Proof {
-    Signed,
-    CookieOnly,
-}
-
-/// The capability the HTTP door computes for a loopback `method` carrying `token`'s cookie,
-/// signed or not.
-fn door_cap(g: &Gonk, method: &str, token: Option<&str>, how: Proof) -> Capability {
+/// The capability the HTTP door computes for a loopback `method` carrying `token`'s cookie and
+/// the proof the page's script signs.
+fn door_cap(g: &Gonk, method: &str, token: Option<&str>) -> Capability {
     let mut headers = vec![("host".to_string(), format!("localhost:{}", g.addr.port()))];
     if let Some(token) = token {
         headers.push((
             "cookie".to_string(),
             format!("{}={token}", identity::SESSION_COOKIE),
         ));
-        if how == Proof::Signed {
-            headers.push((identity::PROOF_HEADER.to_string(), proof(g, method)));
-        }
+        headers.push((identity::PROOF_HEADER.to_string(), proof(g, method)));
     }
     let request = ikigai_web::HttpRequest {
         method: method.into(),
@@ -218,18 +187,15 @@ fn issue(
         .fold(Request::new(verb, Iri::parse(iri).unwrap()), |r, (n, v)| {
             r.with_arg(*n, ArgRef::Inline(v.as_bytes().to_vec()))
         });
-    block_on(
-        g.kernel
-            .issue(request, &door_cap(g, method, token, Proof::Signed)),
-    )
-    .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
+    block_on(g.kernel.issue(request, &door_cap(g, method, token)))
+        .map(|r| String::from_utf8(r.bytes.to_vec()).unwrap())
 }
 
 fn page(g: &Gonk, ws: &str, token: Option<&str>) -> Result<String, Error> {
     issue(
         g,
         Verb::Source,
-        &format!("urn:iki:gonk:ui:page:workspace:{ws}"),
+        &format!("urn:iki:gonk:ui:door:page:workspace:{ws}"),
         &[],
         token,
     )
@@ -325,10 +291,14 @@ fn get(g: &Gonk, path: &str, token: Option<&str>, signed: bool) -> (u16, String)
     (status, response)
 }
 
-/// One POST over real HTTP, as the shell's form sends it, with the proof when `signed`.
-fn post(g: &Gonk, path: &str, token: &str, signed: bool, body: &str) -> (u16, String) {
+const FORM: &str = "application/x-www-form-urlencoded";
+const JSON: &str = "application/json";
+
+/// One POST of `body` as `media` over real HTTP, as the shell's form sends it (a form, [`FORM`]),
+/// with the proof when `signed`.
+fn post(g: &Gonk, path: &str, token: &str, signed: bool, media: &str, body: &str) -> (u16, String) {
     let mut head = format!(
-        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: text/html,*/*;q=0.8\r\nOrigin: http://localhost:{port}\r\nContent-Type: application/json\r\nSec-Fetch-Site: same-origin\r\nCookie: gonk_session={token}\r\nContent-Length: {len}\r\nConnection: close\r\n",
+        "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: text/html,*/*;q=0.8\r\nOrigin: http://localhost:{port}\r\nContent-Type: {media}\r\nSec-Fetch-Site: same-origin\r\nCookie: gonk_session={token}\r\nContent-Length: {len}\r\nConnection: close\r\n",
         port = g.addr.port(),
         len = body.len()
     );
@@ -429,7 +399,8 @@ fn an_unsigned_save_post_is_refused_today() {
         &sink_path(&ws, "edit"),
         &at_alice,
         false,
-        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+        FORM,
+        "op=collapse&pane=a&if-version=1",
     );
     assert_eq!(unsigned.0, 403, "{unsigned:?}");
     let latest = issue(&g, Verb::Source, &ws, &[], Some(&at_alice)).unwrap();
@@ -451,7 +422,8 @@ fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
         &sink_path(&bobs, "edit"),
         &at_alice,
         true,
-        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+        FORM,
+        "op=collapse&pane=a&if-version=1",
     );
     assert_eq!(status, 403, "{body}");
     let versions = issue(
@@ -469,7 +441,8 @@ fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
         &sink_path(&bobs, "copy"),
         &at_alice,
         true,
-        r#"{"label":"Mine"}"#,
+        FORM,
+        "label=Mine",
     );
     assert_eq!(status, 403, "{body}");
     // The owner's own edit goes through the route, signed, and a stale one is a Conflict.
@@ -479,7 +452,8 @@ fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
         &sink_path(&mine, "edit"),
         &at_alice,
         true,
-        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+        FORM,
+        "op=collapse&pane=a&if-version=1",
     );
     assert_eq!(status, 200, "{body}");
     let (status, body) = post(
@@ -487,7 +461,8 @@ fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
         &sink_path(&mine, "edit"),
         &at_alice,
         true,
-        r#"{"op":"expand","pane":"a","if-version":"1"}"#,
+        FORM,
+        "op=expand&pane=a&if-version=1",
     );
     assert_eq!(status, 409, "{body}");
     assert!(body.contains("changed in another window"), "{body}");
@@ -497,74 +472,550 @@ fn the_sink_route_saves_for_its_owner_and_for_no_one_else() {
         &sink_path(&mine, "copy"),
         &at_alice,
         true,
-        r#"{"label":"Alice second desk"}"#,
+        FORM,
+        "label=Alice+second+desk",
     );
     assert_eq!(status, 200, "{body}");
 }
 
-/// What an anonymous caller is served by name: none of ikigai-ui's operations, forms, outline
-/// compilers or descriptors. ★ The screens and the example lenses the page draws are resolved
-/// through the same names the page's own rendering uses, so those (and the static example data
-/// they read) stay reachable by name; a lens reads under the caller's capability and says so in
-/// words when it may not.
+/// A pattern with each `{var}` filled, so a template names one concrete resource.
+fn concrete(pattern: &str) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let close = rest[open..].find('}').map_or(rest.len(), |c| open + c + 1);
+        out.push_str("urn:iki:ui:example:graph:contact");
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// ★ Only the routed names are public. Every name inside the workspace page's level (gonk's
+/// header and waiting note, ikigai-ui's `Pages` family, every [`UI_SERVED`] and
+/// [`EXAMPLE_SERVED`] name, gonk's lens lists) is asked for by name, from the door's root,
+/// anonymously and as a signed-in person: none is resolved. The same names over HTTP, through
+/// the door's `/iki/` mapping, and the paths a first review found open, answer 404.
+///
+/// [`UI_SERVED`]: ikigai_gonk::workspace_page::UI_SERVED
+/// [`EXAMPLE_SERVED`]: ikigai_gonk::workspace_page::EXAMPLE_SERVED
 #[test]
-fn an_anonymous_caller_is_served_none_of_ikigais_space_by_name() {
+fn an_anonymous_caller_is_served_no_name_inside_the_level() {
+    use ikigai_gonk::workspace_page::{inside_entries, spaces, DOOR, EXAMPLE_SERVED, UI_SERVED};
     let g = gonk();
-    for path in ["/iki/ui/lens/name/operations", "/iki/ui/outline/compile"] {
-        let (status, body) = get(&g, path, None, false);
+    let (_alice, at_alice) = person(&g, "alice");
+    // The door lists only its public names; the level, everything.
+    for space in spaces() {
+        for entry in space.entries().expect("the door lists its names") {
+            assert!(entry.pattern.starts_with(DOOR), "{}", entry.pattern);
+        }
+    }
+    let entries = inside_entries();
+    for name in UI_SERVED.iter().chain(EXAMPLE_SERVED.iter()) {
         assert!(
-            matches!(status, 403 | 404),
-            "anonymous `{path}` answered {status}: {body}"
+            entries.iter().any(|e| e.endpoint == *name),
+            "`{name}` is listed inside the level"
         );
+    }
+    let mut asked = 0;
+    for entry in &entries {
+        if entry.pattern.starts_with(DOOR) {
+            continue;
+        }
+        let iri = concrete(&entry.pattern);
+        for token in [None, Some(at_alice.as_str())] {
+            let answer = issue(&g, Verb::Source, &iri, &[], token);
+            assert!(
+                matches!(answer, Err(Error::Unresolved(_))),
+                "`{iri}` ({}) from outside the level, {}: {answer:?}",
+                entry.endpoint,
+                if token.is_some() {
+                    "signed in"
+                } else {
+                    "anonymous"
+                }
+            );
+        }
+        if let Some(rest) = iri.strip_prefix("urn:iki:") {
+            let path = format!("/iki/{}", rest.replace(':', "/"));
+            let (status, body) = get(&g, &path, None, false);
+            assert_eq!(status, 404, "anonymous `{path}`: {body}");
+        }
+        asked += 1;
+    }
+    assert!(asked >= UI_SERVED.len() + EXAMPLE_SERVED.len(), "{asked}");
+    let any = "urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact";
+    for path in [
+        format!("/iki/ui/html/screen/lens/contact-list/resource/{any}"),
+        format!("/lens/name/operations/resource/{any}"),
+        format!("/lens/name/contact-dashboard/resource/{any}"),
+        format!("/lens/name/shacl-violations/resource/{any}"),
+        "/iki/ui/lens/name/contact-list".into(),
+        "/iki/ui/lens/name/contact-list/query".into(),
+        "/iki/ui/lens/name/contact-list/prepared".into(),
+        "/iki/ui/target/name/html".into(),
+        "/iki/ui/setting/name/density".into(),
+        "/iki/ui/renderer/name/table".into(),
+        "/iki/ui/template/kind/text".into(),
+        "/iki/ui/example/graph/contact".into(),
+        "/iki/gonk/ui/shell/page/waiting".into(),
+        "/iki/ui/lens/name/operations".into(),
+        "/iki/ui/outline/compile".into(),
+    ] {
+        let (status, body) = get(&g, &path, None, false);
+        assert_eq!(status, 404, "anonymous `{path}`: {body}");
     }
 }
 
-/// Every link and form of the page resolves: none answers 404 at the door.
+/// The value of each `name="…"` attribute in `html`, `&amp;` decoded.
+fn attrs(html: &str, name: &str) -> Vec<String> {
+    html.split(&format!(" {name}=\""))
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(|v| {
+            v.replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&")
+        })
+        .collect()
+}
+
+/// One attribute of the tag that starts `tag`, if it has it.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let end = tag.find('>').unwrap_or(tag.len());
+    attrs(&tag[..end], name).into_iter().next()
+}
+
+/// A form as a browser submits it: its action, method, and each submission it can make, one per
+/// option of each `select` (the others at their first option).
+struct Form {
+    action: String,
+    method: String,
+    submissions: Vec<Vec<(String, String)>>,
+}
+
+fn forms(html: &str) -> Vec<Form> {
+    let mut out = Vec::new();
+    for chunk in html.split("<form").skip(1) {
+        let body = chunk.split("</form>").next().unwrap_or(chunk);
+        let action = attr(body, "action").unwrap_or_default();
+        let method = attr(body, "method")
+            .unwrap_or_else(|| "get".into())
+            .to_ascii_lowercase();
+        let mut fixed = Vec::new();
+        // Radio groups are choices, like a select's options; a checkbox goes only when checked.
+        let mut radios: Vec<(String, Vec<String>)> = Vec::new();
+        for input in body.split("<input").skip(1) {
+            let tag = input.split('>').next().unwrap_or(input);
+            let kind = attr(input, "type").unwrap_or_else(|| "text".into());
+            let Some(name) = attr(input, "name") else {
+                continue;
+            };
+            let value = attr(input, "value").unwrap_or_default();
+            match kind.as_str() {
+                "submit" | "button" => {}
+                "checkbox" if !tag.contains(" checked") => {}
+                "radio" => match radios.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, values)) => values.push(value),
+                    None => radios.push((name, vec![value])),
+                },
+                _ => fixed.push((name, value)),
+            }
+        }
+        for area in body.split("<textarea").skip(1) {
+            if let Some(name) = attr(area, "name") {
+                let text = area.split_once('>').map_or("", |(_, t)| t);
+                fixed.push((name, text.split("</textarea>").next().unwrap_or("").into()));
+            }
+        }
+        let mut selects = radios;
+        for select in body.split("<select").skip(1) {
+            let inner = select.split("</select>").next().unwrap_or(select);
+            if let Some(name) = attr(select, "name") {
+                let options: Vec<String> = inner
+                    .split("<option")
+                    .skip(1)
+                    .filter_map(|o| attr(o, "value"))
+                    .collect();
+                selects.push((name, options));
+            }
+        }
+        let first: Vec<(String, String)> = selects
+            .iter()
+            .filter_map(|(n, o)| o.first().map(|v| (n.clone(), v.clone())))
+            .collect();
+        let mut submissions = vec![fixed.iter().cloned().chain(first.clone()).collect()];
+        for (name, options) in &selects {
+            for option in options.iter().skip(1) {
+                submissions.push(
+                    fixed
+                        .iter()
+                        .cloned()
+                        .chain(first.iter().map(|(n, v)| {
+                            if n == name {
+                                (n.clone(), option.clone())
+                            } else {
+                                (n.clone(), v.clone())
+                            }
+                        }))
+                        .collect(),
+                );
+            }
+        }
+        out.push(Form {
+            action,
+            method,
+            submissions,
+        });
+    }
+    out
+}
+
+fn urlencode(fields: &[(String, String)]) -> String {
+    let one = |t: &str| {
+        t.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect::<String>()
+    };
+    fields
+        .iter()
+        .map(|(k, v)| format!("{}={}", one(k), one(v)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn content_type(response: &str) -> String {
+    response
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-type:")
+                .map(|v| v.trim().to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// Every link and form of the page, followed and submitted the way a browser does: each link a
+/// GET (a page it links is HTML), each `method="get"` form a GET with its fields in the query,
+/// once per option of its chooser, each `method="post"` form a POST of its fields as a form.
+/// None answers 404, and a page answers HTML.
 #[test]
-fn every_href_and_form_action_on_the_page_resolves() {
+fn every_link_and_form_on_the_page_works_as_a_browser_uses_it() {
     let g = gonk();
     let (alice, at_alice) = person(&g, "alice");
     let ws = save(&g, &alice, &at_alice, "Alice's desk");
     let (status, page) = get(&g, &path_of(&ws), Some(&at_alice), true);
-    assert_eq!(status, 200);
-    let attr = |name: &str| -> Vec<String> {
-        page.split(&format!(" {name}=\""))
-            .skip(1)
-            .filter_map(|rest| rest.split('"').next())
-            .map(|v| v.replace("&amp;", "&"))
-            .collect()
-    };
-    let mut seen = 0;
-    for href in attr("href").into_iter().chain(attr("src")) {
+    assert_eq!(status, 200, "{page}");
+    let mut links = 0;
+    for href in attrs(&page, "href").into_iter().chain(attrs(&page, "src")) {
         if href.starts_with('#') || !href.starts_with('/') {
             continue;
         }
-        seen += 1;
+        links += 1;
         let (status, body) = get(&g, &href, Some(&at_alice), true);
-        assert_ne!(status, 404, "href `{href}` answers 404: {body}");
+        assert_eq!(status, 200, "`{href}`: {body}");
+        if href.starts_with("/lens/") || href.starts_with("/ui/view/") {
+            assert!(
+                content_type(&body).starts_with("text/html"),
+                "`{href}` is a page a browser shows: {body}"
+            );
+            assert!(
+                body.contains("/ui/shell.js"),
+                "`{href}` in the shell: {body}"
+            );
+        }
     }
     assert!(
-        seen >= 5,
-        "the page links its stylesheets and scripts: {seen}"
+        links >= 5,
+        "the page links its stylesheets and scripts: {links}"
     );
-    for action in attr("action") {
-        let (status, body) = post(&g, &action, &at_alice, true, "");
-        assert_ne!(status, 404, "form action `{action}`: {body}");
+    let forms = forms(&page);
+    assert!(
+        !forms.is_empty(),
+        "the page draws the chooser and the layout forms"
+    );
+    let mut lenses_offered = std::collections::BTreeSet::new();
+    for form in &forms {
+        let action = if form.action.is_empty() {
+            path_of(&ws)
+        } else {
+            form.action.clone()
+        };
+        for fields in &form.submissions {
+            for (k, v) in fields {
+                if k == "lens" {
+                    lenses_offered.insert(v.clone());
+                }
+            }
+            let (status, body) = if form.method == "post" {
+                post(&g, &action, &at_alice, true, FORM, &urlencode(fields))
+            } else {
+                let sep = if action.contains('?') { '&' } else { '?' };
+                get(
+                    &g,
+                    &format!("{action}{sep}{}", urlencode(fields)),
+                    Some(&at_alice),
+                    true,
+                )
+            };
+            assert!(
+                status != 404 && status < 500,
+                "form `{action}` ({}) with {fields:?} answers {status}: {body}",
+                form.method
+            );
+        }
     }
-    // Lensed views, as a page: a lens by name is served at the route the page links to.
-    let lens = "/lens/name/contact-list/resource/urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact";
-    let (status, body) = get(&g, lens, Some(&at_alice), true);
-    assert_eq!(status, 200, "{body}");
-    assert!(body.contains("/ui/shell.js"), "{body}");
+    // The chooser offers exactly the lenses this door serves.
+    assert_eq!(
+        lenses_offered
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        {
+            let mut served = ikigai_gonk::workspace_page::LENSES.to_vec();
+            served.sort_unstable();
+            served
+        },
+        "{page}"
+    );
 }
 
+/// The chooser offers only the lenses this door serves, and each is a page in the shell.
 #[test]
-fn the_page_draws_ikigai_uis_example_lenses_in_its_panes() {
+fn every_lens_offered_is_served_and_no_other() {
+    use ikigai_gonk::workspace_page::LENSES;
+    let g = gonk();
+    let (_alice, at_alice) = person(&g, "alice");
+    let any = "urn%3Aiki%3Aui%3Aexample%3Agraph%3Acontact";
+    for lens in LENSES {
+        let path = format!("/lens/name/{lens}/resource/{any}");
+        let (status, body) = get(&g, &path, Some(&at_alice), true);
+        assert_eq!(status, 200, "`{path}`: {body}");
+        assert!(body.contains("/ui/shell.js"), "{body}");
+    }
+    // A resource outside the example graph: the default lens, which is served.
+    let (status, body) = get(
+        &g,
+        "/lens/name/graph/resource/urn:example:elsewhere",
+        Some(&at_alice),
+        true,
+    );
+    assert_eq!(status, 200, "{body}");
+    // The view the screen links a resource to is a page in the shell, never the raw document.
+    let (status, body) = get(
+        &g,
+        &format!("/ui/view/resource/{any}"),
+        Some(&at_alice),
+        true,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(content_type(&body).starts_with("text/html"), "{body}");
+    for lens in [
+        "contact-dashboard",
+        "shacl-violations",
+        "operations",
+        "demo-board",
+    ] {
+        let (status, body) = get(
+            &g,
+            &format!("/lens/name/{lens}/resource/{any}"),
+            Some(&at_alice),
+            true,
+        );
+        assert_eq!(status, 404, "`{lens}` is not served: {body}");
+    }
+}
+
+/// A pane's "Open alone" is a lensed view as a page (`Pages::lenses`): the shell, titled by the
+/// lens's legend. With lenses off in the family this route answers 404. The pane itself says in
+/// words that the caller may not read the lens's data (no session holds the example graph's read).
+#[test]
+fn a_pane_opens_alone_as_a_lens_page_and_says_when_its_data_is_withheld() {
     let g = gonk();
     let (alice, at_alice) = person(&g, "alice");
     let ws = save(&g, &alice, &at_alice, "Alice's desk");
-    let (_, body) = get(&g, &path_of(&ws), Some(&at_alice), true);
-    // The contact list lens draws the example contacts; the graph lens draws its scene.
-    assert!(body.contains("Second pane"), "{body}");
-    assert!(body.to_lowercase().contains("contact"), "{body}");
+    let (_, page) = get(&g, &path_of(&ws), Some(&at_alice), true);
+    let alone: Vec<String> = attrs(&page, "href")
+        .into_iter()
+        .filter(|h| h.starts_with("/lens/name/"))
+        .collect();
+    assert!(
+        alone
+            .iter()
+            .any(|h| h.starts_with("/lens/name/contact-list/")),
+        "each pane links its lens alone: {page}"
+    );
+    for href in &alone {
+        let (status, body) = get(&g, href, Some(&at_alice), true);
+        assert_eq!(status, 200, "`{href}`: {body}");
+        let title = body
+            .split("<title>")
+            .nth(1)
+            .and_then(|t| t.split("</title>").next())
+            .unwrap_or_default();
+        assert!(
+            title.to_lowercase().contains("contact"),
+            "`{href}` is titled by its lens: {title}"
+        );
+    }
+    assert!(page.contains("withheld"), "the pane says why: {page}");
+}
+
+/// The Sink route forwards only to a workspace's Sink: any other name, inside the level or out,
+/// is not found, and says so.
+#[test]
+fn the_sink_route_forwards_to_a_workspace_and_to_nothing_else() {
+    let g = gonk();
+    let (_alice, at_alice) = person(&g, "alice");
+    for name in [
+        "urn:iki:gonk:ui:shell:header",
+        "urn:iki:gonk:ui:door:page:workspace:x",
+        "urn:iki:gonk:act",
+        "urn:iki:ui:target:name:html",
+    ] {
+        let (status, body) = post(
+            &g,
+            &format!("/workspace-sink/resource/{name}"),
+            &at_alice,
+            true,
+            FORM,
+            "label=x",
+        );
+        assert_eq!(status, 404, "`{name}`: {body}");
+        assert!(body.contains("is not a workspace"), "`{name}`: {body}");
+    }
+}
+
+/// The door decodes a path once: a `%` left in the name is refused, never decoded again (which
+/// would let `%2525…` name what `%25…` names).
+#[test]
+fn a_name_still_percent_encoded_after_the_door_is_refused() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let twice = ws.replace(':', "%253A");
+    for path in [
+        format!("/workspace-region/resource/{twice}"),
+        format!("/workspace/{twice}"),
+        format!("/lens/name/contact-list/resource/{twice}"),
+    ] {
+        let (status, body) = get(&g, &path, Some(&at_alice), true);
+        assert_eq!(status, 400, "`{path}`: {body}");
+        assert!(body.contains("carries no %"), "`{path}`: {body}");
+        assert!(!body.contains("First pane"), "`{path}`: {body}");
+    }
+}
+
+/// The content type decides how a body is read, never its shape: a form's fields are the
+/// Sink's arguments; a JSON body to the bare name is the atom it saves, even one whose members
+/// are all strings.
+#[test]
+fn a_form_is_fields_and_a_json_body_is_content() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let (status, body) = post(
+        &g,
+        &sink_path(&ws, "edit"),
+        &at_alice,
+        true,
+        JSON,
+        r#"{"op":"collapse","pane":"a","if-version":"1"}"#,
+    );
+    assert_ne!(
+        status, 200,
+        "a JSON body to :edit is not its fields: {body}"
+    );
+    let (status, body) = post(
+        &g,
+        &format!("/workspace-sink/resource/{ws}"),
+        &at_alice,
+        true,
+        JSON,
+        r#"{"label":"flat"}"#,
+    );
+    assert_ne!(status, 200, "{body}");
+    assert!(
+        !body.contains("missing required argument"),
+        "the JSON is the content: {body}"
+    );
+    let whole = String::from_utf8(atom("Saved whole")).unwrap();
+    let (status, body) = post(
+        &g,
+        &format!("/workspace-sink/resource/{ws}"),
+        &at_alice,
+        true,
+        JSON,
+        &whole,
+    );
+    assert_eq!(status, 200, "{body}");
+    let latest = issue(&g, Verb::Source, &ws, &[], Some(&at_alice)).unwrap();
+    assert!(latest.contains("Saved whole"), "{latest}");
+    // A form, %-escaped as a browser sends it, is the Sink's fields.
+    let (status, body) = post(
+        &g,
+        &sink_path(&ws, "copy"),
+        &at_alice,
+        true,
+        FORM,
+        "label=Desk%20%26+more",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Desk &amp; more") || body.contains("Desk & more"),
+        "{body}"
+    );
+}
+
+/// `:revert` through the route: the earlier content saved as the next version.
+#[test]
+fn revert_through_the_route_saves_the_earlier_version_as_the_next() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "First desk");
+    issue(
+        &g,
+        Verb::Sink,
+        &ws,
+        &[
+            (
+                "content",
+                std::str::from_utf8(&atom("Second desk")).unwrap(),
+            ),
+            ("if-version", "1"),
+        ],
+        Some(&at_alice),
+    )
+    .unwrap();
+    let (status, body) = post(
+        &g,
+        &sink_path(&ws, "revert"),
+        &at_alice,
+        true,
+        FORM,
+        "to-version=1&if-version=2",
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("Reverted to version 1, saved as version 3."),
+        "{body}"
+    );
+    let latest = issue(&g, Verb::Source, &ws, &[], Some(&at_alice)).unwrap();
+    assert!(latest.contains("First desk"), "{latest}");
+    let (status, body) = post(
+        &g,
+        &sink_path(&ws, "revert"),
+        &at_alice,
+        false,
+        FORM,
+        "to-version=2&if-version=3",
+    );
+    assert_eq!(status, 403, "unsigned: {body}");
 }

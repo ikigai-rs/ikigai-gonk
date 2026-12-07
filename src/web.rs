@@ -5884,9 +5884,15 @@ impl Endpoint for RenderRules {
 
 // ------------------------------------------------------------------------------ assets
 
-const ASSETS: [(&str, &str, &str); 4] = [
+const ASSETS: [(&str, &str, &str); 5] = [
     ("gonk.css", "text/css", include_str!("../web/gonk.css")),
     ("gonk.js", "text/javascript", include_str!("../web/gonk.js")),
+    // The proof-of-possession client gonk.js and workspace.js share (ledgers #4543, #4577).
+    (
+        "proof.js",
+        "text/javascript",
+        include_str!("../web/proof.js"),
+    ),
     // The workspace page's signed read (ledger #4577).
     (
         "workspace.js",
