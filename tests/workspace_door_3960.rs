@@ -382,21 +382,13 @@ fn a_read_only_invite_holds_no_workspace_neither_read_nor_save() {
         "a read-only session holds no workspace scope"
     );
     let mine = workspace(&reader);
-    // The sentence the person sees names the grant the session lacks: no workspace grant at
-    // all, so the save is refused at the Sink's floor (ledger #4768), and it is not told it can
-    // read anything.
+    // The sentence the person sees names the grant the session lacks.
     let refused = save(&g, Some(&at_reader), &mine, "Mine").unwrap_err();
     assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
     assert!(
         refused
             .to_string()
-            .contains("capability does not grant `urn:cap:ui:workspace:*`"),
-        "{refused}"
-    );
-    assert!(
-        !refused
-            .to_string()
-            .contains(ikigai_gonk::workspace_store::SAVE_NEEDS_WRITE),
+            .contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
         "{refused}"
     );
     let refused = read(&g, Some(&at_reader), &mine).unwrap_err();
@@ -511,22 +503,12 @@ fn a_downgraded_writer_cannot_save() {
     downgrade(&g, "alice");
     let refused = save(&g, Some(&at_alice), &mine, "After").unwrap_err();
     assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
-    // The refusal names the grant the save lacks, and then says in words why (ledger #4768).
+    // The kernel refuses the save at the Sink's floor, naming the write it needs: the endpoint
+    // is never entered.
     let refused = refused.to_string();
     assert!(
-        refused.contains(&format!(
-            "Saving `{mine}` needs `{}{alice}`; this sign-in does not hold it, so nothing was \
-             saved.",
-            ikigai_gonk::workspace_store::WRITE
-        )),
+        refused.contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
         "the refusal names the write it lacks: {refused}"
-    );
-    assert!(
-        refused.ends_with(
-            "Saving a workspace needs write access; this sign-in can read the workspaces it \
-             saved and cannot save more."
-        ),
-        "the refusal says saving needs write access: {refused}"
     );
     assert!(
         read(&g, Some(&at_alice), &format!("{mine}:version:2")).is_err(),
@@ -683,5 +665,33 @@ fn a_store_that_cannot_be_read_keeps_no_read() {
         workspace_scopes(&g, &at_alice),
         Vec::<String>::new(),
         "a store that cannot be read gives no workspace scope"
+    );
+}
+
+/// ★ What an action declares is what it enforces: `urn:kernel:actions` offers the workspace
+/// store's Sink to a writer and not to a downgraded person who can only read, and still offers
+/// that person its Source.
+#[test]
+fn the_actions_list_offers_a_downgraded_person_no_save() {
+    const STORE: &str = "urn:iki:ui:workspace:person:{rest}";
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    save(&g, Some(&at_alice), &workspace(&alice), "Saved").unwrap();
+    let offered = |g: &Gonk, verb: &str| -> bool {
+        let request = Request::new(Verb::Source, Iri::parse("urn:kernel:actions").unwrap())
+            .with_arg("verb", ArgRef::Inline(verb.as_bytes().to_vec()));
+        let cap = door_cap(g, "GET", Some(&at_alice), Proof::Signed);
+        let list = block_on(g.kernel.issue(request, &cap)).expect("the actions list answers");
+        String::from_utf8_lossy(&list.bytes)
+            .lines()
+            .any(|line| line.trim() == STORE)
+    };
+    assert!(offered(&g, "sink"), "a writer is offered the save");
+    assert!(offered(&g, "source"), "a writer is offered the read");
+    downgrade(&g, "alice");
+    assert!(offered(&g, "source"), "the read is still offered");
+    assert!(
+        !offered(&g, "sink"),
+        "the save is not offered to a person who cannot save"
     );
 }
