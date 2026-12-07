@@ -51,8 +51,25 @@ pub const READ: &str = "urn:cap:ui:workspace:read:person:";
 pub const WRITE: &str = "urn:cap:ui:workspace:write:person:";
 /// What a Source declares: any workspace read grant (the floor); the person is checked after.
 pub const READ_ANY: &str = "urn:cap:ui:workspace:read:*";
-/// What a Sink declares: any workspace write grant (the floor); the person is checked after.
+/// Any workspace write grant. A Sink declared it as its floor until ledger #4768; a Sink now
+/// declares [`ANY`], and the person's own [`WRITE`] is checked after.
 pub const WRITE_ANY: &str = "urn:cap:ui:workspace:write:*";
+/// What a Sink declares: any workspace grant at all, read or write (the floor). The person's
+/// own [`WRITE`] is checked after ([`may_write`]), and that check is what refuses a person who
+/// may read their partition and not save to it.
+///
+/// ★ Why not [`WRITE_ANY`] (ledger #4768): the kernel refuses an unmet floor before the
+/// endpoint is entered, so a person downgraded to read-only, who keeps reading what they saved,
+/// would only ever be told that their capability "does not grant `urn:cap:ui:workspace:write:*`".
+/// With this floor the refusal is the endpoint's, which says in words why
+/// ([`SAVE_NEEDS_WRITE`]). Nobody saves more than before: [`may_write`] is the same check it
+/// was, and a caller holding no workspace grant is still refused at the floor.
+pub const ANY: &str = "urn:cap:ui:workspace:*";
+/// The sentence a refused save ends with when the caller may read the partition and not save
+/// to it, at depth 0: a writer downgraded to read-only (ledger #4768), or past the session's
+/// write bound.
+pub const SAVE_NEEDS_WRITE: &str = "Saving a workspace needs write access; this sign-in can \
+                                    read the workspaces it saved and cannot save more.";
 /// The most versions one person's partition keeps, across all of its workspaces.
 pub const MAX_VERSIONS: u64 = 10_000;
 /// The saved record's schema.
@@ -542,13 +559,18 @@ pub fn answer(versions: &Versions, inv: &Invocation<'_>) -> Result<Representatio
                 )));
             }
             if !may_write(inv.capability, &person) {
-                return Err(Error::Denied(
-                    format!(
-                        "Saving `{base}` needs `{WRITE}{person}`; this sign-in does not hold it, \
-                         so nothing was saved."
-                    )
-                    .into(),
-                ));
+                let mut why = format!(
+                    "Saving `{base}` needs `{WRITE}{person}`; this sign-in does not hold it, so \
+                     nothing was saved."
+                );
+                // A person who reads this partition and cannot save to it is told why in
+                // words, as the door explains a page another site navigated from
+                // (`admit::foreign_page_explained`): only to the request that arrived, never
+                // to a page's inner call (ledger #4768).
+                if inv.depth() == 0 && inv.capability.allows(&format!("{READ}{person}")) {
+                    why = format!("{why} {SAVE_NEEDS_WRITE}");
+                }
+                return Err(Error::Denied(why.into()));
             }
             let body = inv.inline_arg("content")?;
             let if_version = match inv.optional_str("if-version")? {
@@ -619,7 +641,7 @@ pub fn bind(space: EndpointSpace, versions: Versions) -> EndpointSpace {
                 .action(
                     ActionSpec::new(Verb::Sink)
                         .summary("Save `content` as the next version; answers its number.")
-                        .requires(WRITE_ANY)
+                        .requires(ANY)
                         .input(rest())
                         .input(
                             ArgSpec::new("content")

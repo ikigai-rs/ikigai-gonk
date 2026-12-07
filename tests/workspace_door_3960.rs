@@ -336,6 +336,11 @@ fn past_the_write_bound_the_save_is_denied_and_the_read_still_works() {
 /// ★ The session's own workspace scopes the door gives `token`, signed: those that name the
 /// workspace store's read or write family.
 fn workspace_scopes(g: &Gonk, token: &str) -> Vec<String> {
+    workspace_scopes_as(g, token, Proof::Signed)
+}
+
+/// [`workspace_scopes`], signed or with the cookie alone.
+fn workspace_scopes_as(g: &Gonk, token: &str, how: Proof) -> Vec<String> {
     let mut headers = vec![
         ("host".to_string(), "localhost:1062".to_string()),
         (
@@ -343,7 +348,9 @@ fn workspace_scopes(g: &Gonk, token: &str) -> Vec<String> {
             format!("{}={token}", identity::SESSION_COOKIE),
         ),
     ];
-    headers.push((identity::PROOF_HEADER.to_string(), proof(g, "GET")));
+    if how == Proof::Signed {
+        headers.push((identity::PROOF_HEADER.to_string(), proof(g, "GET")));
+    }
     let request = ikigai_web::HttpRequest {
         method: "GET".into(),
         path: "/k".into(),
@@ -375,13 +382,21 @@ fn a_read_only_invite_holds_no_workspace_neither_read_nor_save() {
         "a read-only session holds no workspace scope"
     );
     let mine = workspace(&reader);
-    // The sentence the person sees names the grant the session lacks.
+    // The sentence the person sees names the grant the session lacks: no workspace grant at
+    // all, so the save is refused at the Sink's floor (ledger #4768), and it is not told it can
+    // read anything.
     let refused = save(&g, Some(&at_reader), &mine, "Mine").unwrap_err();
     assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
     assert!(
         refused
             .to_string()
-            .contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
+            .contains("capability does not grant `urn:cap:ui:workspace:*`"),
+        "{refused}"
+    );
+    assert!(
+        !refused
+            .to_string()
+            .contains(ikigai_gonk::workspace_store::SAVE_NEEDS_WRITE),
         "{refused}"
     );
     let refused = read(&g, Some(&at_reader), &mine).unwrap_err();
@@ -496,11 +511,21 @@ fn a_downgraded_writer_cannot_save() {
     downgrade(&g, "alice");
     let refused = save(&g, Some(&at_alice), &mine, "After").unwrap_err();
     assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
-    // The sentence the person sees names the workspace WRITE the save needs.
+    // The refusal names the grant the save lacks, and then says in words why (ledger #4768).
+    let refused = refused.to_string();
     assert!(
-        refused
-            .to_string()
-            .contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
+        refused.contains(&format!(
+            "Saving `{mine}` needs `{}{alice}`; this sign-in does not hold it, so nothing was \
+             saved.",
+            ikigai_gonk::workspace_store::WRITE
+        )),
+        "the refusal names the write it lacks: {refused}"
+    );
+    assert!(
+        refused.ends_with(
+            "Saving a workspace needs write access; this sign-in can read the workspaces it \
+             saved and cannot save more."
+        ),
         "the refusal says saving needs write access: {refused}"
     );
     assert!(
@@ -566,4 +591,97 @@ fn an_upgrade_back_to_write_saves_on_top_of_the_versions_kept() {
     assert!(read(&g, Some(&at_alice), &format!("{mine}:version:1"))
         .unwrap()
         .contains("\"First\""));
+}
+
+/// ★ The kept read needs the session's proof of possession, as every workspace grant does
+/// (ledger #4543): a downgraded person with saved versions who presents the cookie alone holds
+/// only the read's unproven marker, and neither the read nor the `:versions` list answers.
+#[test]
+fn a_downgraded_writers_kept_read_needs_the_proof_of_possession() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Saved").unwrap();
+    downgrade(&g, "alice");
+
+    let read_scope = format!("{}{alice}", ikigai_gonk::workspace_store::READ);
+    assert_eq!(
+        workspace_scopes_as(&g, &at_alice, Proof::CookieOnly),
+        [format!(
+            "{}{read_scope}",
+            ikigai_gonk::admit::UNPROVEN_PREFIX
+        )],
+        "the cookie alone: the unproven marker, and no read"
+    );
+    denied(
+        read_as(&g, Some(&at_alice), Proof::CookieOnly, &mine),
+        "an unsigned read of alice's kept workspace",
+    );
+    denied(
+        read_as(
+            &g,
+            Some(&at_alice),
+            Proof::CookieOnly,
+            &format!("{mine}:versions"),
+        ),
+        "an unsigned list of alice's kept versions",
+    );
+}
+
+/// ★ [`a_downgraded_writers_kept_read_needs_the_proof_of_possession`]'s twin: the same
+/// session, signed, holds the read, and both answer.
+#[test]
+fn a_downgraded_writers_kept_read_answers_with_the_proof_of_possession() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Saved").unwrap();
+    downgrade(&g, "alice");
+
+    assert_eq!(
+        workspace_scopes_as(&g, &at_alice, Proof::Signed),
+        [format!("{}{alice}", ikigai_gonk::workspace_store::READ)]
+    );
+    assert!(read_as(&g, Some(&at_alice), Proof::Signed, &mine)
+        .expect("a signed read answers")
+        .contains("\"Saved\""));
+    assert!(read_as(
+        &g,
+        Some(&at_alice),
+        Proof::Signed,
+        &format!("{mine}:versions")
+    )
+    .expect("a signed list answers")
+    .contains("\"version\":1"));
+}
+
+/// ★ A store the door cannot read gives no read (`doors::has_saved`): a downgraded person with
+/// saved versions, judged against a store whose partition cannot be listed, holds no workspace
+/// scope. A disk error never widens a grant.
+#[test]
+fn a_store_that_cannot_be_read_keeps_no_read() {
+    let mut g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    save(&g, Some(&at_alice), &workspace(&alice), "Saved").unwrap();
+    downgrade(&g, "alice");
+    assert_eq!(
+        workspace_scopes(&g, &at_alice).len(),
+        1,
+        "readable: the read"
+    );
+
+    // A store rooted at a plain file: listing any person's partition fails with an error that
+    // is not "not found".
+    let file = g.data.path().join("not-a-directory");
+    std::fs::write(&file, b"").unwrap();
+    assert!(
+        Versions::at(&file).has_saved(&alice).is_err(),
+        "the store answers an error"
+    );
+    g.door.workspaces = Some(Versions::at(&file));
+    assert_eq!(
+        workspace_scopes(&g, &at_alice),
+        Vec::<String>::new(),
+        "a store that cannot be read gives no workspace scope"
+    );
 }

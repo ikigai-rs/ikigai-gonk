@@ -366,9 +366,10 @@ the passkey was created with until it is re-created.
   read. When you downgrade a writer to read-only (`passkey grant add` a read-only grant, then
   `passkey grant remove` the write one), the versions they saved stay on disk, nothing deletes
   or exports them, and they KEEP THE READ of their own workspaces: they can still list and open
-  every version they saved, from their next request on. They cannot save more: a save is
-  refused, naming the workspace write grant it needs (`urn:cap:ui:workspace:write:*`). They
-  never read anyone else's workspaces. A read-only person who never saved anything holds no
+  every version they saved, from their next request on, and no session ends. They cannot save
+  more: a save is refused with "Saving a workspace needs write access; this sign-in can read the
+  workspaces it saved and cannot save more.", after the grant it lacks
+  (`urn:cap:ui:workspace:write:person:{person}`). They never read anyone else's workspaces. A read-only person who never saved anything holds no
   workspace grant at all, as before. Upgrade them back to write and they save again, the next
   version on top of the ones they kept.
 - **List and revoke** (ledger #313). `ikigai-gonk passkey list` prints every enrolled passkey:
