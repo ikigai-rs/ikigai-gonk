@@ -358,11 +358,30 @@ pub fn split_reads(scopes: &[String]) -> (Vec<String>, Vec<String>) {
 /// asks for its panel and parts with the same proof of possession it signs writes with
 /// (`crate::dashboard::Tab::proof_bound`). A request without the proof is refused it, as before.
 /// A page whose READ needs a scope this list drops is treated the same way, or says why not.
-pub const UNPROVEN_KEEPS: [&str; 3] = [
+///
+/// ★ **`urn:cap:store:budget:` is kept** (ledger #4810): `<ms>` lengthens the store time a read
+/// may take. Safe because it changes no state, and only lengthens a read the grant already
+/// allows, inside the caller's share and the store's ceiling. Without it every page GET ran at
+/// the store's 5 s base and was refused over-budget. Past the write bound it is kept too
+/// ([`split_past_write`]).
+pub const UNPROVEN_KEEPS: [&str; 4] = [
     "urn:cap:net:",
     "urn:cap:script:run:",
     "urn:cap:store:answer:",
+    BUDGET_PREFIX,
 ];
+
+/// The scope prefix of a store time budget grant (`urn:cap:store:budget:<ms>`).
+pub const BUDGET_PREFIX: &str = "urn:cap:store:budget:";
+
+/// What a session keeps past its write bound, and what lapses: the reads ([`split_reads`])
+/// and a store budget grant, which changes no state and only lengthens a read. It is NOT a
+/// read for [`read_only`] or [`split_reads`], so it never lengthens a session by itself.
+pub fn split_past_write(scopes: &[String]) -> (Vec<String>, Vec<String>) {
+    scopes.iter().cloned().partition(|scope| {
+        scope.starts_with(BUDGET_PREFIX) || read_only(std::slice::from_ref(scope))
+    })
+}
 
 /// `scopes` split into what a request with no proof of possession keeps — the reads
 /// ([`read_only`]) and [`UNPROVEN_KEEPS`] — and the rest, which can change state.
@@ -2152,7 +2171,7 @@ impl Identity {
     /// The seconds of write this session has left at `now`: 0 once the write bound has passed,
     /// and for a session whose scopes only read (a read-only grant, or write lapsed).
     pub fn write_seconds(&self, now: u64) -> u64 {
-        if split_reads(&self.scopes).1.is_empty() {
+        if split_past_write(&self.scopes).1.is_empty() {
             0
         } else {
             self.write_expires.saturating_sub(now)
@@ -3552,7 +3571,7 @@ impl Passkeys {
         let expires = expires.min(issued.saturating_add(self.lifetime(&scopes)));
         let write_expires = expires.min(issued.saturating_add(self.write_seconds()));
         let (scopes, restore) = if write_expires <= now {
-            split_reads(&scopes)
+            split_past_write(&scopes)
         } else {
             (scopes, Vec::new())
         };
@@ -4298,6 +4317,29 @@ mod tests {
     /// past 12 h, to 240 h, across a restart, and never had write to lose; a write grant's
     /// session under the same setting only reads past 12 h (ledger #3815); and so does a
     /// read-only grant widened to write.
+    #[test]
+    fn a_budget_grant_is_kept_unproven_and_past_the_write_bound() {
+        let budget = "urn:cap:store:budget:15000".to_string();
+        let scopes = vec![
+            "urn:cap:ledger:read:acme".to_string(),
+            "urn:cap:ledger:write:acme".to_string(),
+            budget.clone(),
+        ];
+        let (kept, rest) = split_unproven(&scopes);
+        assert!(
+            kept.contains(&budget),
+            "unproven keeps the budget: {kept:?}"
+        );
+        assert_eq!(rest, ["urn:cap:ledger:write:acme"]);
+        let (kept, rest) = split_past_write(&scopes);
+        assert!(kept.contains(&budget), "{kept:?}");
+        assert_eq!(rest, ["urn:cap:ledger:write:acme"]);
+        // A budget never makes a read-only grant write, nor a session longer by itself.
+        let reader = vec!["urn:cap:ledger:read:acme".to_string(), budget.clone()];
+        assert!(split_past_write(&reader).1.is_empty());
+        assert!(!read_only(&[budget]));
+    }
+
     #[test]
     fn only_reads_outlive_twelve_hours() {
         let dir = tempfile::tempdir().unwrap();
