@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The QUIC door reports an admitted client's grant on its first connection in the process and when its grant name changes, rather than on every connection (ledger #4811). Refusals still name the fingerprint and enrollment command; request access records remain in the log segments.
+- The QUIC door reports an admitted client's grant on its first connection in the process when its grant name changes, and on its first admission after a refusal, rather than on every connection (ledger #4811). Refusals still name the fingerprint and enrollment command; request access records remain in the log segments.
   - **Upgrade:** nothing persisted changes. A host that parses `gonk.log` for the QUIC grant line will see fewer lines.
 
 - A writer downgraded to read-only keeps reading the workspaces they saved (ledger #4768, decided 2026-12-06). The HTTP door gives a session whose grant cannot write the read of its own workspace partition, `urn:cap:ui:workspace:read:person:{person}`, when that person has saved at least one version (`workspace_store::Versions::has_saved`), and never the save: a save is refused at the Sink's floor, `urn:cap:ui:workspace:write:*`, which stays what it declares, so `urn:kernel:actions` does not offer them a save. A read-only person with nothing saved still holds no workspace grant, and reading never crosses people. Upgraded back to write, the person saves again on top of the versions kept. `doors::HttpDoor` gains a `workspaces` field, the same store `web::Web::workspaces` binds (`None`: no store, and no read is kept). The README says what a downgrade does to saved workspaces.
