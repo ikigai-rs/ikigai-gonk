@@ -212,7 +212,8 @@ What you will see:
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
    write does not last that long: 12 hours after the sign-in (or at the setting, if shorter)
-   the session keeps only its `urn:cap:…:read:…` scopes, so it can still read but no longer
+   the session keeps only its `urn:cap:…:read:…` scopes and any store time budget
+   (`urn:cap:store:budget:<ms>`, which changes no state), so it can still read but no longer
    write, claim or comment, until a fresh sign-in restores the rest. A grant with no read
    scope ends there. Both bounds count from the sign-in and are never moved by use: an open
    page polls, so a sliding bound would keep write alive in any open tab, or for a stolen
