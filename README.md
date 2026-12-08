@@ -6129,16 +6129,18 @@ Once a day (UTC midnight, and at a start on a later day than the file was last w
 renames `gonk.log` to `gonk.log.1`, shifts the older ones up by one, deletes `gonk.log.15`, and
 writes on in a fresh `0600` `gonk.log`. **What it holds is kept for 14 days** after the day it
 was written, plus the current day; nothing older than `gonk.log.14` is kept. Since ledger #383
-that is the startup banner and fatal errors (and any access lines an older gonk wrote there);
-the access lines themselves are in the log segments below, rotated by their own `[rotation]`.
+that includes the startup banner, diagnostic and error messages, QUIC client refusals, and a
+QUIC client’s grant on its first admitted connection in this process and whenever its grant name
+changes (as well as any access lines an older gonk wrote there). Request access lines are in
+the log segments below, rotated by their own `[rotation]`.
 A pipe or a terminal on stderr is left alone and never rotated.
 
 ### The access log
 
 Every door writes one `log:Access` entry per request into gonk's **log segment**, a
 hash-chained `ikigai-log` file in `gonk/log/` beside `clients.json` (ledger #739, #383). It is
-the one record of who did what: the lines went to stderr until ledger #383, and stderr now
-carries only the startup banner and fatal errors. The entry is written by `ikigai-log`'s own
+the one record of who did what: request access lines went to stderr until ledger #383;
+stderr now carries startup and other diagnostics instead. The entry is written by `ikigai-log`'s own
 door-line helper, so every column is declared in its vocabulary and a segment transrepts to
 Turtle as it stands:
 

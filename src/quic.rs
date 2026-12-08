@@ -42,7 +42,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ikigai_core::Capability;
@@ -1436,13 +1436,29 @@ pub fn current_authority(
 /// ([`crate::admit::principal`]): `clamp` keeps the session's principal whatever capability the
 /// client carries.
 pub fn minter(layout: Layout) -> Minter {
-    Arc::new(
-        move |peer: &PeerIdentity| match current_authority(&layout, &peer.fingerprint) {
+    let mut_grants = Mutex::new(BTreeMap::<String, String>::new());
+    Arc::new(move |peer: &PeerIdentity| {
+        // Serialize the read, pruning and announcement so concurrent handshakes cannot
+        // announce the same grant twice or overwrite a newer observation with an older one.
+        let mut remembered = mut_grants.lock().unwrap_or_else(|e| e.into_inner());
+        let result = layout
+            .enrolment_cache
+            .get(&layout.clients_json(), parse_enrolment)
+            .and_then(|enrolment| {
+                remembered.retain(|fingerprint, _| enrolment.is_enrolled(fingerprint));
+                let grants = layout.current_grants()?;
+                authority(&enrolment, &grants, &peer.fingerprint)
+            });
+        match result {
             Ok((grant, capability)) => {
-                eprintln!(
-                    "ikigai-gonk: quic client {} → grant \"{grant}\"",
-                    client_iri(&peer.fingerprint)
-                );
+                let fingerprint = normalize(&peer.fingerprint);
+                if remembered.get(&fingerprint) != Some(&grant) {
+                    eprintln!(
+                        "ikigai-gonk: quic client {} → grant \"{grant}\"",
+                        client_iri(&peer.fingerprint)
+                    );
+                    remembered.insert(fingerprint, grant);
+                }
                 Some(Session {
                     capability,
                     file_segment: peer.segment_id.clone(),
@@ -1458,8 +1474,8 @@ pub fn minter(layout: Layout) -> Minter {
                 );
                 None
             }
-        },
-    )
+        }
+    })
 }
 
 /// Everything [`enrol`] would refuse, checked WITHOUT writing — so `client add` can ask
