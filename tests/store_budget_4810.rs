@@ -169,7 +169,7 @@ fn workspace_scopes(d: &Door, token: &str) -> Vec<String> {
         .collect()
 }
 
-/// ★ Step 1 of #4810, at the door: a page `GET` with no `Gonk-Proof` keeps the budget, so the
+/// ★ Step 1 of ledger #4810, at the door: a page `GET` with no `Gonk-Proof` keeps the budget, so the
 /// store gives the read 15 s rather than its 5 s base. The writes are held back as before.
 #[test]
 fn an_unproven_page_read_keeps_the_store_budget_grant() {
@@ -200,7 +200,7 @@ fn an_unproven_page_read_keeps_the_store_budget_grant() {
     );
 }
 
-/// ★ Step 1 of #4810, past the write bound: the session's scopes from
+/// ★ Step 1 of ledger #4810, past the write bound: the session's scopes from
 /// `Passkeys::identity` hold the budget, `restore` does not, and both a signed and an unsigned
 /// page read get the grant's 15 s from the store.
 #[test]
@@ -252,9 +252,9 @@ fn a_reads_and_budget_grant_has_no_write_from_sign_in() {
     );
 }
 
-/// ★ The consequence #4810 brings (`doors::writes_somewhere` judges by `split_unproven`): a
-/// grant of reads plus a budget no longer counts as writing, so it holds no workspace grant
-/// (writers only, 2026-12-05). One write scope beside them and it holds both.
+/// ★ The consequence ledger #4810 brings (`doors::writes_somewhere` judges by `split_unproven`):
+/// a grant of reads plus a budget no longer counts as writing, so with nothing saved it holds
+/// no workspace grant (writers only, 2026-12-05). One write scope beside them and it holds both.
 #[test]
 fn a_reads_and_budget_grant_holds_no_workspace_save() {
     let d = door();
@@ -262,7 +262,7 @@ fn a_reads_and_budget_grant_holds_no_workspace_save() {
     assert_eq!(
         workspace_scopes(&d, &reader),
         Vec::<String>::new(),
-        "reads plus a budget: no workspace grant"
+        "reads plus a budget, nothing saved: no workspace grant"
     );
     let writer = person(
         &d,
@@ -274,4 +274,86 @@ fn a_reads_and_budget_grant_holds_no_workspace_save() {
     assert!(held
         .iter()
         .any(|s| s.starts_with(ikigai_gonk::workspace_store::WRITE)));
+}
+
+/// Ledger #4768 beside ledger #4810: a person of reads plus a budget who saved versions while
+/// they could write keeps the READ of their own partition, and still never the save.
+#[test]
+fn a_reads_and_budget_person_with_saved_versions_keeps_the_read_not_the_save() {
+    let d = door();
+    let token = person(&d, "downgraded", &reads_and(&[BUDGET]));
+    let now = identity::now_seconds();
+    let person_iri = d.rp.identity(&token, now).unwrap().enrolled.person;
+    let atom = br#"{"label":"Mine","layout":{"pane":"item"},"panes":{"item":{"label":"Item","content":"lens:gonk-item:resource:urn:iki:ledger:default:item:1"}}}"#;
+    d.door
+        .workspaces
+        .as_ref()
+        .unwrap()
+        .save(
+            &format!("urn:iki:ui:workspace:person:{person_iri}:name:item"),
+            atom,
+            chrono::Utc::now(),
+            None,
+        )
+        .expect("a saved version");
+    assert_eq!(
+        workspace_scopes(&d, &token),
+        vec![format!(
+            "{}{person_iri}",
+            ikigai_gonk::workspace_store::READ
+        )],
+        "the read of their own partition, and no save"
+    );
+}
+
+/// A slow read small enough to run in milliseconds: nine rows, each growing a string of a
+/// million characters. It outlasts a 1 ms base and is nowhere near a 15 s grant.
+const SLOW_READ: &str = r#"SELECT*WHERE{VALUES?a{"1""2""3"}VALUES?b{"1""2""3"}BIND(STRLEN(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(CONCAT(?a,?b,"xxxxxxxxxx"),"x","xxxxxxxxxx"),"x","xxxxxxxxxx"),"x","xxxxxxxxxx"),"x","xxxxxxxxxx"),"x","xxxxxxxxxx"))AS?n)}"#;
+
+/// ★ Between the door and the store: a hub whose base is 1 ms, and a read that outlasts it,
+/// issued under the capability the door computes for a page `GET` with no `Gonk-Proof`. With
+/// the budget in the grant it is answered; the same grant without the budget is refused
+/// over-budget.
+#[test]
+fn a_read_past_the_base_is_answered_under_the_budget_and_refused_without_it() {
+    use futures::executor::block_on;
+    use ikigai_core::{ArgRef, Error, Iri, Request, Verb};
+
+    let d = door();
+    let store = ikigai_store::DurableStore::in_memory()
+        .unwrap()
+        .with_time_budget(TimeBudget::new(Duration::from_millis(1)).with_max_overdue(64));
+    let hub = ikigai_gonk::compose(store);
+    block_on(
+        hub.issue(
+            Request::new(Verb::Sink, Iri::parse("urn:iki:ledger:append").unwrap())
+                .with_arg("content", ArgRef::Inline(b"seed".to_vec())),
+            &Capability::root(),
+        ),
+    )
+    .expect("a seed item");
+    let select = || {
+        Request::new(
+            Verb::Source,
+            Iri::parse("urn:iki:store:graph-select").unwrap(),
+        )
+        .with_arg("query", ArgRef::Inline(SLOW_READ.as_bytes().to_vec()))
+        .with_arg(
+            "graph",
+            ArgRef::Inline(b"urn:iki:ledger:graph:default".to_vec()),
+        )
+    };
+
+    let budgeted = person(&d, "budgeted", &reads_and(&[BUDGET]));
+    let answered = block_on(hub.issue(select(), &cap(&d, &budgeted, false)))
+        .expect("under the budget grant the read is answered");
+    assert!(!answered.bytes.is_empty());
+
+    let plain = person(&d, "plain", &reads_and(&[]));
+    match block_on(hub.issue(select(), &cap(&d, &plain, false))) {
+        Err(Error::OverBudget { detail }) | Err(Error::Timeout(detail)) => {
+            assert!(detail.contains("time budget"), "{detail}")
+        }
+        other => panic!("without the budget the read is refused over-budget, got {other:?}"),
+    }
 }

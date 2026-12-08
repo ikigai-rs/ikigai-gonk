@@ -79,8 +79,8 @@
 //! - **The write bound**, `issued + min(SESSION_SECONDS, session_max_hours)`: 12 h at most.
 //!   Past it the session's scopes are filtered one by one to those [`read_only`] passes, plus
 //!   any store time budget (`urn:cap:store:budget:<ms>`, ledger #4810, [`split_past_write`]),
-//!   so it can still read but no longer write, claim or comment. A fresh sign-in by the same passkey
-//!   restores the rest ([`Identity::restore`]).
+//!   so it can still read but no longer write, claim or comment. A fresh sign-in by the same
+//!   passkey restores the rest ([`Identity::restore`]).
 //! - **The session's end**, `issued + session_max_hours` (up to
 //!   [`READ_ONLY_SESSION_SECONDS`], 30 days), or the idle bound, whichever comes first. A
 //!   grant with no read scope has nothing left past the write bound, so its session ends there.
@@ -365,8 +365,9 @@ pub fn split_reads(scopes: &[String]) -> (Vec<String>, Vec<String>) {
 ///
 /// ★ **`urn:cap:store:budget:` is kept** (ledger #4810): `<ms>` lengthens the store time a read
 /// may take. Safe because it changes no state, and only lengthens a read the grant already
-/// allows, inside the caller's share and the store's ceiling. A value that is not a number
-/// (`urn:cap:store:budget:forever`) is kept and inert: the store ignores it. Without it every
+/// allows, inside the caller's share and the store's ceiling. Whatever follows the prefix is
+/// kept, an empty value or `*` or a word (`urn:cap:store:budget:forever`) too, and is inert:
+/// the store gives the base. Without it every
 /// page GET ran at the store's 5 s base and was refused over-budget. Past the write bound it
 /// is kept too ([`split_past_write`]).
 pub const UNPROVEN_KEEPS: [&str; 4] = [
@@ -382,9 +383,20 @@ pub const BUDGET_PREFIX: &str = "urn:cap:store:budget:";
 /// What a session keeps past its write bound, and what lapses: the reads ([`split_reads`])
 /// and a store budget grant, which changes no state and only lengthens a read. It is NOT a
 /// read for [`read_only`] or [`split_reads`], so it never lengthens a session by itself.
-/// Only `urn:cap:store:budget:` followed by a value is kept: `urn:cap:store:budget` and
-/// `urn:cap:store:budgetary:…` lapse. A value that does not parse as milliseconds
-/// (`urn:cap:store:budget:forever`) is kept and is inert: the store ignores it.
+/// Only the prefix `urn:cap:store:budget:` is kept: `urn:cap:store:budget` and
+/// `urn:cap:store:budgetary:…` lapse. What follows the colon is not looked at, so an empty
+/// value (`urn:cap:store:budget:`), `urn:cap:store:budget:*` and a word
+/// (`urn:cap:store:budget:forever`) are kept too and are inert: the store gives the base.
+///
+/// ```
+/// use ikigai_gonk::identity::split_past_write;
+/// let scopes = ["urn:cap:ledger:read:acme".to_string(),
+///               "urn:cap:store:budget:15000".to_string(),
+///               "urn:cap:ledger:write:acme".to_string()];
+/// let (kept, lapsed) = split_past_write(&scopes);
+/// assert_eq!(kept, ["urn:cap:ledger:read:acme", "urn:cap:store:budget:15000"]);
+/// assert_eq!(lapsed, ["urn:cap:ledger:write:acme"]);
+/// ```
 pub fn split_past_write(scopes: &[String]) -> (Vec<String>, Vec<String>) {
     scopes.iter().cloned().partition(|scope| {
         scope.starts_with(BUDGET_PREFIX) || read_only(std::slice::from_ref(scope))
@@ -2172,7 +2184,7 @@ pub struct Identity {
     /// later than `expires`.
     pub write_expires: u64,
     /// The grant's scopes the write bound took from `scopes`, which a fresh sign-in by the same
-    /// passkey restores; empty before the write bound, and for a grant that only reads.
+    /// passkey restores; empty before the write bound, and for a grant of reads and a store budget only.
     pub restore: Vec<String>,
 }
 
@@ -3580,7 +3592,6 @@ impl Passkeys {
         // ★ The grant is re-read NOW, and so are both bounds: past the write bound only the
         // read scopes (ledger #3815) and a store budget (ledger #4810) are left, and a grant
         // with no read scope ends there.
-
         let expires = expires.min(issued.saturating_add(self.lifetime(&scopes)));
         let write_expires = expires.min(issued.saturating_add(self.write_seconds()));
         let (scopes, restore) = if write_expires <= now {
@@ -4359,6 +4370,43 @@ mod tests {
         );
     }
 
+    /// What the `## Tokens` section of ledger #4810 rests on: a store budget alone never makes a
+    /// session longer. A grant with no read ends at the write bound, with or without a budget or
+    /// a write; a read is what outlasts it.
+    #[test]
+    fn a_budget_never_lengthens_a_session_only_a_read_does() {
+        let passkeys = Passkeys::new(
+            crate::quic::Layout::in_config_home(std::path::Path::new("/nonexistent")),
+            1062,
+        )
+        .with_max_seconds(240 * 3_600);
+        let list = |scopes: &[&str]| scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let write_bound = passkeys.write_seconds();
+        let longest = passkeys.max_seconds();
+        assert!(longest > write_bound);
+        let budget = "urn:cap:store:budget:15000";
+        assert_eq!(
+            passkeys.lifetime(&list(&[budget])),
+            write_bound,
+            "budget alone"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:write:acme", budget])),
+            write_bound,
+            "a write plus a budget"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:read:acme", budget])),
+            longest,
+            "a read plus a budget: the read outlasts the write bound"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:read:acme"])),
+            longest,
+            "the read alone, as with the budget"
+        );
+    }
+
     /// Only `urn:cap:store:budget:` followed by something is kept: a longer family name and
     /// the bare family are held back by both splits. A value that is not a number is kept and
     /// is inert, since the store ignores a budget it cannot parse.
@@ -4377,17 +4425,22 @@ mod tests {
                 "past write lapses {held}"
             );
         }
-        let inert = "urn:cap:store:budget:forever".to_string();
-        let scopes = vec!["urn:cap:ledger:read:acme".to_string(), inert.clone()];
-        assert!(split_unproven(&scopes).1.is_empty());
-        assert!(split_past_write(&scopes).1.is_empty());
         let base = std::time::Duration::from_secs(5);
         let budget = ikigai_store::budget::TimeBudget::new(base);
-        assert_eq!(
-            budget.for_capability(&ikigai_core::Capability::scoped(scopes)),
-            base,
-            "the store ignores a budget that is not a number"
-        );
+        for inert in [
+            "urn:cap:store:budget:forever",
+            "urn:cap:store:budget:",
+            "urn:cap:store:budget:*",
+        ] {
+            let scopes = vec!["urn:cap:ledger:read:acme".to_string(), inert.to_string()];
+            assert!(split_unproven(&scopes).1.is_empty(), "{inert} is kept");
+            assert!(split_past_write(&scopes).1.is_empty(), "{inert} is kept");
+            assert_eq!(
+                budget.for_capability(&ikigai_core::Capability::scoped(scopes)),
+                base,
+                "the store gives the base for {inert}"
+            );
+        }
     }
 
     /// ★ `gonk.http.session_max_hours = 240` (ledger #3229): a read-only grant's session runs
