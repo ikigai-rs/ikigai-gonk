@@ -1422,12 +1422,11 @@ pub fn current_authority(
     read_authority(layout, fingerprint).1
 }
 
+type AuthorityResult = Result<(String, Capability), String>;
+
 // Return the enrollment even when the grants read or authority check fails, so the minter
 // can prune remembered clients using the same read path as per-request admission.
-fn read_authority(
-    layout: &Layout,
-    fingerprint: &str,
-) -> (Option<Arc<Enrolment>>, Result<(String, Capability), String>) {
+fn read_authority(layout: &Layout, fingerprint: &str) -> (Option<Arc<Enrolment>>, AuthorityResult) {
     let enrolment = match layout
         .enrolment_cache
         .get(&layout.clients_json(), parse_enrolment)
