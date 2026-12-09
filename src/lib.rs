@@ -458,7 +458,7 @@ pub fn compose_serving_with_ledger_routes(
 }
 
 /// Compose the serving hub with a validated cache policy, leaving door caches unchanged.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // `compose_serving_with_space`'s families, plus the cache policy.
 pub fn compose_serving_with_cache(
     store: DurableStore,
     browse: Option<Arc<crate::browse::CachedReads>>,

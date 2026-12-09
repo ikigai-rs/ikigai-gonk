@@ -4805,8 +4805,10 @@ gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entrie
   taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
   A partition separates answers by IRI prefix, not by their measured size.
 
-Omitted settings use core's defaults. With no cache keys, the hub still uses LRU with
-4,096 entries and 64 MiB. Invalid settings stop startup and identify the line or lines
+Omitted settings use core's defaults. With no cache keys, the hub uses core's default
+policy and bounds (LRU, 4,096 entries and 64 MiB as of the pinned ikigai-core version,
+`Cargo.toml`). Those numbers are core's and can change with a core release: read the live
+values on the Dashboard's **Cache** tab. Invalid settings stop startup and identify the line or lines
 to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
 `urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
 change only the hub's in-memory cache, not the store or any persisted data.
