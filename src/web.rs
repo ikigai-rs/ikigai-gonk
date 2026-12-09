@@ -5381,8 +5381,8 @@ fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
 
 /// What `session` answers about `who` at `now` (ledger #3815): the scopes it holds now,
 /// `seconds` until the session ends, `writeSeconds` of write left (0 once the write bound has
-/// passed, or for a grant that only reads), and `restore`, the scopes a fresh sign-in by the
-/// same passkey would give back. A page grays out its write controls when `writeSeconds`
+/// passed, or for a grant of reads and a store budget only), and `restore`, the scopes a fresh
+/// sign-in by the same passkey would give back. A page grays out its write controls when `writeSeconds`
 /// reaches 0, and tells "write lapsed" (`restore` not empty) from "this passkey never could".
 pub fn session_answer(
     who: &identity::Identity,
@@ -5795,8 +5795,9 @@ impl Endpoint for PasskeyDoor {
                  Unix socket may name one. A \
                  page's `logout` and `logout-all` end every session of the signed-in person, on \
                  every device. `session` answers `seconds` until the session ends, `writeSeconds` \
-                 until its write lapses (12 h after the sign-in at most; past it only its read \
-                 scopes are left) and `restore`, the scopes a fresh sign-in would give back; \
+                 until its write lapses (12 h after the sign-in at most; past it only its reads \
+                 and any store time budget are left) and `restore`, the scopes a fresh \
+                 sign-in would give back; \
                  a Source of `session` (GET /auth/session) answers the same for the request's \
                  own session, and is what ikigai-ui's shell reads to gray out write controls \
                  once write lapses. A Source of `site` (GET /auth/site) answers the \

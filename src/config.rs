@@ -2860,8 +2860,9 @@ fn toolbox(text: &str, homes: &Homes) -> Result<Option<crate::toolbox::Toolbox>,
 /// - **The session's end**: this long after the sign-in (or the idle bound, whichever comes
 ///   first), for a session whose grant holds any read scope.
 /// - **The write bound**: `min(12 h, this)` after the sign-in. Past it the session keeps only
-///   the scopes that read ([`crate::identity::read_only`]), so it can no longer write, claim
-///   or comment, and a fresh sign-in restores the rest. A grant with no read scope ends there.
+///   its reads ([`crate::identity::read_only`]) and any store time budget, so it can no longer
+///   write, claim or comment, and a fresh sign-in restores the rest. A grant with no read
+///   scope ends there.
 ///
 /// Never unbounded: a stolen cookie still reads everything its grant covers for this long, so
 /// past 720 is refused, and so is `0`.

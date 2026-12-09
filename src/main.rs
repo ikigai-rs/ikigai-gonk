@@ -1366,6 +1366,9 @@ fn serve(flags: &config::Flags) -> ! {
             passkeys: Some(passkeys),
             anonymous_sparql_budget_ms: settings.anonymous_sparql_budget_ms,
             public_origin: None,
+            // The same store the pages bind: a person who can no longer write keeps reading
+            // the versions they saved (ledger #4768).
+            workspaces: face.workspaces.clone(),
         };
         // Edge refusals write their own access lines (ledger #894).
         let edge = doors::edge_config_with(door.clone(), access(access::Door::Http));

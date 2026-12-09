@@ -3,7 +3,9 @@
 //! (`web::space_with`), and the door's capability ([`doors::http_cap`]) gives each live passkey
 //! session whose grant can write read and write on
 //! `urn:cap:ui:workspace:{read,write}:person:{their own person}` only
-//! (`grants::workspace_grants`); a read-only session gets neither (writers only, 2026-12-05).
+//! (`grants::workspace_grants`); a read-only session gets neither (writers only, 2026-12-05),
+//! unless the person saved versions while they could write: then the read of their own
+//! partition alone (ledger #4768, 2026-12-06).
 //!
 //! ★ Both need the session's proof of possession (ledger #4543): every request here carries a
 //! `Gonk-Proof` signed by the key the browser bound at its sign-in, as the page's script signs
@@ -65,6 +67,7 @@ fn gonk() -> Gonk {
         passkeys: Some(Arc::clone(&rp)),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: Some(Versions::at(data.path().join("workspaces"))),
     };
     Gonk {
         kernel: doors::http_kernel(hub, web::space(face)),
@@ -333,6 +336,11 @@ fn past_the_write_bound_the_save_is_denied_and_the_read_still_works() {
 /// ★ The session's own workspace scopes the door gives `token`, signed: those that name the
 /// workspace store's read or write family.
 fn workspace_scopes(g: &Gonk, token: &str) -> Vec<String> {
+    workspace_scopes_as(g, token, Proof::Signed)
+}
+
+/// [`workspace_scopes`], signed or with the cookie alone.
+fn workspace_scopes_as(g: &Gonk, token: &str, how: Proof) -> Vec<String> {
     let mut headers = vec![
         ("host".to_string(), "localhost:1062".to_string()),
         (
@@ -340,7 +348,9 @@ fn workspace_scopes(g: &Gonk, token: &str) -> Vec<String> {
             format!("{}={token}", identity::SESSION_COOKIE),
         ),
     ];
-    headers.push((identity::PROOF_HEADER.to_string(), proof(g, "GET")));
+    if how == Proof::Signed {
+        headers.push((identity::PROOF_HEADER.to_string(), proof(g, "GET")));
+    }
     let request = ikigai_web::HttpRequest {
         method: "GET".into(),
         path: "/k".into(),
@@ -415,4 +425,273 @@ fn a_writer_past_the_write_bound_keeps_its_workspace_read() {
     );
     let latest = read(&g, Some(&at_alice), &mine).expect("the lapsed writer reads its own");
     assert!(latest.contains("\"Before\""), "{latest}");
+}
+
+// ── Ledger #4768: a writer downgraded to read-only keeps reading what they saved ──────────────
+//
+// Decision (Brian, 2026-12-06): a person whose grant can no longer write, and who has saved
+// workspace versions, keeps the READ of their own partition and nothing more. The owner
+// downgrades and upgrades a person the way the command line does (`passkey grant add`, then
+// `passkey remove-grant`), and the session's next request sees the person's new grants.
+
+/// The grant a read-only person holds on `default`, defined once in `grants.json`.
+const READ_ONLY: &str = "read-only";
+/// The grant a writer holds on `default`, defined once in `grants.json`.
+const WRITER: &str = "writer-again";
+
+/// Move `name`'s person from the grant `from` to the grant `to` (defined with `authority`), as
+/// the owner does at the command line: the new grant first, since a person's last grant
+/// cannot be removed.
+fn regrant(g: &Gonk, name: &str, from: &str, to: &str, authority: Authority) {
+    ikigai_gonk::quic::put_grant(
+        &g.layout,
+        to,
+        &grants_for("default", authority).unwrap(),
+        true,
+    )
+    .unwrap();
+    let label = Authenticator::named(name).label();
+    identity::add_grant(&g.layout, identity::Which::Label(&label), to, 0).expect("grant added");
+    identity::remove_grant(&g.layout, identity::Which::Label(&label), from, 0)
+        .expect("grant removed");
+}
+
+/// `name`, invited as a writer, downgraded to read-only.
+fn downgrade(g: &Gonk, name: &str) {
+    regrant(g, name, name, READ_ONLY, Authority::Read);
+}
+
+/// ★ A writer saves, is downgraded, and still lists and reads every version saved; the door
+/// gives the read of their own partition alone, never the save.
+#[test]
+fn a_downgraded_writer_lists_and_reads_every_version_saved() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "First").unwrap();
+    save(&g, Some(&at_alice), &mine, "Second").unwrap();
+
+    downgrade(&g, "alice");
+    assert_eq!(
+        workspace_scopes(&g, &at_alice),
+        [format!("{}{alice}", ikigai_gonk::workspace_store::READ)],
+        "downgraded: the read of their own partition, and no save"
+    );
+    let listed = read(&g, Some(&at_alice), &format!("{mine}:versions")).expect("lists");
+    assert!(
+        listed.contains("\"version\":1") && listed.contains("\"version\":2"),
+        "{listed}"
+    );
+    for (n, label) in [(1, "First"), (2, "Second")] {
+        let version = read(&g, Some(&at_alice), &format!("{mine}:version:{n}")).expect("reads");
+        assert!(version.contains(&format!("\"{label}\"")), "{version}");
+    }
+    assert!(read(&g, Some(&at_alice), &mine)
+        .expect("reads the latest")
+        .contains("\"Second\""));
+}
+
+/// ★ A save after the downgrade is refused, the refusal names the write it needs, and nothing
+/// is written.
+#[test]
+fn a_downgraded_writer_cannot_save() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Before").unwrap();
+
+    downgrade(&g, "alice");
+    let refused = save(&g, Some(&at_alice), &mine, "After").unwrap_err();
+    assert!(matches!(refused, Error::Denied(_)), "{refused:?}");
+    // The kernel refuses the save at the Sink's floor, naming the write it needs: the endpoint
+    // is never entered.
+    let refused = refused.to_string();
+    assert!(
+        refused.contains("capability does not grant `urn:cap:ui:workspace:write:*`"),
+        "the refusal names the write it lacks: {refused}"
+    );
+    assert!(
+        read(&g, Some(&at_alice), &format!("{mine}:version:2")).is_err(),
+        "nothing was saved after the downgrade"
+    );
+}
+
+/// ★ Reading never crosses people: a downgraded A reads their own, and not B's.
+#[test]
+fn a_downgraded_writer_cannot_read_another_persons_workspaces() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let (bob, at_bob) = person(&g, "bob");
+    save(&g, Some(&at_alice), &workspace(&alice), "Alice's").unwrap();
+    let bobs = workspace(&bob);
+    save(&g, Some(&at_bob), &bobs, "Bob's").unwrap();
+
+    downgrade(&g, "alice");
+    assert!(read(&g, Some(&at_alice), &workspace(&alice)).is_ok());
+    denied(
+        read(&g, Some(&at_alice), &bobs),
+        "downgraded alice reads bob's",
+    );
+    denied(
+        read(&g, Some(&at_alice), &format!("{bobs}:versions")),
+        "downgraded alice lists bob's",
+    );
+    denied(
+        read(&g, Some(&at_alice), &format!("{bobs}:version:1")),
+        "downgraded alice reads bob's version 1",
+    );
+}
+
+/// ★ A writer downgraded before saving anything holds no workspace, as a read-only invite
+/// holds none ([`a_read_only_invite_holds_no_workspace_neither_read_nor_save`]).
+#[test]
+fn a_downgraded_writer_with_nothing_saved_holds_no_workspace() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    downgrade(&g, "alice");
+    assert_eq!(workspace_scopes(&g, &at_alice), Vec::<String>::new());
+    denied(
+        read(&g, Some(&at_alice), &workspace(&alice)),
+        "a read of nothing saved",
+    );
+}
+
+/// ★ Upgraded back to write, the person saves again, on top of the versions they had.
+#[test]
+fn an_upgrade_back_to_write_saves_on_top_of_the_versions_kept() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "First").unwrap();
+    downgrade(&g, "alice");
+    assert!(save(&g, Some(&at_alice), &mine, "Refused").is_err());
+
+    regrant(&g, "alice", READ_ONLY, WRITER, Authority::Write);
+    assert_eq!(workspace_scopes(&g, &at_alice).len(), 2, "both again");
+    let saved = save(&g, Some(&at_alice), &mine, "Second").expect("saves again");
+    assert!(saved.contains("\"version\":2"), "{saved}");
+    assert!(read(&g, Some(&at_alice), &format!("{mine}:version:1"))
+        .unwrap()
+        .contains("\"First\""));
+}
+
+/// ★ The kept read needs the session's proof of possession, as every workspace grant does
+/// (ledger #4543): a downgraded person with saved versions who presents the cookie alone holds
+/// only the read's unproven marker, and neither the read nor the `:versions` list answers.
+#[test]
+fn a_downgraded_writers_kept_read_needs_the_proof_of_possession() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Saved").unwrap();
+    downgrade(&g, "alice");
+
+    let read_scope = format!("{}{alice}", ikigai_gonk::workspace_store::READ);
+    assert_eq!(
+        workspace_scopes_as(&g, &at_alice, Proof::CookieOnly),
+        [format!(
+            "{}{read_scope}",
+            ikigai_gonk::admit::UNPROVEN_PREFIX
+        )],
+        "the cookie alone: the unproven marker, and no read"
+    );
+    denied(
+        read_as(&g, Some(&at_alice), Proof::CookieOnly, &mine),
+        "an unsigned read of alice's kept workspace",
+    );
+    denied(
+        read_as(
+            &g,
+            Some(&at_alice),
+            Proof::CookieOnly,
+            &format!("{mine}:versions"),
+        ),
+        "an unsigned list of alice's kept versions",
+    );
+}
+
+/// ★ [`a_downgraded_writers_kept_read_needs_the_proof_of_possession`]'s twin: the same
+/// session, signed, holds the read, and both answer.
+#[test]
+fn a_downgraded_writers_kept_read_answers_with_the_proof_of_possession() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let mine = workspace(&alice);
+    save(&g, Some(&at_alice), &mine, "Saved").unwrap();
+    downgrade(&g, "alice");
+
+    assert_eq!(
+        workspace_scopes_as(&g, &at_alice, Proof::Signed),
+        [format!("{}{alice}", ikigai_gonk::workspace_store::READ)]
+    );
+    assert!(read_as(&g, Some(&at_alice), Proof::Signed, &mine)
+        .expect("a signed read answers")
+        .contains("\"Saved\""));
+    assert!(read_as(
+        &g,
+        Some(&at_alice),
+        Proof::Signed,
+        &format!("{mine}:versions")
+    )
+    .expect("a signed list answers")
+    .contains("\"version\":1"));
+}
+
+/// ★ A store the door cannot read gives no read (`doors::has_saved`): a downgraded person with
+/// saved versions, judged against a store whose partition cannot be listed, holds no workspace
+/// scope. A disk error never widens a grant.
+#[test]
+fn a_store_that_cannot_be_read_keeps_no_read() {
+    let mut g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    save(&g, Some(&at_alice), &workspace(&alice), "Saved").unwrap();
+    downgrade(&g, "alice");
+    assert_eq!(
+        workspace_scopes(&g, &at_alice).len(),
+        1,
+        "readable: the read"
+    );
+
+    // A store rooted at a plain file: listing any person's partition fails with an error that
+    // is not "not found".
+    let file = g.data.path().join("not-a-directory");
+    std::fs::write(&file, b"").unwrap();
+    assert!(
+        Versions::at(&file).has_saved(&alice).is_err(),
+        "the store answers an error"
+    );
+    g.door.workspaces = Some(Versions::at(&file));
+    assert_eq!(
+        workspace_scopes(&g, &at_alice),
+        Vec::<String>::new(),
+        "a store that cannot be read gives no workspace scope"
+    );
+}
+
+/// ★ What an action declares is what it enforces: `urn:kernel:actions` offers the workspace
+/// store's Sink to a writer and not to a downgraded person who can only read, and still offers
+/// that person its Source.
+#[test]
+fn the_actions_list_offers_a_downgraded_person_no_save() {
+    const STORE: &str = "urn:iki:ui:workspace:person:{rest}";
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    save(&g, Some(&at_alice), &workspace(&alice), "Saved").unwrap();
+    let offered = |g: &Gonk, verb: &str| -> bool {
+        let request = Request::new(Verb::Source, Iri::parse("urn:kernel:actions").unwrap())
+            .with_arg("verb", ArgRef::Inline(verb.as_bytes().to_vec()));
+        let cap = door_cap(g, "GET", Some(&at_alice), Proof::Signed);
+        let list = block_on(g.kernel.issue(request, &cap)).expect("the actions list answers");
+        String::from_utf8_lossy(&list.bytes)
+            .lines()
+            .any(|line| line.trim() == STORE)
+    };
+    assert!(offered(&g, "sink"), "a writer is offered the save");
+    assert!(offered(&g, "source"), "a writer is offered the read");
+    downgrade(&g, "alice");
+    assert!(offered(&g, "source"), "the read is still offered");
+    assert!(
+        !offered(&g, "sink"),
+        "the save is not offered to a person who cannot save"
+    );
 }

@@ -212,7 +212,8 @@ What you will see:
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
    write does not last that long: 12 hours after the sign-in (or at the setting, if shorter)
-   the session keeps only its `urn:cap:…:read:…` scopes, so it can still read but no longer
+   the session keeps only its `urn:cap:…:read:…` scopes and any store time budget
+   (`urn:cap:store:budget:<ms>`, which changes no state), so it can still read but no longer
    write, claim or comment, until a fresh sign-in restores the rest. A grant with no read
    scope ends there. Both bounds count from the sign-in and are never moved by use: an open
    page polls, so a sliding bound would keep write alive in any open tab, or for a stolen
@@ -361,6 +362,16 @@ the passkey was created with until it is re-created.
   refused (`passkey revoke` removes a passkey). It appends a `gonk:PasskeyGrantRemoved … removed=…`
   line, and takes effect at the passkey's next request. `passkey remove-grant <label> --grant
   <name>`, the name #3388 shipped, still works and is the same command.
+- **What a downgrade does to saved workspaces** (ledger #4768). Only a person whose grant can
+  write is given their own workspace partition (`<data home>/workspaces/`): its save and its
+  read. When you downgrade a writer to read-only (`passkey grant add` a read-only grant, then
+  `passkey grant remove` the write one), the versions they saved stay on disk, nothing deletes
+  or exports them, and they KEEP THE READ of their own workspaces: they can still list and open
+  every version they saved, from their next request on, and no session ends. They cannot save
+  more: a save is refused, naming the grant it lacks (`urn:cap:ui:workspace:write:*`). They
+  never read anyone else's workspaces. A read-only person who never saved anything holds no
+  workspace grant at all, as before. Upgrade them back to write and they save again, the next
+  version on top of the ones they kept.
 - **List and revoke** (ledger #313). `ikigai-gonk passkey list` prints every enrolled passkey:
   its label, grants, credential id and IRI, then each grant's scopes as stored (ledger #3401).
   `ikigai-gonk passkey revoke <label>` (or `--credential <id>`, which a label two passkeys share
