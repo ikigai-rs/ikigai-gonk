@@ -75,6 +75,7 @@ pub enum Part {
     Entries,
     Threads,
     Uncached,
+    Headroom,
     Disk,
     Store,
     Gonk,
@@ -84,10 +85,11 @@ pub enum Part {
 
 impl Part {
     /// Every part, in the order the panels list them.
-    pub const ALL: [Part; 8] = [
+    pub const ALL: [Part; 9] = [
         Part::Entries,
         Part::Threads,
         Part::Uncached,
+        Part::Headroom,
         Part::Disk,
         Part::Store,
         Part::Gonk,
@@ -108,6 +110,7 @@ impl Part {
             Part::Entries => "entries",
             Part::Threads => "threads",
             Part::Uncached => "uncached",
+            Part::Headroom => "headroom",
             Part::Disk => "disk",
             Part::Store => "store",
             Part::Gonk => "gonk",
@@ -121,6 +124,7 @@ impl Part {
             Part::Entries => "Cache entries",
             Part::Threads => "Golden threads",
             Part::Uncached => "Reads not cached",
+            Part::Headroom => "Headroom",
             Part::Disk => "Disk",
             Part::Store => "Store",
             Part::Gonk => "gonk",
@@ -850,6 +854,48 @@ fn claimed_html(workers: &Value) -> String {
     out
 }
 
+fn headroom_html(bytes: &[u8]) -> Result<String> {
+    let report: crate::headroom::Report<'_> = serde_json::from_slice(bytes)
+        .map_err(|e| Error::Endpoint(format!("{}: {e}", system::HEADROOM)))?;
+    let mut rows = String::new();
+    for limit in report.rows {
+        let cells = row(&[
+            limit.name,
+            &limit.current_text(),
+            &format!("{} {}", limit.limit, limit.unit),
+            &limit.reading(),
+            &limit.estimate.as_ref().map_or_else(
+                || "No historical measurements.".to_string(),
+                |estimate| estimate.text(limit.unit),
+            ),
+            limit.at_limit,
+            limit.action,
+            limit.defined_by,
+        ]);
+        if matches!(limit.state, "act now" | "watch" | "unavailable") {
+            rows.push_str(&cells.replacen("<tr>", "<tr class=\"needs-attention\">", 1));
+        } else {
+            rows.push_str(&cells);
+        }
+    }
+    let mut out = "<p>Most used limits first. For free space, 100% means the volume is at its free-space floor.</p>".to_string();
+    out.push_str(&table(
+        "Headroom against host limits",
+        &[
+            "Limit",
+            "Current",
+            "Bound",
+            "State",
+            "Trend",
+            "At the limit",
+            "What to do",
+            "Defined by",
+        ],
+        &rows,
+    ));
+    Ok(out)
+}
+
 /// A part's JSON read, tried again as [`hub_read`] is.
 async fn json_of(inv: &Invocation<'_>, target: &str) -> Result<Value> {
     let bytes = ui_retry::read(inv, request(Verb::Source, target)?, Via::Run)
@@ -872,6 +918,13 @@ async fn body_of(web: &Web, inv: &Invocation<'_>, part: Part) -> String {
             let (rows, unread) = parse_uncached(&text);
             uncached_html(&rows, unread)
         }),
+        Part::Headroom => ui_retry::read(
+            inv,
+            request(Verb::Source, system::HEADROOM).expect("a constant IRI"),
+            Via::Run,
+        )
+        .await
+        .and_then(|answer| headroom_html(&answer.bytes)),
         Part::Disk => match json_of(inv, system::DISK).await {
             Ok(disk) => Ok(disk_html(&disk, json_of(inv, WORKERS).await.ok().as_ref())),
             Err(error) => Err(error),

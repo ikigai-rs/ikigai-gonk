@@ -1012,6 +1012,150 @@ fn the_status_answers_from_what_is_actually_on_disk() {
     assert!(value["timer"].is_null(), "{json}");
 }
 
+#[test]
+fn both_backups_and_both_status_faces_warn_about_a_frame_at_risk() {
+    let backups = tempfile::tempdir().unwrap();
+    // A previously published archive can be newer than a run started after the wall clock
+    // steps back. Keep it in the rotation while taking both forms of backup.
+    let built = Arc::new(
+        hub_with_space(backups.path(), 5)
+            .0
+            .with_clock(Arc::new(ikigai_core::FixedClock::at(1_793_404_800_000))),
+    );
+    let name = "gonk-store-2026-11-01T000000Z.nq.gz";
+    std::fs::File::create(backups.path().join(name))
+        .unwrap()
+        .set_len(60 * (1 << 20))
+        .unwrap();
+    std::fs::write(
+        backups.path().join(format!("{name}.meta.json")),
+        include_str!("fixtures/headroom/original.json"),
+    )
+    .unwrap();
+    seed(&built);
+    let prefix = "Act now on Piped restore frame";
+    for target in [backup::BACKUP, backup::BACKUP_CHUNKS, backup::STATUS] {
+        let text = issue(&built, Verb::Source, target, &[]);
+        assert_eq!(text.matches(prefix).count(), 1, "{text}");
+        if target != backup::STATUS {
+            assert!(
+                text.lines()
+                    .nth(1)
+                    .unwrap()
+                    .trim_start()
+                    .strip_prefix("runtime_ms ")
+                    .is_some_and(|elapsed| elapsed.parse::<u64>().is_ok()),
+                "{text}"
+            );
+        }
+    }
+    let json = issue(
+        &built,
+        Verb::Source,
+        backup::STATUS,
+        &[("as", b"application/json")],
+    );
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        json["headroom_warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w.as_str().is_some_and(|w| w.starts_with(prefix)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn runtime_comes_from_the_scheduler_without_changing_the_sidecar() {
+    use std::time::{Duration, Instant};
+
+    let rotation = tempfile::tempdir().unwrap();
+    let next = backup::NextRun::default();
+    let jobs = ikigai_time::JobRegistry::new(
+        Arc::new(backup::BackupTimer::new(
+            Duration::from_millis(10),
+            next.clone(),
+        )),
+        Arc::new(ikigai_core::SystemClock),
+    )
+    .with_capability(Capability::scoped(backup::JOB_SCOPES));
+    let (store, dataset) = shared_dataset();
+    let every = Duration::from_secs(86_400);
+    let system = ikigai_gonk::system::System::with_backup_jobs(
+        rotation.path().into(),
+        rotation.path().into(),
+        Some(every),
+        store.time_budget(),
+        Some(jobs.clone()),
+    );
+    let hub = Arc::new(compose_with(
+        store,
+        None,
+        Vec::new(),
+        vec![Arc::new(system.space())],
+        Some(Backups {
+            settings: Arc::new(backup::Settings {
+                dir: rotation.path().into(),
+                keep: 5,
+                every: Some(every),
+                store_path: "/nonexistent/live/store".into(),
+                scripts: None,
+            }),
+            jobs: Some(jobs.clone()),
+            next,
+            dataset,
+        }),
+        None,
+        None,
+    ));
+    let runtime = || {
+        let body = issue(&hub, Verb::Source, ikigai_gonk::system::HEADROOM, &[]);
+        let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+        answer["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == "backup-time")
+            .unwrap()
+            .clone()
+    };
+    assert!(runtime()["current"].is_null());
+    seed(&hub);
+    let job = backup::start(
+        &jobs,
+        every,
+        Arc::clone(&hub) as Arc<dyn ikigai_resolve::Resolver>,
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let health = loop {
+        let health = jobs.health();
+        if let Some(done) = health.into_iter().find(|j| j.runs == 1) {
+            break done;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "scheduled test backup did not complete"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(health.failures_in_a_row, 0, "{}", health.last_output);
+    let ms = health
+        .last_output
+        .split_whitespace()
+        .nth(3)
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert_eq!(runtime()["current"], ms);
+    let archive = backup::archives(rotation.path()).pop().unwrap();
+    let meta: serde_json::Value = serde_json::from_str(&archive.meta.unwrap()).unwrap();
+    assert!(meta.get("runtime_ms").is_none(), "{meta}");
+    jobs.cancel(job);
+}
+
 /// ★ Ledger [#1087](http://localhost:1060/l/default/item/1087): the live gonk restarted at
 /// 23:21Z with its newest archive taken at 12:27Z, and its 1-day timer first fired one day
 /// after the RESTART — a ~35 h gap, and every restart before an archive was a day old moved

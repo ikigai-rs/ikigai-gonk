@@ -2678,6 +2678,7 @@ dependencies = [
  "ikigai-ui",
  "ikigai-vocab",
  "ikigai-web",
+ "ikigai-wire",
  "ikigai-xslt",
  "libc",
  "notify",

@@ -696,11 +696,12 @@ fn serve(flags: &config::Flags) -> ! {
     }
     trigger_spaces.push(Arc::new(live_roots.space()));
     // ★ The System tab's resources (ledger #2972, `system`): told each door below, once it is bound.
-    let system = ikigai_gonk::system::System::new(
+    let system = ikigai_gonk::system::System::with_backup_jobs(
         store_path.clone(),
         settings.backup.dir.clone(),
         settings.backup.every,
         store.time_budget(),
+        jobs.clone(),
     );
     trigger_spaces.push(Arc::new(system.space()));
     // ★ What an upgraded install still needs (ledger #4369, `upgrade`): planned read-only once

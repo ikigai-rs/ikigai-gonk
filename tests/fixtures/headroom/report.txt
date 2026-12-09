@@ -1,0 +1,21 @@
+Backup volume free space: 32212254719 bytes [limit 32212254720 bytes, defined by ikigai_gonk::system::DISK_FLOOR_BYTES], act now (100.0%)
+  The System tab flags space below this floor because backups can fail if the volume fills. Free space on the backup volume, review backup retention, or use a larger volume.
+Piped restore frame: 62914560 bytes [limit 67108864 bytes, defined by ikigai_wire::MAX_FRAME], act now (93.8%)
+  A single wire frame cannot carry the archive once it and its framing overhead reach the frame limit. Take and verify a backup in pieces with urn:iki:gonk:backup:chunks before a piped restore stops fitting.
+  Not enough history (1 backup with this measurement).
+Store volume free space: 64424509440 bytes [limit 32212254720 bytes, defined by ikigai_gonk::system::DISK_FLOOR_BYTES], plenty (50.0%)
+  The System tab flags space below this floor because the store can stop accepting writes if the volume fills. Free space on the store volume or make a plan to move the store to a larger volume.
+Encoded archive size: 62914560 bytes [limit 2147483648 bytes, defined by ikigai_gonk::backup::ARCHIVE_MAX_BYTES], plenty (2.9%)
+  Archive reads and single-file restores refuse encoded input past this bound. Take and verify backups in pieces instead of one file.
+  Not enough history (1 backup with this measurement).
+Single-file backup quad count: 42 quads [limit 10000000 quads, defined by ikigai_gonk::backup::JOB_ANSWER_ROWS_MAX], plenty (0.0%)
+  Past this bound a full-authority backup switches to per-graph pieces. Verify the restore procedure for backups in pieces.
+  Not enough history (1 backup with this measurement).
+Single-file backup expanded size: 2600 bytes [limit 1073741824 bytes, defined by ikigai_gonk::backup::JOB_ANSWER_BYTES_MAX], plenty (0.0%)
+  Past this bound a full-authority backup switches to per-graph pieces. Verify the restore procedure for backups in pieces.
+  Not enough history (1 backup with this measurement).
+Restore expanded size: 2600 bytes [limit 1073741824 bytes, defined by ikigai_gonk::backup::RESTORE_MAX_BYTES], plenty (0.0%)
+  Single-file restore refuses expanded N-Quads past this bound. Take and verify backups in pieces instead of one file.
+  Not enough history (1 backup with this measurement).
+Scheduled backup runtime: No backup timer is scheduled. [limit 60000 ms, defined by ikigai_time::DEFAULT_JOB_TIMEOUT], unavailable
+  At the deadline the scheduler stops waiting and records a timeout. Check for slow storage or competing work and verify a manual backup before relying on the schedule.

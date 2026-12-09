@@ -3,12 +3,13 @@
 //! ([`crate::operator`]); each answers JSON to anyone holding [`CAP_READ`], at every door.
 //!
 //! ```text
+//! urn:iki:gonk:system:headroom Source  headroom for backup, restore and volume limits
 //! urn:iki:gonk:system:disk     Source  free and total for the store's and the backups' volumes
 //! urn:iki:gonk:system:store    Source  quads, size on disk, evaluation slots, the last backup and its age
 //! urn:iki:gonk:system:gonk     Source  version, commit, build time, uptime, doors, linked crates
 //! ```
 //!
-//! `urn:iki:gonk:system:workers` is the fourth row. It reads ledgers, so it lives where the ledgers'
+//! `urn:iki:gonk:system:workers` is another row. It reads ledgers, so it lives where the ledgers'
 //! names do: [`crate::operator::Workers`].
 //!
 //! ★ **[`CAP_READ`] is a real grant, and an operator's alone.** It says how large the store is and
@@ -38,8 +39,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ikigai_core::{
-    Capability, Description, Endpoint, EndpointSpace, Error, Exact, Expiry, Invocation, Iri,
-    Kernel, ReprType, Representation, Request, Result, Verb,
+    ArgSpec, Capability, Description, Endpoint, EndpointSpace, Error, Exact, Expiry, Invocation,
+    Iri, Kernel, ReprType, Representation, Request, Result, Verb,
 };
 use ikigai_ledger::Ledger;
 use ikigai_store::budget::TimeBudget;
@@ -54,6 +55,9 @@ pub const DISK: &str = "urn:iki:gonk:system:disk";
 pub const STORE: &str = "urn:iki:gonk:system:store";
 /// This binary and this process.
 pub const GONK: &str = "urn:iki:gonk:system:gonk";
+
+/// Backup and volume headroom.
+pub const HEADROOM: &str = "urn:iki:gonk:system:headroom";
 
 const JSON: &str = "application/json";
 
@@ -97,6 +101,7 @@ pub struct System {
     store_path: PathBuf,
     backup_dir: PathBuf,
     backup_every: Option<Duration>,
+    backup_jobs: Option<ikigai_time::JobRegistry>,
     store_time_budget: TimeBudget,
     started: Instant,
     doors: Mutex<Vec<Door>>,
@@ -116,10 +121,28 @@ impl System {
         backup_every: Option<Duration>,
         store_time_budget: TimeBudget,
     ) -> Arc<System> {
+        Self::with_backup_jobs(
+            store_path,
+            backup_dir,
+            backup_every,
+            store_time_budget,
+            None,
+        )
+    }
+
+    /// Build the System family with access to the scheduler's existing last backup answer.
+    pub fn with_backup_jobs(
+        store_path: PathBuf,
+        backup_dir: PathBuf,
+        backup_every: Option<Duration>,
+        store_time_budget: TimeBudget,
+        backup_jobs: Option<ikigai_time::JobRegistry>,
+    ) -> Arc<System> {
         Arc::new(System {
             store_path,
             backup_dir,
             backup_every,
+            backup_jobs,
             store_time_budget,
             started: Instant::now(),
             doors: Mutex::new(Vec::new()),
@@ -142,9 +165,10 @@ impl System {
         });
     }
 
-    /// The three resources.
+    /// The system resources.
     pub fn space(self: &Arc<Self>) -> EndpointSpace {
         EndpointSpace::new()
+            .bind(Exact::new(HEADROOM), HeadroomEndpoint(Arc::clone(self)))
             .bind(Exact::new(DISK), DiskEndpoint(Arc::clone(self)))
             .bind(Exact::new(STORE), StoreEndpoint(Arc::clone(self)))
             .bind(Exact::new(GONK), GonkEndpoint(Arc::clone(self)))
@@ -272,20 +296,31 @@ fn described(name: &str, title: &str, summary: &str) -> Description {
 /// `(free to this process, total)` in bytes of the volume holding `path`, or of the nearest
 /// ancestor that exists: the backup directory is not made until the first backup.
 #[cfg(unix)]
-fn volume(path: &Path) -> std::io::Result<(u64, u64)> {
-    let existing = path
-        .ancestors()
-        .find(|ancestor| ancestor.exists())
-        .unwrap_or(path);
-    let stats = rustix::fs::statvfs(existing)?;
-    Ok((
-        stats.f_bavail.saturating_mul(stats.f_frsize),
-        stats.f_blocks.saturating_mul(stats.f_frsize),
-    ))
+pub(crate) fn volume(path: &Path) -> std::io::Result<(u64, u64)> {
+    for ancestor in path.ancestors() {
+        // A missing backup directory uses its parent's volume. A directory we
+        // cannot inspect is not evidence that its parent's volume is the same.
+        let ancestor = if ancestor.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            ancestor
+        };
+        match rustix::fs::statvfs(ancestor) {
+            Ok(stats) => {
+                return Ok((
+                    stats.f_bavail.saturating_mul(stats.f_frsize),
+                    stats.f_blocks.saturating_mul(stats.f_frsize),
+                ));
+            }
+            Err(rustix::io::Errno::NOENT) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Err(rustix::io::Errno::NOENT.into())
 }
 
 #[cfg(not(unix))]
-fn volume(_path: &Path) -> std::io::Result<(u64, u64)> {
+pub(crate) fn volume(_path: &Path) -> std::io::Result<(u64, u64)> {
     Err(std::io::Error::other("this platform has no statvfs"))
 }
 
@@ -308,6 +343,57 @@ pub fn volume_row(name: &str, path: &Path, read: std::io::Result<(u64, u64)>, fl
             "floor_bytes": floor,
             "attention": true,
         }),
+    }
+}
+
+struct HeadroomEndpoint(Arc<System>);
+
+#[async_trait]
+impl Endpoint for HeadroomEndpoint {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        require(inv.capability)?;
+        let system = &self.0;
+        let as_plain = crate::web::response_face(inv, JSON, &[JSON, "text/plain"])? == "text/plain";
+        let rows = crate::headroom::rows(
+            &system.store_path,
+            &system.backup_dir,
+            crate::backup::last_runtime(system.backup_jobs.as_ref()),
+            true,
+        );
+        let report = crate::headroom::Report { rows };
+        if as_plain {
+            Ok(Representation::new(
+                ReprType::new("text/plain").with_param("charset", "utf-8"),
+                report.plain().into_bytes(),
+            )
+            .with_expiry(Expiry::Always))
+        } else {
+            Ok(Representation::new(
+                ReprType::new(JSON).with_param("charset", "utf-8"),
+                report.json(),
+            )
+            .with_expiry(Expiry::Always))
+        }
+    }
+
+    fn name(&self) -> &str {
+        "gonk-system-headroom"
+    }
+
+    fn describe(&self) -> Description {
+        described(
+            self.name(),
+            "Headroom against backup, restore and volume limits",
+            "Current use, operating guidance and estimates from kept backups, without reading the dataset.",
+        )
+        .input(
+            ArgSpec::new("as")
+                .class("http://www.w3.org/2001/XMLSchema#string")
+                .one_of([JSON, "text/plain"])
+                .default_value(JSON)
+                .optional(),
+        )
+        .output("text/plain")
     }
 }
 

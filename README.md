@@ -888,7 +888,7 @@ read. Add the tokens to a grant in `grants.json`:
 | Tab | Token | Reads |
 |---|---|---|
 | Cache | `urn:cap:kernel:inspect` | the hub's `urn:kernel:cache`, `:threads` and `:uncached`, under the viewer's capability: names, never argument values. Core counts no hits or misses, and the tab says so |
-| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk` and `:workers`, each JSON and each requiring the token, at every door that binds it |
+| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk`, `:workers` and `:headroom`, each requiring the token at every door that binds it; all answer JSON and headroom also answers plain text |
 
 ⚠ `urn:cap:gonk:system:read` shows the store's total and where the store and the backups are on disk,
 whichever ledgers its holder may read. A graph's name and its quads are not among them (ledger #3039):
@@ -898,10 +898,57 @@ graph only to a holder of its own `urn:cap:store:read:graph:…` token, and the 
 `graphs_hidden`. Worker lines and claimed items likewise come only from ledgers the viewer may read.
 `urn:iki:store:info` carries one total, so the quads per graph are those the newest backup recorded,
 labeled as of it; counting them live would scan the store on every poll. A volume needs attention under 30 GiB free, the workers'
-own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. An open System tab reads
-`urn:iki:store:info` every 30 seconds, which on a store shared with `ikigai-browse` is a full count
-each time (72 ms per million quads, `ikigai-store`'s own measure). The commit, build time and linked
-crate versions are recorded by `build.rs`; a build with no `.git` or packaged commit says `unknown`.
+own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. The System tab polls
+every 30 seconds, but its Store part reuses the full `urn:iki:store:info` count for ten minutes.
+The commit, build time and linked crate versions are recorded by `build.rs`. A build with no
+`.git` or packaged commit says `unknown`.
+
+**Headroom** (ledger #4834) is the System tab's table of limits, most used first.
+It is drawn with the page even without a script. When live updates are on, it
+refreshes with the System tab. The same report is a Source at
+`urn:iki:gonk:system:headroom`, behind `urn:cap:gonk:system:read` on HTTP, the Unix
+socket and QUIC. The default is `application/json` (a `rows` array, with a unit,
+limit, constant, current value, fraction, state, guidance and optional estimate
+on each row). Pass `as=text/plain` for sentences. An unavailable measurement
+has a reason and a null current value, never a made-up zero. The report shows
+total backup quads, not individual graph counts, and no archive names or paths.
+
+The named constants `WATCH_FRACTION` and `ACT_NOW_FRACTION` in
+`src/headroom.rs` mark **watch** at 75% and **act now** at 90%, inclusive. Below
+75% is **plenty**. For an upper bound the fraction is current ÷ limit. For a
+free-space floor it is floor ÷ free space, so 100% means the floor has been
+reached and zero free space is **act now** with no finite fraction. Successful
+backup answers and both faces of `urn:iki:gonk:backup:status` include one sentence
+for each **act now** row. The backup status JSON calls those sentences
+`headroom_warnings`.
+
+| Limit | What one headroom read costs |
+|---|---|
+| Piped restore frame (`ikigai_wire::MAX_FRAME`) | File length of the newest single-file archive, against the one-frame cap for a **buffered** wire exchange. Payload room is slightly smaller than the frame because of its envelope. Streamed wire exchanges are not limited to one frame. |
+| Single-file expanded bytes (`JOB_ANSWER_BYTES_MAX`) | `nquads_bytes` from the newest backup's sidecar, or not recorded if its manifest is for pieces. |
+| Single-file quads (`JOB_ANSWER_ROWS_MAX`) | The newest backup's recorded total from its sidecar or the counts in its chunk manifest. These two single-file limits are the full-authority backup's switch to pieces; a narrower caller can hit their own budget sooner. |
+| Restore expanded bytes (`RESTORE_MAX_BYTES`) | `nquads_bytes` from the newest single-file archive's sidecar. The restore ceiling is for expanded bytes, not the gzip file length. |
+| Encoded archive size (`ARCHIVE_MAX_BYTES`) | The same compressed file length as the frame row, against the archive read and restore input cap. |
+| Store and backup free space (`DISK_FLOOR_BYTES`) | One volume lookup per location, using the nearest existing ancestor for a directory not yet created. No historical disk measurements. |
+| Scheduled backup runtime (`ikigai_time::DEFAULT_JOB_TIMEOUT`) | The elapsed time recorded in the timer's most recent successful answer, compared to the job's deadline. No duration is inferred from the age of a backup, a failed run or a run from before the process started. The backup's own answer compares its just-completed run. No historical runtime measurements. |
+
+The backup rows share a directory walk, one stat and one JSON read per retained
+single-file archive, and a bounded read of the latest chunk manifest if it is newer. They do
+not read, decompress or hash archive payloads and do not scan the store.
+Forecasts use the timestamps and measured sizes or counts of retained backups
+with both values recorded, including the latest chunk manifest for total quads
+if newer. They use the median of slopes from up to nine evenly spaced
+observations to all samples, then the median fitted level at the most recent
+sample. This makes a single outlier less influential. The trend is labeled as
+an estimate from N backups, with signed growth per day and an estimated UTC
+limit date when the trend grows toward the limit. Fewer than three dated
+measurements say **not enough history** and give no date. A shrinking or flat
+trend gives no date either. Backup warnings do not compute forecasts.
+
+No stored formats or settings change. Older sidecars are read as they stand,
+and absent fields say **not recorded**. The runtime stays in the scheduler's
+existing in-memory last answer and is unavailable after a restart until a new
+run completes.
 
 **The Dashboard's agents are questions, and each number is its question's answer.** A table per
 ledger has a row per holder that ever took a claim there, and a number per stored question: in

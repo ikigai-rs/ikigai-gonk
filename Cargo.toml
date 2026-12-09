@@ -1301,6 +1301,7 @@ flate2 = "1.1.10"
 # ★ 0.9.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.9.0"` is `<0.10.0`.
 ikigai-time = "0.10.0"
+ikigai-wire = "0.7.0"
 # `Endpoint::invoke` is async_trait; the hub-forwarding endpoint in `doors.rs` is one.
 async-trait = "0.1"
 # `Stream`, the trait core's `ByteStream` is: the backup archive's download is a reader over the

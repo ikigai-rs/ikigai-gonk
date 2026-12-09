@@ -121,6 +121,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::headroom::Measurement;
+
 use async_trait::async_trait;
 use ikigai_core::{
     ArgRef, ArgSpec, Body, ByteStream, Bytes, Capability, ContentHasher, ContentId, Description,
@@ -296,7 +298,7 @@ pub const SCRIPTS_FORMAT: &str = "gonk-scripts/1";
 /// ⚠ The bound REFUSES rather than truncates, which is the property that matters: a
 /// truncated restore would load cleanly and be short, and the per-graph comparison below
 /// would be the only thing that noticed.
-const RESTORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+pub(crate) const RESTORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Maximum encoded archive size read or copied: **2 GiB**. This leaves room for gzip
 /// framing and incompressible data from a backup of at most 1 GiB of N-Quads.
@@ -766,7 +768,7 @@ pub fn archives(dir: &Path) -> Vec<Archive> {
 
 /// Whether `name` is an archive this server writes: `gonk-store-YYYY-MM-DDTHHMMSSZ.nq.gz`,
 /// digits where [`stamp_compact`] puts digits, and nothing before or after.
-fn is_own_archive(name: &str) -> bool {
+pub(crate) fn is_own_archive(name: &str) -> bool {
     let Some(stamp) = name
         .strip_prefix("gonk-store-")
         .and_then(|rest| rest.strip_suffix(ARCHIVE_SUFFIX))
@@ -1018,7 +1020,11 @@ struct TakeBackup {
 impl Endpoint for TakeBackup {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         match inv.request.verb {
-            Verb::Source => self.take(inv).await,
+            Verb::Source => {
+                let started = Instant::now();
+                let report = self.take(inv).await?;
+                Ok(backup_answer(&self.backups.settings, report, started))
+            }
             other => Err(unsupported("gonk-backup", other)),
         }
     }
@@ -1049,7 +1055,7 @@ impl Endpoint for TakeBackup {
 }
 
 impl TakeBackup {
-    async fn take(&self, inv: &Invocation<'_>) -> Result<Representation> {
+    async fn take(&self, inv: &Invocation<'_>) -> Result<String> {
         let settings = &self.backups.settings;
         // The scripts FIRST: a directory that cannot be read fails the backup before anything
         // is written, rather than leaving a store archive whose sidecar says nothing of them.
@@ -1221,7 +1227,7 @@ impl TakeBackup {
         } else {
             report.push_str(&format!(", pruned {}\n", pruned.join(", ")));
         }
-        Ok(plain(report))
+        Ok(report)
     }
 
     /// The store's quad count, through the same door the dump used.
@@ -1368,6 +1374,72 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
+/// The newest chunked snapshot's recorded time and total, never a graph name.
+pub(crate) fn newest_chunked_measurement(
+    dir: &Path,
+    single_at: Option<i64>,
+) -> Option<(Option<i64>, Measurement)> {
+    chunked::headroom(dir, single_at)
+}
+
+fn backup_answer(settings: &Settings, report: String, started: Instant) -> Representation {
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let warnings = headroom_warnings(settings, Ok(elapsed_ms));
+    // ikigai-time retains only the first 80 characters of the flattened answer.
+    // Keep the duration right after the archive name (whose line stays unchanged),
+    // with no new field on disk and no new state in the registry.
+    let (first, rest) = report
+        .split_once('\n')
+        .expect("each backup report starts with its name");
+    let mut out = format!("{first}\n  runtime_ms {elapsed_ms}\n{rest}");
+    append_headroom_warnings(&mut out, &warnings);
+    plain(out)
+}
+
+fn runtime_from_answer(answer: &str) -> Option<u64> {
+    let mut words = answer.split_whitespace();
+    if words.next()? != "backup" {
+        return None;
+    }
+    words.next()?; // archive name
+    if words.next()? != "runtime_ms" {
+        return None;
+    }
+    words.next()?.parse().ok()
+}
+
+/// The last scheduled run, as recorded in the existing (volatile) job answer.
+pub(crate) fn last_runtime(jobs: Option<&JobRegistry>) -> Measurement {
+    let jobs = jobs.ok_or("No backup timer is scheduled.")?;
+    let job = jobs
+        .health()
+        .into_iter()
+        .find(|job| job.target == BACKUP)
+        .ok_or("No backup timer is scheduled.")?;
+    if job.runs == 0 {
+        return Err("The scheduled backup has not completed a run yet.");
+    }
+    runtime_from_answer(&job.last_output)
+        .ok_or("Runtime is not recorded for the last scheduled run.")
+}
+
+fn headroom_warnings(settings: &Settings, runtime: Measurement) -> Vec<String> {
+    crate::headroom::warnings(&crate::headroom::rows(
+        &settings.store_path,
+        &settings.dir,
+        runtime,
+        false,
+    ))
+}
+
+fn append_headroom_warnings(out: &mut String, warnings: &[String]) {
+    for warning in warnings {
+        out.push_str("  ");
+        out.push_str(warning);
+        out.push('\n');
+    }
+}
+
 // ---------------------------------------------------------------- the status
 
 struct Status {
@@ -1500,6 +1572,7 @@ impl Status {
             out.push_str(&format!("    {:>10}  {}\n", archive.bytes, archive.name));
         }
         out.push_str(&self.health_text());
+        append_headroom_warnings(&mut out, &self.warnings());
         out
     }
 
@@ -1568,6 +1641,13 @@ impl Status {
         }
     }
 
+    fn warnings(&self) -> Vec<String> {
+        headroom_warnings(
+            &self.backups.settings,
+            last_runtime(self.backups.jobs.as_ref()),
+        )
+    }
+
     /// The JSON face: the newest sidecar verbatim under `newest`, the rotation set, and the
     /// timer's health. The sidecar is passed through rather than re-rendered so that what a
     /// query reads is exactly what the backup recorded.
@@ -1621,13 +1701,14 @@ impl Status {
         };
         format!(
             "{{\"directory\":{},\"keep\":{},\"schedule\":{},\"newest\":{},\
-             \"rotation\":[{}],\"timer\":{}}}\n",
+             \"rotation\":[{}],\"timer\":{},\"headroom_warnings\":{}}}\n",
             quote(&settings.dir.display().to_string()),
             settings.keep,
             schedule,
             newest,
             rotation.join(","),
-            timer
+            timer,
+            serde_json::json!(self.warnings()),
         )
     }
 }

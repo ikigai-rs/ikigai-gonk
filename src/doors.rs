@@ -1771,6 +1771,10 @@ fn routes() -> Vec<Route> {
             "urn:iki:gonk:fragment:dashboard-part:uncached",
         ),
         route(
+            "/dashboard/part/headroom",
+            "urn:iki:gonk:fragment:dashboard-part:headroom",
+        ),
+        route(
             "/dashboard/part/disk",
             "urn:iki:gonk:fragment:dashboard-part:disk",
         ),
