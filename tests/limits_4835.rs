@@ -8,6 +8,13 @@
 #![allow(clippy::assertions_on_constants)]
 
 use std::io::Write as _;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use ikigai_core::{
+    Description, Endpoint, EndpointSpace, Exact, Invocation, Kernel, ReprType, Representation, Verb,
+};
 
 use ikigai_gonk::backup::{ARCHIVE_MAX_BYTES, JOB_ANSWER_BYTES_MAX};
 use ikigai_gonk::STREAM_MEMORY_CEILING;
@@ -61,5 +68,102 @@ fn the_archive_bound_is_within_the_byte_budget_the_restore_reads_under() {
     assert!(
         ARCHIVE_MAX_BYTES <= STREAM_MEMORY_CEILING,
         "ARCHIVE_MAX_BYTES is {ARCHIVE_MAX_BYTES}, STREAM_MEMORY_CEILING is {STREAM_MEMORY_CEILING}"
+    );
+}
+
+/// A 65 MiB body as an endpoint answers it: one byte past `MAX_FRAME` plus a MiB of margin.
+const BODY_BYTES: usize = 65 * 1024 * 1024;
+
+/// `urn:test:archive` sources `BODY_BYTES` of text; `urn:test:restore` sinks whatever arrives as
+/// `content` and answers how many bytes it held. Stand-ins for the backup archive and
+/// `urn:iki:gonk:restore`: the line `source X | sink Y` crosses the same wire.
+struct Archive;
+
+#[async_trait]
+impl Endpoint for Archive {
+    async fn invoke(&self, _: &Invocation<'_>) -> ikigai_core::Result<Representation> {
+        Ok(Representation::new(
+            ReprType::new("application/gzip"),
+            vec![b'a'; BODY_BYTES],
+        ))
+    }
+    fn name(&self) -> &str {
+        "archive"
+    }
+    fn describe(&self) -> Description {
+        Description::new("archive").verb(Verb::Source)
+    }
+}
+
+struct Restore;
+
+#[async_trait]
+impl Endpoint for Restore {
+    async fn invoke(&self, inv: &Invocation<'_>) -> ikigai_core::Result<Representation> {
+        let content = inv.inline_arg("content")?;
+        Ok(Representation::new(
+            ReprType::new("text/plain"),
+            format!("held {} bytes", content.len()),
+        ))
+    }
+    fn name(&self) -> &str {
+        "restore"
+    }
+    fn describe(&self) -> Description {
+        Description::new("restore").verb(Verb::Sink)
+    }
+}
+
+/// Finding: "The documented restore is bounded by the 64 MiB wire frame on every peer version".
+/// Ordering: an archive `urn:iki:gonk:restore` admits (`ARCHIVE_MAX_BYTES`, 2 GiB; 1 GiB of
+/// budget) must cross the documented path, `ikigai --connect SOCKET -c 'source X | sink Y'`.
+/// That binary is an `ikigai_engine::Engine` over an `ikigai_ipc::IpcResolver`, which
+/// implements only the collected `issue*` methods; the `Resolver` defaults that carry a body
+/// collect and send it by value, and nothing calls `issue_streamed`. So the body travels in
+/// one frame of at most `MAX_FRAME` (64 MiB) whatever the peer's wire version.
+///
+/// The test serves a kernel on a real socket and runs the documented line with 65 MiB.
+#[test]
+#[should_panic(expected = "the documented restore pipe refused a 65 MiB body")]
+fn the_documented_restore_pipe_is_bounded_by_the_wire_frame() {
+    // The macOS socket path limit is 104 bytes; the private directory keeps the path short and
+    // satisfies the door's rule that the socket's directory is the caller's alone.
+    let dir = tempfile::Builder::new()
+        .rand_bytes(8)
+        .tempdir_in("/tmp")
+        .expect("a private directory under /tmp");
+    let path = dir.path().join("l.s");
+    let listener = ikigai_ipc::bind(&path).expect("bind the socket");
+    std::thread::spawn(move || {
+        let kernel = Kernel::new(Arc::new(
+            EndpointSpace::new()
+                .bind(Exact::new("urn:test:archive"), Archive)
+                .bind(Exact::new("urn:test:restore"), Restore),
+        ));
+        let _ = ikigai_ipc::serve_on(kernel, listener);
+    });
+    let mut client = None;
+    for _ in 0..300 {
+        if let Ok(c) = ikigai_ipc::connect(&path) {
+            client = Some(c);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let engine = ikigai_engine::Engine::new(client.expect("the test server came up"));
+    let action = engine.eval("source urn:test:archive | sink urn:test:restore");
+    let ikigai_engine::Action::Output(entry) = action else {
+        panic!("the line produced no output");
+    };
+    if let Err(e) = &entry.result {
+        assert!(
+            e.contains("frame a collected answer travels in"),
+            "the line failed, but not at the frame: {e}"
+        );
+    }
+    assert!(
+        entry.result.is_ok(),
+        "the documented restore pipe refused a 65 MiB body: {:?}",
+        entry.result
     );
 }
