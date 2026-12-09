@@ -335,7 +335,9 @@ ikigai-store = { version = "0.7.2", features = ["persistent", "text-index"] }
 # graph links ONE core. `"0.25.0"` is `<0.26.0`.
 # 0.27.2 (ledger #4721, #4729): moves with ikigai-log and ikigai-store; a listing sorted by one
 # timestamp reads its page candidates rather than every matching item. `"0.27.2"` is `<0.28.0`.
-ikigai-ledger = "0.27.2"
+# 0.27.6 (ledger #4825): every door serves the declared close condition, and the catalog tests pin
+# its four endpoint ids, so 0.27.6 is the true floor. `"0.27.6"` is `<0.28.0`.
+ikigai-ledger = "0.27.6"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
