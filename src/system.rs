@@ -26,7 +26,11 @@
 //! tokens (`urn:cap:store:read`, `urn:cap:gonk:backup`) read or export every graph, so no grant may
 //! hold them and a viewer's capability could never reach them. So [`STORE`] answers from them under
 //! [`store_scopes`], after the kernel has checked [`CAP_READ`], and returns counts and times, never
-//! a quad. `urn:iki:store:info` carries one total, not a count per graph, so the per-graph counts are
+//! a quad, with one exception: `backup.pipe` (ledger #4832), which, when the newest single-file
+//! archive is past what a piped restore carries, is the backup status's own sentence naming that
+//! archive, its size in bytes and the by-name restore command (`backup::past_the_pipe`), and
+//! `null` otherwise. So a holder of `CAP_READ` learns that archive's file name (a time stamp,
+//! `gonk-store-<when>.nq.gz`) and size; nothing in the sentence names a graph or carries a quad. `urn:iki:store:info` carries one total, not a count per graph, so the per-graph counts are
 //! the ones the newest backup recorded, labeled as of that backup: a live count per graph is a scan
 //! of the dataset, on every poll of an open tab.
 //!
@@ -514,6 +518,9 @@ impl StoreEndpoint {
                 "every_seconds": system.backup_every.map(|e| e.as_secs()),
                 "failures_in_a_row": failures,
                 "attention": backup_late(age, system.backup_every) || failures > 0,
+                // The newest archive past what a piped restore carries, and how to restore it
+                // by name (ledger #4832); null when the pipe carries it.
+                "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),
             },
         })
     }

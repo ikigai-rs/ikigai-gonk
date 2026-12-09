@@ -126,7 +126,7 @@ use crate::headroom::Measurement;
 use async_trait::async_trait;
 use ikigai_core::{
     ArgRef, ArgSpec, Body, ByteStream, Bytes, Capability, ContentHasher, ContentId, Description,
-    Endpoint, EndpointSpace, Error, Exact, Invocation, Iri, Kernel, Replay, ReprType,
+    Endpoint, EndpointSpace, Error, Exact, InputGroup, Invocation, Iri, Kernel, Replay, ReprType,
     Representation, Request, Result, UriTemplate, Verb,
 };
 use ikigai_time::JobRegistry;
@@ -289,7 +289,10 @@ pub const SCRIPTS_FORMAT: &str = "gonk-scripts/1";
 ///
 /// ★ Why 1 GiB covers every archive a backup can write: since ledger #1699 the backup's byte
 /// bound is on the N-Quads themselves, at most [`JOB_ANSWER_BYTES_MAX`] (1 GiB), so every dump
-/// the backup writes is one this restore takes. (Before, it bounded the SPARQL JSON answer, and
+/// the backup writes is one this restore takes IN SIZE. ⚠ Not through the pipe: an archive past
+/// [`PIPE_MAX_BYTES`] (64 MiB, the wire frame) cannot cross a connection as one answer, so it
+/// restores BY NAME (`archive=<name>`, ledger #4832), which `tests/restore_by_name_4832.rs`
+/// proves over a real socket for an archive past the frame. (Before, it bounded the SPARQL JSON answer, and
 /// a quad's N-Quads line is always shorter than its JSON row.)
 /// The two assertions below are checked at COMPILE time: raising the backup's bound past this
 /// one, or a decompressor whose ceiling moved, is a build that fails rather than a backup that
@@ -305,6 +308,36 @@ pub(crate) const RESTORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 /// Expanded restore data still has the separate 1 GiB `RESTORE_MAX_BYTES` bound.
 /// Oversized input is refused with `OverBudget`, never returned as a truncated document.
 pub const ARCHIVE_MAX_BYTES: u64 = 2 * RESTORE_MAX_BYTES;
+
+/// The most bytes a PIPED restore can carry: **64 MiB**, `ikigai_wire::MAX_FRAME`, the frame a
+/// collected answer crosses a connection in (ledger #4832). The archive in `source
+/// urn:iki:gonk:backup:archive:<name> | sink urn:iki:gonk:restore` is one such answer, so an
+/// archive past this is refused on the way out, whatever the bounds above admit. A restore
+/// BY NAME (`archive=<name>`) reads it in process and never crosses a connection.
+pub const PIPE_MAX_BYTES: u64 = ikigai_wire::MAX_FRAME as u64;
+
+/// The sentence the backup's answer, its status and the system readout say for an archive
+/// past [`PIPE_MAX_BYTES`]: its size, that the piped restore cannot carry it, and the by-name
+/// command that restores it. `None` for an archive the pipe carries.
+///
+/// The command says "your gonk socket" in words rather than a path: the backup family is
+/// composed without the socket the host serves (`backup::Settings` holds none), and a
+/// hard-coded `~/.ikigai/gonk.sock` would be wrong for every host that configures another.
+pub fn past_the_pipe(name: &str, bytes: u64) -> Option<String> {
+    let endpoint = if name.ends_with(SCRIPTS_SUFFIX) {
+        RESTORE_SCRIPTS
+    } else {
+        RESTORE
+    };
+    (bytes > PIPE_MAX_BYTES).then(|| {
+        format!(
+            "{name} is {bytes} bytes, past the {PIPE_MAX_BYTES}-byte frame a piped restore \
+             carries, so the piped restore cannot carry it; restore it by name through your \
+             gonk socket: ikigai --connect <your gonk socket> -c 'sink {endpoint} \
+             archive={name} into=<dir>'"
+        )
+    })
+}
 
 // Every archive a backup can write is one a restore takes (ledger #1664).
 const _: () = assert!(RESTORE_MAX_BYTES >= JOB_ANSWER_BYTES_MAX);
@@ -1207,6 +1240,14 @@ impl TakeBackup {
         }
         report.push_str(&format!("  sha256 (n-quads) {nquads_digest}\n"));
         report.push_str(&format!("  sha256 (archive) {archive_digest}\n"));
+        if let Some(sentence) = past_the_pipe(&name, archive.len() as u64) {
+            report.push_str(&format!("  ⚠ {sentence}\n"));
+        }
+        if let Some(scripts_archive) = &scripts_archive {
+            if let Some(sentence) = past_the_pipe(&scripts_name, scripts_archive.len() as u64) {
+                report.push_str(&format!("  ⚠ {sentence}\n"));
+            }
+        }
         match (&scripts, &scripts_archive) {
             (Some(snapshot), Some(archive)) => report.push_str(&format!(
                 "  scripts {scripts_name}: {} script(s), {} file(s), {} bytes gzipped\n",
@@ -1446,6 +1487,12 @@ fn warnings_for_caller(rows: &mut Vec<crate::headroom::Row>, system_read: bool) 
     if !system_read {
         rows.retain(|row| row.id != "store-free" && row.id != "backup-free");
     }
+    // Past the frame, `past_the_pipe` already names the archive and the by-name restore that
+    // carries it (ledger #4832), so the frame row's act-now sentence would only repeat it with
+    // weaker advice. The headroom table keeps the row; only the sentence is dropped.
+    rows.retain(|row| {
+        !(row.id == "restore-frame" && row.current.is_some_and(|bytes| bytes > PIPE_MAX_BYTES))
+    });
     crate::headroom::warnings(rows)
 }
 
@@ -1553,6 +1600,9 @@ impl Status {
                 ),
                 Some(newest) => {
                     out.push_str(&format!("  newest    {}\n", newest.name));
+                    if let Some(sentence) = past_the_pipe(&newest.name, newest.bytes) {
+                        out.push_str(&format!("    ⚠ {sentence}\n"));
+                    }
                     match &newest.meta {
                         None => out.push_str(
                             "    ⚠ no sidecar: this archive was written but its counts were not \
@@ -1680,11 +1730,22 @@ impl Status {
             .and_then(|a| a.meta.clone())
             .unwrap_or_else(|| "null".to_string());
         let single_time = field(&newest, "taken_at_ms").and_then(|v| v.parse::<u64>().ok());
+        let mut chunks_newest = false;
         if let Some(latest) = chunked::newest(&settings.dir)
             .filter(|latest| single_time.is_none_or(|s| latest.taken_at_ms >= s))
         {
             newest = latest.json.to_string();
+            chunks_newest = true;
         }
+        // The newest single-file archive past the pipe (ledger #4832), chosen by the text
+        // face's own rule: whenever the text prints the sentence, sidecar or none, so does
+        // `pipe`, and `pipe` is null exactly when the text says nothing.
+        let pipe = found
+            .last()
+            .filter(|_| !chunks_newest)
+            .and_then(|a| past_the_pipe(&a.name, a.bytes))
+            .map(|sentence| quote(&sentence))
+            .unwrap_or_else(|| "null".to_string());
         let rotation: Vec<String> = found
             .iter()
             .map(|a| format!("{{\"name\":{},\"bytes\":{}}}", quote(&a.name), a.bytes))
@@ -1722,13 +1783,14 @@ impl Status {
         };
         format!(
             "{{\"directory\":{},\"keep\":{},\"schedule\":{},\"newest\":{},\
-             \"rotation\":[{}],\"timer\":{},\"headroom_warnings\":{}}}\n",
+             \"rotation\":[{}],\"timer\":{},\"pipe\":{},\"headroom_warnings\":{}}}\n",
             quote(&settings.dir.display().to_string()),
             settings.keep,
             schedule,
             newest,
             rotation.join(","),
             timer,
+            pipe,
             serde_json::json!(self.warnings(system_read)),
         )
     }
@@ -2102,6 +2164,92 @@ fn changed_while_read(path: &Path) -> Error {
 
 // ---------------------------------------------------------------- restoring
 
+/// The archive a restore loads: `content`, the archive itself (what the pipe fills), or
+/// `archive`, the name of one in this server's backup directory (ledger #4832). Exactly one.
+///
+/// ★ By name, the archive never crosses a connection. A collected answer travels in one wire
+/// frame ([`ikigai_wire::MAX_FRAME`], 64 MiB), so `source urn:iki:gonk:backup:archive:<name> |
+/// sink urn:iki:gonk:restore` cannot carry an archive past it, and the backup writes single
+/// files far larger than that. The name is read here, in process, through [`ARCHIVE`] itself
+/// and under the CALLER's capability: the same name check (no separator, no `..`, an archive
+/// suffix), the same `urn:cap:gonk:backup` it requires, and its body collected up to
+/// [`ARCHIVE_MAX_BYTES`], the bound the inline form is checked against, so a by-name restore
+/// holds no more than the inline one already does.
+async fn restore_input<'a>(inv: &'a Invocation<'_>) -> Result<std::borrow::Cow<'a, [u8]>> {
+    // A member is GIVEN when it carries a non-empty value, as `InputGroup` counts it: a
+    // Sink's engine always sends `content`, empty when nothing is piped, so the cli's
+    // `sink urn:iki:gonk:restore archive=<name> into=<dir>` arrives with an empty `content`.
+    let content = inv.optional_arg("content")?.filter(|c| !c.is_empty());
+    let archive = inv.optional_str("archive")?.filter(|a| !a.is_empty());
+    match (content, archive) {
+        (Some(content), None) => Ok(std::borrow::Cow::Borrowed(content)),
+        (None, Some(name)) => {
+            let target = iri(&ARCHIVE.replace("{name}", name))?;
+            let answer = inv.issue_body(Request::new(Verb::Source, target)).await?;
+            let cap = usize::try_from(ARCHIVE_MAX_BYTES).unwrap_or(usize::MAX);
+            let bytes = answer.bytes.collect(cap).await?;
+            Ok(std::borrow::Cow::Owned(bytes.to_vec()))
+        }
+        (Some(_), Some(_)) => Err(Error::InvalidArgument {
+            name: "archive".to_string(),
+            detail: RESTORE_BOTH.to_string(),
+        }),
+        (None, None) => Err(Error::InvalidArgument {
+            name: "content".to_string(),
+            detail: RESTORE_NEITHER.to_string(),
+        }),
+    }
+}
+
+/// The refusal of a restore given both `content` and `archive`.
+pub const RESTORE_BOTH: &str = "a restore takes exactly one of `content` (the archive itself, \
+     from the pipe) and `archive` (the name of an archive in this server's backup directory), \
+     and was given both";
+
+/// The refusal of a restore given neither `content` nor `archive`.
+pub const RESTORE_NEITHER: &str = "a restore takes exactly one of `content` (the archive \
+     itself, from the pipe) and `archive` (the name of an archive in this server's backup \
+     directory), and was given neither";
+
+/// The `archive` argument both restores take (ledger #4832). Optional: the contract's
+/// [`restore_inputs`] group says "exactly one of `content` and `archive`".
+///
+/// ⚠ Its extra capability is not declared. Given `archive=`, the inner read of
+/// `urn:iki:gonk:backup:archive:{name}` needs `urn:cap:gonk:backup`, which the kernel enforces
+/// under the caller's capability, so a holder of `urn:cap:gonk:restore` alone is offered the
+/// restore and then denied the by-name form. It is NOT added to the endpoint's `requires`,
+/// because the piped form (`content`) needs only `urn:cap:gonk:restore` and must keep its
+/// declared authority. It will be declared on this argument (`ArgSpec::requires`) once
+/// ikigai-core's per-argument capabilities (0.5.11) are released; the pinned 0.5.8 has none.
+fn archive_arg() -> ArgSpec {
+    ArgSpec::new("archive")
+        .summary(
+            "the name of an archive in this server's backup directory, as \
+             `urn:iki:gonk:backup:status` lists it, read in process through \
+             `urn:iki:gonk:backup:archive:{name}` under the caller's capability (so this form, \
+             and only this one, also needs `urn:cap:gonk:backup`), and so never carried across \
+             a connection. Give exactly one of `content` and `archive`",
+        )
+        .class(XSD_STRING)
+        .optional()
+}
+
+/// The `content` argument both restores take: the archive itself, what the pipe fills.
+/// Optional, in the "exactly one of `content` and `archive`" group (ledger #4832).
+fn content_arg(what: &str) -> ArgSpec {
+    ArgSpec::new("content")
+        .summary(format!(
+            "{what}; filled from the pipe. Give exactly one of `content` and `archive`"
+        ))
+        .class(XSD_STRING)
+        .optional()
+}
+
+/// The relation between the two: exactly one, and a pipe fills `content`.
+fn restore_inputs() -> InputGroup {
+    InputGroup::exactly_one(["content", "archive"]).pipe("content")
+}
+
 struct Restore {
     backups: Backups,
 }
@@ -2123,7 +2271,8 @@ impl Endpoint for Restore {
         Description::new("gonk-restore")
             .title("Load a backup into a NEW store directory, and verify it")
             .summary(
-                "Expands the piped archive (gzip or plain N-Quads), opens a store at \
+                "Expands the archive (gzip or plain N-Quads: piped as `content`, or named as \
+                 `archive` and read in process), opens a store at \
                  `into`, loads every quad, and then compares the restored dataset's GRAPH \
                  SET and PER-GRAPH counts against the archive — not just a total, because a \
                  total is exactly what a collapsed-to-one-graph dump preserves. `into` must \
@@ -2138,14 +2287,12 @@ impl Endpoint for Restore {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
-                         plain N-Quads (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or plain \
+                 N-Quads (at most 1 GiB)",
+            ))
+            .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(
@@ -2172,7 +2319,8 @@ impl Restore {
     async fn restore(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
-        let content = inv.inline_arg("content")?;
+        let content = restore_input(inv).await?;
+        let content: &[u8] = &content;
         check_restore_input(content)?;
         let (nquads, how) = if content.starts_with(&[0x1f, 0x8b]) {
             let expanded = inv
@@ -2742,7 +2890,8 @@ impl Endpoint for RestoreScripts {
         Description::new("gonk-restore-scripts")
             .title("Write a scripts archive into a NEW directory, and verify it")
             .summary(
-                "Expands the piped scripts archive (gzip or plain JSON), checks every path \
+                "Expands the scripts archive (gzip or plain JSON: piped as `content`, or named \
+                 as `archive` and read in process), checks every path \
                  against the scripts layout, writes the files into `into`, and then reads every \
                  script back through ikigai-script's own DirBackend: each head, every version \
                  it or its history names, every version file (checked against the digest it \
@@ -2753,14 +2902,12 @@ impl Endpoint for RestoreScripts {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) \
-                         or plain JSON (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
+                 plain JSON (at most 1 GiB)",
+            ))
+            .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(
@@ -2777,7 +2924,8 @@ impl RestoreScripts {
         use ikigai_script::Backend as _;
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
-        let content = inv.inline_arg("content")?;
+        let content = restore_input(inv).await?;
+        let content: &[u8] = &content;
         check_restore_input(content)?;
         let json = if content.starts_with(&[0x1f, 0x8b]) {
             inv.issue(
@@ -3169,6 +3317,36 @@ fn civil(millis: u64) -> (i64, u32, u32, u64, u64, u64) {
 
 #[cfg(test)]
 mod tests {
+
+    fn frame_row(current: u64) -> crate::headroom::Row {
+        crate::headroom::Row {
+            id: "restore-frame".into(),
+            name: "Piped restore frame".into(),
+            unit: "bytes".into(),
+            limit: PIPE_MAX_BYTES,
+            defined_by: "ikigai_wire::MAX_FRAME".into(),
+            current: Some(current),
+            unread: None,
+            fraction_used: Some(current as f64 / PIPE_MAX_BYTES as f64),
+            state: "act now".into(),
+            at_limit: "at".into(),
+            action: "act".into(),
+            estimate: None,
+        }
+    }
+
+    // Ledger #4834 beside #4832: below the frame the row warns early; past it the by-name
+    // sentence speaks, and the row's sentence is not repeated.
+    #[test]
+    fn the_frame_warning_yields_to_the_by_name_sentence_past_the_frame() {
+        let mut below = vec![frame_row(PIPE_MAX_BYTES - 1)];
+        assert_eq!(warnings_for_caller(&mut below, true).len(), 1);
+        let mut at = vec![frame_row(PIPE_MAX_BYTES)];
+        assert_eq!(warnings_for_caller(&mut at, true).len(), 1);
+        let mut past = vec![frame_row(PIPE_MAX_BYTES + 1)];
+        assert!(warnings_for_caller(&mut past, true).is_empty());
+        assert!(past_the_pipe("x.nq.gz", PIPE_MAX_BYTES + 1).is_some());
+    }
     use super::*;
 
     #[test]

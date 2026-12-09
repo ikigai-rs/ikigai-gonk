@@ -60,7 +60,7 @@ pub const CAP_INSPECT: &str = "urn:cap:kernel:inspect";
 /// Each worker status item's latest lines, and what is claimed now.
 pub const WORKERS: &str = "urn:iki:gonk:system:workers";
 
-/// The most cache rows a part draws. The cache holds up to 4096, and a poll redraws them.
+/// The most cache rows a part draws. A poll redraws them, regardless of the configured capacity.
 pub const MAX_ROWS: usize = 200;
 
 const RESULTS_JSON: &str = "application/sparql-results+json";
@@ -273,6 +273,7 @@ pub struct CacheReadout {
     pub stale: u64,
     pub size: String,
     pub max_size: String,
+    pub policy: String,
     pub evictions: u64,
     pub rows: Vec<CacheEntry>,
     /// Lines that were not understood: counted, and never printed.
@@ -311,8 +312,8 @@ pub fn parse_cache(text: &str) -> CacheReadout {
                 out.size = size.trim().to_string();
                 out.max_size = max.trim().to_string();
             }
-        } else if body.starts_with("policy  ") {
-            continue;
+        } else if let Some(rest) = body.strip_prefix("policy  ") {
+            out.policy = rest.trim().to_string();
         } else if let Some(rest) = body.strip_prefix("evictions  ") {
             out.evictions = rest.trim().parse().unwrap_or(0);
         } else {
@@ -427,6 +428,7 @@ async fn hub_read(web: &Web, inv: &Invocation<'_>, target: &str) -> Result<Strin
 fn entries_html(readout: &CacheReadout) -> String {
     let live = readout.entries.saturating_sub(readout.stale);
     let mut out = totals(&[
+        ("Policy", readout.policy.clone()),
         (
             "Entries",
             format!("{} of at most {}", readout.entries, readout.max_entries),
@@ -1268,6 +1270,7 @@ mod tests {
         assert_eq!((out.entries, out.max_entries, out.stale), (1, 9, 1));
         assert_eq!(out.evictions, 3);
         assert_eq!(out.size, "5 B");
+        assert_eq!(out.policy, "lru");
         assert_eq!(out.unread, 1);
         assert_eq!(out.rows.len(), 1);
         assert_eq!(out.rows[0].name, "urn:a");

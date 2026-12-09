@@ -7,7 +7,8 @@
 // another tab loads it too. Since ledger #4543 a navigation carries no proof of possession, so the
 // page draws a note and `web/gonk.js` asks for the panel and its parts signed, with the session key
 // the page already holds for writes. The same asks with the cookie alone (a copied session cookie)
-// are refused. axe on the tab in the light and dark themes. Exits non-zero on any failure.
+// are refused. Ledger #4739 adds the configured policy and bounds, plus axe and overflow checks
+// in every theme at 320 and 1280 px. Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
 import assert from "node:assert/strict";
@@ -16,7 +17,12 @@ const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
 const port = 20000 + Math.floor(Math.random() * 20000);
 const scratch = await Deno.makeTempDir({ prefix: "gonk-cache-proof-" });
 await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
+await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}
+gonk.cache.policy = "fifo"
+gonk.cache.max_entries = 123
+gonk.cache.max_bytes = 10485760
+gonk.cache.partition = { prefix = "urn:fixture:long-prefix-to-check-wrapping-on-narrow-screens:", max_bytes = 4194304, max_entries = 23 }
+`);
 const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
 const server = new Deno.Command(binary, {
   args: [...homes, "--no-quic", "--no-backup"],
@@ -155,17 +161,32 @@ try {
   check(noScript.includes("needs this browser's sign-in") && !noScript.includes("Cache entries"), "with no script the page says why, and names no entry");
   await plain.close();
 
-  // axe on the tab, in both themes.
-  for (const theme of ["light", "dark"]) {
-    await page.goto(`${base}/dashboard/cache?theme=${theme}`);
-    await page.locator("#dashboard-panel-cache h3").first().waitFor({ timeout: 10000 }).catch(() => {});
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-      .analyze();
-    check(
-      violations.length === 0,
-      `axe /dashboard/cache ${theme}: ${violations.map((v) => `${v.id} (${v.nodes[0].target})`).join(", ") || "clean"}`,
-    );
+  // The configured policy and bounds are text at both widths in every theme.
+  console.log(`Browser ${browser.version()}, Playwright 1.64.0, @axe-core/playwright 4.13.0`);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ["auto", "light", "dark", "high-contrast"]) {
+      await page.goto(`${base}/dashboard/cache?theme=${theme}`);
+      await panel.getByText("Policy", { exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+      check(await page.locator("html").getAttribute("data-theme") === theme, `rendered theme ${theme}`);
+      const totals = await textOf(panel.locator(".readout-totals").first());
+      check(
+        totals.includes("partitioned (urn:fixture:") && totals.includes("fifo") &&
+          totals.includes("of at most 123") && totals.includes("of at most 10.0 MB"),
+        `policy and total bounds in text, ${theme} at ${width}px`,
+      );
+      check(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        `no page overflow, ${theme} at ${width}px`,
+      );
+      const { violations } = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+        .analyze();
+      check(
+        violations.length === 0,
+        `axe /dashboard/cache ${theme} at ${width}px: ${violations.map((v) => `${v.id} (${v.nodes[0].target})`).join(", ") || "clean"}`,
+      );
+    }
   }
 
   check(errors.length === 0, `no page errors: ${errors.join("; ")}`);
