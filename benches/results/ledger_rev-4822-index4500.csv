@@ -1,0 +1,6 @@
+endpoint,items_per_ledger,state,samples,median_ms,max_ms,max_store_requests
+/l/{L}/rev,100,warm,50,0.037,0.063,0
+/l/{L}/rev,100,cold_after_one_write,7,9.820,9.899,8
+/rev/ledgers (20 ledgers),4500,warm,50,1.008,1.192,0
+/rev/ledgers (20 ledgers),4500,cold_after_one_write,7,182.225,199.151,8
+/l/{idle L}/rev after a write to another ledger,4500,cold_after_one_write,7,0.073,0.081,0

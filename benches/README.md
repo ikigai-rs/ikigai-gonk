@@ -110,3 +110,8 @@ ledger after a write to another one. `GONK_REV_SIZES`, `GONK_REV_INDEX_ITEMS` an
 `GONK_REV_ROUNDS` narrow the run. Filling 10,000 items takes about a minute. The run on
 2026-12-09 is in `results/ledger_rev-4822.csv`. Timings depend on the machine, so no
 threshold is a CI test. CI compiles the bench through `clippy --all-targets`.
+
+The fixture items are bare titles: no comments, events or labels. A real ledger's graph holds
+several times more triples per item, which may be part of the gap to the 1.9 s a hub reported.
+`GONK_REV_INDEX_ITEMS=4500 GONK_REV_SIZES=100` measures `/rev/ledgers` over 20 ledgers of 4,500
+items (about nine minutes of filling); that run is in `results/ledger_rev-4822-index4500.csv`.
