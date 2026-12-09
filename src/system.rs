@@ -359,6 +359,8 @@ impl Endpoint for HeadroomEndpoint {
             &system.backup_dir,
             crate::backup::last_runtime(system.backup_jobs.as_ref()),
             true,
+            i64::try_from(crate::agents::now_ms(inv)?).unwrap_or(i64::MAX),
+            system.backup_every,
         );
         let report = crate::headroom::Report { rows };
         if as_plain {

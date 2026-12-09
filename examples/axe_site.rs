@@ -640,8 +640,10 @@ fn main() {
     // Headroom's states and trend are in the actual System page axe checks.
     let backups = config.path().join("backups");
     std::fs::create_dir(&backups).unwrap();
-    for (day, size_mib) in [(1, 54), (2, 57), (3, 60)] {
-        let name = format!("gonk-store-2026-11-0{day}T000000Z.nq.gz");
+    let now = chrono::Utc::now();
+    for (day, size_mib) in [(0, 54), (1, 57), (2, 60)] {
+        let taken = now - chrono::Duration::days(2 - day);
+        let name = format!("gonk-store-{}.nq.gz", taken.format("%Y-%m-%dT%H%M%SZ"));
         std::fs::File::create(backups.join(&name))
             .unwrap()
             .set_len(size_mib * (1 << 20))
@@ -649,7 +651,7 @@ fn main() {
         std::fs::write(
             backups.join(format!("{name}.meta.json")),
             serde_json::json!({
-                "taken_at_ms": 1_793_491_200_000_u64 + (day - 1) * 86_400_000,
+                "taken_at_ms": taken.timestamp_millis(),
                 "quads": 8_000_000 + day,
                 "nquads_bytes": 950_000_000 + day * 10_000_000,
             })

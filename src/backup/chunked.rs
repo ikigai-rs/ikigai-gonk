@@ -155,7 +155,12 @@ impl Endpoint for Take {
         }
         let started = Instant::now();
         let report = backup(&self.backups, inv).await?;
-        Ok(backup_answer(&self.backups.settings, report, started))
+        Ok(backup_answer(
+            &self.backups.settings,
+            report,
+            started,
+            inv.capability.allows(crate::system::CAP_READ),
+        ))
     }
 
     fn name(&self) -> &str {

@@ -53,12 +53,17 @@ struct Limit {
 }
 
 macro_rules! limit {
+    (@value integer, $constant:path) => { $constant as u64 };
+    (@value millis, $constant:path) => { $constant.as_millis() as u64 };
     ($id:literal, $name:literal, $metric:ident, $constant:path, $at:literal, $action:literal) => {
+        limit!($id, $name, $metric, $constant, integer, $at, $action)
+    };
+    ($id:literal, $name:literal, $metric:ident, $constant:path, $convert:ident, $at:literal, $action:literal) => {
         Limit {
             id: $id,
             name: $name,
             metric: Metric::$metric,
-            value: $constant as u64,
+            value: limit!(@value $convert, $constant),
             defined_by: stringify!($constant),
             at_limit: $at,
             action: $action,
@@ -102,24 +107,20 @@ const LIMITS: &[Limit] = &[
         "The System tab flags space below this floor because backups can fail if the volume fills.",
         "Free space on the backup volume, review backup retention, or use a larger volume."
     ),
-    Limit {
-        id: "backup-time",
-        name: "Scheduled backup runtime",
-        metric: Metric::RunTime,
-        value: ikigai_time::DEFAULT_JOB_TIMEOUT.as_millis() as u64,
-        defined_by: "ikigai_time::DEFAULT_JOB_TIMEOUT",
-        at_limit: "At the deadline the scheduler stops waiting and records a timeout.",
-        action: "Check for slow storage or competing work and verify a manual backup before relying on the schedule.",
-    },
+    limit!(
+        "backup-time", "Scheduled backup runtime", RunTime, ikigai_time::DEFAULT_JOB_TIMEOUT,
+        millis,
+        "At the deadline the scheduler stops waiting and records a timeout.",
+        "Check for slow storage or competing work and verify a manual backup before relying on the schedule."
+    ),
 ];
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Report<'a> {
-    #[serde(borrow)]
-    pub rows: Vec<Row<'a>>,
+pub(crate) struct Report {
+    pub rows: Vec<Row>,
 }
 
-impl Report<'_> {
+impl Report {
     pub(crate) fn json(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("headroom rows serialize")
     }
@@ -130,31 +131,30 @@ impl Report<'_> {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Row<'a> {
-    pub id: &'a str,
-    pub name: &'a str,
-    pub unit: &'a str,
+pub(crate) struct Row {
+    pub id: String,
+    pub name: String,
+    pub unit: String,
     pub limit: u64,
-    pub defined_by: &'a str,
+    pub defined_by: String,
     pub current: Option<u64>,
-    pub unread: Option<&'a str>,
+    pub unread: Option<String>,
     pub fraction_used: Option<f64>,
-    pub state: &'a str,
-    pub at_limit: &'a str,
-    pub action: &'a str,
-    #[serde(borrow)]
-    pub estimate: Option<Estimate<'a>>,
+    pub state: String,
+    pub at_limit: String,
+    pub action: String,
+    pub estimate: Option<Estimate>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Estimate<'a> {
+pub(crate) struct Estimate {
     pub backups: usize,
     pub growth_per_day: Option<f64>,
     pub date: Option<String>,
-    pub note: Option<&'a str>,
+    pub note: Option<String>,
 }
 
-impl Estimate<'_> {
+impl Estimate {
     pub(crate) fn text(&self, unit: &str) -> String {
         match self.growth_per_day {
             None => format!(
@@ -167,11 +167,17 @@ impl Estimate<'_> {
                 }
             ),
             Some(rate) => {
-                let forecast = match (&self.date, self.note) {
+                let forecast = match (&self.date, self.note.as_deref()) {
                     (Some(date), _) => format!("Estimated limit date {date} UTC."),
                     (None, Some(note)) => note.into(),
                     _ => String::new(),
                 };
+                if rate.abs() < 0.005 {
+                    return format!(
+                        "Not growing, estimate from {} backups. {forecast}",
+                        self.backups
+                    );
+                }
                 format!(
                     "{rate:+.2} {unit} per day, estimate from {} backups. {forecast}",
                     self.backups
@@ -181,21 +187,25 @@ impl Estimate<'_> {
     }
 }
 
-impl Row<'_> {
+impl Row {
     pub(crate) fn reading(&self) -> String {
         match self.fraction_used {
             Some(fraction) if fraction.is_finite() => {
                 format!("{} ({:.1}%)", self.state, fraction * 100.0)
             }
             _ if self.current == Some(0) => "act now (no free space)".into(),
-            _ => self.state.into(),
+            _ => self.state.clone(),
         }
     }
 
     pub(crate) fn current_text(&self) -> String {
         match self.current {
             Some(value) => format!("{value} {}", self.unit),
-            None => self.unread.unwrap_or("Could not be read.").into(),
+            None => self
+                .unread
+                .as_deref()
+                .unwrap_or("Could not be read.")
+                .into(),
         }
     }
 }
@@ -342,7 +352,13 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-fn estimate(mut points: Vec<(i64, u64)>, limit: u64, current: Measurement) -> Estimate<'static> {
+fn estimate(
+    mut points: Vec<(i64, u64)>,
+    limit: u64,
+    current: Measurement,
+    now: i64,
+    interval: Option<std::time::Duration>,
+) -> Estimate {
     points.sort_unstable();
     points.dedup_by_key(|point| point.0);
     let backups = points.len();
@@ -353,7 +369,7 @@ fn estimate(mut points: Vec<(i64, u64)>, limit: u64, current: Measurement) -> Es
         note: None,
     };
     if backups < 3 {
-        result.note = Some("Not enough history.");
+        result.note = Some("Not enough history.".into());
         return result;
     }
     let slope = |a: (i64, u64), b: (i64, u64)| {
@@ -387,28 +403,50 @@ fn estimate(mut points: Vec<(i64, u64)>, limit: u64, current: Measurement) -> Es
         .map(|&(at, value)| value as f64 + rate * (latest - at) as f64 / DAY_MS as f64)
         .collect();
     let level = median(&mut levels);
-    if current.is_ok_and(|value| value >= limit) {
-        result.note = Some("The latest measurement is already at or past the limit.");
+    if now > latest
+        && interval.is_some_and(|every| {
+            now.saturating_sub(latest) as u128 > every.as_millis().saturating_mul(2)
+        })
+    {
+        result.note = Some(format!(
+            "The newest backup is {} days old; no estimate.",
+            now.saturating_sub(latest) / DAY_MS as i64
+        ));
+    } else if current.is_ok_and(|value| value >= limit) {
+        result.note = Some("The latest measurement is already at or past the limit.".into());
     } else if current.is_err() {
-        result.note = Some("No limit date without a current measurement.");
-    } else if rate <= 0.0 {
-        result.note = Some("The limit is not approaching at this rate.");
+        result.note = Some("No limit date without a current measurement.".into());
+    } else if rate < 0.005 {
+        result.note = Some("The limit is not approaching at this rate.".into());
     } else if level >= limit as f64 {
-        result.note = Some("The fitted trend is already at or past the limit.");
+        result.note = Some("The fitted trend is already at or past the limit.".into());
     } else {
         let date_ms = latest as f64 + (limit as f64 - level) / rate * DAY_MS as f64;
+        if date_ms <= now as f64 {
+            result.note = Some("The projected limit date has passed; no estimate.".into());
+            return result;
+        }
         result.date = DateTime::<Utc>::from_timestamp_millis(date_ms.ceil() as i64)
             .filter(|date| date.year() <= 9999)
             .map(|date| date.format("%Y-%m-%d").to_string());
         if result.date.is_none() {
-            result.note = Some("The estimated date is out of range.");
+            result.note = Some("The estimated date is out of range.".into());
         }
     }
     result
 }
 
 impl Limit {
-    fn row(&self, current: Measurement, points: Option<Vec<(i64, u64)>>) -> Row<'static> {
+    fn row(
+        &self,
+        current: Measurement,
+        points: Option<Vec<(i64, u64)>>,
+        now: i64,
+        interval: Option<std::time::Duration>,
+    ) -> Row {
+        let timed_out = matches!(self.metric, Metric::RunTime)
+            && current == Err("The last scheduled run timed out.");
+        let current = if timed_out { Ok(self.value) } else { current };
         // Floors use the inverse ratio: 100% at the floor, greater than 100%
         // below it. At zero free space even the inverse ratio has no finite value.
         let fraction_used = current.ok().and_then(|value| {
@@ -426,18 +464,22 @@ impl Limit {
             _ => "plenty",
         };
         Row {
-            id: self.id,
-            name: self.name,
-            unit: self.metric.unit(),
+            id: self.id.into(),
+            name: self.name.into(),
+            unit: self.metric.unit().into(),
             limit: self.value,
-            defined_by: self.defined_by,
+            defined_by: self.defined_by.into(),
             current: current.ok(),
-            unread: current.err(),
+            unread: current.err().map(str::to_string),
             fraction_used,
-            state,
-            at_limit: self.at_limit,
-            action: self.action,
-            estimate: points.map(|points| estimate(points, self.value, current)),
+            state: state.into(),
+            at_limit: if timed_out {
+                "The last scheduled run timed out.".into()
+            } else {
+                self.at_limit.into()
+            },
+            action: self.action.into(),
+            estimate: points.map(|points| estimate(points, self.value, current, now, interval)),
         }
     }
 }
@@ -447,22 +489,53 @@ pub(crate) fn rows(
     dir: &Path,
     runtime: Measurement,
     forecast: bool,
-) -> Vec<Row<'static>> {
+    now: i64,
+    interval: Option<std::time::Duration>,
+) -> Vec<Row> {
     let free = |path| {
         system::volume(path)
             .map(|(free, _)| free)
             .map_err(|_| "Could not read free space on this volume.")
     };
-    from_measurements(&recorded(dir), free(store), free(dir), runtime, forecast)
+    from_measurements_at(
+        &recorded(dir),
+        free(store),
+        free(dir),
+        runtime,
+        forecast,
+        now,
+        interval,
+    )
 }
 
+#[cfg(test)]
 fn from_measurements(
     recorded: &Result<History, &'static str>,
     store_free: Measurement,
     backup_free: Measurement,
     runtime: Measurement,
     forecast: bool,
-) -> Vec<Row<'static>> {
+) -> Vec<Row> {
+    from_measurements_at(
+        recorded,
+        store_free,
+        backup_free,
+        runtime,
+        forecast,
+        0,
+        None,
+    )
+}
+
+fn from_measurements_at(
+    recorded: &Result<History, &'static str>,
+    store_free: Measurement,
+    backup_free: Measurement,
+    runtime: Measurement,
+    forecast: bool,
+    now: i64,
+    interval: Option<std::time::Duration>,
+) -> Vec<Row> {
     let mut rows: Vec<_> = LIMITS
         .iter()
         .map(|limit| {
@@ -486,11 +559,11 @@ fn from_measurements(
                     }
                 },
             };
-            limit.row(current, points)
+            limit.row(current, points, now, interval)
         })
         .collect();
     // Unreadable is neither zero nor last place in the usage scale; it follows measured rows.
-    let used = |row: &Row<'_>| {
+    let used = |row: &Row| {
         row.fraction_used.unwrap_or_else(|| {
             if row.current.is_some() {
                 f64::INFINITY
@@ -503,7 +576,7 @@ fn from_measurements(
     rows
 }
 
-pub(crate) fn warnings(rows: &[Row<'_>]) -> Vec<String> {
+pub(crate) fn warnings(rows: &[Row]) -> Vec<String> {
     rows.iter()
         .filter(|row| row.state == "act now")
         .map(|row| {
@@ -513,13 +586,17 @@ pub(crate) fn warnings(rows: &[Row<'_>]) -> Vec<String> {
                 row.current_text(),
                 row.limit,
                 row.unit,
-                row.action
+                if row.at_limit == "The last scheduled run timed out." {
+                    format!("{} {}", row.at_limit, row.action)
+                } else {
+                    row.action.clone()
+                }
             )
         })
         .collect()
 }
 
-fn plain(rows: &[Row<'_>]) -> String {
+fn plain(rows: &[Row]) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for row in rows {
@@ -537,7 +614,7 @@ fn plain(rows: &[Row<'_>]) -> String {
         )
         .expect("writing to a String");
         if let Some(estimate) = &row.estimate {
-            writeln!(out, "  {}", estimate.text(row.unit)).expect("writing to a String");
+            writeln!(out, "  {}", estimate.text(&row.unit)).expect("writing to a String");
         }
     }
     out
@@ -558,6 +635,69 @@ mod tests {
             .set_len(bytes)
             .unwrap();
         std::fs::write(dir.join(format!("{name}{}", backup::META_SUFFIX)), meta).unwrap();
+    }
+
+    #[test]
+    fn thresholds_are_inclusive_for_ceiling_and_floor() {
+        for metric in [Metric::Archive, Metric::StoreFree] {
+            let limit = Limit {
+                id: "test",
+                name: "test",
+                metric,
+                value: 900,
+                defined_by: "test",
+                at_limit: "test",
+                action: "test",
+            };
+            let values = if metric.is_floor() {
+                [
+                    (1201, "plenty"),
+                    (1200, "watch"),
+                    (1001, "watch"),
+                    (1000, "act now"),
+                ]
+            } else {
+                [
+                    (674, "plenty"),
+                    (675, "watch"),
+                    (809, "watch"),
+                    (810, "act now"),
+                ]
+            };
+            for (value, expected) in values {
+                assert_eq!(limit.row(Ok(value), None, 0, None).state, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn stale_and_past_forecasts_do_not_show_dates() {
+        let day = DAY_MS as i64;
+        let points = vec![(0, 10), (day, 20), (2 * day, 30)];
+        let stale = estimate(
+            points.clone(),
+            100,
+            Ok(30),
+            5 * day,
+            Some(std::time::Duration::from_millis(DAY_MS)),
+        );
+        assert_eq!(
+            stale.note.as_deref(),
+            Some("The newest backup is 3 days old; no estimate.")
+        );
+        assert!(stale.date.is_none());
+        let past = estimate(points, 40, Ok(30), 3 * day, None);
+        assert!(past.date.is_none());
+        assert!(past.note.unwrap().contains("passed"));
+        let flat = estimate(
+            vec![(0, 1), (1000 * day, 2), (2000 * day, 3)],
+            100,
+            Ok(3),
+            2000 * day,
+            None,
+        );
+        assert!(flat.text("bytes").contains("Not growing"));
+        assert!(flat.date.is_none());
     }
 
     #[test]
@@ -594,7 +734,7 @@ mod tests {
                 assert_eq!(
                     warnings(&rows)
                         .iter()
-                        .any(|warning| warning.contains(row.name)),
+                        .any(|warning| warning.contains(&row.name)),
                     expected == "act now",
                     "{row:?}"
                 );
@@ -615,6 +755,8 @@ mod tests {
                 history.points(Metric::Archive),
                 bound,
                 history.latest(Metric::Archive),
+                0,
+                None,
             );
             assert_eq!(trend.backups, count);
             trend
@@ -638,7 +780,7 @@ mod tests {
             match day {
                 1 => {
                     let trend = read(2);
-                    assert_eq!(trend.note, Some("Not enough history."));
+                    assert_eq!(trend.note.as_deref(), Some("Not enough history."));
                     assert!(trend.date.is_none());
                 }
                 2 | 9 => {
@@ -655,6 +797,8 @@ mod tests {
                 .collect(),
             110,
             Ok(91),
+            0,
+            None,
         );
         assert_eq!(shrink.growth_per_day, Some(-1.0));
         assert!(shrink.date.is_none());
@@ -720,10 +864,18 @@ mod tests {
                 .find(|r| r.id == "single-file-expanded")
                 .unwrap();
             assert_eq!(
-                (row.current, row.fraction_used, row.unread, row.state),
+                (
+                    row.current,
+                    row.fraction_used,
+                    row.unread.as_deref(),
+                    row.state.as_str()
+                ),
                 (None, None, Some(reason), "unavailable")
             );
-            assert_eq!((rows[0].id, rows[0].state), ("store-free", "act now"));
+            assert_eq!(
+                (rows[0].id.as_str(), rows[0].state.as_str()),
+                ("store-free", "act now")
+            );
         }
         let archive = dir
             .path()

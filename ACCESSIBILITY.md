@@ -439,7 +439,10 @@ The Headroom table is rendered with the System tab. It uses the named,
 keyboard-focusable scrolling frame that keeps the table inside the page at
 phone width. The state and the fraction are written in words and numbers.
 A refresh uses the System tab's existing poll and pause control and does not
-move focus. This is not a conformance assessment.
+move focus. The rework displays bytes in human-readable units, says when free space
+is below its floor, and does not mark unavailable readings as needing attention.
+The browser results below are from the earlier PR head; current rework results are
+recorded in the pull request. This is not a conformance assessment.
 
 | Check | Result | Evidence |
 |---|---|---|

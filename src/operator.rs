@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! Cache   urn:kernel:cache, :threads, :uncached   the HUB's, under the viewer's capability
-//! System  urn:iki:gonk:system:{disk,store,gonk}   crate::system
+//! System  urn:iki:gonk:system:{headroom,disk,store,gonk}   crate::system
 //!         urn:iki:gonk:system:workers             here: it reads the ledgers the viewer may
 //! ```
 //!
@@ -855,24 +855,41 @@ fn claimed_html(workers: &Value) -> String {
 }
 
 fn headroom_html(bytes: &[u8]) -> Result<String> {
-    let report: crate::headroom::Report<'_> = serde_json::from_slice(bytes)
+    let report: crate::headroom::Report = serde_json::from_slice(bytes)
         .map_err(|e| Error::Endpoint(format!("{}: {e}", system::HEADROOM)))?;
     let mut rows = String::new();
     for limit in report.rows {
+        let current = if limit.unit == "bytes" {
+            limit.current.map_or_else(|| limit.current_text(), in_bytes)
+        } else {
+            limit.current_text()
+        };
+        let bound = if limit.unit == "bytes" {
+            in_bytes(limit.limit)
+        } else {
+            format!("{} {}", limit.limit, limit.unit)
+        };
+        let reading = if (limit.id == "store-free" || limit.id == "backup-free")
+            && limit.fraction_used.is_some_and(|fraction| fraction > 1.0)
+        {
+            format!("{} (below its floor)", limit.state)
+        } else {
+            limit.reading()
+        };
         let cells = row(&[
-            limit.name,
-            &limit.current_text(),
-            &format!("{} {}", limit.limit, limit.unit),
-            &limit.reading(),
+            &limit.name,
+            &current,
+            &bound,
+            &reading,
             &limit.estimate.as_ref().map_or_else(
                 || "No historical measurements.".to_string(),
-                |estimate| estimate.text(limit.unit),
+                |estimate| estimate.text(&limit.unit),
             ),
-            limit.at_limit,
-            limit.action,
-            limit.defined_by,
+            &limit.at_limit,
+            &limit.action,
+            &limit.defined_by,
         ]);
-        if matches!(limit.state, "act now" | "watch" | "unavailable") {
+        if matches!(limit.state.as_str(), "act now" | "watch") {
             rows.push_str(&cells.replacen("<tr>", "<tr class=\"needs-attention\">", 1));
         } else {
             rows.push_str(&cells);
@@ -1201,6 +1218,38 @@ mod tests {
         let long = "x".repeat(MAX_LINE_CHARS + 1);
         assert_eq!(one_line(&long).chars().count(), MAX_LINE_CHARS + 1);
         assert!(one_line(&long).ends_with('…'));
+    }
+
+    #[test]
+    fn headroom_accepts_quoted_text() {
+        let fixture = include_str!("../tests/fixtures/headroom/report.json");
+        let quoted = fixture.replacen("Piped restore frame", r#"Piped \"restore\" frame"#, 1);
+        assert!(headroom_html(quoted.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn headroom_displays_floor_and_unavailable_safely() {
+        let mut report: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/headroom/report.json")).unwrap();
+        let rows = report["rows"].as_array_mut().unwrap();
+        let floor = rows.iter_mut().find(|r| r["id"] == "store-free").unwrap();
+        floor["current"] = 1.into();
+        floor["fraction_used"] = 32212254720_u64.into();
+        floor["state"] = "act now".into();
+        let unavailable = rows.iter_mut().find(|r| r["id"] == "backup-time").unwrap();
+        unavailable["state"] = "unavailable".into();
+        let html = headroom_html(serde_json::to_string(&report).unwrap().as_bytes()).unwrap();
+        assert!(html.contains("below its floor"));
+        assert!(html.contains("30.0 GiB"));
+        assert!(!html.contains("3221225472000.0%"));
+        let row = html
+            .split("Scheduled backup runtime")
+            .next()
+            .unwrap()
+            .rsplit("<tr")
+            .next()
+            .unwrap();
+        assert!(!row.contains("needs-attention"));
     }
 
     #[test]

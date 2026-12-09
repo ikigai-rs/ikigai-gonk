@@ -1067,6 +1067,59 @@ fn both_backups_and_both_status_faces_warn_about_a_frame_at_risk() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn free_space_warnings_follow_the_callers_system_grant() {
+    let parent = std::path::Path::new("/dev/shm");
+    let dir = tempfile::tempdir_in(parent).unwrap();
+    let (store, dataset) = shared_dataset();
+    let hub = compose_with(
+        store,
+        None,
+        Vec::new(),
+        Vec::new(),
+        Some(Backups {
+            settings: Arc::new(backup::Settings {
+                dir: dir.path().into(),
+                keep: 5,
+                every: None,
+                store_path: dir.path().into(),
+                scripts: None,
+            }),
+            jobs: None,
+            next: Default::default(),
+            dataset,
+        }),
+        None,
+        None,
+    );
+    let limited = Capability::scoped(backup::JOB_SCOPES);
+    let full = Capability::root();
+    for (capability, allowed) in [(&limited, false), (&full, true)] {
+        for (target, face) in [
+            (backup::STATUS, "text/plain"),
+            (backup::STATUS, "application/json"),
+            (backup::BACKUP, "text/plain"),
+            (backup::BACKUP_CHUNKS, "text/plain"),
+        ] {
+            let req = Request::new(Verb::Source, Iri::parse(target).unwrap())
+                .with_arg("as", ArgRef::Inline(face.as_bytes().to_vec()));
+            let answer = block_on(hub.issue(req, capability)).unwrap();
+            let text = String::from_utf8(answer.bytes).unwrap();
+            assert_eq!(
+                text.contains("Act now on Store volume free space"),
+                allowed,
+                "{target}: {text}"
+            );
+            assert_eq!(
+                text.contains("Act now on Backup volume free space"),
+                allowed,
+                "{target}: {text}"
+            );
+        }
+    }
+}
+
 #[test]
 fn runtime_comes_from_the_scheduler_without_changing_the_sidecar() {
     use std::time::{Duration, Instant};

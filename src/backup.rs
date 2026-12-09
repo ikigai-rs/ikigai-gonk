@@ -1023,7 +1023,12 @@ impl Endpoint for TakeBackup {
             Verb::Source => {
                 let started = Instant::now();
                 let report = self.take(inv).await?;
-                Ok(backup_answer(&self.backups.settings, report, started))
+                Ok(backup_answer(
+                    &self.backups.settings,
+                    report,
+                    started,
+                    inv.capability.allows(crate::system::CAP_READ),
+                ))
             }
             other => Err(unsupported("gonk-backup", other)),
         }
@@ -1382,9 +1387,14 @@ pub(crate) fn newest_chunked_measurement(
     chunked::headroom(dir, single_at)
 }
 
-fn backup_answer(settings: &Settings, report: String, started: Instant) -> Representation {
+fn backup_answer(
+    settings: &Settings,
+    report: String,
+    started: Instant,
+    system_read: bool,
+) -> Representation {
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let warnings = headroom_warnings(settings, Ok(elapsed_ms));
+    let warnings = headroom_warnings(settings, Ok(elapsed_ms), system_read);
     // ikigai-time retains only the first 80 characters of the flattened answer.
     // Keep the duration right after the archive name (whose line stays unchanged),
     // with no new field on disk and no new state in the registry.
@@ -1419,17 +1429,24 @@ pub(crate) fn last_runtime(jobs: Option<&JobRegistry>) -> Measurement {
     if job.runs == 0 {
         return Err("The scheduled backup has not completed a run yet.");
     }
+    if job.last_output.starts_with("error: timeout: job exceeded ") {
+        return Err("The last scheduled run timed out.");
+    }
     runtime_from_answer(&job.last_output)
         .ok_or("Runtime is not recorded for the last scheduled run.")
 }
 
-fn headroom_warnings(settings: &Settings, runtime: Measurement) -> Vec<String> {
-    crate::headroom::warnings(&crate::headroom::rows(
-        &settings.store_path,
-        &settings.dir,
-        runtime,
-        false,
-    ))
+fn headroom_warnings(settings: &Settings, runtime: Measurement, system_read: bool) -> Vec<String> {
+    let mut rows =
+        crate::headroom::rows(&settings.store_path, &settings.dir, runtime, false, 0, None);
+    warnings_for_caller(&mut rows, system_read)
+}
+
+fn warnings_for_caller(rows: &mut Vec<crate::headroom::Row>, system_read: bool) -> Vec<String> {
+    if !system_read {
+        rows.retain(|row| row.id != "store-free" && row.id != "backup-free");
+    }
+    crate::headroom::warnings(rows)
 }
 
 fn append_headroom_warnings(out: &mut String, warnings: &[String]) {
@@ -1456,10 +1473,13 @@ impl Endpoint for Status {
                 if json {
                     Ok(Representation::new(
                         ReprType::new(JSON).with_param("charset", "utf-8"),
-                        self.json().into_bytes(),
+                        self.json(inv.capability.allows(crate::system::CAP_READ))
+                            .into_bytes(),
                     ))
                 } else {
-                    Ok(plain(self.text()))
+                    Ok(plain(
+                        self.text(inv.capability.allows(crate::system::CAP_READ)),
+                    ))
                 }
             }
             other => Err(unsupported("gonk-backup-status", other)),
@@ -1498,7 +1518,7 @@ impl Endpoint for Status {
 }
 
 impl Status {
-    fn text(&self) -> String {
+    fn text(&self, system_read: bool) -> String {
         let settings = &self.backups.settings;
         let found = archives(&settings.dir);
         let mut out = format!("backups in {}\n", settings.dir.display());
@@ -1572,7 +1592,7 @@ impl Status {
             out.push_str(&format!("    {:>10}  {}\n", archive.bytes, archive.name));
         }
         out.push_str(&self.health_text());
-        append_headroom_warnings(&mut out, &self.warnings());
+        append_headroom_warnings(&mut out, &self.warnings(system_read));
         out
     }
 
@@ -1641,17 +1661,18 @@ impl Status {
         }
     }
 
-    fn warnings(&self) -> Vec<String> {
+    fn warnings(&self, system_read: bool) -> Vec<String> {
         headroom_warnings(
             &self.backups.settings,
             last_runtime(self.backups.jobs.as_ref()),
+            system_read,
         )
     }
 
     /// The JSON face: the newest sidecar verbatim under `newest`, the rotation set, and the
     /// timer's health. The sidecar is passed through rather than re-rendered so that what a
     /// query reads is exactly what the backup recorded.
-    fn json(&self) -> String {
+    fn json(&self, system_read: bool) -> String {
         let settings = &self.backups.settings;
         let found = archives(&settings.dir);
         let mut newest = found
@@ -1708,7 +1729,7 @@ impl Status {
             newest,
             rotation.join(","),
             timer,
-            serde_json::json!(self.warnings()),
+            serde_json::json!(self.warnings(system_read)),
         )
     }
 }
@@ -3151,6 +3172,89 @@ mod tests {
     use super::*;
 
     #[test]
+    fn free_space_warnings_require_system_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = crate::headroom::rows(dir.path(), dir.path(), Ok(0), false, 0, None);
+        for row in &mut rows {
+            if row.id == "store-free" || row.id == "backup-free" {
+                row.current = Some(1);
+                row.fraction_used = Some(row.limit as f64);
+                row.state = "act now".into();
+            }
+        }
+        let full = warnings_for_caller(&mut rows, true);
+        assert!(full.iter().any(|w| w.contains("Store volume free space")));
+        assert!(full.iter().any(|w| w.contains("Backup volume free space")));
+        let limited = warnings_for_caller(&mut rows, false);
+        assert!(!limited.iter().any(|w| w.contains("volume free space")));
+    }
+
+    #[test]
+    fn timed_out_job_is_at_the_runtime_limit() {
+        struct Slow;
+        impl ikigai_resolve::Resolver for Slow {
+            fn issue(
+                &self,
+                _: ikigai_core::Request,
+            ) -> std::result::Result<(Representation, ikigai_resolve::CacheStatus), Error>
+            {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok((
+                    plain("late".into()),
+                    ikigai_resolve::CacheStatus::Uncacheable,
+                ))
+            }
+            fn is_cached(&self, _: &ikigai_core::Request, _: &Capability) -> bool {
+                false
+            }
+            fn entries(&self) -> Option<Vec<ikigai_core::SpaceEntry>> {
+                None
+            }
+        }
+        let next = NextRun::default();
+        let jobs = JobRegistry::new(
+            Arc::new(BackupTimer::new(Duration::from_millis(10), next)),
+            Arc::new(ikigai_core::SystemClock),
+        );
+        jobs.set_resolver(Arc::new(Slow));
+        let id = jobs
+            .schedule_with_timeout(
+                BACKUP.into(),
+                Verb::Source,
+                ikigai_time::Schedule::Every(Duration::from_secs(60)),
+                true,
+                Capability::root(),
+                Duration::from_millis(20),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while jobs.health()[0].runs == 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rows = crate::headroom::rows(
+            dir.path(),
+            dir.path(),
+            last_runtime(Some(&jobs)),
+            false,
+            0,
+            None,
+        );
+        let row = rows.iter().find(|r| r.id == "backup-time").unwrap();
+        assert_eq!(row.state, "act now");
+        assert_eq!(
+            row.current,
+            Some(ikigai_time::DEFAULT_JOB_TIMEOUT.as_millis() as u64)
+        );
+        assert!(row.at_limit.contains("timed out"));
+        assert!(crate::headroom::warnings(&rows)
+            .iter()
+            .any(|w| w.contains("timed out")));
+        jobs.cancel(id);
+    }
+
+    #[test]
     fn archive_one_byte_over_the_bound_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("archive");
@@ -3837,7 +3941,7 @@ mod tests {
                 dataset: scratch_dataset(),
             },
         };
-        let text = status.text();
+        let text = status.text(true);
         assert!(text.contains("no sidecar"), "{text}");
         assert!(text.contains("every 1d0h"), "{text}");
     }
@@ -3859,10 +3963,10 @@ mod tests {
                 dataset: scratch_dataset(),
             },
         };
-        let text = status.text();
+        let text = status.text(true);
         assert!(text.contains("NO BACKUP HAS EVER BEEN TAKEN"), "{text}");
         assert!(text.contains("schedule  OFF"), "{text}");
-        let json = status.json();
+        let json = status.json(true);
         assert!(json.contains("\"newest\":null"), "{json}");
         assert!(json.contains("\"timer\":null"), "{json}");
     }

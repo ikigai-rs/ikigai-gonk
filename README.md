@@ -920,7 +920,8 @@ free-space floor it is floor ÷ free space, so 100% means the floor has been
 reached and zero free space is **act now** with no finite fraction. Successful
 backup answers and both faces of `urn:iki:gonk:backup:status` include one sentence
 for each **act now** row. The backup status JSON calls those sentences
-`headroom_warnings`.
+`headroom_warnings`. Free-space warnings are included only for a caller holding
+`urn:cap:gonk:system:read`.
 
 | Limit | What one headroom read costs |
 |---|---|
@@ -930,7 +931,7 @@ for each **act now** row. The backup status JSON calls those sentences
 | Restore expanded bytes (`RESTORE_MAX_BYTES`) | `nquads_bytes` from the newest single-file archive's sidecar. The restore ceiling is for expanded bytes, not the gzip file length. |
 | Encoded archive size (`ARCHIVE_MAX_BYTES`) | The same compressed file length as the frame row, against the archive read and restore input cap. |
 | Store and backup free space (`DISK_FLOOR_BYTES`) | One volume lookup per location, using the nearest existing ancestor for a directory not yet created. No historical disk measurements. |
-| Scheduled backup runtime (`ikigai_time::DEFAULT_JOB_TIMEOUT`) | The elapsed time recorded in the timer's most recent successful answer, compared to the job's deadline. No duration is inferred from the age of a backup, a failed run or a run from before the process started. The backup's own answer compares its just-completed run. No historical runtime measurements. |
+| Scheduled backup runtime (`ikigai_time::DEFAULT_JOB_TIMEOUT`) | The elapsed time recorded in the timer's most recent successful answer, compared to the job's deadline. A timed-out run is at the deadline; other failures have no recorded duration. No duration is inferred from the age of a backup or a run from before the process started. The backup's own answer compares its just-completed run. No historical runtime measurements. |
 
 The backup rows share a directory walk, one stat and one JSON read per retained
 single-file archive, and a bounded read of the latest chunk manifest if it is newer. They do
@@ -943,7 +944,7 @@ sample. This makes a single outlier less influential. The trend is labeled as
 an estimate from N backups, with signed growth per day and an estimated UTC
 limit date when the trend grows toward the limit. Fewer than three dated
 measurements say **not enough history** and give no date. A shrinking or flat
-trend gives no date either. Backup warnings do not compute forecasts.
+trend gives no date either. A projected date at or before the current time, or a newest backup older than two configured backup intervals, gives a sentence instead of a date. A rate that rounds to zero reads **not growing**. Backup warnings do not compute forecasts.
 
 No stored formats or settings change. Older sidecars are read as they stand,
 and absent fields say **not recorded**. The runtime stays in the scheduler's
