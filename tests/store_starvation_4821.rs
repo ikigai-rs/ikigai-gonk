@@ -145,12 +145,14 @@ fn an_agents_read_waits_until_a_readers_read_ends() {
     let held = fill_the_pool(&budget);
 
     let release = held[0].0.clone();
+    let started = Instant::now();
     let releaser = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
         let _ = release.send(());
     });
 
-    let (waited, answer) = quick_read(&budget, &principal("agent"), 5_000);
+    let (_, answer) = quick_read(&budget, &principal("agent"), 5_000);
+    let waited = started.elapsed();
     assert!(answer.is_ok(), "{answer:?}");
     assert!(
         waited >= Duration::from_millis(500),
