@@ -25,12 +25,12 @@ Columns: limit (crate, file) | value | bounds | caller sees at the limit | chang
 | `MAX_CHUNK` (wire `stream.rs`) | 256 KiB | one chunk of a v10+ streamed body | not captured | no | ikigai-wire |
 | `ikigai_ipc::MAX_UPLOAD` / `ikigai_quic::MAX_UPLOAD` | 64 MiB (`DEFAULT_STREAM_MEMORY`) | the part of a streamed upload a door holds before the answer is written | `OverBudget` (quic doc) | `Limits::with_max_upload` (ipc) | ikigai-quic tests |
 | `INLINE_BODY_BOUND` (ipc, quic `stream.rs`) | `MAX_FRAME` − 64 KiB (67043328) | an upload a door takes inline for a peer older than v10 | `over budget: the body is larger than the 67043328 bytes this peer takes inline (a wire v10 peer streams it)` (ikigai-wire `stream.rs:822`, `read_bounded`; read from code, not run) | no | not captured |
-| `MAX_MESSAGE` (quic `lib.rs:80`) | 64 MiB | one QUIC message: a pre-v10 call, a v10+ call that is not a stream, and every reply read by the client | no sentence: the server's `read_call` returns `None` and drops the stream (`lib.rs:1206`); the client's `read_to_end(MAX_MESSAGE)` fails with quinn's too-long error mapped by `connection_error` (`lib.rs:1680`), text not captured | no | not captured |
+| `MAX_MESSAGE` (quic `lib.rs:80`) | 64 MiB | one QUIC message: a pre-v10 call, a v10+ call that is not a stream, and every reply read by the client | no sentence on the server: `read_call` returns `None` and drops the stream (`lib.rs:1206`). The client's `read_to_end(MAX_MESSAGE)` fails with quinn 0.11's `ReadToEndError::TooLong`, which displays "stream too long", passed through unchanged (`lib.rs:~2775`) | no | not captured |
 | `MIN_PROTOCOL_VERSION` / `PROTOCOL_VERSION` | 7 / 11 | oldest peer a door talks to | not captured | no | yes |
 | `ipc::MAX_CONNECTIONS` | 128 | concurrent socket connections | turned away past the cap | `Limits` | yes |
 | `ipc::IDLE_TIMEOUT`, `HELLO_TIMEOUT` | 600 s, 10 s | an idle connection, a silent one | connection closed | `Limits` | yes |
 | `ipc::DEFAULT_TIMEOUT` (`lib.rs:974`; the cli's `ipc.timeout`) | 300 s | one client call, **including a restore's whole duration**: the engine holds the socket's read deadline while the server decompresses and loads | timeout (text not captured) | `connect_with_timeout`, `ipc.timeout` | yes (ikigai-ipc, gonk `ledger_479_wire_desync`); never against a long restore |
-| `ipc::DEFAULT_DESCRIBE_TIMEOUT` (`lib.rs:997`) | 30 s | one self-description (`Meta`) call | the call times out and the connection is spent | `describe.timeout` | `ledger_479_wire_desync` |
+| `ipc::DEFAULT_DESCRIBE_TIMEOUT` (`lib.rs:997`) | 30 s | one self-description call: `Meta` and `Entries` | the call times out and the connection is spent | `describe.timeout` | `ledger_479_wire_desync` |
 | `quic::MAX_CALLS_PER_CONNECTION` | 16 | concurrent calls on a connection | not captured | no | not captured |
 | `quic::DEFAULT_IDLE_TIMEOUT`, `LIVENESS_TIMEOUT` | 300 s, 15 s | idle, liveness | closed | config | gonk `quic_keepalive_1378` |
 | gonk `quic::MAX_CONNECTION_AGE` | 10 min | one QUIC connection's life | reconnect | no | `quic_redial_1287` |
@@ -38,7 +38,7 @@ Columns: limit (crate, file) | value | bounds | caller sees at the limit | chang
 | `web::MAX_HEAD`, `MAX_HEADER_BLOCK`, `MAX_HEADER_VALUE`, `MAX_HEADER_LINES` | 64 KiB, 16 KiB, 4 KiB, 32 | request head and headers | refusal | no | web tests |
 | `web::DEFAULT_MAX_CONNECTIONS` | 256 | HTTP connections | not captured | config | yes |
 | `web` header/body/write timeouts | 10 s / 30 s / 30 s | slow-loris bounds | closed | config | yes |
-| `web::upload` min rate, grace | 16 KiB/s, 30 s | a streamed HTTP upload's slowest rate | closed | web tests only. The `http.upload*` keys belong to the **cli binary**, not to ikigai-web; ikigai-web has no spill default (the `4 << 30` in its docs is an example) | web tests |
+| `web::upload` min rate, grace | 16 KiB/s, 30 s | a streamed HTTP upload's slowest rate | closed | the host, through `Uploads::min_rate`; in the cli binary through `http.upload_min_rate` and `http.upload_grace`. ikigai-web has no spill default (the `4 << 30` in its docs is an example) | web tests |
 | `web::stream::MAX_WHOLE` (`stream.rs:66`) | 64 MiB (`DEFAULT_STREAM_MEMORY`) | a streamed body that must settle whole (an envelope, a redirect, a replay whose length hint was wrong) | `OverBudget`: `the body is larger than the 67108864-byte collect bound (at least N bytes)` (ikigai-core `body.rs:231`, read from code, not run) | no | not captured |
 | `web::push` subscriptions, heartbeat, idle | 64, 15 s, 10 min | server push | refused / closed | config | yes |
 
@@ -59,7 +59,7 @@ Columns: limit (crate, file) | value | bounds | caller sees at the limit | chang
 | `store` answer base / ceiling (`DEFAULT_MAX_ROWS/BYTES`, `CEILING_MAX_ROWS/BYTES`) | 100,000 rows, 16 MiB / 10,000,000 rows, 1 GiB | one SPARQL answer | refused, never truncated | grants `urn:cap:store:answer:<rows>` and `:bytes:<n>` | gonk `backup.rs` |
 | `store::limits::MAX_LOAD_BYTES` | 256 MiB | one `urn:iki:store:load` | refusal | `with_max_load_bytes` | `a_dump_past_the_stores_default_load_cap_restores` |
 | `MAX_SPARQL_BYTES`, `MAX_SPARQL_NESTING`, `MAX_SCAN_BRANCHES`, `STACK_BASE/PER_BYTE` | 1 MiB, 64, 64, 16 MiB + 512 B/byte | query size, nesting, thread stack | typed refusal | no | gonk `sparql_depth_915` |
-| `text::WRITER_BYTES` (store `text.rs:77`) | 15,000,000 | the text index writer's memory | no | no | not captured |
+| `text::WRITER_BYTES` (store `text.rs:77`) | 15,000,000 | the text index writer's memory | nothing: a memory budget for the text index writer, not a refusal | no | not captured |
 | `MAX_JOIN_OPERANDS`, `MAX_ALGEBRA_NODES` | 32, 1024 | query algebra | refusal | no | store tests |
 | `MAX_SCOPED_COPY_QUADS` | 250,000 | a scoped copy | refusal | no | `store_copy_bound_2923` |
 | `MAX_RDF_NESTING` | `ikigai_rdf::MAX_TURTLE_NESTING` | Turtle nesting | refusal | no | store tests |
@@ -73,7 +73,8 @@ Columns: limit (crate, file) | value | bounds | caller sees at the limit | chang
 | `ledger::model::VALUES_BUDGET`, `COMPLETE_BY_PAGE` | 256 KiB, 500 | VALUES clause size; completion page | not captured | no | not captured |
 | `layers::feed::MAX_EVENTS`, `endpoints::DEFAULT_LIMIT/MAX_LIMIT` | 1000, 100/1000 | feed events, page size | not captured | caller `limit` up to max | `layers_page_1675` |
 | `layers::config` entry max (default/max/all-entries) | 16 KiB / 1 MiB / 16 MiB | one layer entry; entries body | not captured | config | layers tests |
-| `layers::channel::MAX_JSON_DEPTH`, `MAX_TURTLE_DEPTH` | 64, nesting | JSON/Turtle depth | not captured | no | layers tests |
+| `layers::channel::MAX_JSON_DEPTH` (`channel.rs`) | 64 | JSON nesting depth | not captured | no | layers tests |
+| `layers::rdf::MAX_TURTLE_DEPTH` (`rdf.rs:185`, = `ikigai_rdf::MAX_TURTLE_NESTING`; `channel.rs` only re-exports it) | 64 | Turtle nesting depth | not captured | no | layers tests |
 | `layers::gateway::MAX_MESSAGE/ARGUMENT_NAME/MEDIA_TYPE`, `tuplespace::MAX_SUBJECT`, `name` | 4000, 64, 255, 512, 24/48 | gateway and name fields | not captured | no | layers tests |
 
 ### gonk (this repository)
@@ -129,13 +130,13 @@ An ordering is an inequality the documented behavior needs. "Holds" is today's s
 | O9 | chunked piece (`CHUNK_BYTES` 64 MiB of N-Quads) ≤ piece read cap (2 × 64 MiB) | yes | runtime check, no cross-constant test |
 | O10 | chunked piece (64 MiB) ≤ `STREAM_MEMORY_BASE` (64 MiB) | holds with zero margin (equal) | nothing |
 | O11 | export window (16 MiB, 100,000) ≤ the caller's store answer base (16 MiB, 100,000) | yes (equal; an operator-lowered grant narrows it by design) | `export_graph_3649` |
-| **O12** | An archive `urn:iki:gonk:restore` admits (≤ 1 GiB of budget, ≤ `ARCHIVE_MAX_BYTES`) must cross the documented path `ikigai --connect SOCK -c 'source X \| sink Y'`, i.e. fit `MAX_FRAME` (64 MiB) | nothing; `tests/backup.rs` restores in-process |
+| **O12** | An archive `urn:iki:gonk:restore` admits (≤ 1 GiB of budget, ≤ `ARCHIVE_MAX_BYTES`) must cross the documented path `ikigai --connect SOCK -c 'source X \| sink Y'`, i.e. fit `MAX_FRAME` (64 MiB) | **no** (F0, reproduced) | nothing; `tests/backup.rs` restores in-process |
 | O12b | The same upload to a peer older than wire v10 fits `INLINE_BODY_BOUND` (64 MiB − 64 KiB) | no, the same bound minus 64 KiB; subsumed by O12 | nothing |
-| O17 | The duration of a restore (decompress up to 1 GiB, bulk load) ≤ `ipc.timeout` (`DEFAULT_TIMEOUT`, 300 s) the client holds on the socket | **unconfirmed** (U4) | nothing |
 | O13 | `dispatch::MAX_ANSWER` (8 MiB) ≤ the store answer base (16 MiB) a scoped dispatcher reads under | yes | nothing |
 | O14 | `render::MAX_MARKDOWN_DEPTH` = `MAX_CHUNK_DEPTH` − 3 | yes | const expression |
 | O15 | gonk `sparql::MAX_QUERY_BYTES` (32 KiB) ≤ store `MAX_SPARQL_BYTES` (1 MiB); `MAX_NESTING` = store's 64 | yes | not captured |
 | O16 | `web::DEFAULT_MAX_BODY_BYTES` (1 MiB) vs a 1 MiB layer entry (`MAX_ENTRY_MAX`) once JSON framing is added | **unconfirmed** (U5): not reproduced | nothing |
+| O17 | The duration of a restore (decompress up to 1 GiB, bulk load) ≤ `ipc.timeout` (`DEFAULT_TIMEOUT`, 300 s) the client holds on the socket | **unconfirmed** (U4) | nothing |
 
 ## 3. Procedures (gonk README)
 

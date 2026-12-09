@@ -42,6 +42,7 @@ fn worst_case_gzip(n: u64) -> u64 {
 }
 
 /// Finding: "A backup the dump may write can be larger than its restore's byte budget".
+/// THEORETICAL: it compresses random bytes, which N-Quads never do that badly; folded into F2.
 /// Ordering: the gzip of the largest dump a backup may write (`JOB_ANSWER_BYTES_MAX` bytes of
 /// N-Quads) must fit the byte budget the restore reads it under (`STREAM_MEMORY_CEILING`).
 /// The compile-time assertions in `src/backup.rs` compare the dump's size with the
