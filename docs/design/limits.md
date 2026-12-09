@@ -131,7 +131,7 @@ An ordering is an inequality the documented behavior needs. "Holds" is today's s
 | O11 | export window (16 MiB, 100,000) ≤ the caller's store answer base (16 MiB, 100,000) | yes (equal; an operator-lowered grant narrows it by design) | `export_graph_3649` |
 | **O12** | An archive `urn:iki:gonk:restore` admits (≤ 1 GiB of budget, ≤ `ARCHIVE_MAX_BYTES`) must cross the documented path `ikigai --connect SOCK -c 'source X \| sink Y'`, i.e. fit `MAX_FRAME` (64 MiB) | nothing; `tests/backup.rs` restores in-process |
 | O12b | The same upload to a peer older than wire v10 fits `INLINE_BODY_BOUND` (64 MiB − 64 KiB) | no, the same bound minus 64 KiB; subsumed by O12 | nothing |
-| O17 | The duration of a restore (decompress up to 1 GiB, bulk load) ≤ `ipc.timeout` (`DEFAULT_TIMEOUT`, 300 s) the client holds on the socket | **unconfirmed** (U4) |
+| O17 | The duration of a restore (decompress up to 1 GiB, bulk load) ≤ `ipc.timeout` (`DEFAULT_TIMEOUT`, 300 s) the client holds on the socket | **unconfirmed** (U4) | nothing |
 | O13 | `dispatch::MAX_ANSWER` (8 MiB) ≤ the store answer base (16 MiB) a scoped dispatcher reads under | yes | nothing |
 | O14 | `render::MAX_MARKDOWN_DEPTH` = `MAX_CHUNK_DEPTH` − 3 | yes | const expression |
 | O15 | gonk `sparql::MAX_QUERY_BYTES` (32 KiB) ≤ store `MAX_SPARQL_BYTES` (1 MiB); `MAX_NESTING` = store's 64 | yes | not captured |
