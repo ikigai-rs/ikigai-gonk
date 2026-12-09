@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The hub cache is configurable (ledger #4739, from an operator's report). Five keys in the config home's `config.toml` map onto ikigai-core's `CacheConfig`: `gonk.cache.policy` (a name from core's `CACHE_POLICIES`), `gonk.cache.max_entries`, `gonk.cache.max_bytes`, `gonk.cache.protected_percent` (scan-resistant only) and `gonk.cache.partition` (repeatable, one inline table per line, so a host can give large answers a partition of their own). A bad value stops startup and names its line, for example `gonk.cache.policy on line 2: unknown cache policy "unknown"` followed by the names the installed core supports; a zero or unparsable bound and a partition core refuses are refused the same way, never defaulted. The Dashboard's Cache tab shows a Policy row with the policy and bounds in force. The README's "Tune the hub cache" documents the keys. Ledger #4739.
+  - **Upgrade: nothing to do.** A config with no `gonk.cache` line gets core's default policy exactly as before, and nothing persisted changes shape. One thing to know: a release older than this one refuses to start on a config that holds these lines (unknown keys), so remove them before a downgrade.
 - Posts and feed questions from the Layers page catch up their channel before confirming, so the entry shows at once when the read succeeds. If it fails or times out, the feed delivers it as before (ledger #4818).
   **Upgrade:** Nothing persisted changes; each post now waits for the channel's feed position and its new entries, bounded to 15 seconds.
 
