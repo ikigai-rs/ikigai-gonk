@@ -1071,7 +1071,9 @@ fn both_backups_and_both_status_faces_warn_about_a_frame_at_risk() {
 #[test]
 fn free_space_warnings_follow_the_callers_system_grant() {
     let parent = std::path::Path::new("/dev/shm");
-    let dir = tempfile::tempdir_in(parent).unwrap();
+    let dir = tempfile::tempdir_in(parent)
+        .or_else(|_| tempfile::tempdir())
+        .unwrap();
     let (store, dataset) = shared_dataset();
     let hub = compose_with(
         store,
@@ -1102,18 +1104,22 @@ fn free_space_warnings_follow_the_callers_system_grant() {
             (backup::BACKUP, "text/plain"),
             (backup::BACKUP_CHUNKS, "text/plain"),
         ] {
+            let stats = rustix::fs::statvfs(dir.path()).unwrap();
+            let free = stats.f_bavail.saturating_mul(stats.f_frsize);
+            let at_risk =
+                free == 0 || ikigai_gonk::system::DISK_FLOOR_BYTES as f64 / free as f64 >= 0.90;
             let req = Request::new(Verb::Source, Iri::parse(target).unwrap())
                 .with_arg("as", ArgRef::Inline(face.as_bytes().to_vec()));
             let answer = block_on(hub.issue(req, capability)).unwrap();
             let text = String::from_utf8(answer.bytes).unwrap();
             assert_eq!(
                 text.contains("Act now on Store volume free space"),
-                allowed,
+                allowed && at_risk,
                 "{target}: {text}"
             );
             assert_eq!(
                 text.contains("Act now on Backup volume free space"),
-                allowed,
+                allowed && at_risk,
                 "{target}: {text}"
             );
         }
