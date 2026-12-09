@@ -92,3 +92,21 @@ taken from `/proc/self/smaps_rollup` after burst memory has been freed, while th
 are still alive. Completed waves give a rough throughput comparison. Memory
 retention and throughput depend on glibc, cores, scheduling and workload, so this
 is a benchmark, not a CI threshold or a measure of gonk request throughput.
+
+## A ledger's revision token (ledger #4822)
+
+```sh
+cargo bench --bench ledger_rev > ledger_rev.csv
+```
+
+This measures what `/l/{ledger}/rev` and `/rev/ledgers` cost today, for the design note
+`docs/design/ledger-revision.md`. Each row uses a persistent `DurableStore` in a temporary
+directory, filled through the hub with `append`. Polls go through the HTTP door kernel as a
+reader holding only `read:{L}`. A warm row is 50 polls with no write between them. A cold row
+writes one item and then polls once, 7 times, and checks each time that the token moved. Store
+requests are counted from the hub's tracer. The sizes default to 100, 1,000, 5,000 and 10,000
+items. `/rev/ledgers` runs over 20 ledgers of 200 items, and the last row polls an idle
+ledger after a write to another one. `GONK_REV_SIZES`, `GONK_REV_INDEX_ITEMS` and
+`GONK_REV_ROUNDS` narrow the run. Filling 10,000 items takes about a minute. The run on
+2026-12-09 is in `results/ledger_rev-4822.csv`. Timings depend on the machine, so no
+threshold is a CI test. CI compiles the bench through `clippy --all-targets`.
