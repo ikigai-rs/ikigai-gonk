@@ -2634,7 +2634,7 @@ dependencies = [
 
 [[package]]
 name = "ikigai-gonk"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "age 0.13.0",
  "async-trait",
@@ -2678,6 +2678,7 @@ dependencies = [
  "ikigai-ui",
  "ikigai-vocab",
  "ikigai-web",
+ "ikigai-wire",
  "ikigai-xslt",
  "libc",
  "notify",

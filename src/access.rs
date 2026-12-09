@@ -9,7 +9,9 @@
 //! `ikigai-log`'s own door-line helper ([`ikigai_log::AccessLog`], ledger #3390) into ONE
 //! hash-chained segment in gonk's data home ([`crate::quic::Layout::log_dir`], `gonk/log/`),
 //! beside the passkey sign-ins ([`crate::identity::Passkeys::auditing`]). stderr keeps the
-//! startup banner and fatal errors only, so each request has one record:
+//! startup banner, other diagnostics, QUIC client refusals, and grant announcements on first
+//! admission, grant name changes, and first admission after a refusal. Each request has one
+//! access record:
 //!
 //! ```text
 //! 2026-11-10T14:03:12.345Z log:Access urn:iki:gonk:page:queue seq=12 door=http verb=source outcome=ok bytes=48213 dur=231 wait=4 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous

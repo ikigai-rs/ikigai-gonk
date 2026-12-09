@@ -3549,7 +3549,10 @@ the configured identity reads at its layer door, with what is new since that vie
 and one layer per page. A channel's newest 50 entries come newest first (who, when, the kind, a
 brief's or an issue's title, repository and severity, a file's name, media type and size) with a
 form to post a message or a question, optionally in reply to one; a task layer shows its
-pending tuples and its recent takes, read-only. An open page updates itself.
+pending tuples and its recent takes, read-only. An open page updates itself. After a post or
+a question from this page, the entry shows at once when the channel feed can be read within
+15 seconds. If that read fails or times out, the confirmation says it will appear when the
+door's feed carries it.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
@@ -4777,6 +4780,42 @@ unbound name with a 500, and it is gone now that the library answers 404.) The o
 `gonk.mount`: a remote whose arrangement lives in another process, which `ikigai-resolve` does
 not yet forward. `tests/topology.rs` sources the resource through every door and walks it.
 
+### Tune the hub cache
+
+An operator's report described large read answers crowding small, frequently read answers
+out of the hub's in-memory cache. To change its policy or bounds, put dotted keys in the
+config home's `config.toml` (or the file passed with `--config`) and restart gonk:
+
+```toml
+gonk.cache.policy = "scan-resistant"
+gonk.cache.max_entries = 16384
+gonk.cache.max_bytes = 536870912
+gonk.cache.protected_percent = 80
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entries = 8192 }
+```
+
+- `policy` takes a name from core's `CACHE_POLICIES`. If a name is unknown, the startup
+  error lists the names supported by the installed version.
+- `max_entries` and `max_bytes` are positive integers for the whole cache, including
+  its partitions. The byte limit counts resident cached payload, not process memory.
+- `protected_percent` is optional and applies only to the scan-resistant policy.
+  It takes an integer from 1 to 99.
+- Repeat `gonk.cache.partition` once per IRI prefix, using one inline table per line.
+  Each table needs a distinct, nonempty `prefix` and a positive `max_bytes`. It can also
+  set `max_entries`, `policy`, and `protected_percent`. Core uses the longest matching
+  prefix. By default a partition gets the same share of entries as bytes (rounded down,
+  at least one entry) and inherits the main cache's policy. The partition budgets are
+  taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
+  A partition separates answers by IRI prefix, not by their measured size.
+
+Omitted settings use core's defaults. With no cache keys, the hub uses core's default
+policy and bounds (LRU, 4,096 entries and 64 MiB as of the pinned ikigai-core version,
+`Cargo.toml`). Those numbers are core's and can change with a core release: read the live
+values on the Dashboard's **Cache** tab. Invalid settings stop startup and identify the line or lines
+to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
+`urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
+change only the hub's in-memory cache, not the store or any persisted data.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
@@ -5141,10 +5180,35 @@ everything either side deleted and can never reproduce the backed-up state. So a
 builds a **new** store directory, and refuses a target that is not empty — or that is the
 live store, by name.
 
+Restore an archive in this host's backup directory **by name** (from the release after
+`ledger-v0.27.2`; an older gonk has no `archive=`):
+
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-store-2026-09-16T172813Z.nq.gz \
-   | sink urn:iki:gonk:restore into=/tmp/restored'
+  'sink urn:iki:gonk:restore archive=gonk-store-2026-09-16T172813Z.nq.gz into=/tmp/restored'
+```
+
+gonk reads the archive in process, through `urn:iki:gonk:backup:archive:{name}` under your
+capability, and the name is checked as that resource checks it. Give exactly one of `archive`
+and `content`.
+
+⚠ **The by-name form needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and only
+the by-name form.** The piped form needs `urn:cap:gonk:restore` alone, as before. The restore's
+contract declares only `urn:cap:gonk:restore`, so the manifold offers the restore to a holder of
+that grant alone, who is then denied `archive=`. It will be declared on the `archive` argument
+once ikigai-core's per-argument capabilities (`ArgSpec::requires`, ikigai-core 0.5.11) are
+released; gonk pins 0.5.8, which has none.
+
+**The pipe is for an archive that is NOT in this host's backup directory**, and it carries at
+most **67108864 bytes** (64 MiB) of archive: the archive travels as one collected answer, and a
+collected answer crosses a connection in one wire frame (`ikigai_wire::MAX_FRAME`). Past that the
+source is refused ("past the 67108864-byte frame a collected answer travels in"). The backup's
+answer, its status and `urn:iki:gonk:system:store` say so for an archive past it, with the
+by-name command (ledger #4832; `tests/restore_by_name_4832.rs`).
+
+```
+ikigai --connect ~/.ikigai/gonk.sock -c \
+  'source <an archive under 64 MiB> | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
@@ -5172,9 +5236,11 @@ same `urn:cap:gonk:restore`:
 
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-scripts-2026-10-10T120000Z.json.gz \
-   | sink urn:iki:gonk:restore:scripts into=/tmp/restored-scripts'
+  'sink urn:iki:gonk:restore:scripts archive=gonk-scripts-2026-10-10T120000Z.json.gz into=/tmp/restored-scripts'
 ```
+
+(By name from the release after `ledger-v0.27.2`, with `urn:cap:gonk:backup` as well; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
+into=…`, carries at most 67108864 bytes, as above.)
 
 It checks every path against the layout before it writes anything (a `..`, an absolute path or
 a file that is no script's is refused), writes the files into a NEW directory (never the live
@@ -6130,16 +6196,18 @@ Once a day (UTC midnight, and at a start on a later day than the file was last w
 renames `gonk.log` to `gonk.log.1`, shifts the older ones up by one, deletes `gonk.log.15`, and
 writes on in a fresh `0600` `gonk.log`. **What it holds is kept for 14 days** after the day it
 was written, plus the current day; nothing older than `gonk.log.14` is kept. Since ledger #383
-that is the startup banner and fatal errors (and any access lines an older gonk wrote there);
-the access lines themselves are in the log segments below, rotated by their own `[rotation]`.
+that includes the startup banner, diagnostic and error messages, QUIC client refusals, and a
+QUIC client's grant on its first admitted connection in this process, whenever its grant name
+changes, and on its first admission after a refusal (as well as any access lines an older gonk wrote there). Request access lines are in
+the log segments below, rotated by their own `[rotation]`.
 A pipe or a terminal on stderr is left alone and never rotated.
 
 ### The access log
 
 Every door writes one `log:Access` entry per request into gonk's **log segment**, a
 hash-chained `ikigai-log` file in `gonk/log/` beside `clients.json` (ledger #739, #383). It is
-the one record of who did what: the lines went to stderr until ledger #383, and stderr now
-carries only the startup banner and fatal errors. The entry is written by `ikigai-log`'s own
+the one record of who did what: request access lines went to stderr until ledger #383;
+stderr now carries startup and other diagnostics instead. The entry is written by `ikigai-log`'s own
 door-line helper, so every column is declared in its vocabulary and a segment transrepts to
 Turtle as it stands:
 
