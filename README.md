@@ -3549,7 +3549,10 @@ the configured identity reads at its layer door, with what is new since that vie
 and one layer per page. A channel's newest 50 entries come newest first (who, when, the kind, a
 brief's or an issue's title, repository and severity, a file's name, media type and size) with a
 form to post a message or a question, optionally in reply to one; a task layer shows its
-pending tuples and its recent takes, read-only. An open page updates itself.
+pending tuples and its recent takes, read-only. An open page updates itself. After a post or
+a question from this page, the entry shows at once when the channel feed can be read within
+15 seconds. If that read fails or times out, the confirmation says it will appear when the
+door's feed carries it.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
