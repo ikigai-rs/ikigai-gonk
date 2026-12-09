@@ -1541,6 +1541,26 @@ impl LayersView {
         !info.is_feed() || self.subscriptions.get(viewer, &info.name).is_some()
     }
 
+    /// Catch up a posted channel only while this view follows it and may read its feed.
+    fn catch_up_post(&self, name: &str) -> std::result::Result<(), String> {
+        let _sync = lock(&self.sync);
+        let (info, last, synced) = lock(&self.state)
+            .layers
+            .get(name)
+            .map(|l| (l.info.clone(), l.last, l.synced))
+            .ok_or_else(|| "channel no longer followed".to_string())?;
+        if !self.followed(&info) {
+            return Err("channel is not followed".to_string());
+        }
+        if !info.holds("feed") {
+            // Preserve the existing unfed-channel read, but keep it within the post's deadline.
+            self.catch_up(&info, last, u64::MAX)?;
+            return Err("channel feed is not readable".to_string());
+        }
+        let now = self.feed_last(&info)?;
+        self.catch_up(&info, if synced { last } else { 0 }, now)
+    }
+
     /// The concepts `viewer` filters this feed by, leaving out any the scheme no longer has (the
     /// door refuses a concept outside it). Empty for the whole feed, and for any other layer.
     fn filter_of(&self, viewer: &str, info: &LayerInfo) -> Vec<String> {
@@ -2221,16 +2241,6 @@ impl LayersView {
                 &format!("The layer door at {} refused the post: ", self.origin),
             )
         })?;
-        // A layer the follower does not follow is caught up here, so the post shows at once.
-        let unfed = lock(&self.state)
-            .layers
-            .get(layer)
-            .filter(|l| !l.info.holds("feed"))
-            .map(|l| (l.info.clone(), l.last));
-        if let Some((info, last)) = unfed {
-            let _sync = lock(&self.sync);
-            let _ = self.catch_up(&info, last, u64::MAX);
-        }
         Ok(text(&answer).trim().to_string())
     }
 
@@ -3124,6 +3134,20 @@ pub(crate) async fn off_thread<T: Send + 'static>(
         .map_err(|e| Error::Endpoint(format!("no thread for the layer door: {e}")))?;
     rx.await
         .map_err(|_| Error::Endpoint("the layer door's call panicked".to_string()))
+}
+
+/// Bound the whole read, including waiting for the follower's synchronization lock.
+async fn catch_up_post(view: &Arc<LayersView>, name: &str) -> bool {
+    let view = Arc::clone(view);
+    let name = name.to_string();
+    matches!(
+        tokio::time::timeout(
+            crate::layer::CALL_TIMEOUT,
+            off_thread(move || view.catch_up_post(&name))
+        )
+        .await,
+        Ok(Ok(Ok(())))
+    )
 }
 
 /// Start the follower and wait (off the async thread) for the first read.
@@ -4367,11 +4391,10 @@ impl Endpoint for Say {
         let posting = Arc::clone(view);
         let on = layer.clone();
         let said = off_thread(move || posting.say(&on, turtle)).await??;
-        let flash = format!(
-            "Posted to {} as a {kind}: {said}. It appears in the list when the door's feed \
-             carries it.",
-            info.label
-        );
+        let mut flash = format!("Posted to {} as a {kind}: {said}.", info.label);
+        if !catch_up_post(view, &layer).await {
+            flash.push_str(" It appears in the list when the door's feed carries it.");
+        }
         let doc = envelope(
             "page",
             &[("view", "layers-say"), ("flash", &flash)],
@@ -5059,8 +5082,10 @@ impl Endpoint for Ask {
         let posting = Arc::clone(view);
         let on = channel.clone();
         let said = off_thread(move || posting.say(&on, turtle)).await??;
-        let flash =
-            format!("Asked in {label}: {said}. It appears there when the door's feed carries it.");
+        let mut flash = format!("Asked in {label}: {said}.");
+        if !catch_up_post(view, &channel).await {
+            flash.push_str(" It appears there when the door's feed carries it.");
+        }
         let doc = envelope(
             "page",
             &[("view", "layers-ask"), ("flash", &flash)],
