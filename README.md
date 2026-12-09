@@ -5141,10 +5141,28 @@ everything either side deleted and can never reproduce the backed-up state. So a
 builds a **new** store directory, and refuses a target that is not empty — or that is the
 live store, by name.
 
+Restore an archive in this host's backup directory **by name** (gonk 0.1.4 and later; an older
+gonk has no `archive=`):
+
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-store-2026-09-16T172813Z.nq.gz \
-   | sink urn:iki:gonk:restore into=/tmp/restored'
+  'sink urn:iki:gonk:restore archive=gonk-store-2026-09-16T172813Z.nq.gz into=/tmp/restored'
+```
+
+gonk reads the archive in process, through `urn:iki:gonk:backup:archive:{name}` under your
+capability, so it needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and the name is
+checked as that resource checks it. Give exactly one of `archive` and `content`.
+
+**The pipe is for an archive that is NOT in this host's backup directory**, and it carries at
+most **67108864 bytes** (64 MiB) of archive: the archive travels as one collected answer, and a
+collected answer crosses a connection in one wire frame (`ikigai_wire::MAX_FRAME`). Past that the
+source is refused ("past the 67108864-byte frame a collected answer travels in"). The backup's
+answer, its status and `urn:iki:gonk:system:store` say so for an archive past it, with the
+by-name command (ledger #4832; `tests/restore_by_name_4832.rs`).
+
+```
+ikigai --connect ~/.ikigai/gonk.sock -c \
+  'source <an archive under 64 MiB> | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
@@ -5172,9 +5190,11 @@ same `urn:cap:gonk:restore`:
 
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-scripts-2026-10-10T120000Z.json.gz \
-   | sink urn:iki:gonk:restore:scripts into=/tmp/restored-scripts'
+  'sink urn:iki:gonk:restore:scripts archive=gonk-scripts-2026-10-10T120000Z.json.gz into=/tmp/restored-scripts'
 ```
+
+(By name from gonk 0.1.4; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
+into=…`, carries at most 67108864 bytes, as above.)
 
 It checks every path against the layout before it writes anything (a `..`, an absolute path or
 a file that is no script's is refused), writes the files into a NEW directory (never the live

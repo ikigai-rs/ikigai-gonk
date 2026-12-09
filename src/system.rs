@@ -426,6 +426,9 @@ impl StoreEndpoint {
                 "every_seconds": system.backup_every.map(|e| e.as_secs()),
                 "failures_in_a_row": failures,
                 "attention": backup_late(age, system.backup_every) || failures > 0,
+                // The newest archive past what a piped restore carries, and how to restore it
+                // by name (ledger #4832); null when the pipe carries it.
+                "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),
             },
         })
     }
