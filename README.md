@@ -5141,8 +5141,8 @@ everything either side deleted and can never reproduce the backed-up state. So a
 builds a **new** store directory, and refuses a target that is not empty — or that is the
 live store, by name.
 
-Restore an archive in this host's backup directory **by name** (gonk 0.1.4 and later; an older
-gonk has no `archive=`):
+Restore an archive in this host's backup directory **by name** (from the release after
+`ledger-v0.27.2`; an older gonk has no `archive=`):
 
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
@@ -5150,8 +5150,15 @@ ikigai --connect ~/.ikigai/gonk.sock -c \
 ```
 
 gonk reads the archive in process, through `urn:iki:gonk:backup:archive:{name}` under your
-capability, so it needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and the name is
-checked as that resource checks it. Give exactly one of `archive` and `content`.
+capability, and the name is checked as that resource checks it. Give exactly one of `archive`
+and `content`.
+
+⚠ **The by-name form needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and only
+the by-name form.** The piped form needs `urn:cap:gonk:restore` alone, as before. The restore's
+contract declares only `urn:cap:gonk:restore`, so the manifold offers the restore to a holder of
+that grant alone, who is then denied `archive=`. It will be declared on the `archive` argument
+once ikigai-core's per-argument capabilities (`ArgSpec::requires`, ikigai-core 0.5.11) are
+released; gonk pins 0.5.8, which has none.
 
 **The pipe is for an archive that is NOT in this host's backup directory**, and it carries at
 most **67108864 bytes** (64 MiB) of archive: the archive travels as one collected answer, and a
@@ -5193,7 +5200,7 @@ ikigai --connect ~/.ikigai/gonk.sock -c \
   'sink urn:iki:gonk:restore:scripts archive=gonk-scripts-2026-10-10T120000Z.json.gz into=/tmp/restored-scripts'
 ```
 
-(By name from gonk 0.1.4; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
+(By name from the release after `ledger-v0.27.2`, with `urn:cap:gonk:backup` as well; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
 into=…`, carries at most 67108864 bytes, as above.)
 
 It checks every path against the layout before it writes anything (a `..`, an absolute path or

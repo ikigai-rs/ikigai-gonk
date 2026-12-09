@@ -124,7 +124,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use ikigai_core::{
     ArgRef, ArgSpec, Body, ByteStream, Bytes, Capability, ContentHasher, ContentId, Description,
-    Endpoint, EndpointSpace, Error, Exact, Invocation, Iri, Kernel, Replay, ReprType,
+    Endpoint, EndpointSpace, Error, Exact, InputGroup, Invocation, Iri, Kernel, Replay, ReprType,
     Representation, Request, Result, UriTemplate, Verb,
 };
 use ikigai_time::JobRegistry;
@@ -317,6 +317,10 @@ pub const PIPE_MAX_BYTES: u64 = ikigai_wire::MAX_FRAME as u64;
 /// The sentence the backup's answer, its status and the system readout say for an archive
 /// past [`PIPE_MAX_BYTES`]: its size, that the piped restore cannot carry it, and the by-name
 /// command that restores it. `None` for an archive the pipe carries.
+///
+/// The command says "your gonk socket" in words rather than a path: the backup family is
+/// composed without the socket the host serves (`backup::Settings` holds none), and a
+/// hard-coded `~/.ikigai/gonk.sock` would be wrong for every host that configures another.
 pub fn past_the_pipe(name: &str, bytes: u64) -> Option<String> {
     let endpoint = if name.ends_with(SCRIPTS_SUFFIX) {
         RESTORE_SCRIPTS
@@ -326,8 +330,9 @@ pub fn past_the_pipe(name: &str, bytes: u64) -> Option<String> {
     (bytes > PIPE_MAX_BYTES).then(|| {
         format!(
             "{name} is {bytes} bytes, past the {PIPE_MAX_BYTES}-byte frame a piped restore \
-             carries, so the piped restore cannot carry it; restore it by name: ikigai \
-             --connect ~/.ikigai/gonk.sock -c 'sink {endpoint} archive={name} into=<dir>'"
+             carries, so the piped restore cannot carry it; restore it by name through your \
+             gonk socket: ikigai --connect <your gonk socket> -c 'sink {endpoint} \
+             archive={name} into=<dir>'"
         )
     })
 }
@@ -1618,21 +1623,19 @@ impl Status {
             .and_then(|a| a.meta.clone())
             .unwrap_or_else(|| "null".to_string());
         let single_time = field(&newest, "taken_at_ms").and_then(|v| v.parse::<u64>().ok());
+        let mut chunks_newest = false;
         if let Some(latest) = chunked::newest(&settings.dir)
             .filter(|latest| single_time.is_none_or(|s| latest.taken_at_ms >= s))
         {
             newest = latest.json.to_string();
+            chunks_newest = true;
         }
-        // The newest single-file archive past the pipe, said once (ledger #4832).
+        // The newest single-file archive past the pipe (ledger #4832), chosen by the text
+        // face's own rule: whenever the text prints the sentence, sidecar or none, so does
+        // `pipe`, and `pipe` is null exactly when the text says nothing.
         let pipe = found
             .last()
-            .filter(|_| {
-                newest
-                    == found
-                        .last()
-                        .and_then(|a| a.meta.clone())
-                        .unwrap_or_default()
-            })
+            .filter(|_| !chunks_newest)
             .and_then(|a| past_the_pipe(&a.name, a.bytes))
             .map(|sentence| quote(&sentence))
             .unwrap_or_else(|| "null".to_string());
@@ -2065,8 +2068,11 @@ fn changed_while_read(path: &Path) -> Error {
 /// [`ARCHIVE_MAX_BYTES`], the bound the inline form is checked against, so a by-name restore
 /// holds no more than the inline one already does.
 async fn restore_input<'a>(inv: &'a Invocation<'_>) -> Result<std::borrow::Cow<'a, [u8]>> {
-    let content = inv.optional_arg("content")?;
-    let archive = inv.optional_str("archive")?;
+    // A member is GIVEN when it carries a non-empty value, as `InputGroup` counts it: a
+    // Sink's engine always sends `content`, empty when nothing is piped, so the cli's
+    // `sink urn:iki:gonk:restore archive=<name> into=<dir>` arrives with an empty `content`.
+    let content = inv.optional_arg("content")?.filter(|c| !c.is_empty());
+    let archive = inv.optional_str("archive")?.filter(|a| !a.is_empty());
     match (content, archive) {
         (Some(content), None) => Ok(std::borrow::Cow::Borrowed(content)),
         (None, Some(name)) => {
@@ -2097,16 +2103,43 @@ pub const RESTORE_NEITHER: &str = "a restore takes exactly one of `content` (the
      itself, from the pipe) and `archive` (the name of an archive in this server's backup \
      directory), and was given neither";
 
-/// The `archive` argument both restores take (ledger #4832).
+/// The `archive` argument both restores take (ledger #4832). Optional: the contract's
+/// [`restore_inputs`] group says "exactly one of `content` and `archive`".
+///
+/// ⚠ Its extra capability is not declared. Given `archive=`, the inner read of
+/// `urn:iki:gonk:backup:archive:{name}` needs `urn:cap:gonk:backup`, which the kernel enforces
+/// under the caller's capability, so a holder of `urn:cap:gonk:restore` alone is offered the
+/// restore and then denied the by-name form. It is NOT added to the endpoint's `requires`,
+/// because the piped form (`content`) needs only `urn:cap:gonk:restore` and must keep its
+/// declared authority. It will be declared on this argument (`ArgSpec::requires`) once
+/// ikigai-core's per-argument capabilities (0.5.11) are released; the pinned 0.5.8 has none.
 fn archive_arg() -> ArgSpec {
     ArgSpec::new("archive")
         .summary(
-            "instead of `content`: the name of an archive in this server's backup directory, as \
+            "the name of an archive in this server's backup directory, as \
              `urn:iki:gonk:backup:status` lists it, read in process through \
-             `urn:iki:gonk:backup:archive:{name}` under the caller's capability (so it needs \
-             `urn:cap:gonk:backup` as well), and so never carried across a connection",
+             `urn:iki:gonk:backup:archive:{name}` under the caller's capability (so this form, \
+             and only this one, also needs `urn:cap:gonk:backup`), and so never carried across \
+             a connection. Give exactly one of `content` and `archive`",
         )
         .class(XSD_STRING)
+        .optional()
+}
+
+/// The `content` argument both restores take: the archive itself, what the pipe fills.
+/// Optional, in the "exactly one of `content` and `archive`" group (ledger #4832).
+fn content_arg(what: &str) -> ArgSpec {
+    ArgSpec::new("content")
+        .summary(format!(
+            "{what}; filled from the pipe. Give exactly one of `content` and `archive`"
+        ))
+        .class(XSD_STRING)
+        .optional()
+}
+
+/// The relation between the two: exactly one, and a pipe fills `content`.
+fn restore_inputs() -> InputGroup {
+    InputGroup::exactly_one(["content", "archive"]).pipe("content")
 }
 
 struct Restore {
@@ -2146,15 +2179,12 @@ impl Endpoint for Restore {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
-                         plain N-Quads (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or plain \
+                 N-Quads (at most 1 GiB)",
+            ))
             .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(
@@ -2764,15 +2794,12 @@ impl Endpoint for RestoreScripts {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) \
-                         or plain JSON (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
+                 plain JSON (at most 1 GiB)",
+            ))
             .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(

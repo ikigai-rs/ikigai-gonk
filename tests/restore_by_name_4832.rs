@@ -12,12 +12,11 @@
 //!   FAILS the day the pipe starts to work, and the README can change;
 //! - the by-name restore is held to the narrow published grants, to the archive resource's name
 //!   check, and to exactly one of `content` and `archive`;
-//! - archives in the older formats (the pre-#1699 sorted dump, a scripts archive) restore by name.
+//! - archives in the older formats (the pre-ledger #1699 sorted dump, a scripts archive) restore by name.
 //!
 //! It runs in CI on every push. Its cost is one ~90 MB dataset loaded, dumped, gzipped and
 //! restored once (see the PR's "Choices for the hub").
 
-#[allow(dead_code)]
 mod ready;
 
 use std::collections::BTreeMap;
@@ -27,6 +26,7 @@ use std::sync::Arc;
 use futures::executor::block_on;
 use ikigai_core::{ArgRef, Capability, Error, Iri, Kernel, Request, Verb};
 use ikigai_gonk::backup::{self, Backups};
+use ikigai_gonk::system::{self, System};
 use ikigai_gonk::{compose_with, doors};
 use ikigai_resolve::Resolver;
 use ikigai_store::{DurableStore, SharerWrites};
@@ -200,8 +200,8 @@ fn a_backup_past_the_frame_restores_by_name_over_the_socket_and_the_pipe_is_refu
     // The backup, its status, and the system readout's JSON say it, in one pinned sentence.
     let sentence = format!(
         "{name} is {bytes} bytes, past the 67108864-byte frame a piped restore carries, so the \
-         piped restore cannot carry it; restore it by name: ikigai --connect \
-         ~/.ikigai/gonk.sock -c 'sink urn:iki:gonk:restore archive={name} into=<dir>'"
+         piped restore cannot carry it; restore it by name through your gonk socket: ikigai \
+         --connect <your gonk socket> -c 'sink urn:iki:gonk:restore archive={name} into=<dir>'"
     );
     assert_eq!(
         backup::past_the_pipe(&name, bytes).as_deref(),
@@ -410,7 +410,7 @@ fn a_name_is_checked_as_the_archive_resource_checks_it() {
     }
 }
 
-/// The formats older releases wrote: a store archive in the pre-#1699 SORTED order (gzip of
+/// The formats older releases wrote: a store archive in the pre-ledger #1699 SORTED order (gzip of
 /// N-Quads, as `urn:compress:gzip` wrote it), and a `gonk-scripts/1` scripts archive. Both
 /// restore by name. The repository keeps no fixture archive files, so each is built here in
 /// the format that release wrote.
@@ -469,4 +469,197 @@ fn archives_in_older_formats_restore_by_name() {
     )
     .unwrap();
     assert!(restored.starts_with("restored 0 script(s)"), "{restored}");
+}
+
+/// The pinned sentence for an archive past the frame, as every face says it.
+fn pinned(name: &str, bytes: u64, endpoint: &str) -> String {
+    format!(
+        "{name} is {bytes} bytes, past the 67108864-byte frame a piped restore carries, so the \
+         piped restore cannot carry it; restore it by name through your gonk socket: ikigai \
+         --connect <your gonk socket> -c 'sink {endpoint} archive={name} into=<dir>'"
+    )
+}
+
+/// The contract declares `content` and `archive` optional, in one "exactly one" group, so
+/// `urn:kernel:validate` (and through it the manifold and MCP schemas) passes the piped form
+/// and the by-name form on both endpoints. Both, or neither, is refused at run time with the
+/// sentences `a_restore_takes_exactly_one_of_content_and_archive` pins.
+#[test]
+fn validation_passes_the_piped_and_the_by_name_restore_on_both_endpoints() {
+    let rotation = tempfile::tempdir().unwrap();
+    let hub = hub(rotation.path(), None);
+    let validate = |endpoint: &str, args: &str| {
+        let answer = block_on(Kernel::issue(
+            &hub,
+            request(
+                Verb::Source,
+                "urn:kernel:validate",
+                &[
+                    ("endpoint", endpoint.as_bytes()),
+                    ("verb", b"sink"),
+                    ("args", args.as_bytes()),
+                ],
+            ),
+            &Capability::root(),
+        ))
+        .unwrap_or_else(|e| panic!("{endpoint} {args}: {e}"));
+        String::from_utf8(answer.bytes).unwrap()
+    };
+    for (endpoint, archive) in [
+        (backup::RESTORE, "gonk-store-2026-09-16T172813Z.nq.gz"),
+        (
+            backup::RESTORE_SCRIPTS,
+            "gonk-scripts-2026-10-10T120000Z.json.gz",
+        ),
+    ] {
+        let piped = validate(endpoint, "content=x&into=/tmp/restored");
+        assert!(piped.contains("sh:conforms true"), "{endpoint}: {piped}");
+        let by_name = validate(endpoint, &format!("archive={archive}&into=/tmp/restored"));
+        assert!(
+            by_name.contains("sh:conforms true"),
+            "{endpoint}: {by_name}"
+        );
+        let both = validate(
+            endpoint,
+            &format!("content=x&archive={archive}&into=/tmp/restored"),
+        );
+        assert!(both.contains("sh:conforms false"), "{endpoint}: {both}");
+        let neither = validate(endpoint, "into=/tmp/restored");
+        assert!(
+            neither.contains("sh:conforms false"),
+            "{endpoint}: {neither}"
+        );
+    }
+}
+
+/// A Sink's engine always sends `content`, empty when nothing is piped, so the cli's
+/// `sink urn:iki:gonk:restore archive=<name> into=<dir>` arrives with `content` empty. That is
+/// the by-name form, not "both".
+#[test]
+fn an_empty_content_beside_a_name_is_the_by_name_restore() {
+    let rotation = tempfile::tempdir().unwrap();
+    let (hub, name) = small_backup(rotation.path());
+    let scratch = tempfile::tempdir().unwrap();
+    let into = scratch.path().join("restored");
+    let restored = restore_as(
+        &hub,
+        backup::RESTORE,
+        &[
+            ("content", b""),
+            ("archive", name.as_bytes()),
+            ("into", into.to_str().unwrap().as_bytes()),
+        ],
+        &Capability::root(),
+    )
+    .unwrap();
+    assert!(restored.contains("restored 2 quads"), "{restored}");
+}
+
+/// A sparse file past the frame, named as the backup names an archive: enough for every face
+/// that reads the rotation by name and size, with no 64 MiB written.
+fn plant_past_the_frame(rotation: &Path, name: &str) -> u64 {
+    let bytes = ikigai_wire::MAX_FRAME as u64 + 1;
+    std::fs::File::create(rotation.join(name))
+        .unwrap()
+        .set_len(bytes)
+        .unwrap();
+    bytes
+}
+
+/// The status's text and JSON agree when the newest archive has NO sidecar: both say the
+/// sentence. And both say nothing for an archive the pipe carries.
+#[test]
+fn the_status_text_and_json_agree_for_an_archive_with_no_sidecar() {
+    let rotation = tempfile::tempdir().unwrap();
+    let (hub, small) = small_backup(rotation.path());
+    let status_text = || {
+        let answer = block_on(Kernel::issue(
+            &hub,
+            request(Verb::Source, backup::STATUS, &[]),
+            &Capability::root(),
+        ))
+        .unwrap();
+        String::from_utf8(answer.bytes).unwrap()
+    };
+    let status_json = || -> serde_json::Value {
+        let answer = block_on(Kernel::issue(
+            &hub,
+            request(Verb::Source, backup::STATUS, &[("as", b"application/json")]),
+            &Capability::root(),
+        ))
+        .unwrap();
+        serde_json::from_slice(&answer.bytes).unwrap()
+    };
+    // Under the frame: neither face says it.
+    let before = status_text();
+    assert!(
+        before.contains(&format!("  newest    {small}\n")),
+        "{before}"
+    );
+    assert!(!before.contains("piped restore"), "{before}");
+    assert_eq!(status_json()["pipe"], serde_json::Value::Null);
+
+    let name = "gonk-store-2099-01-01T000000Z.nq.gz";
+    let bytes = plant_past_the_frame(rotation.path(), name);
+    let sentence = pinned(name, bytes, backup::RESTORE);
+    let after = status_text();
+    assert!(after.contains(&format!("  newest    {name}\n")), "{after}");
+    assert!(after.contains("no sidecar"), "{after}");
+    assert!(after.contains(&format!("    ⚠ {sentence}\n")), "{after}");
+    assert_eq!(status_json()["pipe"], sentence.as_str());
+}
+
+/// `urn:iki:gonk:system:store` carries the same sentence, to a holder of the system read grant,
+/// under `backup.pipe` (and `null` when the pipe carries the newest archive).
+#[test]
+fn the_system_readout_carries_the_sentence() {
+    let store_dir = tempfile::tempdir().unwrap();
+    let rotation = tempfile::tempdir().unwrap();
+    let (store, handle) =
+        DurableStore::in_memory_shared_declaring(SharerWrites::only_the_default_graph()).unwrap();
+    let dataset = backup::Dataset::new(&store, handle);
+    let every = std::time::Duration::from_secs(86_400);
+    let system = System::new(
+        store_dir.path().to_path_buf(),
+        rotation.path().to_path_buf(),
+        Some(every),
+        store.time_budget(),
+    );
+    let hub = Arc::new(compose_with(
+        store,
+        None,
+        Vec::new(),
+        vec![Arc::new(system.space())],
+        Some(Backups {
+            settings: Arc::new(backup::Settings {
+                dir: rotation.path().to_path_buf(),
+                keep: 5,
+                every: Some(every),
+                store_path: PathBuf::from("/nonexistent/live/store"),
+                scripts: None,
+            }),
+            jobs: None,
+            next: Default::default(),
+            dataset,
+        }),
+        None,
+        None,
+    ));
+    system.attach(&hub);
+    let readout = || -> serde_json::Value {
+        let answer = block_on(Kernel::issue(
+            &hub,
+            request(Verb::Source, system::STORE, &[]),
+            &Capability::scoped([system::CAP_READ]),
+        ))
+        .expect("the store readout");
+        serde_json::from_slice(&answer.bytes).unwrap()
+    };
+    assert_eq!(readout()["backup"]["pipe"], serde_json::Value::Null);
+    let name = "gonk-store-2099-01-01T000000Z.nq.gz";
+    let bytes = plant_past_the_frame(rotation.path(), name);
+    assert_eq!(
+        readout()["backup"]["pipe"],
+        pinned(name, bytes, backup::RESTORE).as_str()
+    );
 }
