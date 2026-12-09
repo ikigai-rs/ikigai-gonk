@@ -4780,6 +4780,42 @@ unbound name with a 500, and it is gone now that the library answers 404.) The o
 `gonk.mount`: a remote whose arrangement lives in another process, which `ikigai-resolve` does
 not yet forward. `tests/topology.rs` sources the resource through every door and walks it.
 
+### Tune the hub cache
+
+An operator's report described large read answers crowding small, frequently read answers
+out of the hub's in-memory cache. To change its policy or bounds, put dotted keys in the
+config home's `config.toml` (or the file passed with `--config`) and restart gonk:
+
+```toml
+gonk.cache.policy = "scan-resistant"
+gonk.cache.max_entries = 16384
+gonk.cache.max_bytes = 536870912
+gonk.cache.protected_percent = 80
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entries = 8192 }
+```
+
+- `policy` takes a name from core's `CACHE_POLICIES`. If a name is unknown, the startup
+  error lists the names supported by the installed version.
+- `max_entries` and `max_bytes` are positive integers for the whole cache, including
+  its partitions. The byte limit counts resident cached payload, not process memory.
+- `protected_percent` is optional and applies only to the scan-resistant policy.
+  It takes an integer from 1 to 99.
+- Repeat `gonk.cache.partition` once per IRI prefix, using one inline table per line.
+  Each table needs a distinct, nonempty `prefix` and a positive `max_bytes`. It can also
+  set `max_entries`, `policy`, and `protected_percent`. Core uses the longest matching
+  prefix. By default a partition gets the same share of entries as bytes (rounded down,
+  at least one entry) and inherits the main cache's policy. The partition budgets are
+  taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
+  A partition separates answers by IRI prefix, not by their measured size.
+
+Omitted settings use core's defaults. With no cache keys, the hub uses core's default
+policy and bounds (LRU, 4,096 entries and 64 MiB as of the pinned ikigai-core version,
+`Cargo.toml`). Those numbers are core's and can change with a core release: read the live
+values on the Dashboard's **Cache** tab. Invalid settings stop startup and identify the line or lines
+to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
+`urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
+change only the hub's in-memory cache, not the store or any persisted data.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
@@ -6160,16 +6196,18 @@ Once a day (UTC midnight, and at a start on a later day than the file was last w
 renames `gonk.log` to `gonk.log.1`, shifts the older ones up by one, deletes `gonk.log.15`, and
 writes on in a fresh `0600` `gonk.log`. **What it holds is kept for 14 days** after the day it
 was written, plus the current day; nothing older than `gonk.log.14` is kept. Since ledger #383
-that is the startup banner and fatal errors (and any access lines an older gonk wrote there);
-the access lines themselves are in the log segments below, rotated by their own `[rotation]`.
+that includes the startup banner, diagnostic and error messages, QUIC client refusals, and a
+QUIC client's grant on its first admitted connection in this process, whenever its grant name
+changes, and on its first admission after a refusal (as well as any access lines an older gonk wrote there). Request access lines are in
+the log segments below, rotated by their own `[rotation]`.
 A pipe or a terminal on stderr is left alone and never rotated.
 
 ### The access log
 
 Every door writes one `log:Access` entry per request into gonk's **log segment**, a
 hash-chained `ikigai-log` file in `gonk/log/` beside `clients.json` (ledger #739, #383). It is
-the one record of who did what: the lines went to stderr until ledger #383, and stderr now
-carries only the startup banner and fatal errors. The entry is written by `ikigai-log`'s own
+the one record of who did what: request access lines went to stderr until ledger #383;
+stderr now carries startup and other diagnostics instead. The entry is written by `ikigai-log`'s own
 door-line helper, so every column is declared in its vocabulary and a segment transrepts to
 Turtle as it stands:
 
