@@ -256,6 +256,61 @@ fn tab_link(name: &str) -> String {
 }
 
 #[test]
+fn system_shows_headroom_before_a_backup_outgrows_its_restore_frame() {
+    let server = Server::operator();
+    let dir = server._dirs[2].path();
+    let name = "gonk-store-2026-11-01T000000Z.nq.gz";
+    std::fs::File::create(dir.join(name))
+        .unwrap()
+        .set_len(60 * 1024 * 1024)
+        .unwrap();
+    std::fs::write(
+        dir.join(format!("{name}.meta.json")),
+        r#"{"taken_at_ms":1793491200000,"quads":42,"nquads_bytes":2600}"#,
+    )
+    .unwrap();
+    let page = server.page("/dashboard/system");
+    assert!(
+        page.contains("Piped restore frame"),
+        "no warning before the frame fills"
+    );
+    assert!(page.contains("act now (93.8%)"));
+    let fragment = server.fragment(&Part::Headroom.path());
+    for marker in [
+        "data-live=\"readout\"",
+        "hx-get=\"/dashboard/part/headroom\"",
+        "role=\"region\" tabindex=\"0\" aria-label=\"Headroom against host limits\"",
+        "<th scope=\"col\">State</th>",
+        "<th scope=\"row\">Piped restore frame</th>",
+        "act now (93.8%)",
+        "Not enough history (1 backup with this measurement).",
+    ] {
+        assert!(fragment.contains(marker), "Missing {marker}: {fragment}");
+    }
+    assert_eq!(fragment.matches("<th scope=\"row\">").count(), 8);
+    assert!(!fragment.contains(name));
+
+    let path = "/k?c=source%20urn:iki:gonk:system:headroom";
+    assert_eq!(server.get(path, "same-origin").0, 200);
+    let no_token = Server::start(&["default"], &["default"], &[]);
+    assert_eq!(no_token.get(path, "same-origin").0, 403);
+    assert_eq!(server.get(path, "cross-site").0, 403);
+
+    for (face, needle) in [
+        (
+            "text/plain",
+            "Piped restore frame: 62914560 bytes [limit 67108864 bytes",
+        ),
+        ("application/json", r#""current":62914560"#),
+    ] {
+        let path = format!("{path}%20as={face}");
+        let (status, body) = server.get(&path, "same-origin");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(needle), "{body}");
+    }
+}
+
+#[test]
 fn each_panel_renders_alone() {
     let server = Server::operator();
     let cache = server.fragment(&Tab::Cache.panel_path());
@@ -265,14 +320,14 @@ fn each_panel_renders_alone() {
             "{cache}"
         );
     }
-    for part in ["disk", "store", "gonk", "workers", "claimed"] {
+    for part in ["headroom", "disk", "store", "gonk", "workers", "claimed"] {
         assert!(
             !cache.contains(&format!("/dashboard/part/{part}")),
             "{cache}"
         );
     }
     let system = server.fragment(&Tab::System.panel_path());
-    for part in ["disk", "store", "gonk", "workers", "claimed"] {
+    for part in ["headroom", "disk", "store", "gonk", "workers", "claimed"] {
         assert!(
             system.contains(&format!("hx-get=\"/dashboard/part/{part}\"")),
             "{system}"
@@ -366,6 +421,7 @@ fn each_new_resource_declares_and_enforces_its_capability() {
     let reader =
         Capability::scoped(grants_for_all(&["default".to_string()], Authority::Read).unwrap());
     let mut resources: Vec<(String, &str, &Arc<Kernel>)> = vec![
+        (system::HEADROOM.to_string(), system::CAP_READ, &server.hub),
         (system::DISK.to_string(), system::CAP_READ, &server.hub),
         (system::STORE.to_string(), system::CAP_READ, &server.hub),
         (system::GONK.to_string(), system::CAP_READ, &server.hub),
@@ -417,7 +473,7 @@ fn each_new_resource_declares_and_enforces_its_capability() {
     }
     // The hub's own answers to a holder, as JSON.
     let holder = Capability::scoped([system::CAP_READ]);
-    for iri in [system::DISK, system::STORE, system::GONK] {
+    for iri in [system::HEADROOM, system::DISK, system::STORE, system::GONK] {
         let answer = futures::executor::block_on(Kernel::issue(
             &server.hub,
             request(Verb::Source, iri, &[]),

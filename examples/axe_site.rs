@@ -637,9 +637,31 @@ fn main() {
         file: None,
         browse: true,
     }];
+    // Headroom's states and trend are in the actual System page axe checks.
+    let backups = config.path().join("backups");
+    std::fs::create_dir(&backups).unwrap();
+    let now = chrono::Utc::now();
+    for (day, size_mib) in [(0, 54), (1, 57), (2, 60)] {
+        let taken = now - chrono::Duration::days(2 - day);
+        let name = format!("gonk-store-{}.nq.gz", taken.format("%Y-%m-%dT%H%M%SZ"));
+        std::fs::File::create(backups.join(&name))
+            .unwrap()
+            .set_len(size_mib * (1 << 20))
+            .unwrap();
+        std::fs::write(
+            backups.join(format!("{name}.meta.json")),
+            serde_json::json!({
+                "taken_at_ms": taken.timestamp_millis(),
+                "quads": 8_000_000 + day,
+                "nquads_bytes": 950_000_000 + day * 10_000_000,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
     let system = ikigai_gonk::system::System::new(
         config.path().to_path_buf(),
-        config.path().join("backups"),
+        backups,
         None,
         store.time_budget(),
     );
@@ -1099,6 +1121,19 @@ fn main() {
         assert_eq!(status, 200, "{path}");
         bodies.push((name.to_string(), "text/html; charset=utf-8", body));
     }
+    let (status, headroom) = get(addr, "/dashboard/part/headroom");
+    assert_eq!(status, 200, "live headroom fixture");
+    let headroom_text = std::str::from_utf8(&headroom).unwrap();
+    assert!(headroom_text.contains("act now (93.8%)"), "{headroom_text}");
+    assert!(
+        headroom_text.contains("estimate from 3 backups"),
+        "{headroom_text}"
+    );
+    bodies.push((
+        "dashboard/part/headroom".into(),
+        "text/html; charset=utf-8",
+        headroom,
+    ));
     for (name, media) in FILES {
         let (status, body) = get(addr, &format!("/{name}"));
         assert_eq!(status, 200, "/{name}");

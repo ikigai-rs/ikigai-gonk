@@ -436,6 +436,33 @@ The pull request evidence for the Layers page's tabs, per check:
 | Browser script or keyboard, zoom, 320 px | Blocked | Not run: no browser script was written for the tabs, and no keyboard, zoom or 320 px check was made by hand. The tabs wrap (`flex-wrap`) by their stylesheet, unmeasured |
 | Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
 
+## System headroom verification (ledger #4834)
+
+The Headroom table is rendered with the System tab. It uses the named,
+keyboard-focusable scrolling frame that keeps the table inside the page at
+phone width. The state and the fraction are written in words and numbers.
+A refresh uses the System tab's existing poll and pause control and does not
+move focus. The rework displays bytes in human-readable units, says when free space
+is below its floor, and does not mark unavailable readings as needing attention.
+Current rework results are recorded in the pull request. This is not a conformance assessment.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Served markup and access | Pass | `cargo test --locked --test dashboard_operator_2972` and the headroom unit tests on the rework branch (Linux). The authorized page and polled fragment include scoped row and column headers and the named keyboard stop. The frame reads **act now (93.8%)** in text. No tab or fragment for a viewer without the token. |
+| Automated WCAG A/AA rules and contrast | Pass | [Hosted axe on the rework](https://github.com/ikigai-rs/ikigai-gonk/actions/runs/48274056942/job/148199063979); subsequent changes only adjust tests and this record. Earlier PR head: `tests/browser/dashboard_operator_2972.mjs` with Chromium 156.0.8078.4, Playwright 1.64.0 and axe-core 4.13.0. The System panel passes in auto, light, dark and high-contrast themes at 320 and 1280 px. The repository's reusable CI axe job also checks `dashboard-system.html` with dated samples from `examples/axe_site.rs`. |
+| Narrow viewport and keyboard scroll | Blocked | Current rework browser run was blocked because the workspace parent is group-writable and gonk refuses its socket. On the earlier PR head: The same Chromium script checks page overflow in all four themes at both widths and uses Arrow Right to scroll the focused Headroom frame at 320 px. |
+| No script | Blocked | Current rework browser run was blocked by the socket directory permissions. On the earlier PR head: The same script disables JavaScript in a 320 px Chromium context and finds the Headroom table and its **watch** measurement in the initial page. |
+| Live update and focus | Blocked | Current rework browser run was blocked by the socket directory permissions. On the earlier PR head: The same script changes the archive size, triggers the existing Dashboard refresh and observes the frame's state change to **watch** without moving focus from the System tab. |
+| Manual keyboard review | Blocked | Automated keys only. No manual keyboard walkthrough. |
+| Manual zoom | Blocked | Viewport widths measured by the script. No manual zoom assessment. |
+| Firefox | Blocked | Not run. |
+| Safari | Blocked | Not run. |
+| Screen reader | Blocked | Not run. |
+| Magnifier | Blocked | Not run. |
+| Speech input | Blocked | Not run. |
+| Switch access | Blocked | Not run. |
+| Braille display | Blocked | Not run. |
+
 ## Restore by name sentences (ledger #4832)
 
 The sentences are the socket's and the JSON faces' plain text (not currently in scope above);
