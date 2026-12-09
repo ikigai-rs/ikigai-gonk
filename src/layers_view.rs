@@ -1132,6 +1132,7 @@ pub struct LayersView {
     feed_door: Confined,
     origin: String,
     feed_wait: u64,
+    post_read_timeout: Duration,
     cursors: Cursors,
     subscriptions: Subscriptions,
     /// A filtered feed's newest entries, by (feed, concepts), as read at the feed position
@@ -1191,7 +1192,27 @@ impl LayersView {
         cursors: Option<PathBuf>,
         waits: Waits,
     ) -> Arc<LayersView> {
-        LayersView::assemble(true, door, feed, origin, cursors, waits)
+        Self::with_feed_door_and_post_timeout(
+            door,
+            feed,
+            origin,
+            cursors,
+            waits,
+            crate::layer::CALL_TIMEOUT,
+        )
+    }
+
+    /// Like [`Self::with_feed_door`], with an explicit catch-up deadline for tests.
+    #[doc(hidden)]
+    pub fn with_feed_door_and_post_timeout(
+        door: Arc<dyn Door>,
+        feed: Arc<dyn Door>,
+        origin: String,
+        cursors: Option<PathBuf>,
+        waits: Waits,
+        post_read_timeout: Duration,
+    ) -> Arc<LayersView> {
+        Self::assemble(true, door, feed, origin, cursors, waits, post_read_timeout)
     }
 
     /// A view of the joined identity alone: there is no [`KEY`] line, so every layer it shows
@@ -1203,7 +1224,15 @@ impl LayersView {
         waits: Waits,
     ) -> Arc<LayersView> {
         let none: Arc<dyn Door> = Arc::new(NoOwnDoor);
-        let view = LayersView::assemble(false, Arc::clone(&none), none, origin, cursors, waits);
+        let view = Self::assemble(
+            false,
+            Arc::clone(&none),
+            none,
+            origin,
+            cursors,
+            waits,
+            crate::layer::CALL_TIMEOUT,
+        );
         view.attach_public(reader);
         view
     }
@@ -1215,6 +1244,7 @@ impl LayersView {
         origin: String,
         cursors: Option<PathBuf>,
         waits: Waits,
+        post_read_timeout: Duration,
     ) -> Arc<LayersView> {
         let subscriptions = cursors
             .as_ref()
@@ -1230,6 +1260,7 @@ impl LayersView {
             feed_door: Confined(feed),
             origin,
             feed_wait: waits.feed_secs.min(60),
+            post_read_timeout,
             cursors: Cursors::open(cursors),
             subscriptions: Subscriptions::open(subscriptions),
             filtered: Mutex::new(FilteredEntries::new()),
@@ -3141,12 +3172,12 @@ async fn catch_up_post(view: &Arc<LayersView>, name: &str) -> bool {
     let view = Arc::clone(view);
     let name = name.to_string();
     matches!(
-        tokio::time::timeout(
-            crate::layer::CALL_TIMEOUT,
+        crate::agents::within(
+            Instant::now() + view.post_read_timeout,
             off_thread(move || view.catch_up_post(&name))
         )
         .await,
-        Ok(Ok(Ok(())))
+        Some(Ok(Ok(())))
     )
 }
 

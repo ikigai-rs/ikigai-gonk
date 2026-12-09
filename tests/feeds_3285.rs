@@ -8,7 +8,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -174,56 +174,103 @@ impl Door for Recording {
     }
 }
 
-/// Hold the follower's long poll while ordinary door reads remain available.
-struct HeldFeed {
-    inner: Arc<dyn Door>,
+/// Park one selected call without allowing a failing test to strand the door thread.
+#[derive(Default)]
+struct ReadHold {
+    entered: AtomicBool,
     released: Mutex<bool>,
     ready: Condvar,
-    delivered: AtomicBool,
 }
 
-impl Door for HeldFeed {
-    fn call(&self, request: Request) -> Result<Representation, Error> {
-        if request.target.as_str() == "urn:layers:feed" {
-            let mut released = self.released.lock().unwrap();
-            while !*released {
-                released = self.ready.wait(released).unwrap();
-            }
+impl ReadHold {
+    fn wait(&self) -> Result<(), Error> {
+        self.entered.store(true, Ordering::SeqCst);
+        let (released, _) = self
+            .ready
+            .wait_timeout_while(
+                self.released.lock().unwrap(),
+                Duration::from_secs(30),
+                |open| !*open,
+            )
+            .unwrap();
+        if *released {
+            Ok(())
+        } else {
+            Err(Error::Endpoint(
+                "test forgot to release the door read".to_string(),
+            ))
         }
-        let feed = request.target.as_str() == "urn:layers:feed";
-        let answer = self.inner.call(request);
-        if feed {
-            self.delivered.store(true, Ordering::SeqCst);
-        }
-        answer
     }
-}
 
-impl HeldFeed {
+    fn wait_until_entered(&self) {
+        assert!(
+            eventually(Duration::from_secs(10), || self
+                .entered
+                .load(Ordering::SeqCst)),
+            "the held door read was never reached"
+        );
+    }
+
     fn release(&self) {
         *self.released.lock().unwrap() = true;
         self.ready.notify_all();
     }
 }
 
-/// Fail the post's feed-position read, while leaving the follower's door intact.
-struct FailAfterSay {
+/// Hold the follower's long poll while ordinary door reads remain available.
+struct HeldFeed {
     inner: Arc<dyn Door>,
-    failed: AtomicBool,
-    posted: AtomicBool,
+    hold: ReadHold,
 }
 
-impl Door for FailAfterSay {
+impl Door for HeldFeed {
     fn call(&self, request: Request) -> Result<Representation, Error> {
-        let target = request.target.as_str().to_string();
-        if target == "urn:layer:talk:feed"
-            && self.posted.load(Ordering::SeqCst)
-            && !self.failed.swap(true, Ordering::SeqCst)
-        {
-            return Err(Error::Endpoint("test feed read failure".to_string()));
+        if request.target.as_str() == "urn:layers:feed" {
+            self.hold.wait()?;
+        }
+        self.inner.call(request)
+    }
+}
+
+enum PostRead {
+    Fail,
+    Hold(ReadHold),
+}
+
+/// Intercept the first talk feed-position read after each successful post.
+struct AfterPost {
+    inner: Arc<dyn Door>,
+    posted: AtomicBool,
+    reads: AtomicUsize,
+    read: PostRead,
+}
+
+impl AfterPost {
+    fn new(inner: Arc<dyn Door>, read: PostRead) -> Self {
+        Self {
+            inner,
+            posted: AtomicBool::new(false),
+            reads: AtomicUsize::new(0),
+            read,
+        }
+    }
+}
+
+impl Door for AfterPost {
+    fn call(&self, request: Request) -> Result<Representation, Error> {
+        let target = request.target.as_str();
+        let say = target == "urn:layer:talk:say";
+        if target == "urn:layer:talk:feed" && self.posted.swap(false, Ordering::SeqCst) {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            match &self.read {
+                PostRead::Fail => {
+                    return Err(Error::Endpoint("test feed read failure".to_string()))
+                }
+                PostRead::Hold(hold) => hold.wait()?,
+            }
         }
         let answer = self.inner.call(request);
-        if target == "urn:layer:talk:say" && answer.is_ok() {
+        if say && answer.is_ok() {
             self.posted.store(true, Ordering::SeqCst);
         }
         answer
@@ -233,21 +280,20 @@ impl Door for FailAfterSay {
 struct HeldEntries {
     inner: Arc<dyn Door>,
     armed: AtomicBool,
-    entered: AtomicBool,
-    released: Mutex<bool>,
-    ready: Condvar,
+    hold: ReadHold,
+    feed_reads: AtomicUsize,
 }
 
 impl Door for HeldEntries {
     fn call(&self, request: Request) -> Result<Representation, Error> {
-        if request.target.as_str() == "urn:layer:talk:entries"
-            && self.armed.swap(false, Ordering::SeqCst)
-        {
-            self.entered.store(true, Ordering::SeqCst);
-            let mut released = self.released.lock().unwrap();
-            while !*released {
-                released = self.ready.wait(released).unwrap();
+        match request.target.as_str() {
+            "urn:layer:talk:entries" if self.armed.swap(false, Ordering::SeqCst) => {
+                self.hold.wait()?
             }
+            "urn:layer:talk:feed" if self.hold.entered.load(Ordering::SeqCst) => {
+                self.feed_reads.fetch_add(1, Ordering::SeqCst);
+            }
+            _ => {}
         }
         self.inner.call(request)
     }
@@ -397,7 +443,14 @@ const CHROME_ACCEPT: &str =
 
 impl Gonk {
     fn start(view: Option<Arc<LayersView>>, anonymous: Vec<String>) -> Gonk {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
+        Self::serve(view, anonymous, tokio::runtime::Runtime::new().unwrap())
+    }
+
+    fn serve(
+        view: Option<Arc<LayersView>>,
+        anonymous: Vec<String>,
+        runtime: tokio::runtime::Runtime,
+    ) -> Gonk {
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
@@ -891,9 +944,7 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
     let door = host.door("brian");
     let held = Arc::new(HeldFeed {
         inner: Arc::clone(&door),
-        released: Mutex::new(false),
-        ready: Condvar::new(),
-        delivered: AtomicBool::new(false),
+        hold: ReadHold::default(),
     });
     let view = LayersView::with_feed_door(
         door,
@@ -905,6 +956,7 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
     view.refresh().unwrap();
     let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
     subscribe(&gonk);
+    held.hold.wait_until_entered();
     let id = entry_id(&entry);
     let answer = gonk.post(
         "/feed/ask",
@@ -933,36 +985,48 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
     assert_eq!(view.unread("anonymous", None), Some(1));
     let page = gonk.page("/layers/talk").body;
     assert!(page.contains("Held message"), "{page}");
-    held.release();
-    assert!(eventually(Duration::from_secs(10), || held
-        .delivered
-        .load(Ordering::SeqCst)));
-    assert!(eventually(Duration::from_secs(10), || {
-        gonk.page("/layers/talk")
-            .body
-            .matches("Held message")
-            .count()
-            == 1
-    }));
+    // This entry can only be added by the follower. Its appearance proves the held
+    // feed delivery has been applied to the channel before we count either post.
+    host.talk("After held posts");
+    held.hold.release();
+    let page = talk_page_with(&gonk, "After held posts");
+    assert_eq!(page.matches("Held message").count(), 1, "{page}");
+    assert_eq!(page.matches("Held question").count(), 1, "{page}");
+}
+
+fn talk_page_with(gonk: &Gonk, text: &str) -> String {
+    let mut page = String::new();
+    assert!(
+        eventually(Duration::from_secs(10), || {
+            page = gonk.page("/layers/talk").body;
+            page.contains(text)
+        }),
+        "channel did not show {text:?}: {page}"
+    );
+    page
+}
+
+const SAY_FALLBACK: &str = "It appears in the list when the door&apos;s feed carries it.";
+const ASK_FALLBACK: &str = "It appears there when the door&apos;s feed carries it.";
+const TEST_POST_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn assert_fallback(answer: &Response, sentence: &str) {
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(answer.body.contains(sentence), "{}", answer.body);
 }
 
 #[test]
 fn failed_post_read_falls_back_and_feed_delivers_once() {
     let host = Host::open();
+    let entry = host.publish("Fallback release", &[RELEASE]);
     let door = host.door("brian");
     let held = Arc::new(HeldFeed {
         inner: Arc::clone(&door),
-        released: Mutex::new(false),
-        ready: Condvar::new(),
-        delivered: AtomicBool::new(false),
+        hold: ReadHold::default(),
     });
-    let failing = Arc::new(FailAfterSay {
-        inner: door,
-        failed: AtomicBool::new(false),
-        posted: AtomicBool::new(false),
-    });
+    let failing = Arc::new(AfterPost::new(door, PostRead::Fail));
     let view = LayersView::with_feed_door(
-        failing,
+        failing.clone(),
         held.clone(),
         "scratch-door".to_string(),
         None,
@@ -970,25 +1034,78 @@ fn failed_post_read_falls_back_and_feed_delivers_once() {
     );
     view.refresh().unwrap();
     let gonk = Gonk::start(Some(view), tokens());
+    subscribe(&gonk);
+    held.hold.wait_until_entered();
     let answer = gonk.post("/layers/talk/say", &[("body", "Fallback message")]);
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    assert!(
-        answer
-            .body
-            .contains("It appears in the list when the door&apos;s feed carries it."),
-        "{}",
-        answer.body
+    assert_fallback(&answer, SAY_FALLBACK);
+    let answer = gonk.post(
+        "/feed/ask",
+        &[
+            ("feed", "releases"),
+            ("entry", entry_id(&entry)),
+            ("channel", "talk"),
+            ("body", "Fallback question"),
+        ],
     );
-    held.release();
-    let mut page = String::new();
-    assert!(
-        eventually(Duration::from_secs(10), || {
-            page = gonk.page("/layers/talk").body;
-            page.contains("Fallback message")
-        }),
-        "{page}"
-    );
+    assert_fallback(&answer, ASK_FALLBACK);
+    assert_eq!(failing.reads.load(Ordering::SeqCst), 2);
+    held.hold.release();
+    let page = talk_page_with(&gonk, "Fallback question");
     assert_eq!(page.matches("Fallback message").count(), 1, "{page}");
+    assert_eq!(page.matches("Fallback question").count(), 1, "{page}");
+}
+
+#[test]
+fn timed_out_post_read_falls_back_and_entry_arrives_once() {
+    let host = Host::open();
+    let door = host.door("brian");
+    let follower = Arc::new(HeldFeed {
+        inner: Arc::clone(&door),
+        hold: ReadHold::default(),
+    });
+    let posting = Arc::new(AfterPost::new(door, PostRead::Hold(ReadHold::default())));
+    let PostRead::Hold(hold) = &posting.read else {
+        unreachable!();
+    };
+    let view = LayersView::with_feed_door_and_post_timeout(
+        posting.clone(),
+        follower.clone(),
+        "scratch-door".to_string(),
+        None,
+        Waits { feed_secs: 1 },
+        TEST_POST_TIMEOUT,
+    );
+    view.refresh().unwrap();
+    let gonk = Arc::new(Gonk::start(Some(view), tokens()));
+    assert_eq!(gonk.page("/layers/talk").status, 200);
+    follower.hold.wait_until_entered();
+    let rx = request_in_background({
+        let gonk = Arc::clone(&gonk);
+        move || gonk.post("/layers/talk/say", &[("body", "Timed out message")])
+    });
+    hold.wait_until_entered();
+    let answer = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the post answers while its door read is still held");
+    assert_fallback(&answer, SAY_FALLBACK);
+    let page = gonk.page("/layers/talk").body;
+    assert!(!page.contains("Timed out message"), "{page}");
+    hold.release();
+    talk_page_with(&gonk, "Timed out message");
+    host.talk("After timed out post");
+    follower.hold.release();
+    let page = talk_page_with(&gonk, "After timed out post");
+    assert_eq!(page.matches("Timed out message").count(), 1, "{page}");
+}
+
+fn request_in_background(
+    request: impl FnOnce() -> Response + Send + 'static,
+) -> std::sync::mpsc::Receiver<Response> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(request());
+    });
+    rx
 }
 
 #[test]
@@ -998,47 +1115,63 @@ fn posting_waits_for_follower_catch_up_without_blocking_the_runtime() {
     let held = Arc::new(HeldEntries {
         inner: Arc::clone(&door),
         armed: AtomicBool::new(false),
-        entered: AtomicBool::new(false),
-        released: Mutex::new(false),
-        ready: Condvar::new(),
+        hold: ReadHold::default(),
+        feed_reads: AtomicUsize::new(0),
     });
-    let view = LayersView::with_feed_door(
+    let view = LayersView::with_feed_door_and_post_timeout(
         held.clone(),
         door,
         "scratch-door".to_string(),
         None,
         Waits { feed_secs: 1 },
+        TEST_POST_TIMEOUT,
     );
     view.refresh().unwrap();
-    let gonk = Arc::new(Gonk::start(Some(view), tokens()));
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_io()
+        .build()
+        .unwrap();
+    let gonk = Arc::new(Gonk::serve(Some(view), tokens(), runtime));
     assert_eq!(gonk.page("/layers/talk").status, 200);
     held.armed.store(true, Ordering::SeqCst);
     host.talk("Follower event");
-    assert!(eventually(Duration::from_secs(10), || held
-        .entered
-        .load(Ordering::SeqCst)));
-    let (tx, rx) = std::sync::mpsc::channel();
-    let posting = Arc::clone(&gonk);
-    std::thread::spawn(move || {
-        tx.send(posting.post("/layers/talk/say", &[("body", "Concurrent post")]))
-            .unwrap();
+    held.hold.wait_until_entered();
+    let rx = request_in_background({
+        let gonk = Arc::clone(&gonk);
+        move || gonk.post("/layers/talk/say", &[("body", "Concurrent post")])
     });
     assert!(eventually(Duration::from_secs(10), || host
         .entries("talk")
         .contains("Concurrent post")));
-    assert!(rx.try_recv().is_err(), "post waits for the follower's lock");
+    let peer = request_in_background({
+        let gonk = Arc::clone(&gonk);
+        move || gonk.page("/feed")
+    });
     assert_eq!(
-        gonk.page("/feed").status,
-        200,
-        "another request runs while the post waits"
+        peer.recv_timeout(Duration::from_secs(10))
+            .expect("another request runs on the only runtime worker while the lock is held")
+            .status,
+        200
     );
-    *held.released.lock().unwrap() = true;
-    held.ready.notify_all();
     let answer = rx
         .recv_timeout(Duration::from_secs(10))
-        .expect("post completes after lock release");
-    assert_eq!(answer.status, 200, "{}", answer.body);
-    assert!(gonk.page("/layers/talk").body.contains("Concurrent post"));
+        .expect("the post answers at its deadline without releasing the follower");
+    assert_eq!(
+        held.feed_reads.load(Ordering::SeqCst),
+        0,
+        "the post cannot read the channel's feed position while the follower holds the lock"
+    );
+    assert_fallback(&answer, SAY_FALLBACK);
+    held.hold.release();
+    assert!(
+        eventually(Duration::from_secs(10), || held
+            .feed_reads
+            .load(Ordering::SeqCst)
+            == 1),
+        "the post's queued read reaches the door only after the follower releases the lock"
+    );
+    talk_page_with(&gonk, "Concurrent post");
 }
 
 #[test]
