@@ -1129,7 +1129,7 @@ fn posting_waits_for_follower_catch_up_without_blocking_the_runtime() {
     view.refresh().unwrap();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
-        .enable_io()
+        .enable_all()
         .build()
         .unwrap();
     let gonk = Arc::new(Gonk::serve(Some(view), tokens(), runtime));
