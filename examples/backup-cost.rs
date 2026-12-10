@@ -128,6 +128,7 @@ fn hub(store: DurableStore, handle: Arc<Store>, rotation: &Path) -> Arc<Kernel> 
                 every: None,
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
