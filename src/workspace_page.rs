@@ -556,7 +556,7 @@ fn read_only_refusal() -> Error {
 
 /// `html` with every form that posts to [`SINK_PATH`] taken out: what a reader is offered of a
 /// workspace screen (ledger #4769). Every form of the screen that writes posts there (ikigai-ui's
-/// `html` target, [`descriptor`]); its links, panes and lens choosers stay.
+/// `html` target, whose `submit` this module sets); its links, panes and lens choosers stay.
 pub fn without_saves(html: &str) -> String {
     let sink = SINK_PATH.split('{').next().unwrap_or(SINK_PATH);
     let mut out = String::with_capacity(html.len());

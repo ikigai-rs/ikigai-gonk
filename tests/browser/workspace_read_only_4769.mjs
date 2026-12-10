@@ -1,7 +1,7 @@
 // Run after `cargo build`, from the repository root:
 // deno run -A tests/browser/workspace_read_only_4769.mjs [target/debug/ikigai-gonk]
 //
-// Ledger #4769, over a scratch gonk and a virtual passkey: a person invited to READ opens a
+// Ledger #4769, over a scratch gonk and a virtual passkey: a person invited only to READ opens a
 // workspace page. Saved workspaces are for writers only (ledger #3960), so the page says, in plain
 // words, that saving workspaces needs write access and who can give it; the sentence is announced
 // in the shell's status region (`#status`, role=status); the page offers no Save control and no
@@ -59,9 +59,12 @@ async function signedIn(invite, label) {
   return { context, page };
 }
 
-async function inviteFor(name, authority) {
+// `--ledger {ledger}={authority}`. A read-only invite names a ledger outside `gonk.http.ledger`:
+// the anonymous loopback caller already reads `default`, so the CLI refuses a grant that adds
+// nothing.
+async function inviteFor(name, ledger, authority) {
   const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", name, "--ledger", `default=${authority}`, ...homes],
+    args: ["passkey", "invite", name, "--ledger", `${ledger}=${authority}`, ...homes],
   }).output();
   const said = new TextDecoder().decode(invited.stdout);
   assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
@@ -111,8 +114,8 @@ try {
     }
   }
 
-  const carol = await signedIn(await inviteFor("carol", "read"), "carol");
-  const alice = await signedIn(await inviteFor("alice", "write"), "alice");
+  const carol = await signedIn(await inviteFor("carol", "notes", "read"), "carol");
+  const alice = await signedIn(await inviteFor("alice", "default", "write"), "alice");
   const page = carol.page;
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
