@@ -342,6 +342,7 @@ fn the_deployments_assets_are_on_every_covered_page() {
             "/static/gonk.css",
             "/static/shell.js",
             "/static/htmx.min.js",
+            "/static/proof.js",
             "/static/gonk.js",
         ] {
             let at = head

@@ -458,7 +458,17 @@ const WEB_IDS: [&str; 65] = [
 /// `ikigai_ui::space()` in the HTTP door (ledger #2834): the shared UI artifacts, inherited like
 /// the store's and the ledger's, and walked by `ikigai-ui`'s own suite.
 // 0.4.1 adds the family-aware chooser resolver (ledger #2902).
-const UI_IDS: [&str; 8] = [
+const UI_IDS: [&str; 15] = [
+    // The workspace page (ledger #4577): the routed endpoints of `workspace_page::DOOR`, the
+    // only names of its level the door lists (the rest resolve only from inside the level, and
+    // `tests/workspace_page_4577.rs` asks for each from outside).
+    "gonk-workspace-artifact-css",
+    "gonk-workspace-artifact-js",
+    "gonk-workspace-lens",
+    "gonk-workspace-page",
+    "gonk-workspace-region",
+    "gonk-workspace-sink",
+    "gonk-workspace-view",
     "ui-chooser",
     "ui-htmx",
     "ui-shell-js",

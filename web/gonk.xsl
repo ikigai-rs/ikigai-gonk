@@ -87,6 +87,8 @@
             <!-- Without defer, so the theme is on <html> before the first paint (D14). -->
             <script src="/static/shell.js"></script>
             <script src="/static/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" defer="defer"></script>
+            <!-- Ledger #4577: the proof-of-possession client gonk.js and workspace.js share. -->
+            <script src="/static/proof.js" defer="defer"></script>
             <script src="/static/gonk.js" defer="defer"></script>
             <!-- Ledger #3379: the deployment's own stylesheets and scripts (src/page_assets.rs),
                  LAST in the head, so a stylesheet wins a tie and a script, deferred after gonk.js,

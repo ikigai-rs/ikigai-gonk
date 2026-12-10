@@ -228,7 +228,9 @@ fn the_html_routes_carry_the_page_preset() {
         ("/views", 403),
         ("/l/default/item/999", 404),
         // The page's own files.
+        ("/static/proof.js", 200),
         ("/static/gonk.js", 200),
+        ("/static/workspace.js", 200),
         ("/static/gonk.css", 200),
     ] {
         let (got, head) = gonk.open(path);

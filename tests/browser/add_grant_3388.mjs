@@ -10,8 +10,10 @@ import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
 
 const gonk = await Deno.readTextFile(new URL("../../web/gonk.js", import.meta.url));
+// The proof client gonk.js uses, loaded before it as gonk's pages load it (ledger #4577).
+const proof = await Deno.readTextFile(new URL("../../web/proof.js", import.meta.url));
 const PAGE = `<!doctype html><html lang="en"><head><title>gonk</title>
-<script src="/gonk.js" defer></script></head><body>
+<script src="/proof.js" defer></script><script src="/gonk.js" defer></script></head><body>
 <header><div id="auth" class="auth">
   <span id="auth-who" class="who" hidden="hidden"></span>
   <button id="auth-login" type="button" hidden="hidden">Sign in with passkey</button>
@@ -97,6 +99,8 @@ async function open({ signedIn, refuse = false }) {
     const json = (status, value, headers = {}) =>
       route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(value) });
     switch (path) {
+      case "/proof.js":
+        return route.fulfill({ contentType: "text/javascript", body: proof });
       case "/gonk.js":
         return route.fulfill({ contentType: "text/javascript", body: gonk });
       case "/auth/session":

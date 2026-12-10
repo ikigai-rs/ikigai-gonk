@@ -121,6 +121,7 @@ pub mod views_page;
 pub mod walk;
 pub mod watch;
 pub mod web;
+pub mod workspace_page;
 pub mod workspace_store;
 
 use std::sync::Arc;
