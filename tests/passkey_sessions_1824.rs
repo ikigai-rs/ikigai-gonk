@@ -67,6 +67,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
@@ -75,6 +76,8 @@ impl Server {
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+            public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
@@ -104,6 +107,9 @@ impl Server {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -203,13 +209,12 @@ impl Server {
             &authenticator.login_body(&c, &self.origin(), count),
         );
         assert_eq!(login.status, 200, "{login:?}");
-        let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        common::session_cookie(&login.head).expect("a session cookie")
     }
 
     /// The `/auth/session` status for `token`: 200 for a live session, 404 for none.
     fn session_status(&self, token: &str) -> u16 {
-        self.json("/auth/session", token).status
+        self.json_signed_in("/auth/session", "", token).status
     }
 }
 
@@ -374,14 +379,14 @@ fn logout_all_ends_every_session_of_one_passkey_and_no_other() {
     let second = server.login(&laptop, 2);
     let theirs = server.login(&other, 1);
 
-    let stranger = server.json("/auth/logout-all", "not-a-session");
+    let stranger = server.json_signed_in("/auth/logout-all", "", "not-a-session");
     assert_eq!(
         stranger.status, 404,
         "a token that is no session ends nothing: {stranger:?}"
     );
     assert_eq!(server.session_status(&first), 200);
 
-    let ended = server.json("/auth/logout-all", &second);
+    let ended = server.json_signed_in("/auth/logout-all", "", &second);
     assert_eq!(ended.status, 200, "{ended:?}");
     assert!(ended.body.contains("\"sessions\":2"), "{ended:?}");
     assert_eq!(server.session_status(&first), 404);
@@ -435,7 +440,12 @@ fn sign_ins_and_sign_outs_are_logged_and_a_token_never_is() {
         &grants_for("default", Authority::Write).unwrap(),
     );
     let id = credential(&laptop);
+    // ★ A line names the passkey's PERSON while it is enrolled (ledger #4305), and the
+    // passkey's own IRI once it is revoked: no enrollment says whose it was any more.
     let iri = identity::passkey_iri(&id);
+    let person = identity::read_passkeys(&server.layout).unwrap()[&id]
+        .person
+        .clone();
 
     // A refused sign-in: an assertion signed by the wrong key, under the enrolled id.
     let impostor = Authenticator {
@@ -447,7 +457,10 @@ fn sign_ins_and_sign_outs_are_logged_and_a_token_never_is() {
     assert_eq!(refused.status, 403, "{refused:?}");
 
     let token = server.login(&laptop, 1);
-    assert_eq!(server.json("/auth/logout", &token).status, 200);
+    assert_eq!(
+        server.json_signed_in("/auth/logout", "", &token).status,
+        200
+    );
     let again = server.login(&laptop, 2);
     let revoked = identity::revoke(&server.layout, identity::Which::Credential(&id), now_ms());
     assert!(revoked.is_ok());
@@ -472,15 +485,15 @@ fn sign_ins_and_sign_outs_are_logged_and_a_token_never_is() {
                  credential=https://ikigai-rs.dev/ns/log#passkey passkey={id} sessions=0"
             ),
             format!(
-                "<urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login door=http outcome=ok principal={iri} \
+                "<urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login door=http outcome=ok principal={person} \
                  credential=https://ikigai-rs.dev/ns/log#passkey passkey={id} sessions=1"
             ),
             format!(
-                "<urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout door=http outcome=ok principal={iri} \
+                "<urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout door=http outcome=ok principal={person} \
                  credential=https://ikigai-rs.dev/ns/log#passkey passkey={id} sessions=1 why=logout"
             ),
             format!(
-                "<urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login door=http outcome=ok principal={iri} \
+                "<urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login door=http outcome=ok principal={person} \
                  credential=https://ikigai-rs.dev/ns/log#passkey passkey={id} sessions=1"
             ),
             format!(
@@ -631,7 +644,10 @@ fn the_sign_in_sets_an_http_only_cookie_and_the_page_needs_no_token() {
     );
     assert_eq!(login.status, 200, "{login:?}");
     let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let token = v["session"].as_str().unwrap().to_string();
+    // The token travels in the cookie only, never in the body (ledger #4542).
+    let token = common::session_cookie(&login.head).expect("a session cookie");
+    assert!(v.get("session").is_none(), "{login:?}");
+    assert!(!login.body.contains(&token), "{login:?}");
     assert_eq!(
         set_cookies(&login),
         vec![format!(

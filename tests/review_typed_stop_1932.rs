@@ -237,6 +237,7 @@ fn gonk(fails: Fails, calls: Window) -> Gonk {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let access = Arc::new(Mutex::new(Vec::<String>::new()));
     let into = Arc::clone(&access);
@@ -255,6 +256,8 @@ fn gonk(fails: Fails, calls: Window) -> Gonk {
         passkeys: Some(passkeys),
         public: Vec::new(),
         anonymous_sparql_budget_ms: budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+        public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
@@ -303,6 +306,9 @@ impl Gonk {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -371,13 +377,13 @@ impl Gonk {
         );
         assert_eq!(answer.status, 200, "{}", answer.body);
         let c = self.challenge("login-options");
-        let answer = self.post_json(
+        let answer = common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
         );
         assert_eq!(answer.status, 200, "{}", answer.body);
-        let v: serde_json::Value = serde_json::from_str(&answer.body).expect("a session");
-        v["session"].as_str().expect("session").to_string()
+        answer.session()
     }
 
     /// The Review button's click: browse's own `hx-get`, folded into `/k?c=` as `web/gonk.js`

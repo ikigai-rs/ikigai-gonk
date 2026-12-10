@@ -50,6 +50,7 @@ pub mod checkout;
 pub mod config;
 pub mod constraint;
 pub mod dashboard;
+pub mod dispatch;
 pub mod display;
 pub mod doors;
 pub mod egress;
@@ -65,6 +66,7 @@ pub mod git_object;
 pub mod github;
 pub mod grants;
 pub mod harness;
+pub mod headroom;
 pub mod history;
 pub mod holders;
 pub mod identity;
@@ -78,6 +80,7 @@ pub mod lapse;
 pub mod layer;
 pub mod layer_kinds;
 pub mod layers_view;
+pub mod lenses;
 pub mod logfile;
 pub mod mirror;
 pub mod mount;
@@ -88,6 +91,7 @@ pub mod operator;
 pub mod packs;
 pub mod page_assets;
 pub mod participants;
+pub mod person_claims;
 pub mod projects;
 pub mod queue;
 pub mod quic;
@@ -99,21 +103,26 @@ pub mod roborev;
 pub mod roots;
 pub mod rows;
 pub mod rules;
+pub mod schedule;
 pub mod script;
 pub mod sensor;
 pub mod sparql;
 pub mod stack;
 pub mod system;
 pub mod taker;
+pub mod text_index;
 pub mod toolbox;
 pub mod trigger;
 pub mod ui_retry;
+pub mod upgrade;
 pub mod verdict;
 pub mod views;
 pub mod views_page;
 pub mod walk;
 pub mod watch;
 pub mod web;
+pub mod workspace_page;
+pub mod workspace_store;
 
 use std::sync::Arc;
 
@@ -203,6 +212,8 @@ pub mod spaces {
     pub const PAGES: &str = "urn:iki:gonk:space:pages";
     /// The page renderer's chunk transform ([`render::space`](crate::render::space)).
     pub const RENDER: &str = "urn:iki:gonk:space:render";
+    /// Private acknowledged dispatcher views ([`dispatch::space`](crate::dispatch::space)).
+    pub const DISPATCH: &str = "urn:iki:gonk:space:dispatch";
     /// The backup family ([`backup::space`](crate::backup::space)).
     pub const BACKUP: &str = "urn:iki:gonk:space:backup";
     /// The `urn:sparql:*` query face over the store ([`sparql::space`](crate::sparql::space)).
@@ -433,6 +444,36 @@ pub fn compose_serving_with_ledger_routes(
     lifecycles: ikigai_ledger::lifecycle::Lifecycles,
     lapse_labels: &std::collections::BTreeMap<String, String>,
 ) -> (Kernel, Arc<dyn Space>) {
+    compose_serving_with_cache(
+        store,
+        browse,
+        mounted,
+        trigger,
+        backups,
+        scripts,
+        nl,
+        views,
+        lifecycles,
+        lapse_labels,
+        None,
+    )
+}
+
+/// Compose the serving hub with a validated cache policy, leaving door caches unchanged.
+#[allow(clippy::too_many_arguments)] // `compose_serving_with_space`'s families, plus the cache policy.
+pub fn compose_serving_with_cache(
+    store: DurableStore,
+    browse: Option<Arc<crate::browse::CachedReads>>,
+    mounted: Vec<Arc<dyn Space>>,
+    trigger: Vec<Arc<dyn Space>>,
+    backups: Option<crate::backup::Backups>,
+    scripts: Option<&crate::script::Scripts>,
+    nl: Option<&crate::nl::Nl>,
+    views: Option<&crate::views::Views>,
+    lifecycles: ikigai_ledger::lifecycle::Lifecycles,
+    lapse_labels: &std::collections::BTreeMap<String, String>,
+    cache_policy: Option<Arc<dyn ikigai_core::cache::CachePolicy>>,
+) -> (Kernel, Arc<dyn Space>) {
     // ★ Bounded before anything parses caller SPARQL (ledger #915): a query nested or chained
     // deep enough overflows the parser's or the evaluator's stack, and that ABORTS the
     // process. In the hub, so it holds for every door: nesting at every depth, length for a
@@ -522,7 +563,21 @@ pub fn compose_serving_with_ledger_routes(
         spaces.push(browse as Arc<dyn Space>);
         spaces.extend(repo);
     }
+    // Production supplies this family with a private durable sidecar. Embedded kernels
+    // get an in-memory cursor store unless their host supplied the family already.
+    let has_dispatch = trigger.iter().any(|space| {
+        space.entries().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|entry| entry.pattern == "urn:iki:gonk:dispatch:{ledger}:item:{id}")
+        })
+    });
     spaces.extend(trigger);
+    if !has_dispatch {
+        spaces.push(Arc::new(
+            dispatch::space(None).expect("in-memory dispatcher cursors"),
+        ));
+    }
     if let Some(backups) = backups {
         spaces.push(Arc::new(backup::space(backups)));
         spaces.push(Arc::new(ikigai_compress::space()));
@@ -537,10 +592,12 @@ pub fn compose_serving_with_ledger_routes(
     let hub = Fallback::new(spaces).named(self::spaces::iri(self::spaces::HUB));
     let space: Arc<dyn Space> = Arc::new(hub);
     // ★ The byte budget's ceiling is the restore bound (ledger #3715).
-    let kernel = with_stream_budget(
-        Kernel::with_meta_renderer(Arc::clone(&space), Arc::new(TurtleRenderer))
-            .with_clock(Arc::new(SystemClock)),
-    );
+    let kernel = Kernel::with_meta_renderer(Arc::clone(&space), Arc::new(TurtleRenderer))
+        .with_clock(Arc::new(SystemClock));
+    let kernel = with_stream_budget(match cache_policy {
+        Some(policy) => kernel.with_cache_policy(policy),
+        None => kernel,
+    });
     // ★ The judge's verdict words, adopted from the browse family this hub composes (ledger
     // #702 item 1): the Queue orders, folds and hides by them, and spells none of them. An
     // error here is not swallowed so much as deferred — `main` adopts again at start and

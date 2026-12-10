@@ -152,6 +152,18 @@ pub const DOOR_PREFIX: &str = "urn:iki:gonk:door:";
 /// derivation was refused. Not a refusal: nothing requires it and nothing refuses on it alone.
 pub const FOREIGN_PAGE: &str = "urn:iki:gonk:door:foreign-page";
 
+/// The prefix of a marker naming a scope the caller's session holds but this request does not,
+/// because it carries no proof of possession (ledger #4543): `UNPROVEN_PREFIX` + the scope.
+/// Never authority: under [`DOOR_PREFIX`], so no grant may name it, and no resource declares
+/// it. A page reads it to OFFER a form whose signed submission will hold the scope.
+pub const UNPROVEN_PREFIX: &str = "urn:iki:gonk:door:unproven:";
+
+/// Whether `capability` holds `scope` or would with a proof of possession: what a page asks
+/// before it OFFERS a control, never before it acts (ledger #4543).
+pub fn offers(capability: &ikigai_core::Capability, scope: &str) -> bool {
+    capability.allows(scope) || capability.allows(&format!("{UNPROVEN_PREFIX}{scope}"))
+}
+
 /// What a request from a page that is not this server's own keeps of the caller's authority:
 /// scopes in these families and nothing else (ledger
 /// [#880](http://localhost:1060/l/default/item/880)).
@@ -279,8 +291,15 @@ pub fn refusal(capability: &Capability) -> Option<&'static str> {
 /// ★ And a layer binding's mirror ([`crate::layer::MIRROR_PRINCIPAL_PREFIX`], ledger
 /// [#1190](http://localhost:1060/l/default/item/1190)): this process's own actor, minted by no
 /// door, so no caller at any door can write as it.
-pub const PRINCIPAL_PREFIXES: [&str; 4] = [
+///
+/// ★ And a person ([`crate::identity::PERSON_IRI_PREFIX`], ledger
+/// [#4305](http://localhost:1062/l/default/item/4305)), which the item page renders as that
+/// person's label exactly as it renders a passkey: so it must not be writable as plain text
+/// either, or `urn:iki:gonk:person:id:<someone's id>` typed by an anonymous caller would read
+/// as that person.
+pub const PRINCIPAL_PREFIXES: [&str; 5] = [
     crate::identity::PASSKEY_IRI_PREFIX,
+    crate::identity::PERSON_IRI_PREFIX,
     crate::quic::CLIENT_IRI_PREFIX,
     crate::quic::LEGACY_CLIENT_IRI_PREFIX,
     crate::layer::MIRROR_PRINCIPAL_PREFIX,
@@ -293,6 +312,8 @@ pub const PRINCIPAL_PREFIXES: [&str; 4] = [
 /// use ikigai_gonk::admit::is_principal_iri;
 /// assert!(is_principal_iri("urn:iki:gonk:passkey:Q1JFRC1CUklBTg"));
 /// assert!(is_principal_iri(" URN:IKI:GONK:PASSKEY:x"));
+/// assert!(is_principal_iri("urn:iki:gonk:person:id:mSR27WSXo2kx"));
+/// assert!(is_principal_iri(" URN:IKI:GONK:PERSON:ID:x"));
 /// assert!(is_principal_iri("urn:iki:host:gonk:client:ab12"));
 /// // The old spelling, recognized for ever: see `PRINCIPAL_PREFIXES`.
 /// assert!(is_principal_iri("urn:iki:gonk:client:ab12"));
@@ -386,6 +407,7 @@ pub fn principal(door: Door, capability: &Capability) -> Option<String> {
 ///     stamp(&Invocation::detached(&request, &bindings, &cap))
 /// };
 /// assert_eq!(kind(Some("urn:iki:gonk:passkey:Q1JFRC1CUklBTg")), ClaimKind::Person);
+/// assert_eq!(kind(Some("urn:iki:gonk:person:id:mSR27WSXo2kx")), ClaimKind::Person);
 /// assert_eq!(kind(Some("urn:iki:host:gonk:client:6f1c")), ClaimKind::Machine);
 /// assert_eq!(kind(Some("urn:iki:gonk:client:6f1c")), ClaimKind::Machine);
 /// assert_eq!(kind(None), ClaimKind::Machine);
@@ -397,16 +419,24 @@ pub fn claim_kind() -> ikigai_ledger::claim::ClaimKindStamper {
             .principal()
             .filter(|p| p.starts_with(crate::layer::MIRROR_PRINCIPAL_PREFIX))
         {
+            // optional-arg: deliberate: this infallible stamp cannot grant person attribution without a readable holder.
             let holder = inv.inline_str("content").unwrap_or_default().trim();
             return crate::layer::kind_for(mirror, holder);
         }
         let person = match inv.request.args.get(PRINCIPAL_ARG) {
             Some(ArgRef::Inline(bytes)) => std::str::from_utf8(bytes).is_ok_and(|p| {
-                let prefix = crate::identity::PASSKEY_IRI_PREFIX;
                 let p = p.trim();
-                p.len() > prefix.len()
-                    && p.is_char_boundary(prefix.len())
-                    && p[..prefix.len()].eq_ignore_ascii_case(prefix)
+                // A passkey, or the person several passkeys name (ledger #4305).
+                [
+                    crate::identity::PASSKEY_IRI_PREFIX,
+                    crate::identity::PERSON_IRI_PREFIX,
+                ]
+                .iter()
+                .any(|prefix| {
+                    p.len() > prefix.len()
+                        && p.is_char_boundary(prefix.len())
+                        && p[..prefix.len()].eq_ignore_ascii_case(prefix)
+                })
             }),
             _ => false,
         };
@@ -597,6 +627,14 @@ pub const RAW_READ_IDS: [&str; 10] = [
     "sparql-describe",
 ];
 
+/// The id of a tenant's whole-graph export, [`crate::backup::EXPORT_GRAPH`] (ledger
+/// [#3649](http://localhost:1062/l/default/item/3649)). It reads one graph by the caller's
+/// store token as the [`RAW_READ_IDS`] doors do, so rule 6 holds it exactly as it holds them,
+/// and it is the one read whose answer this overlay hands on as a STREAM at a network door
+/// (the overlay's `invoke_body`): collecting it would bound it at the run's byte budget, which
+/// is the bound it exists to get past.
+pub const EXPORT_ID: &str = "gonk-export-graph";
+
 /// Whether the endpoint described as `id` reads graphs by the caller's store tokens: a
 /// [`RAW_READ_IDS`] door, or a family whose steps do so in sub-requests inside the hub, where
 /// this overlay cannot see them. That is a plan (`plan-eval`), a script (`script-…`, its id
@@ -610,11 +648,13 @@ pub const RAW_READ_IDS: [&str; 10] = [
 /// assert!(is_raw_read("plan-eval"));
 /// assert!(is_raw_read("script-triage-result"));
 /// assert!(is_raw_read("nl-sparql-check"));
+/// assert!(is_raw_read("gonk-export-graph"));
 /// assert!(!is_raw_read("gonk-ledger"));
 /// assert!(!is_raw_read("store-graph-update"), "rule 4's");
 /// ```
 pub fn is_raw_read(id: &str) -> bool {
     RAW_READ_IDS.contains(&id)
+        || id == EXPORT_ID
         || id == "plan-eval"
         || id == "script"
         || id.starts_with("script-")
@@ -732,7 +772,7 @@ pub fn raw_read_scopes(capability: &Capability) -> Option<Vec<String>> {
 /// assert!(raw_read_refusal(&select(acme), "gonk-ledger", &closer).is_none());
 /// ```
 pub fn raw_read_refusal(request: &Request, id: &str, capability: &Capability) -> Option<String> {
-    if !RAW_READ_IDS.contains(&id) {
+    if !(RAW_READ_IDS.contains(&id) || id == EXPORT_ID) {
         return None;
     }
     let Some(ArgRef::Inline(bytes)) = request.args.get("graph") else {
@@ -958,23 +998,9 @@ struct Admitted {
 }
 
 impl Admitted {
-    /// Answer this invocation's request under its capability, or one level down under the
-    /// narrower one rule 5 found.
-    async fn answer(
-        &self,
-        inv: &Invocation<'_>,
-        narrowed: Option<Vec<String>>,
-    ) -> Result<Representation> {
-        match narrowed {
-            None => self.inner.invoke(inv).await,
-            Some(scopes) => inv.issue_attenuated(inv.request.clone(), scopes).await,
-        }
-    }
-}
-
-#[async_trait]
-impl Endpoint for Admitted {
-    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+    /// Rules 1, 5 and 6 for `inv`, every one a request's reads go through: refused, or the
+    /// scopes to answer it under when a rule narrowed them (`None`: as it arrived).
+    fn admit_read(&self, inv: &Invocation<'_>) -> Result<Option<Vec<String>>> {
         // A sub-request is the work of a request this already admitted, under the same
         // capability; the door's refusals and the author rule are about what arrived at it.
         let arrived = inv.depth() == 0;
@@ -999,7 +1025,7 @@ impl Endpoint for Admitted {
         // ★ Rule 6, at EVERY depth like the raw-write rule: a page's own sub-request reaches the
         // store through this overlay. A call rule 5 narrowed comes back through here at the
         // next depth, under the narrower capability, and is judged then.
-        let narrowed = match narrowed {
+        Ok(match narrowed {
             None if raw_read_applies(self.inner.name(), inv) => {
                 if let Some(why) = raw_read_refusal(inv.request, self.inner.name(), inv.capability)
                 {
@@ -1008,11 +1034,33 @@ impl Endpoint for Admitted {
                 raw_read_scopes(inv.capability)
             }
             narrowed => narrowed,
-        };
+        })
+    }
+
+    /// Answer this invocation's request under its capability, or one level down under the
+    /// narrower one rule 5 found.
+    async fn answer(
+        &self,
+        inv: &Invocation<'_>,
+        narrowed: Option<Vec<String>>,
+    ) -> Result<Representation> {
+        match narrowed {
+            None => self.inner.invoke(inv).await,
+            Some(scopes) => inv.issue_attenuated(inv.request.clone(), scopes).await,
+        }
+    }
+}
+
+#[async_trait]
+impl Endpoint for Admitted {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        let narrowed = self.admit_read(inv)?;
         if !inv.request.verb.is_mutating() {
             let answer = self.answer(inv, narrowed).await;
-            return foreign_page_explained(answer, arrived, inv.capability);
+            return foreign_page_explained(answer, inv.depth() == 0, inv.capability);
         }
+        let arrived = inv.depth() == 0;
+        let network = self.door != Door::Socket;
         // ★ At EVERY depth, unlike the checks around it (ledger #878). Nothing inside a door
         // kernel has a reason to write the store raw — the ledger's own `graph-update`s run
         // inside the hub, out of this overlay's sight — so a raw write that reaches this point
@@ -1049,6 +1097,25 @@ impl Endpoint for Admitted {
             let answer = self.inner.invoke_body(inv).await;
             return foreign_page_explained(answer, inv.depth() == 0, inv.capability);
         }
+        // ★ A graph export (ledger #3649) is judged by every rule a read is, and then streamed
+        // at any door, under the capability those rules leave it. A call a rule NARROWED is
+        // NOT re-issued as `invoke` does (core offers no attenuated body issue, so that path
+        // collects, and an owner's or a worker's export, whose grants rule 6 always narrows,
+        // would be refused past the run's byte budget). It is judged here as the next depth
+        // would judge it, and streamed under the narrower capability: the export reads only
+        // the one graph it names, by that capability's token, and issues no sub-request, so
+        // an invocation detached from the kernel loses it nothing.
+        if self.inner.name() == EXPORT_ID && !inv.request.verb.is_mutating() {
+            let answer = match self.admit_read(inv)? {
+                None => self.inner.invoke_body(inv).await,
+                Some(scopes) => {
+                    let narrowed = narrowed_for_export(inv, scopes)?;
+                    let detached = Invocation::detached(inv.request, inv.bindings, &narrowed);
+                    self.inner.invoke_body(&detached).await
+                }
+            };
+            return foreign_page_explained(answer, inv.depth() == 0, inv.capability);
+        }
         self.invoke(inv).await.map(Representation::into_body)
     }
 
@@ -1067,6 +1134,31 @@ impl Endpoint for Admitted {
     fn confinement(&self) -> Option<Topology> {
         self.inner.confinement()
     }
+}
+
+/// The capability a graph export a rule narrowed to `scopes` is streamed under: those scopes,
+/// judged by rule 6 as a re-issued call would be at the next depth (refused when the narrower
+/// capability may not read the graph raw, its hidden tokens taken away), and refused when it
+/// no longer holds the read of the graph the export names. The export checks that read again
+/// itself; this says it at the door, before a slot is taken.
+fn narrowed_for_export(inv: &Invocation<'_>, scopes: Vec<String>) -> Result<Capability> {
+    let narrowed = inv.capability.attenuate(scopes);
+    if let Some(why) = raw_read_refusal(inv.request, EXPORT_ID, &narrowed) {
+        return Err(Error::Denied(why.into()));
+    }
+    let narrowed = match raw_read_scopes(&narrowed) {
+        Some(kept) => narrowed.attenuate(kept),
+        None => narrowed,
+    };
+    let graph = inv.inline_str("graph")?;
+    let token = ikigai_store::cap_read_graph(graph);
+    if !(narrowed.allows(&token) || narrowed.allows(ikigai_store::CAP_READ)) {
+        return Err(Error::Denied(
+            format!("exporting {graph} needs {token}, which this client's grant no longer holds")
+                .into(),
+        ));
+    }
+    Ok(narrowed)
 }
 
 /// Whether rule 6 reads this request: below root, on a door or family that reads graphs raw. A

@@ -7,6 +7,8 @@ const root = Deno.args[0] ?? "target/focus-site";
 const shell = await Deno.readTextFile(`${root}/static/shell.js`);
 const htmx = await Deno.readTextFile(`${root}/static/htmx.min.js`);
 const gonk = await Deno.readTextFile(`${root}/static/gonk.js`);
+// The proof client gonk.js uses, loaded before it (ledger #4577).
+const proof = await Deno.readTextFile(`${root}/static/proof.js`);
 const browser = await chromium.launch();
 try {
   // Check the shared shell alone too: gonk must not mask a regression in its dependency.
@@ -19,6 +21,7 @@ try {
       const scripts = {
         "/shell.js": shell,
         "/htmx.js": htmx,
+        "/proof.js": proof,
         "/gonk.js": gonk,
       };
       if (path in scripts) {
@@ -37,7 +40,7 @@ try {
         contentType: "text/html",
         body: `<!doctype html>
         <html><head><script src="/shell.js"></script><script src="/htmx.js"></script>
-        ${own ? '<script src="/gonk.js"></script>' : ""}</head><body>
+        ${own ? '<script src="/proof.js"></script><script src="/gonk.js"></script>' : ""}</head><body>
         <div id="status" role="status"></div>
         <span id="badge" data-ui-quiet hx-get="/poll" hx-trigger="every 200ms">Count</span>
         <main id="main" style="height:4000px"><h1>Reading a ledger</h1></main>

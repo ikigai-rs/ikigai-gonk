@@ -87,6 +87,8 @@
             <!-- Without defer, so the theme is on <html> before the first paint (D14). -->
             <script src="/static/shell.js"></script>
             <script src="/static/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" defer="defer"></script>
+            <!-- Ledger #4577: the proof-of-possession client gonk.js and workspace.js share. -->
+            <script src="/static/proof.js" defer="defer"></script>
             <script src="/static/gonk.js" defer="defer"></script>
             <!-- Ledger #3379: the deployment's own stylesheets and scripts (src/page_assets.rs),
                  LAST in the head, so a stylesheet wins a tie and a script, deferred after gonk.js,
@@ -124,7 +126,8 @@
                 <xsl:apply-templates select="view:withheld"/>
                 <span id="auth-who" class="who" hidden="hidden"></span>
                 <button id="auth-login" type="button" class="quiet" hidden="hidden">Sign in with passkey</button>
-                <button id="auth-logout" type="button" class="quiet" hidden="hidden">Sign out</button>
+                <button id="auth-reassert" type="button" class="quiet" hidden="hidden">Reopen writes with passkey</button>
+                <button id="auth-logout" type="button" class="quiet" hidden="hidden">Sign out on all devices</button>
                 <a id="auth-localhost" class="note" hidden="hidden">Passkeys need localhost</a>
               </div>
               <!-- ikigai-ui's theme chooser: src/render.rs::render puts its markup here. -->
@@ -168,6 +171,10 @@
                  Harness page's filtered rules (ledger #3787). Or what a form's POST did, when the
                  page it answers with says (an inquiry action, ledger #3695). Empty otherwise. -->
             <div id="status" class="flash-area" role="status" aria-live="polite"><xsl:choose><xsl:when test="@status-message"><p><xsl:attribute name="class">flash <xsl:value-of select="@status-kind"/></xsl:attribute><xsl:value-of select="@status-message"/></p></xsl:when><xsl:when test="@page-status != ''"><p class="flash"><xsl:if test="@page-status-announce = 'true'"><xsl:attribute name="data-announce"></xsl:attribute></xsl:if><xsl:value-of select="@page-status"/></p></xsl:when></xsl:choose></div>
+            <!-- ★ Ledger #4543: a signed-in write is signed by the page's script with the key the
+                 sign-in bound, so with script off a form's change is refused. Said here, before
+                 anyone submits, never left to a silent failure. -->
+            <noscript><p class="note">Changes need this page's script: with script off, you can read every page, and a form that changes anything will not save.</p></noscript>
             <main id="main">
               <xsl:call-template name="body"/>
             </main>
@@ -196,7 +203,7 @@
        Plain text with no script, since the command works without one. web/gonk.js points the
        sign-in buttons at it and takes it down once an invite link is open or a passkey exists. -->
   <xsl:template match="view:first-passkey">
-    <p id="first-passkey" class="first-passkey">No passkey is enrolled on this server yet, so signing in cannot work. First, where this server runs, run <code><xsl:value-of select="@command"/></code>, then open the link it prints in a browser on that machine.</p>
+    <p id="first-passkey" class="first-passkey">No passkey is enrolled on this server yet, so signing in cannot work. First, where this server runs, run <code><xsl:value-of select="@command"/></code>, then open the link it prints. The localhost link works in a browser on that machine; when a public origin is configured, the public link it also prints works from any browser.</p>
   </xsl:template>
 
   <!-- The header's ledger picker (ledger #1888, src/web.rs::ledger_menu). Every value here is
@@ -357,6 +364,23 @@
       <xsl:if test="@current = 'true'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>
       <xsl:value-of select="@name"/>
     </option>
+  </xsl:template>
+
+  <!-- Ledger #4130: under a search, the order the ledger's word index can give, as a link
+       that says what it does; or, when the index cannot answer, a sentence that says so. -->
+  <xsl:template match="view:relevance">
+    <p class="relevance">
+      <a hx-target="#ledger" hx-swap="outerHTML">
+        <xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>
+        <xsl:attribute name="hx-get"><xsl:value-of select="@items-url"/></xsl:attribute>
+        <xsl:attribute name="hx-push-url"><xsl:value-of select="@href"/></xsl:attribute>
+        <xsl:value-of select="."/>
+      </a>
+    </p>
+  </xsl:template>
+
+  <xsl:template match="view:relevance-off">
+    <p class="note relevance-off"><xsl:value-of select="."/></p>
   </xsl:template>
 
   <xsl:template match="view:flash">
@@ -1023,7 +1047,7 @@
   <!-- /feed (ledger #3285): every feed the identity reads. Plain forms, so Subscribe and a saved
        filter work with no script, and the answer is the page with what changed said above it. -->
   <xsl:template name="feed">
-    <section class="panel layers" aria-labelledby="feeds-title">
+    <section id="feeds" class="panel layers" aria-labelledby="feeds-title">
       <h1 id="feeds-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:signin"/>
       <div id="layers-banner"><xsl:apply-templates select="view:notice"/></div>
@@ -1134,7 +1158,7 @@
        the verdict at its top, so it works the same without a script. A caller without the
        token gets no forms at all, not disabled ones. -->
   <xsl:template name="views">
-    <section class="panel views" aria-labelledby="views-title">
+    <section id="views" class="panel views" aria-labelledby="views-title">
       <h1 id="views-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:flash" mode="announce"/>
       <p class="note"><xsl:value-of select="@intro"/></p>
@@ -1307,7 +1331,7 @@
        header menu's order, with the counts the ledger itself answers. A count the caller may
        not read says so in words rather than showing a number it does not have. -->
   <xsl:template name="ledgers">
-    <section class="panel ledgers-index" aria-labelledby="ledgers-title">
+    <section id="ledgers-index" class="panel ledgers-index" aria-labelledby="ledgers-title">
       <h1 id="ledgers-title"><xsl:value-of select="@title"/></h1>
       <p class="note"><xsl:value-of select="@count"/></p>
       <div class="table-wrap">
@@ -1350,6 +1374,8 @@
       <xsl:attribute name="data-panel-href"><xsl:value-of select="@panel-href"/></xsl:attribute>
       <xsl:attribute name="data-title">Dashboard: <xsl:value-of select="@label"/> · gonk</xsl:attribute>
       <xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>
+      <!-- Ledger #4731: this tab's asks carry the proof of possession web/gonk.js signs. -->
+      <xsl:if test="@proof = 'true'"><xsl:attribute name="data-proof"></xsl:attribute></xsl:if>
       <xsl:value-of select="@label"/>
     </a>
   </xsl:template>
@@ -1359,6 +1385,7 @@
       <xsl:attribute name="id">dashboard-panel-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:attribute name="aria-labelledby">dashboard-tab-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:if test="@current != 'true'"><xsl:attribute name="hidden">hidden</xsl:attribute></xsl:if>
+      <xsl:if test="@proof = 'true'"><xsl:attribute name="data-proof"></xsl:attribute></xsl:if>
       <xsl:apply-templates select="view:slot"/>
     </section>
   </xsl:template>
@@ -1531,7 +1558,7 @@
   <!-- A repository's harness (ledger #3721, src/harness.rs): the intro, a sign-in for a caller
        whose grant reads no repository, and the body src/harness.rs draws into the slot. -->
   <xsl:template name="harness">
-    <section class="panel harness" aria-labelledby="harness-title">
+    <section id="harness" class="panel harness" aria-labelledby="harness-title">
       <h1 id="harness-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -1545,7 +1572,7 @@
        spam view's day, and the view's body, which ikigai-inquiry draws and src/inquiry.rs
        splices into the slot. Unconfigured, the line to add instead. -->
   <xsl:template name="inquiry">
-    <section class="panel inquiry" aria-labelledby="inquiry-title">
+    <section id="inquiry" class="panel inquiry" aria-labelledby="inquiry-title">
       <h1 id="inquiry-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -1576,7 +1603,7 @@
   </xsl:template>
 
   <xsl:template name="roots">
-    <section class="panel roots" aria-labelledby="roots-title">
+    <section id="roots" class="panel roots" aria-labelledby="roots-title">
       <h1 id="roots-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -2625,6 +2652,11 @@
 
   <xsl:template name="ledger">
     <section id="ledger" class="ledger">
+      <!-- The token this part answers to (ledger #4682): a named view of this page
+           (`/view/{name}`) is redrawn by it, as the page at its own address is. -->
+      <xsl:if test="@ledger != ''">
+        <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      </xsl:if>
       <header class="ledger-head">
         <h1><xsl:value-of select="@title"/></h1>
         <xsl:apply-templates select="view:union"/>
@@ -2655,6 +2687,12 @@
             </input>
           </div>
           <div class="search-field">
+            <label for="search-phrase">Exact phrase in the title</label>
+            <input id="search-phrase" type="search" name="phrase" aria-describedby="search-phrase-help">
+              <xsl:attribute name="value"><xsl:value-of select="@phrase"/></xsl:attribute>
+            </input>
+          </div>
+          <div class="search-field">
             <label for="search-labels">Labels (all must match)</label>
             <input id="search-labels" name="labels" type="text" aria-describedby="label-filter-help">
               <xsl:attribute name="value"><xsl:value-of select="@labels"/></xsl:attribute>
@@ -2678,8 +2716,10 @@
           <p id="search-text-help" class="note">Enter an item number, such as 42 or #42, to go to that item.</p>
           <p id="label-filter-help" class="note">Separate labels with commas.</p>
           <p id="priority-filter-help" class="note">Separate priorities with commas: 0, 1, 2, 3, 4 or none (unset).</p>
-          <p id="sort-filter-help" class="note">Separate sort keys with commas: priority, created, modified, number or landing. Prefix a key with - for descending order. Default: -modified.</p>
+          <p id="search-phrase-help" class="note">The words must appear in this order, next to each other. Case does not matter.</p>
+          <p id="sort-filter-help" class="note">Separate sort keys with commas: priority, created, modified, number or landing. Prefix a key with - for descending order. Default: -modified. With a search or a phrase, enter relevance by itself for the most relevant items first.</p>
         </form>
+        <xsl:apply-templates select="view:relevance | view:relevance-off"/>
       </header>
       <xsl:apply-templates select="view:project-views"/>
       <xsl:apply-templates select="view:save-filter"/>
@@ -2730,7 +2770,12 @@
            apart from this shell (ledger #519), so the shell holds none of them and the
            count is the Rust side's (`web::Count`), evaluated once. -->
       <xsl:if test="@has-rows = 'false'">
-        <p class="empty">No items match.</p>
+        <!-- Ledger #4130: a refused "most relevant" order lists nothing, and says why rather
+             than "No items match", which would be false. -->
+        <xsl:choose>
+          <xsl:when test="@refused != ''"><p class="empty"><xsl:value-of select="@count"/></p></xsl:when>
+          <xsl:otherwise><p class="empty">No items match.</p></xsl:otherwise>
+        </xsl:choose>
       </xsl:if>
       <!-- ⚠ What this page rendered and what the filter MATCHED are different numbers, and
            the page says both: a listing that reports its own length as the total is the
@@ -2985,7 +3030,7 @@
 
   <!-- Ledger #1617: the configured lifecycle, with counts from the viewer's ledger. -->
   <xsl:template match="view:lifecycle">
-    <section class="panel lifecycle" aria-labelledby="lifecycle-title">
+    <section id="lifecycle" class="panel lifecycle" aria-labelledby="lifecycle-title">
       <p class="crumbs"><a><xsl:attribute name="href"><xsl:value-of select="@ledger-href"/></xsl:attribute><xsl:value-of select="@ledger"/></a></p>
       <h1 id="lifecycle-title"><xsl:value-of select="@name"/><xsl:text> lifecycle</xsl:text></h1>
       <p class="note"><xsl:value-of select="view:summary"/></p>
@@ -3056,6 +3101,65 @@
     </div>
   </xsl:template>
 
+  <xsl:template match="view:sessions">
+    <section class="panel sessions" aria-labelledby="sessions-title">
+      <h2 id="sessions-title">Agent sessions</h2>
+      <xsl:choose>
+        <xsl:when test="@refused"><p class="note"><xsl:value-of select="@refused"/></p></xsl:when>
+        <xsl:otherwise>
+          <p class="note">
+            <xsl:value-of select="@count"/>
+            <xsl:text>, newest first, as each agent reported it when it handed the item back. A field the agent did not report reads “not reported”. Times are UTC.</xsl:text>
+          </p>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="sessions-table-title">
+            <table class="sessions-table">
+              <caption id="sessions-table-title">Agent sessions on this item, one row each, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Session</th>
+                  <th scope="col">Recorded</th>
+                  <th scope="col">Machine</th>
+                  <th scope="col">Harness</th>
+                  <th scope="col">Model</th>
+                  <th scope="col">Exit status</th>
+                  <th scope="col">Wall-clock time</th>
+                  <th scope="col">Turns</th>
+                  <th scope="col">Input tokens</th>
+                  <th scope="col">Cached input tokens</th>
+                  <th scope="col">Cache creation tokens</th>
+                  <th scope="col">Output tokens</th>
+                </tr>
+              </thead>
+              <tbody>
+                <xsl:for-each select="view:session">
+                  <tr>
+                    <th scope="row"><code><xsl:value-of select="@id"/></code></th>
+                    <td>
+                      <xsl:choose>
+                        <xsl:when test="@datetime != ''"><time datetime="{@datetime}"><xsl:value-of select="@recorded"/></time></xsl:when>
+                        <xsl:otherwise><xsl:value-of select="@recorded"/></xsl:otherwise>
+                      </xsl:choose>
+                    </td>
+                    <td><xsl:value-of select="@machine"/></td>
+                    <td><xsl:value-of select="@harness"/></td>
+                    <td><xsl:value-of select="@model"/></td>
+                    <td class="num"><xsl:value-of select="@exit"/></td>
+                    <td class="num"><xsl:value-of select="@wall-clock"/></td>
+                    <td class="num"><xsl:value-of select="@turns"/></td>
+                    <td class="num"><xsl:value-of select="@input"/></td>
+                    <td class="num"><xsl:value-of select="@cached-input"/></td>
+                    <td class="num"><xsl:value-of select="@cache-creation"/></td>
+                    <td class="num"><xsl:value-of select="@output"/></td>
+                  </tr>
+                </xsl:for-each>
+              </tbody>
+            </table>
+          </div>
+        </xsl:otherwise>
+      </xsl:choose>
+    </section>
+  </xsl:template>
+
   <xsl:template name="item">
     <article id="item" class="item-page">
       <xsl:apply-templates select="view:flash"/>
@@ -3092,6 +3196,10 @@
           </ul>
         </section>
       </xsl:if>
+      <!-- Ledger #3024: the item's agent sessions, raw, as the ledger's item:{id}:sessions face
+           holds them (src/web.rs::item_sessions). Nothing totaled or priced; a field the
+           harness did not report reads "not reported", never 0. -->
+      <xsl:apply-templates select="view:sessions"/>
       <section class="panel comments" aria-labelledby="comments-title">
         <h2 id="comments-title">Comments</h2>
         <xsl:if test="count(rdf:RDF/ledger:Comment) = 0"><p class="empty">No comments yet.</p></xsl:if>

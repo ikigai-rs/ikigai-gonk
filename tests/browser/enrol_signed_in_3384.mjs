@@ -10,12 +10,14 @@ import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
 
 const gonk = await Deno.readTextFile(new URL("../../web/gonk.js", import.meta.url));
+// The proof client gonk.js uses, loaded before it as gonk's pages load it (ledger #4577).
+const proof = await Deno.readTextFile(new URL("../../web/proof.js", import.meta.url));
 const PAGE = `<!doctype html><html lang="en"><head><title>gonk</title>
-<script src="/gonk.js" defer></script></head><body>
+<script src="/proof.js" defer></script><script src="/gonk.js" defer></script></head><body>
 <header><div id="auth" class="auth">
   <span id="auth-who" class="who" hidden="hidden"></span>
   <button id="auth-login" type="button" hidden="hidden">Sign in with passkey</button>
-  <button id="auth-logout" type="button" hidden="hidden">Sign out</button>
+  <button id="auth-logout" type="button" hidden="hidden">Sign out on all devices</button>
   <a id="auth-localhost" hidden="hidden">Passkeys need localhost</a>
 </div></header>
 <section id="enrol" hidden="hidden"><form id="enrol-form">
@@ -24,6 +26,11 @@ const PAGE = `<!doctype html><html lang="en"><head><title>gonk</title>
 </form></section>
 <div id="status" role="status" aria-live="polite"></div>
 <main id="main"><h1>Ledger</h1></main></body></html>`;
+
+// The session cookie as gonk's server sets and clears it (src/identity.rs, ledger #1591).
+const COOKIE = { name: "gonk_session", httpOnly: true, sameSite: "Strict" };
+const CLEAR = "gonk_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+const sessionOf = (headers) => /(?:^|;\s*)gonk_session=([^;]*)/.exec(headers.cookie ?? "")?.[1] ?? "";
 
 const browser = await chromium.launch();
 let failures = 0;
@@ -59,25 +66,29 @@ async function open({ signedIn, taken = [] }) {
     };
   });
   if (signedIn) {
-    await context.addCookies([{ name: "gonk_session", value: "old-token", url: "http://localhost:9/" }]);
+    // HttpOnly, as gonk sets it (ledger #1591): the page's script can neither read nor write it.
+    await context.addCookies([{ ...COOKIE, value: "old-token", url: "http://localhost:9/" }]);
   }
-  await page.route("http://localhost:9/**", (route) => {
+  await page.route("http://localhost:9/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.postData() ?? "";
-    calls.push({ path, body });
-    const json = (status, value) =>
-      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
+    const token = sessionOf(await req.allHeaders());
+    calls.push({ path, body, token });
+    const json = (status, value, headers = {}) =>
+      route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(value) });
     switch (path) {
+      case "/proof.js":
+        return route.fulfill({ contentType: "text/javascript", body: proof });
       case "/gonk.js":
         return route.fulfill({ contentType: "text/javascript", body: gonk });
       case "/auth/session":
-        return sessions.has(body)
-          ? json(200, { label: "old laptop", grant: "reader" })
-          : route.fulfill({ status: 401, body: "no session" });
+        // As the server's GET answers it (ledger #4443): `{}`, not an error, signed out.
+        if (req.method() !== "GET") return route.fulfill({ status: 405, body: "the page asks with a GET" });
+        return json(200, sessions.has(token) ? { label: "old laptop", grant: "reader" } : {});
       case "/auth/logout":
-        sessions.delete(body);
-        return json(200, {});
+        sessions.delete(token);
+        return json(200, {}, { "Set-Cookie": CLEAR });
       case "/auth/register-options": {
         const label = JSON.parse(body || "{}").label;
         if (taken.includes(label)) {
@@ -107,7 +118,7 @@ const state = (page) =>
     login: !document.getElementById("auth-login").hidden,
     logout: !document.getElementById("auth-logout").hidden,
     who: document.getElementById("auth-who").hidden ? "" : document.getElementById("auth-who").textContent,
-    cookie: document.cookie,
+    script: document.cookie,
     creates: window.creates,
   }));
 
@@ -117,9 +128,11 @@ await check("a passkey created while signed in ends the old session and focuses 
   await page.click("#enrol-form button");
   await page.waitForFunction(() => document.getElementById("status").textContent.includes("Passkey created"));
   const s = await state(page);
-  assert.equal(s.cookie, "", "the session cookie is gone");
+  const jar = (await context.cookies()).filter((c) => c.name === "gonk_session");
+  assert.deepEqual(jar, [], "the session cookie is gone");
+  assert.equal(s.script, "", "the page's script never saw it");
   assert.equal(sessions.size, 0, "the server was told: the old session is ended there too");
-  assert.ok(calls.some((c) => c.path === "/auth/logout" && c.body === "old-token"));
+  assert.ok(calls.some((c) => c.path === "/auth/logout" && c.token === "old-token"));
   assert.equal(s.logout, false, "no Sign out left for a session that is over");
   assert.equal(s.who, "", "no 'Signed in as' the old passkey");
   assert.equal(s.login, true);

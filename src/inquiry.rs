@@ -439,6 +439,8 @@ impl Door for PersonWrites {
 /// actions posting under that view's base) over the same confined door.
 pub struct Inquiry {
     owner: String,
+    /// The five layers' names, for the pages' revision token (ledger #4682).
+    layers: Vec<String>,
     pending: Kernel,
     spam: Kernel,
 }
@@ -476,8 +478,16 @@ impl Inquiry {
                 vec![Arc::new(client), Arc::new(DoorSpace(Arc::clone(&door)))];
             Kernel::new(Arc::new(Fallback::new(spaces))).with_clock(Arc::new(SystemClock))
         };
+        let names = vec![
+            layers.inquiry.clone(),
+            layers.spam.clone(),
+            layers.holding.clone(),
+            layers.examples.clone(),
+            layers.intents.clone(),
+        ];
         Ok(Arc::new(Inquiry {
             owner: owner.to_string(),
+            layers: names,
             pending: kernel(View::Pending),
             spam: kernel(View::Spam),
         }))
@@ -697,6 +707,18 @@ fn not_configured(web: &Web, inv: &Invocation<'_>, view: View) -> Result<Represe
     )
 }
 
+fn spam_day(inv: &Invocation<'_>, view: View) -> Result<Option<String>> {
+    let day = crate::web::optional_nonblank(inv, "day")?;
+    match day {
+        Some(day) if !is_day(&day) => Err(Error::InvalidArgument {
+            name: "day".to_string(),
+            detail: "expected a day in YYYY-MM-DD format".to_string(),
+        }),
+        day if view == View::Spam => Ok(day),
+        _ => Ok(None),
+    }
+}
+
 fn view_binding(inv: &Invocation<'_>) -> Result<View> {
     let name = web::binding(inv, "view")?;
     view_of(&name).ok_or_else(|| {
@@ -704,14 +726,6 @@ fn view_binding(inv: &Invocation<'_>) -> Result<View> {
             "no inquiry view `{name}`: the views are pending and spam"
         ))
     })
-}
-
-fn optional_arg(inv: &Invocation<'_>, name: &str) -> Option<String> {
-    inv.inline_str(name)
-        .ok()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
 }
 
 /// Bind the client's pages into the HTTP face's page space. `None` binds them all the same, and
@@ -755,10 +769,7 @@ impl Endpoint for ViewPage {
             return not_configured(&self.web, inv, view);
         };
         inquiry.require(inv.capability, &[Token::Read], "read the inquiries")?;
-        let day = match view {
-            View::Spam => optional_arg(inv, "day"),
-            View::Pending => None,
-        };
+        let day = spam_day(inv, view)?;
         let html = inquiry.view(view, day.as_deref(), inv.capability).await?;
         let (title, body) = parts(&html)?;
         let body = match day_of(&title) {
@@ -817,7 +828,8 @@ impl Endpoint for ActionPost {
             needs(action),
             &format!("{} an inquiry", action.name()),
         )?;
-        let fields = web::form(inv.inline_str("content").unwrap_or_default());
+        let day = spam_day(inv, view)?;
+        let fields = web::form(inv.inline_str("content")?);
         let id = fields
             .get("inquiry")
             .map(String::as_str)
@@ -829,11 +841,6 @@ impl Endpoint for ActionPost {
                 Status { ok: false, message }
             }
             Err(e) => return Err(e),
-        };
-        // Back to the view the button was on: the spam view's buttons carry its day.
-        let day = match view {
-            View::Spam => optional_arg(inv, "day").filter(|d| is_day(d)),
-            View::Pending => None,
         };
         let html = inquiry.view(view, day.as_deref(), inv.capability).await?;
         let (title, body) = parts(&html)?;
@@ -868,6 +875,62 @@ impl Endpoint for ActionPost {
                 )
                 .optional(),
             )
+            .output("text/html")
+    }
+}
+
+// ---------------------------------------------------------------- the pages' revision token
+
+/// The inquiry pages' revision token (ledger #4682, group 6), routed at [`REV_PATH`].
+pub const REV_IRI: &str = "urn:iki:gonk:fragment:rev:inquiry";
+/// Where the HTTP door routes it.
+pub const REV_PATH: &str = "/rev/inquiry";
+
+/// `/rev/inquiry`: the layers' token for `/inquiry` and its two views. The client reads its five
+/// layers through the Layers page's door, and that page's follower keeps this process's copy of
+/// the same layers ([`crate::layers_view::LayersView::mark`]), so the token is each of the five
+/// layers' last feed position there, read from memory under one lock: no door call, nothing
+/// rendered. A layer that copy does not follow contributes `-` and never moves; that page then
+/// catches up on a reload. A caller without [`Token::Read`] is answered `-`.
+pub(crate) struct InquiryRev {
+    /// The Layers pages' view, whose copy is read.
+    pub(crate) views: crate::layers_view::Views,
+    /// The client, for its owner and its layers' names.
+    pub(crate) inquiry: Option<Arc<Inquiry>>,
+}
+
+#[async_trait]
+impl Endpoint for InquiryRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(
+                "a revision answers Source only".to_string(),
+            ));
+        }
+        let rev = match (&self.inquiry, self.views.current()) {
+            (Some(inquiry), Some(view))
+                if inv.capability.allows(&Token::Read.iri(&inquiry.owner)) =>
+            {
+                let names: Vec<&str> = inquiry.layers.iter().map(String::as_str).collect();
+                view.mark(&names)
+            }
+            _ => "-".to_string(),
+        };
+        Ok(crate::web::rev::token(&rev))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-inquiry"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new("gonk-fragment-rev-inquiry")
+            .title("The inquiry pages' revision token")
+            .summary(
+                "One token over the inquiry layers' last feed positions in this server's copy, \
+                 and how often a page should ask. A page redraws only when it changes.",
+            )
+            .verb(Verb::Source)
             .output("text/html")
     }
 }

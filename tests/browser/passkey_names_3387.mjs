@@ -14,12 +14,14 @@ import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
 
 const gonk = await Deno.readTextFile(new URL("../../web/gonk.js", import.meta.url));
+// The proof client gonk.js uses, loaded before it as gonk's pages load it (ledger #4577).
+const proof = await Deno.readTextFile(new URL("../../web/proof.js", import.meta.url));
 const PAGE = `<!doctype html><html lang="en"><head><title>gonk</title>
-<script src="/gonk.js" defer></script></head><body>
+<script src="/proof.js" defer></script><script src="/gonk.js" defer></script></head><body>
 <header><div id="auth" class="auth">
   <span id="auth-who" class="who" hidden="hidden"></span>
   <button id="auth-login" type="button" hidden="hidden">Sign in with passkey</button>
-  <button id="auth-logout" type="button" hidden="hidden">Sign out</button>
+  <button id="auth-logout" type="button" hidden="hidden">Sign out on all devices</button>
   <a id="auth-localhost" hidden="hidden">Passkeys need localhost</a>
 </div></header>
 <section id="enrol" hidden="hidden"><form id="enrol-form">
@@ -28,6 +30,10 @@ const PAGE = `<!doctype html><html lang="en"><head><title>gonk</title>
 </form></section>
 <div id="status" role="status" aria-live="polite"></div>
 <main id="main"><h1>Ledger</h1></main></body></html>`;
+
+// The session cookie as gonk's server sets and clears it (src/identity.rs, ledger #1591).
+const CLEAR = "gonk_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+const sessionOf = (headers) => /(?:^|;\s*)gonk_session=([^;]*)/.exec(headers.cookie ?? "")?.[1] ?? "";
 
 const browser = await chromium.launch();
 let failures = 0;
@@ -77,20 +83,23 @@ async function open({ signal, hash = "", grant = "owner-viewer", label = "laptop
       },
     });
   }, signal);
-  await page.route("http://localhost:9/**", (route) => {
+  await page.route("http://localhost:9/**", async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.postData() ?? "";
-    calls.push({ path, body });
-    const json = (status, value) =>
-      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
+    const token = sessionOf(await req.allHeaders());
+    calls.push({ path, body, token });
+    const json = (status, value, headers = {}) =>
+      route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(value) });
     switch (path) {
+      case "/proof.js":
+        return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: proof });
       case "/gonk.js":
         return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: gonk }); // as gonk serves it
       case "/auth/session":
-        return body === "tok"
-          ? json(200, { label, grant, scopes: [], seconds: 60 })
-          : route.fulfill({ status: 401, body: "no session" });
+        // As the server's GET answers it (ledger #4443): `{}`, not an error, signed out.
+        if (req.method() !== "GET") return route.fulfill({ status: 405, body: "the page asks with a GET" });
+        return json(200, token === "tok" ? { label, grant, scopes: [], seconds: 60 } : {});
       case "/auth/register-options":
         return json(200, { challenge: "Y2hhbGxlbmdl", rpId: "localhost", grant });
       case "/auth/register":
@@ -98,7 +107,10 @@ async function open({ signal, hash = "", grant = "owner-viewer", label = "laptop
       case "/auth/login-options":
         return json(200, { challenge: "Y2hhbGxlbmdl", rpId: "localhost" });
       case "/auth/login":
-        return json(200, { session: "tok", seconds: 60, label, grant });
+        // The server's answer: the session rides only in the HttpOnly cookie.
+        return json(200, { seconds: 60, label, grant }, {
+          "Set-Cookie": "gonk_session=tok; Path=/; HttpOnly; SameSite=Strict; Max-Age=60",
+        });
       default:
         return route.fulfill({ contentType: "text/html", body: PAGE });
     }
@@ -192,8 +204,9 @@ await check("without the signal a sign-in completes as before, silently", async 
   await reloaded;
   await page.waitForFunction(() => !document.getElementById("auth-who").hidden);
   const cookies = await context.cookies();
-  assert.ok(cookies.some((c) => c.name === "gonk_session" && c.value === "tok"), "signed in");
-  assert.ok(calls.some((c) => c.path === "/auth/session" && c.body === "tok"), "the reloaded page asked as the new session");
+  assert.ok(cookies.some((c) => c.name === "gonk_session" && c.value === "tok" && c.httpOnly), "signed in, HttpOnly");
+  assert.equal(await page.evaluate(() => document.cookie), "", "the page's script never sees the token");
+  assert.ok(calls.some((c) => c.path === "/auth/session" && c.token === "tok"), "the reloaded page asked as the new session");
   assert.equal(await page.evaluate(() => document.getElementById("status").textContent), "");
   assert.deepEqual(errors, []);
   await context.close();
@@ -211,8 +224,9 @@ await check("a signal that rejects does not stop the sign-in", async () => {
   await reloaded;
   await page.waitForFunction(() => !document.getElementById("auth-who").hidden);
   const cookies = await context.cookies();
-  assert.ok(cookies.some((c) => c.name === "gonk_session" && c.value === "tok"), "signed in");
-  assert.ok(calls.some((c) => c.path === "/auth/session" && c.body === "tok"), "the reloaded page asked as the new session");
+  assert.ok(cookies.some((c) => c.name === "gonk_session" && c.value === "tok" && c.httpOnly), "signed in, HttpOnly");
+  assert.equal(await page.evaluate(() => document.cookie), "", "the page's script never sees the token");
+  assert.ok(calls.some((c) => c.path === "/auth/session" && c.token === "tok"), "the reloaded page asked as the new session");
   assert.deepEqual(errors, []);
   await context.close();
 });

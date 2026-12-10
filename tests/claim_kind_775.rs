@@ -52,6 +52,9 @@ impl Gonk {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        if let Some(proof) = common::proof_line(self.http, method, path, headers) {
+            head.push_str(&proof);
+        }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -120,14 +123,14 @@ impl Gonk {
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
         assert_eq!(status, 200, "{body}");
+        // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
         let c = challenge("login-options");
-        let (status, body) = self.json(
+        common::post_page(
+            self.http,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        );
-        assert_eq!(status, 200, "{body}");
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        )
+        .session()
     }
 
     fn over_socket(&self, request: Request) -> Result<Representation, Error> {
@@ -360,7 +363,8 @@ fn a_signed_in_read_is_logged_as_its_passkey_and_an_anonymous_one_as_anon() {
         "an anonymous read is anon, whatever it typed: {lines:#?}"
     );
     assert!(
-        lines[1].contains(&format!(" principal={}", identity::PASSKEY_IRI_PREFIX))
+        // ★ Its passkey's PERSON since ledger #4305.
+        lines[1].contains(&format!(" principal={}", identity::PERSON_IRI_PREFIX))
             && !lines[1].contains("Uk9HVUU"),
         "a signed-in read is named by the door: {lines:#?}"
     );

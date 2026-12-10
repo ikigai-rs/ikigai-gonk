@@ -37,6 +37,25 @@ a Mac or Linux box with no ikigai on it: install, the config home, the ledger, b
 repository, and (optional) explain and review through a model peer, with the certificate
 exchange spelled out.
 
+**From a release** (Apple silicon): a tag that has a [GitHub release](https://github.com/ikigai-rs/ikigai-gonk/releases)
+carries the `ikigai-gonk` binary built `--locked` from that tag, with a SHA-256 sum and a
+build-provenance attestation. Check both before you run it:
+
+```sh
+T=ledger-v0.27.0
+gh release download "$T" -R ikigai-rs/ikigai-gonk -p "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz*"
+shasum -a 256 -c "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz.sha256"
+gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk \
+  --signer-workflow ikigai-rs/.github/.github/workflows/release-binaries.yml
+tar -xzf "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz"
+install -m 755 ikigai-gonk ~/.cargo/bin/   # or any directory on your PATH
+```
+
+The binary is not yet signed with an Apple Developer ID. `gh release download` and `curl` do not
+mark a file as quarantined, so it runs as is; a copy saved by a browser is quarantined, and
+`xattr -d com.apple.quarantine ikigai-gonk` clears that once you have checked it. A tag with no release
+builds from source:
+
 From a clone:
 
 ```sh
@@ -193,12 +212,18 @@ What you will see:
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
    write does not last that long: 12 hours after the sign-in (or at the setting, if shorter)
-   the session keeps only its `urn:cap:…:read:…` scopes, so it can still read but no longer
+   the session keeps only its `urn:cap:…:read:…` scopes and any store time budget
+   (`urn:cap:store:budget:<ms>`, which changes no state), so it can still read but no longer
    write, claim or comment, until a fresh sign-in restores the rest. A grant with no read
    scope ends there. Both bounds count from the sign-in and are never moved by use: an open
    page polls, so a sliding bound would keep write alive in any open tab, or for a stolen
    cookie that polls. `/auth/session` answers `writeSeconds`, the write left (0 once it has
-   lapsed), and `restore`, the scopes a fresh sign-in would give back. A fresh assertion by
+   lapsed), and `restore`, the scopes a fresh sign-in would give back. It also answers
+   `person: { "iri", "label" }` (ledger #4745), the signed-in person: the IRI a write is
+   stamped with and the label an item that person authors reads as. Every passkey of one
+   person answers the same `person`, on the local and the public listener alike, while
+   `label` stays the passkey's own, so a page can tell "mine" from a second device. It grants
+   nothing; authority is `scopes`. A passkey that names no person answers no `person`. A fresh assertion by
    the SAME passkey reopens write without signing out (`/auth/reassert-options`, then
    `/auth/reassert`, ledger #3816): it replaces only the session the body names (`session`,
    or the `sessionId` the sign-in answered; with neither, the passkey's only session) with
@@ -225,6 +250,77 @@ after creation, so where the browser supports WebAuthn's
 tells the passkey manager the current label and grant. Elsewhere the picker keeps the names
 the passkey was created with until it is re-created.
 
+- **A person is what passkeys name** (ledger #4305). `clients.json` holds a `people` section
+  beside `passkeys`: each person (`urn:iki:gonk:person:id:<id>`) has a label and the grant list,
+  and each passkey entry names its `person` and the relying party it was registered at
+  (`rp_id`, `localhost` for every passkey so far). A passkey's grants are its person's, so
+  every passkey of one person holds the same authority. A `clients.json` from before this is
+  migrated when the server starts, and before any `ikigai-gonk passkey` command writes it
+  (under the same lock, so the backup never holds an entry that command already changed, and
+  in the same write as the command's change: a command that is refused writes nothing, not
+  the migration and not a backup):
+  each passkey gets a person of its own carrying its label and grants (nothing is merged),
+  the file is rewritten whole and the old one is kept as `gonk/clients.json.before-people`;
+  a second start changes nothing. An entry from before people for a credential whose person
+  already exists (put back by hand from a backup, or rewritten by an older gonk) is pointed at
+  that person and holds its grants: its own are dropped, with one stderr line naming them.
+  An author naming a
+  passkey (every write from before) and one naming its person both read as the person's
+  label. A passkey registered at another relying party is refused at sign-in, with a
+  sentence saying which site it belongs to. A person IRI is principal-shaped like a passkey
+  IRI: no caller may type one as an author, and one stored as typed text (no committer) reads
+  as that text, never as the person.
+
+  **A downgrade still starts.** Every migrated passkey entry keeps a copy of its person's
+  grants (`grants`, and `grant` when the person holds one), rewritten whenever the person's
+  grants change; this server ignores it on an entry that names a person (a start rewrites
+  one that differs, saying so), and a gonk from before people (ledger-v0.18.0 through
+  v0.25.0) reads it, so it starts and signs each passkey in with its person's grants, and a
+  `passkey` command run by this binary while an older server still runs leaves a file that
+  server reads. What a downgrade does lose: a live claim this server moved to a person
+  (below) names the person IRI, which an older gonk never stamps, so its holder cannot renew
+  or release it under the older binary until it lapses on its own (a re-upgrade makes it
+  theirs again); and an older gonk drops `person` from any entry it rewrites (a sign-in that
+  raises the counter, a grant change), which the next start of this one points back at its
+  first person. Rolling back the file itself means restoring `gonk/clients.json.before-people`
+  over `gonk/clients.json`, which loses every enrollment, revocation and grant change made
+  since the upgrade. That first backup is never overwritten; when a later migration (a
+  re-upgrade after a rollback) finds it holding a different file, the file it migrates is kept
+  as `gonk/clients.json.before-people-<UTC stamp>` beside it, and the start line names that
+  one. A draft saved by
+  `ikigai-script` or `urn:nl:sparql` under a passkey IRI is not migrated: it stays under that
+  passkey IRI and invisible to the person (it fails closed) until it is published.
+
+  A second device for one person: `ikigai-gonk passkey invite --person <person IRI | label>`
+  prints a one-time link whose passkey names that person and holds its grants from its first
+  request (no grant is written; it cannot be redeemed to widen a passkey already signed in).
+  Two passkeys enrolled as two people become one with `ikigai-gonk passkey attach <label> |
+  --credential <id> --person <person IRI | label>`: the passkey then holds that person's
+  grants, and the person it named before is kept, so what was written as it still reads.
+  Revoking a person's last passkey leaves the person: the record names it, and nothing can
+  sign in as it. `passkey list` prints each passkey's person.
+
+  A signed-in request is stamped with its passkey's **person** IRI: the author of a write,
+  the `principal=` of its log lines, the holder of a claim and of a dispatcher cursor. A write
+  signed by any of one person's passkeys is that person's. Writes from before keep the passkey
+  IRI they were stamped with (the ledger is append-only) and read as the person's label. What
+  is *held* under a passkey IRI stays its person's: at every start gonk moves each live claim
+  whose `ledger:claimPrincipal` is an enrolled passkey's IRI to that passkey's person, so the
+  person renews, releases and closes it (one stderr line says how many moved; release and
+  takeover events keep the principal they recorded), and a person with no dispatcher cursor
+  of its own reads on from the one its passkey acknowledged. The Layers page's unread cursors
+  and feed subscriptions (`layers-view/cursors.json`, `layers-view/subscription.json` in the
+  data home, ledger #4436) follow the person in the same way: a person takes the larger cursor
+  per layer and the union of the subscriptions of every passkey that names it (a feed it
+  already has keeps its own filter), written under the person at the next save, and the
+  passkeys' entries stay for a downgrade. **Signing out from a page ends
+  every device's session of the person**, not just this browser's (the button says "Sign out
+  on all devices"); a sign-out that cannot read the person's passkeys ends nothing and says
+  so, rather than answering as signed out. The page's `session` answer, its idle clock, the
+  passkey add-grant asks the authenticator for, and a re-assertion are the request's own
+  session's, never another device's: the door hands the passkey resource the session its
+  cookie names beside the person. A sign-in or sign-out line names the person while the passkey is enrolled, and the
+  passkey IRI once it is revoked.
 - **One grant table for both identity doors.** A passkey is an identity the way a client
   certificate is. Both map to a grant name in `gonk/clients.json` (certificates under
   `clients`, passkeys under `passkeys`), and the grant name maps to scopes in
@@ -266,6 +362,16 @@ the passkey was created with until it is re-created.
   refused (`passkey revoke` removes a passkey). It appends a `gonk:PasskeyGrantRemoved … removed=…`
   line, and takes effect at the passkey's next request. `passkey remove-grant <label> --grant
   <name>`, the name #3388 shipped, still works and is the same command.
+- **What a downgrade does to saved workspaces** (ledger #4768). Only a person whose grant can
+  write is given their own workspace partition (`<data home>/workspaces/`): its save and its
+  read. When you downgrade a writer to read-only (`passkey grant add` a read-only grant, then
+  `passkey grant remove` the write one), the versions they saved stay on disk, nothing deletes
+  or exports them, and they KEEP THE READ of their own workspaces: they can still list and open
+  every version they saved, from their next request on, and no session ends. They cannot save
+  more: a save is refused, naming the grant it lacks (`urn:cap:ui:workspace:write:*`). They
+  never read anyone else's workspaces. A read-only person who never saved anything holds no
+  workspace grant at all, as before. Upgrade them back to write and they save again, the next
+  version on top of the ones they kept.
 - **List and revoke** (ledger #313). `ikigai-gonk passkey list` prints every enrolled passkey:
   its label, grants, credential id and IRI, then each grant's scopes as stored (ledger #3401).
   `ikigai-gonk passkey revoke <label>` (or `--credential <id>`, which a label two passkeys share
@@ -284,11 +390,12 @@ the passkey was created with until it is re-created.
   `--credential <id>`) ends every session of one passkey and leaves it enrolled: it appends a
   `gonk:PasskeySessionsEnded` line to `gonk/passkeys.log`, and the server ends the sessions at
   its next signed-in request or sign-in, with no restart. A signed-in page can do the same for
-  its own passkey with `POST /auth/logout-all` and its session token as the body.
+  its own person with `POST /auth/logout-all` and no body (its cookie names the session); a
+  caller that holds a session token may send it as the body instead.
 - **Sign-ins and sign-outs are logged** (ledger #1824), in the log segment beside the door
   lines (ledger #383), whatever `gonk.log.access` says: `urn:iki:gonk:class:Login` or
-  `…:Logout`, the passkey resource, then `door`, `outcome`, `principal` (the passkey IRI,
-  `anon` for a refused sign-in), `credential=https://ikigai-rs.dev/ns/log#passkey`, `passkey` (the credential id),
+  `…:Logout`, the passkey resource, then `door`, `outcome`, `principal` (the passkey's person
+  IRI, ledger #4305; the passkey IRI once it is revoked; `anon` for a refused sign-in), `credential=https://ikigai-rs.dev/ns/log#passkey`, `passkey` (the credential id),
   `sessions` and, on a logout, `why` (`logout`, `logout-all`, `revoked`, `unenrolled`,
   `expired`, `idle`, `widened`). Adding an invite's grant while signed in is a Login entry for the
   resource `add-grant` (ledger #3388). A session token is never written. `gonk/passkeys.log` is not a second
@@ -317,12 +424,12 @@ the passkey was created with until it is re-created.
   grant includes running and reading PUBLIC scripts; publishing one takes
   `--script <name>=publish` ([scripts](#scripts-saved-queries-and-plans-ledger-939)).
 - **A signed-in write carries its author.** The door mints the session's principal — the
-  passkey's stable IRI `urn:iki:gonk:passkey:<credential id>`, never the label — into the
+  stable IRI of the passkey's person `urn:iki:gonk:person:id:<id>` (ledger #4305; before it,
+  the passkey's own `urn:iki:gonk:passkey:<credential id>`), never the label — into the
   request's capability (`urn:cap:principal:<iri>`, ikigai-core 0.1.93, ledger #1077), on
   reads and writes alike, and the ledger stamps it as the write's committer and verified author
   (file, comment, close, reopen, delete, purge). The page renders that IRI as the
-  passkey's *current* label from `clients.json`, or its credential id once the passkey is
-  gone; the store holds only the IRI, so a relabel rewrites nothing. A form field named
+  person's *current* label from `clients.json`, or its id once the person is gone; the store holds only the IRI, so a relabel rewrites nothing. A form field named
   `author` is refused: the door names the author, a submitter may not. An anonymous caller
   is nobody and its writes stay unattributed, as before. The mechanical route
   (`POST /iki/ledger/append`) is unchanged — it carries the `principal` too, and the ledger,
@@ -333,12 +440,14 @@ the passkey was created with until it is re-created.
 - **Verification** is `ikigai-passkey`'s: ES256, the exact origin `http://localhost:<port>`,
   RP ID `localhost`, a single-use challenge, user verification required, and a signature
   counter that must not go backwards.
-- ⚠ **The session cookie is set by the page's script, so it is not `HttpOnly`** (ledger
-  #1591). The HTTP transport this release builds on (ikigai-web 0.1.63) builds every response
-  from a resource representation and cannot add `Set-Cookie`; the seam that can
-  (`ikigai_web::with_headers`) is not in a published ikigai-web yet.
-  What remains is `SameSite=Strict`, a same-origin Content-Security-Policy with no inline
-  script or style, and a session table that lives in memory.
+- **The session token travels only in an `HttpOnly` cookie** (ledger #1591, #4542). The
+  server sets it (`HttpOnly; SameSite=Strict`, and `Secure` on the public origin) when
+  `/auth/login`, `/auth/add-grant` or `/auth/reassert` opens a session. Their JSON answers name
+  the session by `sessionId`, the token's SHA-256, and never carry the token itself, so no
+  script on the page, and nothing that logs response bodies, sees a bearer credential. The page
+  names no token: the server reads the session from the cookie. A caller that holds a token
+  some other way may still send it as the body of `session`, `logout` and `logout-all`, or as
+  the `session` field of `add-grant-options`, `add-grant` and `reassert`.
 
 ### The headers every page carries
 
@@ -349,6 +458,44 @@ nosniff`, `Referrer-Policy: no-referrer`, and `Cross-Origin-Opener-Policy: same-
 uses inline script or style, and htmx's injected indicator `<style>` is turned off. Two kinds of
 row replace the CSP with their own, on that row alone: a layer file (a sandbox) and the toolbox
 (below). `tests/html_door_2137.rs` pins all three.
+
+### A phone through a TLS proxy: the public origin
+
+The HTTP door is plain `http://localhost`, and its passkeys are bound to `localhost`. To act
+from a phone that reaches this machine through a TLS proxy — `tailscale serve` gives
+`https://<host>.<tailnet>.ts.net` and forwards it to loopback — give gonk a SECOND loopback
+listener that only the proxy points at, and the origin it answers as:
+
+```toml
+gonk.http.public_origin = "https://box.tail1.ts.net"
+gonk.http.public_bind   = "127.0.0.1:1063"
+```
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:1063
+```
+
+Proxied traffic is told apart by the PORT it arrives on, never by its `Host` header: behind a
+loopback proxy every peer is loopback, so the public listener trusts no peer.
+
+- **No anonymous grant at all** there: a caller holds only what its signed-in person holds,
+  whatever `Host` it sends (`Host: localhost` at the public port is answered `421`).
+- `Host` must be the origin's host, and a write's `Origin` must be the origin (a write with no
+  `Origin` is refused there).
+- The session cookie carries `Secure`.
+- The relying party is the origin's full host (`box.tail1.ts.net`; never a parent domain,
+  since `ts.net` is a public suffix). Each passkey's stored `rp_id` decides where it signs in:
+  the local listener takes only `localhost` passkeys, the public one only passkeys registered
+  at its host.
+- A phone's passkey joins an EXISTING person: `ikigai-gonk passkey invite --person <person>`
+  makes the invite, opened at `https://box.tail1.ts.net/…`, so the phone's writes, claims and
+  cursors are the same person's as the laptop's.
+
+The local listener is unchanged (`localhost`, anonymous read for local processes, no
+`Secure`), as are the QUIC door and the loopback-only bind rule; gonk does not terminate TLS
+itself. Both keys or neither: a malformed or non-`https://` origin, a non-loopback bind, a bind
+on the HTTP door's own port, or one key without the other refuses the start with a sentence
+saying why. `tests/public_origin_4367.rs` pins all of it.
 
 ### What the HTTP door refuses a browser
 
@@ -615,6 +762,11 @@ there.
 | `/` | `urn:iki:gonk:page:home` | the first readable ledger |
 | `/l` | `urn:iki:gonk:page:ledgers` | every ledger this grant may read, with its open and total counts: the header menu's "All ledgers" |
 | `/dashboard` · `/dashboard/ledgers` · `/dashboard/agents` | `urn:iki:gonk:page:dashboard` · `…:dashboard:ledgers` · `…:dashboard:agents` | the Dashboard's two tabs, each its own page, for every ledger this grant may read: a chart of open and closed counts over time, or a table of the agents. `/dashboard` is the first tab |
+| `/workspace/{+iri}` | `urn:iki:gonk:ui:door:page:workspace:{+iri}` | a workspace in ikigai-ui's shell, its panes lenses, read as the caller. A navigation with only the cookie gets the shell and a note; the page's script fetches the workspace signed |
+| `/workspace-region/resource/{+iri}` | `urn:iki:gonk:ui:door:region:workspace:resource:{+iri}` | the workspace's screen alone, what that script fetches (`403` unsigned or for another person's workspace) |
+| `/workspace-sink/resource/{+resource}` | `urn:iki:gonk:ui:door:sink:workspace:resource:{+resource}` | the screen's forms (`…:edit`, `…:revert`, `…:copy`) posted to the store, signed; `404` for any name that is not a workspace's. Saving from the page waits on ikigai-ui's host fetch hook (ledger #4771) |
+| `/lens/name/{lens}/resource/{+iri}` · `/ui/view/resource/{+iri}` | `urn:iki:gonk:ui:door:lens:{lens}:resource:{+iri}` · `urn:iki:gonk:ui:door:view:resource:{+iri}` | one lensed view as a page in the shell, for the lenses served (ikigai-ui's `contact-graph`, `contact-table`, `contact-list` and `graph`; any other is `404`, in the path or in a `lens=` argument; a stored pane naming one says in words that it is not served here, and a save through the page naming one is refused); a resource's view, through `graph` |
+| `/ui/{tokens.css,shell.js,htmx,scene-renderer.js,base.css}` | `urn:iki:ui:…` · `urn:iki:gonk:ui:door:artifact:…` | the shell's artifacts. Nothing else of ikigai-ui's space is reachable by name: the workspace page's own names resolve only inside its level |
 | `/dashboard/panel/ledgers` · `/dashboard/panel/agents` | `urn:iki:gonk:fragment:dashboard-panel:ledgers` · `…:agents` | one tab's panel, what an open Dashboard fetches once on a switch to it |
 | `/dashboard/chart/{ledger}` · `/dashboard/agents/{ledger}` · `/dashboard/agents-note` | `urn:iki:gonk:fragment:dashboard-chart:{ledger}` · `…:dashboard-agents:{ledger}` · `…:dashboard-agents-note` | what an open Dashboard polls every 30 s for the tab it shows: one chart, or one agent table and the minute the tables are as of; `If-None-Match` answers 304 while unchanged |
 | `/dashboard/cache` · `/dashboard/system` · `/dashboard/panel/{cache,system}` · `/dashboard/part/{part}` | `urn:iki:gonk:page:dashboard:{cache,system}` · `urn:iki:gonk:fragment:dashboard-panel:{cache,system}` · `urn:iki:gonk:fragment:dashboard-part:{part}` | the operator's two tabs, their panels and each part as polled; each answers `403` without its capability |
@@ -630,7 +782,7 @@ there.
 | `/view/{name}` | `urn:iki:gonk:view:{name}` | a named view: whatever its target answers, under your own grant (see "Named views") |
 | `/views` · `POST /views/save` | `urn:iki:gonk:page:views` · `urn:iki:gonk:views:save` | the Views page: the named views in force and the views space's status, and with the declaration's write token a form to add, change or remove each (see "The Views page") |
 | `/static/tokens.css`, `/static/shell.js`, `/static/htmx.min.js` | `urn:iki:ui:tokens.css`, `urn:iki:ui:shell.js`, `urn:iki:ui:htmx` | `ikigai-ui`'s tokens, shell script and htmx, by their own names (ledger #2834) |
-| `/static/{name}` | `urn:iki:gonk:asset:{name}` | `gonk.css`, `gonk.js` |
+| `/static/{name}` | `urn:iki:gonk:asset:{name}` | `gonk.css`, `proof.js` (the session's proof-of-possession client, loaded before `gonk.js`), `gonk.js`, `workspace.js` (the workspace page's signed read) |
 | `/browse` | `urn:iki:gonk:page:browse` | the repositories this grant may read |
 | `/urn:repo:{root}:description` | `urn:repo:{root}:description` | a browse root's description, which harness packs' shapes are checked against (see "Harness packs") |
 | `/harness` · `/harness/{control,guide,incident}/{id}` · `/harness/coverage/{name}` · `/harness/firing/{date}` | `urn:iki:gonk:page:harness` · `urn:iki:harness:{control,guide,incident}:id:{id}` · `urn:iki:harness:coverage:query:{name}` · `urn:iki:harness:firing:date:{date}` | a repository's harness and its firings, below |
@@ -661,6 +813,52 @@ nested a few hundred levels deep overflowed the worker's stack and **aborted gon
 #880, S2). It now refuses, before any parser sees it, a document nested more than 16 levels
 (`render::MAX_CHUNK_DEPTH`) or carrying any `<!` (a declaration can nest what a tag count
 cannot see); gonk's own chunks nest a handful of levels and carry neither.
+
+**The dispatcher can read changes since its last acknowledged look** (ledger #3712).
+`urn:iki:gonk:dispatch:{ledger}` covers a ledger, and
+`urn:iki:gonk:dispatch:{ledger}:item:{number}` covers one item. Both are served by the
+socket and QUIC doors and at `/l/{ledger}/dispatch` and
+`/l/{ledger}/item/{number}/dispatch` over HTTP. Source returns text by default;
+`as=application/json` returns `{schema, ledger, item, cursor_reset, items, note, cursor}`.
+Each changed item has its current status, claim, awaiting value and open blocker IRIs,
+then `attention`, `events` and `routine`. Attention holds hand-backs, stored hand-back
+rejections, expired current claims and blocking links; routine claims are counts.
+An unchanged comment tail and body are omitted. A changed body's digest signals the
+change; the full item remains the place to read that body.
+
+Reading does not mark anything read. After processing a successful answer, send Sink to
+the same resource with `cursor=` set to its opaque token (HTTP POST with form field
+`cursor`, or send the token as `content` for a pipeline). That acknowledges exactly the returned snapshot: comments or events arriving
+later remain unread. A token works only for its reader and scope, once; acknowledging
+one preview supersedes other outstanding previews of that scope. Item and ledger
+cursors are independent. Polling can consume the JSON face without advancing either.
+
+The reader comes from the capability's authenticated principal, never an argument or a
+cookie; an unnamed root uses the local owner's cursor, and unnamed scoped readers are
+refused. Both faces require the ledger and its graph read grants. Acknowledgment needs
+only that ledger's read grant because it changes private reader state. Foreign blockers
+use only the identity and open status mirrored into the readable ledger, without reading
+foreign titles or bodies.
+
+Cursor snapshots contain hashes and live in the owner-only
+`<data home>/dispatch/cursors.json`, in an owner-only directory outside the database,
+RDF and database backups. They survive a server restart; unacknowledged tokens do not.
+Embedded kernels use memory
+unless their host supplies a durable dispatcher space. Bounds: 128 reader/scope pairs,
+30 days idle retention, 262,144 hashes across snapshots and previews, and at most four
+pending previews per scope for 15 minutes. Capacity evicts the least recently used scopes
+or oldest previews. A missing, expired or evicted baseline explicitly returns
+`cursor_reset=true` and a full look; an expired or superseded token returns a conflict.
+Deleting the sidecar likewise causes a full reread.
+
+A look refuses rather than silently truncating above 10,000 items, 262,144 event-fact
+rows, 65,536 records or 8 MiB of output, or when the ledger reports unreadable items;
+the store's own refusal propagates. Use individual item views when a whole ledger
+exceeds a bound. This reduces what the dispatcher reads, while the server still scans
+the selected scope. It is a snapshot difference, not an audit stream of deleted items.
+The ledger does not record individual renewals: `routine.claim` counts recorded grants,
+and `routine.claim_update` counts observed changes of a current claim, not renew calls.
+“Refusal” here means a recorded hand-back rejection, not a failed HTTP or QUIC request.
 
 **The header picks a ledger from a menu of links** (ledger #1888). A button names the current
 ledger ("Ledger: default") and opens a panel with one link per ledger the caller may read,
@@ -695,7 +893,7 @@ read. Add the tokens to a grant in `grants.json`:
 | Tab | Token | Reads |
 |---|---|---|
 | Cache | `urn:cap:kernel:inspect` | the hub's `urn:kernel:cache`, `:threads` and `:uncached`, under the viewer's capability: names, never argument values. Core counts no hits or misses, and the tab says so |
-| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk` and `:workers`, each JSON and each requiring the token, at every door that binds it |
+| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk`, `:workers` and `:headroom`, each requiring the token at every door that binds it; all answer JSON and headroom also answers plain text |
 
 ⚠ `urn:cap:gonk:system:read` shows the store's total and where the store and the backups are on disk,
 whichever ledgers its holder may read. A graph's name and its quads are not among them (ledger #3039):
@@ -705,10 +903,58 @@ graph only to a holder of its own `urn:cap:store:read:graph:…` token, and the 
 `graphs_hidden`. Worker lines and claimed items likewise come only from ledgers the viewer may read.
 `urn:iki:store:info` carries one total, so the quads per graph are those the newest backup recorded,
 labeled as of it; counting them live would scan the store on every poll. A volume needs attention under 30 GiB free, the workers'
-own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. An open System tab reads
-`urn:iki:store:info` every 30 seconds, which on a store shared with `ikigai-browse` is a full count
-each time (72 ms per million quads, `ikigai-store`'s own measure). The commit, build time and linked
-crate versions are recorded by `build.rs`; a build with no `.git` or packaged commit says `unknown`.
+own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. The System tab polls
+every 30 seconds, but its Store part reuses the full `urn:iki:store:info` count for ten minutes.
+The commit, build time and linked crate versions are recorded by `build.rs`. A build with no
+`.git` or packaged commit says `unknown`.
+
+**Headroom** (ledger #4834) is the System tab's table of limits, most used first.
+It is drawn with the page even without a script. When live updates are on, it
+refreshes with the System tab. The same report is a Source at
+`urn:iki:gonk:system:headroom`, behind `urn:cap:gonk:system:read` on HTTP, the Unix
+socket and QUIC. The default is `application/json` (a `rows` array, with a unit,
+limit, constant, current value, fraction, state, guidance and optional estimate
+on each row). Pass `as=text/plain` for sentences. An unavailable measurement
+has a reason and a null current value, never a made-up zero. The report shows
+total backup quads, not individual graph counts, and no archive names or paths.
+
+The named constants `WATCH_FRACTION` and `ACT_NOW_FRACTION` in
+`src/headroom.rs` mark **watch** at 75% and **act now** at 90%, inclusive. Below
+75% is **plenty**. For an upper bound the fraction is current ÷ limit. For a
+free-space floor it is floor ÷ free space, so 100% means the floor has been
+reached and zero free space is **act now** with no finite fraction. Successful
+backup answers and both faces of `urn:iki:gonk:backup:status` include one sentence
+for each **act now** row. The backup status JSON calls those sentences
+`headroom_warnings`. Free-space warnings are included only for a caller holding
+`urn:cap:gonk:system:read`.
+
+| Limit | What one headroom read costs |
+|---|---|
+| Piped restore frame (`ikigai_wire::MAX_FRAME`) | File length of the newest single-file archive, against the one-frame cap for a **buffered** wire exchange. Payload room is slightly smaller than the frame because of its envelope. Streamed wire exchanges are not limited to one frame. |
+| Single-file expanded bytes (`JOB_ANSWER_BYTES_MAX`) | `nquads_bytes` from the newest backup's sidecar, or not recorded if its manifest is for pieces. |
+| Single-file quads (`JOB_ANSWER_ROWS_MAX`) | The newest backup's recorded total from its sidecar or the counts in its chunk manifest. These two single-file limits are the full-authority backup's switch to pieces; a narrower caller can hit their own budget sooner. |
+| Restore expanded bytes (`RESTORE_MAX_BYTES`) | `nquads_bytes` from the newest single-file archive's sidecar. The restore ceiling is for expanded bytes, not the gzip file length. |
+| Encoded archive size (`ARCHIVE_MAX_BYTES`) | The same compressed file length as the frame row, against the archive read and restore input cap. |
+| Store and backup free space (`DISK_FLOOR_BYTES`) | One volume lookup per location, using the nearest existing ancestor for a directory not yet created. No historical disk measurements. |
+| Scheduled backup runtime (`ikigai_time::DEFAULT_JOB_TIMEOUT`) | The elapsed time recorded in the timer's most recent successful answer, compared to the job's deadline. A timed-out run is at the deadline; other failures have no recorded duration. No duration is inferred from the age of a backup or a run from before the process started. The backup's own answer compares its just-completed run. No historical runtime measurements. |
+
+The backup rows share a directory walk, one stat and one JSON read per retained
+single-file archive, and a bounded read of the latest chunk manifest if it is newer. They do
+not read, decompress or hash archive payloads and do not scan the store.
+Forecasts use the timestamps and measured sizes or counts of retained backups
+with both values recorded, including the latest chunk manifest for total quads
+if newer. They use the median of slopes from up to nine evenly spaced
+observations to all samples, then the median fitted level at the most recent
+sample. This makes a single outlier less influential. The trend is labeled as
+an estimate from N backups, with signed growth per day and an estimated UTC
+limit date when the trend grows toward the limit. Fewer than three dated
+measurements say **not enough history** and give no date. A shrinking or flat
+trend gives no date either. A projected date at or before the current time, or a newest backup older than two configured backup intervals, gives a sentence instead of a date. A rate that rounds to zero reads **not growing**. Backup warnings do not compute forecasts.
+
+No stored formats or settings change. Older sidecars are read as they stand,
+and absent fields say **not recorded**. The runtime stays in the scheduler's
+existing in-memory last answer and is unavailable after a restart until a new
+run completes.
 
 **The Dashboard's agents are questions, and each number is its question's answer.** A table per
 ledger has a row per holder that ever took a claim there, and a number per stored question: in
@@ -1363,7 +1609,7 @@ are a separate item.
 ### Query sensors: `harness-*` scripts on gonk's tick (ledger #3726)
 
 A query sensor is a published SPARQL script named `harness-{id}`: an ASK fires when it answers
-`true`, a SELECT when it has a row. gonk runs every published one on a tick of its own, as
+`true`, a SELECT when it has a row. gonk runs every published one not assigned to a named schedule on a shared tick, as
 `urn:script:harness-{id}:result`, under what the script declares, what its publisher held at
 publish and the scripts' ceiling (the ledgers' reads), whichever is least. So a sensor a customer
 publishes never reads more than its publisher could. A sensor that compares against the clock
@@ -1381,6 +1627,12 @@ line in gonk's sealed log segment, its subject the control (`urn:script:harness-
 version digest and the row count, never a row. With `gonk.sensor.ledger` set, a firing also files
 one item labeled `sensor` and `harness-{id}`. Nothing more is filed while that item is open.
 
+The first tick after a start is phased to the last one (ledger #4364): each tick stamps its time
+in the data home's `sensors/last-tick` (`~/.ikigai/sensors/last-tick`), and a start waits only what
+is left of the cadence since that stamp, so a restart never pushes a tick more than one cadence past
+the last. With no stamp, or one a cadence old, the first tick runs at once: a tick is read-only
+queries and a filing the open-item rule guards, so an extra one after a restart files nothing twice.
+
 Two refusals at publish: the library refuses a script that reads a graph its publisher cannot,
 and gonk refuses a `harness-*` script that is not a SPARQL ASK or SELECT, or that reads beyond the
 ceiling (a browse graph, `GRAPH ?g`), since no tick could run it.
@@ -1396,6 +1648,60 @@ $ ikigai-gonk passkey invite brian --ledger default=read --script harness-lapsed
 $ curl -X POST -b 'gonk_session=…' --data-binary @src/sensors/lapsed-claim.rq \
     'http://localhost:1062/script/harness-lapsed-claim?language=sparql'
 ```
+
+### Named work-item schedules (ledger #4365)
+
+A schedule decides when to file a work item. It never runs the work itself. A worker can
+take the item with the ledger's usual `next` and claim.
+
+```toml
+gonk.schedule.upkeep = "every=1h ledger=maintenance labels=upkeep,operations"
+gonk.schedule.evidence = "every=30m ledger=review labels=check when=harness-closed-without-evidence"
+```
+
+Declare each name once and restart gonk to apply changes. The interval must be at least one
+minute, and each declaration needs a ledger and comma-separated labels. The optional
+`when=` names a published `harness-*` ASK or SELECT. It files only when the ASK is true or
+the SELECT has at least one row. If the script is absent, not published or errors, no item is
+filed and the attempt is reported as a failure. A harness script named by a schedule is
+taken off the shared sensor tick. Unnamed scripts keep their existing sensor cadence, ledger,
+edge-triggered logging and labels. Turning off the legacy tick does not turn off named schedules.
+One timer checks the schedules in sequence, so a slow condition can delay the schedules
+behind it.
+
+Each schedule adds the reserved label `schedule:<name>` to its configured labels. An open item
+with this label in the target ledger suppresses new filings. For a schedule with `when=`, an
+open legacy item labeled both `sensor` and the script name also blocks filing in that ledger.
+If you move a sensor to a different ledger, close its open item in the old ledger before
+enabling the schedule.
+
+The newest live item filed by the schedule, including a closed one, supplies the phase through
+its filing time. Keep its identity label to preserve that phase. A new schedule is due
+immediately, and after downtime it tries at most the current slot without filing a backlog.
+If the clock moves backward, the timer waits at most one interval to try again. After an
+error, the timer retries in five minutes or one interval, whichever is shorter. A retry in
+the same slot uses the same durable `append key=`, which keeps the slot from filing twice.
+If the slot has passed, the timer only tries the current one. A skipped or failed check does
+not move the durable phase. The next check and consecutive failure count are kept only in
+memory.
+
+An unconditional hourly schedule can file roughly **8,700 items a year** even with at most
+one open item at a time. Use a dedicated ledger for recurring work to keep that volume out
+of other queues.
+
+Read the inventory and status over the socket, or with the operator read grant
+(`urn:cap:gonk:system:read`). The resources answer plain text or `as=application/json`.
+
+```sh
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule'
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule:status'
+ikigai --connect ~/.ikigai/gonk.sock -c 'source urn:iki:gonk:schedule:name:upkeep'
+```
+
+Status lists the declaration, last firing, next due time (marked `OVERDUE` when past),
+consecutive failures and the open item's IRI, if any. Until the ledger has an append-only
+grant, named schedules use the existing root filing path. A script condition still runs with
+the same publishing grants and read ceiling as a query sensor.
 
 ### The kernel's constraint, sampled into the log (ledger #4094)
 
@@ -3075,6 +3381,43 @@ which gonk serves itself — the ledger. A mount is composed in front of gonk's 
 would hand those names to the peer; mount the peer under a prefix of its own
 ```
 
+### A peer's sector (ledger #4555)
+
+Every mounted peer has a **sector**: a stable IRI that names the peer,
+`urn:iki:gonk:sector:name:<name>`. Nothing derives from it yet. It is the input a later per-peer
+identifier needs (ikigai-core's `docs/design/pairwise-identifiers.md`), and it names the peer on
+the audit line of every call gonk sends it.
+
+- **The default is the peer's configured name**: the last part of a `quic://` peer's certificate
+  directory (`peers/plasma` above gives `urn:iki:gonk:sector:name:plasma`), or the stem of a
+  socket's file name (`dashboard.sock` gives `urn:iki:gonk:sector:name:dashboard`). It comes from
+  the configuration alone, so it stays the same at every start and when the peer's certificate
+  rotates in that directory.
+- **An optional last word names it instead**: `sector=<name>` (letters, digits, `.`, `_`, `-`)
+  for `urn:iki:gonk:sector:name:<name>`, or `sector=<IRI>` for any whole IRI. Give one when two
+  peers' directories share a last part, since otherwise they share a sector.
+
+```toml
+gonk.mount = "prefer urn:llm:=quic://127.0.0.1:4433 ~/.config/ikigai/gonk/quic/peers/plasma sector=model-host"
+```
+
+A line with no `sector=` word, which is every line written before this, loads unchanged and gets
+the default. The startup banner names each mount's sector. Every call a mount sends its peer
+writes one `urn:iki:gonk:class:PeerCall` entry into gonk's log segment (`gonk/log/`), beside the
+door lines: the forwarded IRI, `peer`, `sector`, `verb`, `outcome` and `dur`. That includes the
+`Meta` a mount asks first and a call to a peer that is down. A failed dial's stderr line names
+the sector too.
+
+Only an act names its caller (ledger #4560): a `Sink` or `Delete` entry ends in the caller's
+`principal` when the call carries one. An observation (`Source`, `Exists` and `Meta`) writes no
+principal and no other identifier of the caller. This is how gonk behaves, and no setting turns
+it back on.
+
+```text
+2026-11-28T21:02:07.316Z <urn:iki:gonk:class:PeerCall> urn:llm:ask seq=3 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=source outcome=ok dur=0
+2026-11-28T21:02:07.402Z <urn:iki:gonk:class:PeerCall> urn:llm:put seq=4 peer=/tmp/model.sock sector=urn:iki:gonk:sector:name:model verb=sink outcome=ok dur=1 principal=urn:iki:host:gonk:client:ab12
+```
+
 ## A ledger bound to a task layer (ledger #1190)
 
 A **layer** is a shared space on a layer host ([`ikigai-layers`](https://github.com/ikigai-rs/ikigai-layers),
@@ -3259,7 +3602,10 @@ the configured identity reads at its layer door, with what is new since that vie
 and one layer per page. A channel's newest 50 entries come newest first (who, when, the kind, a
 brief's or an issue's title, repository and severity, a file's name, media type and size) with a
 form to post a message or a question, optionally in reply to one; a task layer shows its
-pending tuples and its recent takes, read-only. An open page updates itself.
+pending tuples and its recent takes, read-only. An open page updates itself. After a post or
+a question from this page, the entry shows at once when the channel feed can be read within
+15 seconds. If that read fails or times out, the confirmation says it will appear when the
+door's feed carries it.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
@@ -3293,7 +3639,14 @@ this line.
   `urn:layers:feed after=<cursor> wait=50` for every layer the identity follows, on a QUIC
   connection of its own (a door answers one call per connection at a time, so a post must
   not queue behind a 50-second wait), and reads only what an event says is new
-  (`entries after=<last read>`; never from 0 on every load). An open page asks gonk's copy
+  (`entries after=<last read>`; never from 0 on every load). A layer it has no feed position
+  for, and a filtered feed, it reads by asking for the newest it keeps (`entries last=50`), and
+  a feed's newest entry for `/feed` by `entries last=1` (ledger #4758). A layer host older
+  than ikigai-layers 0.14.1 does not know `last=` (it ignores it, or refuses it): the view
+  then pages that host from the start and keeps the newest, and remembers to for the process.
+  On a host whose `[entries] max_bytes` budget ends an answer
+  early, the view continues from the answer's `layers:continueAfter` until it has every entry.
+  An open page asks gonk's copy
   every 3 seconds (`/layers/~/wait`, answered at once, so an open tab holds none of the
   browser's six connections to gonk between asks) and gets the new entries, a sentence for
   its live region, and the banner when the door's state changed. If an ask fails (a network
@@ -4480,6 +4833,42 @@ unbound name with a 500, and it is gone now that the library answers 404.) The o
 `gonk.mount`: a remote whose arrangement lives in another process, which `ikigai-resolve` does
 not yet forward. `tests/topology.rs` sources the resource through every door and walks it.
 
+### Tune the hub cache
+
+An operator's report described large read answers crowding small, frequently read answers
+out of the hub's in-memory cache. To change its policy or bounds, put dotted keys in the
+config home's `config.toml` (or the file passed with `--config`) and restart gonk:
+
+```toml
+gonk.cache.policy = "scan-resistant"
+gonk.cache.max_entries = 16384
+gonk.cache.max_bytes = 536870912
+gonk.cache.protected_percent = 80
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entries = 8192 }
+```
+
+- `policy` takes a name from core's `CACHE_POLICIES`. If a name is unknown, the startup
+  error lists the names supported by the installed version.
+- `max_entries` and `max_bytes` are positive integers for the whole cache, including
+  its partitions. The byte limit counts resident cached payload, not process memory.
+- `protected_percent` is optional and applies only to the scan-resistant policy.
+  It takes an integer from 1 to 99.
+- Repeat `gonk.cache.partition` once per IRI prefix, using one inline table per line.
+  Each table needs a distinct, nonempty `prefix` and a positive `max_bytes`. It can also
+  set `max_entries`, `policy`, and `protected_percent`. Core uses the longest matching
+  prefix. By default a partition gets the same share of entries as bytes (rounded down,
+  at least one entry) and inherits the main cache's policy. The partition budgets are
+  taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
+  A partition separates answers by IRI prefix, not by their measured size.
+
+Omitted settings use core's defaults. With no cache keys, the hub uses core's default
+policy and bounds (LRU, 4,096 entries and 64 MiB as of the pinned ikigai-core version,
+`Cargo.toml`). Those numbers are core's and can change with a core release: read the live
+values on the Dashboard's **Cache** tab. Invalid settings stop startup and identify the line or lines
+to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
+`urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
+change only the hub's in-memory cache, not the store or any persisted data.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
@@ -4781,6 +5170,31 @@ target/release/examples/backup-memory restore-chunks ./target/drill/backups <nam
 target/release/examples/backup-memory compare ./target/drill/source ./target/drill/restored
 ```
 
+### A tenant's own graph export
+
+A tenant reads its ledger through the store's scoped doors, and every answer there is refused
+past **100,000 quads or 16 MiB**, which a busy ledger is already past. `urn:iki:store:dump`
+streams, but it reads every graph and needs the broad `urn:cap:store:read`, which no tenant
+holds. `urn:iki:gonk:export:graph` streams one named graph whole, under the tenant's own grant
+(ledger #3649):
+
+```sh
+ikigai -c 'source urn:iki:gonk:export:graph graph=urn:iki:ledger:graph:acme' > acme.nq
+```
+
+The caller needs the read token for exactly that graph (`urn:cap:store:read:graph:<graph>`),
+which a ledger's `Read`, `Audit`, `Worker`, `Write`, `Delete` and `Purge` grants all hold, at
+every door. The export is read from one snapshot as N-Quads, 64 KiB at a time, and cut into
+windows of at most 100,000 quads and 16 MiB (further bounded by the caller's answer grants).
+Each window must be produced within the caller's time budget. **The streamed total has no
+ceiling beyond those per-window bounds**: a 5,000,000-quad ledger is about 928 MiB. A window
+past a bound, or a read error, ends the stream with an error, so a failed export is never
+mistaken for a complete one. At most two exports read at once; a third is refused `RetryAfter`.
+
+Reading an export back is the operator's restore path, not the tenant's. No tenant grant holds
+a raw write of a ledger graph, and `urn:iki:store:load` is bounded per call, so an operator
+loads a large export in pieces.
+
 ### The format is N-Quads, and the easy mistake is Turtle
 
 **CONSTRUCT returns triples.** This dataset is partitioned by named graph — one per named
@@ -4819,10 +5233,35 @@ everything either side deleted and can never reproduce the backed-up state. So a
 builds a **new** store directory, and refuses a target that is not empty — or that is the
 live store, by name.
 
+Restore an archive in this host's backup directory **by name** (from the release after
+`ledger-v0.27.2`; an older gonk has no `archive=`):
+
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-store-2026-09-16T172813Z.nq.gz \
-   | sink urn:iki:gonk:restore into=/tmp/restored'
+  'sink urn:iki:gonk:restore archive=gonk-store-2026-09-16T172813Z.nq.gz into=/tmp/restored'
+```
+
+gonk reads the archive in process, through `urn:iki:gonk:backup:archive:{name}` under your
+capability, and the name is checked as that resource checks it. Give exactly one of `archive`
+and `content`.
+
+⚠ **The by-name form needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and only
+the by-name form.** The piped form needs `urn:cap:gonk:restore` alone, as before. The restore's
+contract declares only `urn:cap:gonk:restore`, so the manifold offers the restore to a holder of
+that grant alone, who is then denied `archive=`. It will be declared on the `archive` argument
+once ikigai-core's per-argument capabilities (`ArgSpec::requires`, ikigai-core 0.5.11) are
+released; gonk pins 0.5.8, which has none.
+
+**The pipe is for an archive that is NOT in this host's backup directory**, and it carries at
+most **67108864 bytes** (64 MiB) of archive: the archive travels as one collected answer, and a
+collected answer crosses a connection in one wire frame (`ikigai_wire::MAX_FRAME`). Past that the
+source is refused ("past the 67108864-byte frame a collected answer travels in"). The backup's
+answer, its status and `urn:iki:gonk:system:store` say so for an archive past it, with the
+by-name command (ledger #4832; `tests/restore_by_name_4832.rs`).
+
+```
+ikigai --connect ~/.ikigai/gonk.sock -c \
+  'source <an archive under 64 MiB> | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
@@ -4850,9 +5289,11 @@ same `urn:cap:gonk:restore`:
 
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-scripts-2026-10-10T120000Z.json.gz \
-   | sink urn:iki:gonk:restore:scripts into=/tmp/restored-scripts'
+  'sink urn:iki:gonk:restore:scripts archive=gonk-scripts-2026-10-10T120000Z.json.gz into=/tmp/restored-scripts'
 ```
+
+(By name from the release after `ledger-v0.27.2`, with `urn:cap:gonk:backup` as well; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
+into=…`, carries at most 67108864 bytes, as above.)
 
 It checks every path against the layout before it writes anything (a `..`, an absolute path or
 a file that is no script's is refused), writes the files into a NEW directory (never the live
@@ -4991,13 +5432,45 @@ gonk.backup.every = "24h"
 # gonk.queue.serious = "critical,major" # the severities the Queue page asks a human about
 # gonk.review.judge = "urn:llm:coder-next:ask"  # the judge; the Queue orders by its verdict
 # gonk.log.access = false             # no door lines in the log segment (ON by default)
+# gonk.store.text_index = false       # no word index for ledger search (ON by default; see below)
 # gonk.http.anonymous_sparql_budget_ms = 1000  # an anonymous caller's SPARQL time budget, 1..5000
 # gonk.http.session_max_hours = 12   # a passkey session ends this long after its sign-in, 1..720;
                                       # its write lapses after 12 h whatever this says, reads go on
 # gonk.http.session_idle_minutes = 60   # a passkey session with no request for this long ends,
                                       # 1..(60 × session_max_hours)
 # gonk.toolbox.dist = "~/.local/share/ikigai-toolbox/dist"  # the RDF Toolbox's build; unset, no /toolbox
+# gonk.http.public_origin = "https://box.tail1.ts.net"  # a TLS proxy's origin (`tailscale serve`),
+# gonk.http.public_bind = "127.0.0.1:1063"              # and the loopback port it forwards to: both or neither
 ```
+
+The store's evaluation slots can be tuned in `config.toml`. These are example
+values, not defaults. Restart gonk to apply them.
+
+```toml
+gonk.store.max_overdue = 8
+gonk.store.reserve = 2
+gonk.store.caller_share = 4
+```
+
+- `gonk.store.max_overdue` caps reads in flight and, separately, updates running.
+  Raising it allows more work in parallel, but lets more evaluations that have
+  timed out and cannot yet be canceled keep using CPU or holding writer threads.
+  The default is a quarter of the parallelism available to gonk, rounded down,
+  with a minimum of 2. An explicit cap must be at least 1.
+- `gonk.store.reserve` protects slots for root and callers with
+  `urn:cap:store:reserve`, such as the backup job. Raising it leaves less room
+  for other callers. It defaults to 1 where the cap allows it. Set it to 0 for
+  no reserve, or up to `max_overdue - 1` to leave at least one slot for callers.
+- `gonk.store.caller_share` limits what one principal can hold from the
+  non-reserved slots. All requests without a principal count as one caller.
+  Raising the share gives each caller more parallelism at the cost of letting
+  one caller occupy more of the shared pool. It defaults to half the
+  non-reserved slots, rounded down, with a minimum of 1. An explicit share
+  must be between 1 and `max_overdue - reserve`, inclusive.
+
+Omitted keys keep the store's defaults, calculated against any cap or reserve
+you set. gonk refuses to start if an explicit value would be clamped. The
+Dashboard's operator-only System tab shows the effective values under Store.
 
 `gonk.store.max_scoped_copy_quads` sets the store's scoped-update copy bound at boot,
 before its spaces are composed. Omit it to keep the store default of 250,000 quads;
@@ -5370,6 +5843,65 @@ writer's quads relocated, and this server's coverage promise false from that mom
 `a_browse_read_touches_no_reserved_graph` states it; built against 0.3.2 it fails on the
 visibility half and, with that assertion removed, again on the write-back half.
 
+### The ledgers' word index, and what it costs
+
+gonk builds `ikigai-store` with its `text-index` feature and enrolls **each ledger's own graph**
+(`urn:iki:ledger:graph:{name}`), and in it only `dcterms:title` (weighted 2x) and `ledger:body`
+(item bodies and comments). A ledger's graveyard (`…:deleted`) and its session summaries
+(`…:session`, which have their own grant) are never enrolled, so a search can never reach them
+through the index ([`src/text_index.rs`](src/text_index.rs)). The index is a tantivy index per
+graph in `<store>/text-index`, and a search through it is gated by the same per-graph read
+grant as every other ledger read.
+
+It is on by default. `gonk.store.text_index = false` turns it off; any other value, or the line
+given twice, stops the start with the line to fix. With it off, every search still answers the
+same rows by scanning, and only "most relevant first" is refused.
+
+What it changes for a person:
+
+- On a ledger page, a search (the title field or **Exact phrase in the title**, `phrase=`)
+  offers **Show the most relevant items first** (`sort=relevance`) when every listed ledger's
+  index is ready. When one is not, the page says so in a sentence instead, and the results keep
+  the Sort field's order. With the order in effect, the count line says "Most relevant items
+  first."
+- `sort=relevance` with no search, or while an index is missing or rebuilding, lists nothing
+  and says why in the ledger's own words; it never shows the same rows in another order.
+
+**How big it is, and why it rebuilds itself.** The start banner prints the line
+`search  word index of every ledger's titles, bodies and comments at <store>/text-index — N MiB
+on disk now`. The index is **derived**: it holds no text (excerpts still come from the store),
+it is never backed up, and losing it costs a rebuild, never data. The store commits it without
+`fsync` and writes a clean-close marker when it shuts down with nothing pending, so **after an
+unclean shutdown (a crash, `kill -9`, power loss) it rebuilds each ledger's index in the
+background on the next start**. Searches scan until that rebuild is done, so they return the
+same rows, and only "most relevant first" waits. The same happens when the index is missing or
+its format or enrollment changed. A restored store directory brings its index with it, or
+starts without one and rebuilds.
+
+Measured on a scratch store with a generated 10,000-item ledger
+(`cargo run --release --example text-index-cost`, never the live gonk):
+
+| search (`urn:iki:ledger:default:items`, page of ~50) | before: no index | after: index |
+|---|---|---|
+| `text=staff` (titles; 627 items) | 317 ms | 316 ms |
+| `text=healthiness` (titles; 5 items) | 259 ms | 261 ms |
+| `search=healthiness whole_word=true match=title,body` (169) | 996 ms | 744 ms |
+| `phrase="lease parser"` (titles; 3) | 911 ms | 722 ms |
+| `phrase="lease parser" match=title,body` (212) | 999 ms | 999 ms |
+| `text=staff sort=relevance` | refused | 503 ms cold, 8.7 ms warm |
+| `search=healthiness whole_word=true match=title,body sort=relevance` | refused | 214 ms cold, 24 ms warm |
+
+Medians of 7 runs, each with a different `limit`, so the listing itself is never a cache hit.
+The "cold" figure is the first run. A ranked listing's later runs reuse the cached index query
+and candidate check, so its median is a warm figure. Seeding 10,000 items (13.5 MiB of title and
+body text) gave **20,002 index documents, 7.6 MiB on disk**, and the first build, from open to
+`state: ready`, took **1.8 s**. That is the cost of the rebuild after an unclean shutdown on a
+ledger this size. Substring searches (`text=`, `search=` without `whole_word`) still scan, as
+the ledger's design says, so they cost the same. Whole-word and phrase searches use the index to
+narrow the candidates the ledger checks. Ranking is new: without the index it is refused.
+These are in-process timings on a shared Linux machine, release build, RocksDB in a temporary
+directory, and not the end-to-end latency of a page.
+
 ### Giving browse its own graph — and upgrading a store that predates it
 
 **Since 2026-09-16 browse's quads live in `urn:iki:browse:graph:default`.** Before that they
@@ -5669,6 +6201,23 @@ numerals and summed — X + M + L — for the orientation NetKernel 3 was built 
 
 ## Running it as a service
 
+### Linux allocator settings
+
+Starting with the planned `ledger-v0.27.1` release, gonk limits glibc's malloc allocator
+to two arenas at server startup. This reduces memory retained after bursts of allocations
+on many threads. It does not set a limit on total process memory. macOS and Linux builds
+that use musl are unchanged.
+
+The startup log says whether gonk set the limit or left it to the environment. To
+override it, set `MALLOC_ARENA_MAX` before starting gonk (for example, add
+`Environment=MALLOC_ARENA_MAX=4` to a systemd unit). A value of `0` leaves glibc's
+CPU-based default in effect. An explicit `glibc.malloc.arena_max` in `GLIBC_TUNABLES`
+also takes precedence over gonk's default. After upgrading, you can remove an existing
+`MALLOC_ARENA_MAX=2` workaround from the unit, reload systemd, and restart gonk to use
+the built-in setting. Nothing on disk needs to change.
+
+### macOS launchd
+
 A `launchd` agent needs only the binary; everything else comes from the config home. Its log
 lives in an owner-only directory — create it once, before loading the agent:
 
@@ -5700,22 +6249,24 @@ Once a day (UTC midnight, and at a start on a later day than the file was last w
 renames `gonk.log` to `gonk.log.1`, shifts the older ones up by one, deletes `gonk.log.15`, and
 writes on in a fresh `0600` `gonk.log`. **What it holds is kept for 14 days** after the day it
 was written, plus the current day; nothing older than `gonk.log.14` is kept. Since ledger #383
-that is the startup banner and fatal errors (and any access lines an older gonk wrote there);
-the access lines themselves are in the log segments below, rotated by their own `[rotation]`.
+that includes the startup banner, diagnostic and error messages, QUIC client refusals, and a
+QUIC client's grant on its first admitted connection in this process, whenever its grant name
+changes, and on its first admission after a refusal (as well as any access lines an older gonk wrote there). Request access lines are in
+the log segments below, rotated by their own `[rotation]`.
 A pipe or a terminal on stderr is left alone and never rotated.
 
 ### The access log
 
 Every door writes one `log:Access` entry per request into gonk's **log segment**, a
 hash-chained `ikigai-log` file in `gonk/log/` beside `clients.json` (ledger #739, #383). It is
-the one record of who did what: the lines went to stderr until ledger #383, and stderr now
-carries only the startup banner and fatal errors. The entry is written by `ikigai-log`'s own
+the one record of who did what: request access lines went to stderr until ledger #383;
+stderr now carries startup and other diagnostics instead. The entry is written by `ikigai-log`'s own
 door-line helper, so every column is declared in its vocabulary and a segment transrepts to
 Turtle as it stands:
 
 ```text
 2026-11-10T04:57:53.855Z log:Access urn:iki:gonk:page:ledger:default seq=7 door=http verb=source outcome=ok bytes=3943 dur=1468 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous q=as=text/html&status=all
-2026-11-10T04:57:55.323Z log:Access urn:iki:ledger:append seq=8 door=http verb=sink outcome=ok bytes=48 dur=2 principal=urn:iki:gonk:passkey:… credential=https://ikigai-rs.dev/ns/log#passkey
+2026-11-10T04:57:55.323Z log:Access urn:iki:ledger:append seq=8 door=http verb=sink outcome=ok bytes=48 dur=2 principal=urn:iki:gonk:person:id:… credential=https://ikigai-rs.dev/ns/log#passkey
 2026-11-10T04:57:53.886Z log:Access urn:iki:ledger:items seq=9 door=socket verb=source outcome=ok bytes=46 dur=2 principal=urn:iki:host:gonk:owner credential=https://ikigai-rs.dev/ns/log#socketOwner
 ```
 

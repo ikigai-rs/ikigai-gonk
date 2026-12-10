@@ -3348,6 +3348,7 @@ impl HttpDoorHarness {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(hub, web::space(face)));
         // ★ The anonymous grant this server ships: the configured ledgers, read and write.
@@ -3358,6 +3359,8 @@ impl HttpDoorHarness {
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+            public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
@@ -3408,6 +3411,9 @@ impl HttpDoorHarness {
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\n");
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -3554,14 +3560,14 @@ impl HttpDoorHarness {
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
         assert_eq!(status, 200, "{body}");
+        // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
         let c = self.challenge("login-options");
-        let (status, body) = self.post_json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        );
-        assert_eq!(status, 200, "{body}");
-        let v: serde_json::Value = serde_json::from_str(&body).expect("a session");
-        v["session"].as_str().expect("session").to_string()
+        )
+        .session()
     }
 }
 

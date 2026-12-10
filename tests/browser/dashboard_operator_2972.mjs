@@ -12,14 +12,24 @@ import assert from "node:assert/strict";
 
 const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
 const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-dashboard-operator-" });
+const scratch = await Deno.makeTempDir({ prefix: "op-" });
 await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
+const backupDir = `${scratch}/backups`;
+await Deno.mkdir(backupDir);
+const archive = `${backupDir}/gonk-store-2026-11-01T000000Z.nq.gz`;
+await Deno.writeFile(archive, new Uint8Array());
+await Deno.truncate(archive, 60 * 1024 * 1024);
+await Deno.writeTextFile(`${archive}.meta.json`, JSON.stringify({
+  taken_at_ms: Date.parse("2026-11-01T00:00:00Z"),
+  quads: 42,
+  nquads_bytes: 2600,
+}));
+await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\ngonk.backup.dir = "${backupDir}"\n`);
 const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
 const server = new Deno.Command(binary, {
   args: [...homes, "--no-quic", "--no-backup"],
   stdout: "null",
-  stderr: "null",
+  stderr: "inherit",
 }).spawn();
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -30,8 +40,9 @@ const check = (ok, said) => {
   if (!ok) failures.push(said);
 };
 
-// A browser context signed in on `invite`, over Chromium's virtual authenticator.
-async function signedIn(invite) {
+// A browser context signed in on `invite`, over Chromium's virtual authenticator, as a passkey
+// labeled `label`: the server refuses a label another passkey already holds (ledger #3384).
+async function signedIn(invite, label) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
@@ -47,7 +58,7 @@ async function signedIn(invite) {
     },
   });
   await page.goto(invite);
-  await page.fill("#enrol-label", "keyboard");
+  await page.fill("#enrol-label", label);
   await page.locator("#enrol-form button[type=submit]").click();
   await page.locator("#status .flash.ok").waitFor();
   await page.locator("#auth-login").click();
@@ -86,7 +97,7 @@ try {
   const operator = await signedIn(await inviteFor("operator", [
     "urn:cap:kernel:inspect",
     "urn:cap:gonk:system:read",
-  ]));
+  ]), "operator");
   const page = operator.page;
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -98,6 +109,8 @@ try {
     await page.locator("#dashboard-tab-cache").getAttribute("aria-selected") === "true",
     "/dashboard/cache selects the Cache tab",
   );
+  // A navigation's Cache panel arrives from a signed ask after the page loads (ledger #4731).
+  await page.locator("#dashboard-panel-cache h3").first().waitFor({ timeout: 10000 }).catch(() => {});
   check(await page.locator('[role="tabpanel"]:not([hidden]) h3').count() === 3, "the Cache panel has its three parts");
 
   // A switch asks for the new panel once, and nothing of the panel left.
@@ -118,7 +131,21 @@ try {
   for (const said of ["Disk", "Free", "Store", "Quads", "Last backup", "Commit", "Doors listening", "Workers"]) {
     check(text.includes(said), `the System panel says ${said}`);
   }
-  check(await page.locator("#dashboard-panel-system .needs-attention strong").first().innerText() === "Needs attention:", "a bad row says so in words");
+  const headroom = page.getByRole("region", { name: "Headroom against host limits" });
+  const frameRow = headroom.getByRole("row", { name: /Piped restore frame/ });
+  check((await frameRow.innerText()).includes("act now (93.8%)"), "headroom warns before the frame fills");
+  await page.setViewportSize({ width: 320, height: 700 });
+  await headroom.focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Headroom against host limits"]').scrollLeft > 0);
+  check(await headroom.evaluate((elt) => elt.scrollLeft > 0), "keyboard scrolls the table inside its named frame");
+
+  // A later poll replaces that row's words, with no focus change.
+  await page.locator("#dashboard-tab-system").focus();
+  await Deno.truncate(archive, 53 * 1024 * 1024);
+  await page.locator('[hx-get="/dashboard/part/headroom"]').evaluate((elt) => window.htmx.trigger(elt, "gonk:refresh"));
+  await frameRow.getByText("watch (82.8%)", { exact: true }).waitFor();
+  check(await page.evaluate(() => document.activeElement.id) === "dashboard-tab-system", "live headroom update leaves focus on the tab");
 
   // axe, on each panel, in every theme, at both widths.
   const themes = ["auto", "light", "dark", "high-contrast"];
@@ -127,6 +154,7 @@ try {
       await page.setViewportSize({ width, height });
       for (const theme of themes) {
         await page.goto(`${base}${path}?theme=${theme}`);
+        await page.locator('[role="tabpanel"]:not([hidden]) h3').first().waitFor({ timeout: 10000 }).catch(() => {});
         const { violations } = await new AxeBuilder({ page })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();
@@ -142,17 +170,23 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // With no script the tabs are the plain links, and the panel the server drew.
-  const plain = await browser.newContext({ javaScriptEnabled: false, storageState: await operator.context.storageState() });
+  const plain = await browser.newContext({
+    javaScriptEnabled: false,
+    storageState: await operator.context.storageState(),
+    viewport: { width: 320, height: 700 },
+  });
   const still = await plain.newPage();
   await still.goto(`${base}/dashboard/system`);
-  check(await still.locator("#dashboard-panel-system h3").count() === 5, "with no script the page draws the System panel");
+  check(await still.locator("#dashboard-panel-system h3").count() === 6, "with no script the page draws the System panel");
   check(await still.locator('#dashboard-tab-system[aria-current="page"]').count() === 1, "and its link says it is current");
+  check(await still.getByRole("region", { name: "Headroom against host limits" })
+    .getByText("watch (82.8%)", { exact: true }).count() === 1, "headroom renders the measurement at 320 px without scripts");
   await plain.close();
 
   check(errors.length === 0, `no page errors: ${errors.join("; ")}`);
 
   // A passkey with no such grant sees neither.
-  const viewer = await signedIn(await inviteFor("viewer", []));
+  const viewer = await signedIn(await inviteFor("viewer", []), "viewer");
   await viewer.page.goto(`${base}/dashboard/ledgers`);
   check(await viewer.page.locator("#dashboard-tab-cache").count() === 0, "no Cache tab for a viewer");
   check(await viewer.page.locator("#dashboard-tab-system").count() === 0, "no System tab for a viewer");

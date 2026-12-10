@@ -16,6 +16,9 @@
 //! /l/{ledger}                urn:iki:gonk:page:ledger:{ledger}      Source  a ledger, filtered
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
+//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
+//! /rev/ledgers              urn:iki:gonk:fragment:rev:ledgers      Source  /l's token: every readable ledger's, joined
+//! /rev/stalled              urn:iki:gonk:fragment:rev:stalled      Source  /dashboard/stalled's token
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
@@ -85,6 +88,7 @@ use crate::rules::{self, Rules};
 mod facet;
 pub use facet::{FacetDocument, LabelCount, PriorityCount, FACET_SCHEMA};
 mod group;
+pub mod rev;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const XSD_NON_NEGATIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#nonNegativeInteger";
@@ -185,6 +189,11 @@ pub struct Web {
     /// [`crate::inquiry`], ledger [#3695](http://localhost:1062/l/default/item/3695)), so the
     /// header offers it to a caller holding that owner's read token. `None`: no client, no link.
     pub inquiry: Option<String>,
+    /// The workspace store (ledger [#3960](http://localhost:1062/l/default/item/3960),
+    /// [`crate::workspace_store`]): every version of every person's workspace atoms, kept under
+    /// gonk's data directory (`<data home>/workspaces`). `None`: no workspace name is bound,
+    /// and a read or a save of one answers `404` as before.
+    pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
 /// Bind the face.
@@ -363,6 +372,35 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
+        .bind(template(rev::TEMPLATE), rev::LedgerRev)
+        .bind(
+            template(rev::INDEX_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Index,
+            },
+        )
+        .bind(
+            template(rev::HARNESS_TEMPLATE),
+            rev::HarnessRev {
+                web: Arc::clone(&web),
+                packs: Arc::clone(&packs),
+            },
+        )
+        .bind(template(rev::VIEWS_TEMPLATE), rev::ViewsRev)
+        .bind(
+            template(rev::BROWSE_TEMPLATE),
+            rev::BrowseRev {
+                web: Arc::clone(&web),
+            },
+        )
+        .bind(
+            template(rev::STALLED_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Stalled,
+            },
+        )
         .bind(
             template("urn:iki:gonk:fragment:items:{ledger}"),
             LedgerView {
@@ -518,6 +556,16 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
         );
     // The Dashboard's operator tabs (ledger #2972). Named after them: a bind clears a space's name,
     // which `tests/topology.rs` pins.
+    // The item lens and the Dashboard lens (ledger #3959, [`crate::lenses`]): the data of the
+    // item and Dashboard views above, so bound with them, in the pages and not the hub.
+    let space = crate::lenses::bind(space);
+    // The workspace store (ledger #3960): bound only when this server keeps one, under its
+    // data directory. Each read and save is judged under the caller's own grant, and a person
+    // holds one on their own partition alone ([`crate::grants::workspace_grants`]).
+    let space = match &web.workspaces {
+        Some(versions) => crate::workspace_store::bind(space, versions.clone()),
+        None => space,
+    };
     crate::dashboard::bind_operator(space, &operator_web)
         .named(crate::spaces::iri(crate::spaces::PAGES))
 }
@@ -550,7 +598,15 @@ pub fn door_space_with(
         &web,
         layers_view.clone(),
     );
-    let pages = crate::layers_view::bind(pages, &web, layers_view);
+    let pages = crate::layers_view::bind(pages, &web, layers_view.clone());
+    // The inquiry pages' revision token (ledger #4682), over the Layers page's copy.
+    let pages = pages.bind(
+        ikigai_core::Exact::new(crate::inquiry::REV_IRI),
+        crate::inquiry::InquiryRev {
+            views: layers_view,
+            inquiry: inquiry.clone(),
+        },
+    );
     // The inquiry client's pages (ledger #3695): bound unconfigured too, to say so.
     let pages = crate::inquiry::bind(pages, &web, inquiry);
     crate::onboard::bind_page(pages, &web).named(crate::spaces::iri(crate::spaces::PAGES))
@@ -578,8 +634,8 @@ pub(crate) fn as_html_arg() -> ArgSpec {
 
 /// Refuse any `as` but HTML — a page is HTML, and a different answer is not a better one.
 pub(crate) fn html_only(inv: &Invocation<'_>) -> Result<()> {
-    match inv.inline_str("as") {
-        Ok(asked) if bare(asked) != HTML => Err(Error::InvalidArgument {
+    match inv.optional_str("as")? {
+        Some(asked) if bare(asked) != HTML => Err(Error::InvalidArgument {
             name: "as".to_string(),
             detail: format!("`{asked}` is not a face this page serves; it serves {HTML}"),
         }),
@@ -598,12 +654,36 @@ pub(crate) fn binding(inv: &Invocation<'_>, name: &str) -> Result<String> {
         .ok_or_else(|| Error::Endpoint(format!("no `{name}` captured by this resource's grammar")))
 }
 
-fn optional(inv: &Invocation<'_>, name: &str) -> Option<String> {
-    inv.inline_str(name)
-        .ok()
+/// Read a text form field whose blank value clears the field. Decode before trimming so
+/// a broken value never has the same meaning as a blank field.
+pub(crate) fn optional_nonblank(inv: &Invocation<'_>, name: &str) -> Result<Option<String>> {
+    Ok(inv
+        .optional_str(name)?
         .map(str::trim)
         .filter(|v| !v.is_empty())
-        .map(str::to_string)
+        .map(str::to_string))
+}
+
+/// Select a face for endpoints with a fixed set of representations.
+pub(crate) fn response_face<'a>(
+    inv: &Invocation<'_>,
+    default: &'a str,
+    served: &[&'a str],
+) -> Result<&'a str> {
+    let Some(asked) = inv.optional_str("as")?.map(bare) else {
+        return Ok(default);
+    };
+    if let Some(face) = served.iter().copied().find(|face| bare(face) == asked) {
+        Ok(face)
+    } else {
+        Err(Error::InvalidArgument {
+            name: "as".to_string(),
+            detail: format!(
+                "`{asked}` is not a face this resource serves: {}",
+                served.join(", ")
+            ),
+        })
+    }
 }
 
 pub(crate) fn render_err(e: String) -> Error {
@@ -1431,9 +1511,9 @@ fn enrich_items(
     for item in graph.subjects_of_type(&format!("{LEDGER_NS}Item")) {
         let own = Ledger::item_iri(&item).map(|(own, _)| own);
         let ledger = own.as_ref().unwrap_or(ledger);
-        let can_write = inv.capability.allows(&ledger.cap_write());
-        let can_delete = inv.capability.allows(&ledger.cap_delete());
-        let can_purge = inv.capability.allows(&ledger.cap_purge());
+        let can_write = crate::admit::offers(inv.capability, &ledger.cap_write());
+        let can_delete = crate::admit::offers(inv.capability, &ledger.cap_delete());
+        let can_purge = crate::admit::offers(inv.capability, &ledger.cap_purge());
         let id = item
             .rsplit_once(":item:")
             .map(|(_, id)| id)
@@ -1718,7 +1798,8 @@ fn enrich_repo_labels(graph: &mut Graph, web: &Web, capability: &Capability) {
 /// `view:author` for every item and comment that carries `ledger:author`, in place.
 ///
 /// An author that is a passkey IRI ([`identity::passkey_iri`] — what the door stamps on a
-/// signed-in write, forwarded by [`Act`]) renders as that passkey's CURRENT label, read
+/// signed-in write, forwarded by [`Act`]) or a person IRI ([`identity::person_iri`], ledger
+/// #4305) renders as its PERSON's CURRENT label, read
 /// from `clients.json` the way the header's "Signed in as" is; a passkey since deleted
 /// renders as the IRI's tail, so the attribution never vanishes. A QUIC client's name renders
 /// in its CURRENT spelling ([`quic::client_iri`]) whichever one the store holds, so a machine
@@ -1748,17 +1829,30 @@ fn enrich_authors(graph: &mut Graph, passkeys: &Passkeys) {
     }
     let labels = attributed
         .iter()
-        .any(|(_, who)| identity::passkey_credential(who).is_some())
+        .any(|(_, who)| {
+            identity::passkey_credential(who).is_some() || identity::person_id(who).is_some()
+        })
         .then(|| passkeys.labels());
-    let shown = |who: String| match (identity::passkey_credential(&who), &labels) {
-        (Some(id), Some(labels)) => labels.get(id).cloned().unwrap_or_else(|| id.to_string()),
+    let tail = |who: &str| {
+        identity::passkey_credential(who)
+            .or_else(|| identity::person_id(who))
+            .map(str::to_string)
+    };
+    // `stamped`: the write carries a committer, so a door stamped it. ★ A person IRI with no
+    // committer can only be text someone typed before admission refused it as principal-shaped
+    // (ledger #4305: every write since a door first stamped a person carries its committer),
+    // so it reads as the text it is, never as that person's label.
+    let shown = |who: String, stamped: bool| match (tail(&who), &labels) {
+        (Some(_), _) if !stamped && identity::person_id(&who).is_some() => who,
+        (Some(id), Some(labels)) => labels.get(&who).cloned().unwrap_or(id),
         _ => match quic::client_fingerprint(&who) {
             Some(fingerprint) => quic::client_iri(fingerprint),
             None => who,
         },
     };
     for (subject, who) in attributed {
-        graph.view(&subject, "author", shown(who));
+        let stamped = graph.value(&subject, &committer).is_some();
+        graph.view(&subject, "author", shown(who, stamped));
         let Some(words) = graph.value(&subject, &source).filter(|s| s != "committer") else {
             continue;
         };
@@ -1768,7 +1862,7 @@ fn enrich_authors(graph: &mut Graph, passkeys: &Passkeys) {
             ikigai_ledger::attribution::author_status(Some(&words)).to_string(),
         );
         if let Some(by) = graph.value(&subject, &committer) {
-            graph.view(&subject, "committer", shown(by));
+            graph.view(&subject, "committer", shown(by, true));
         }
     }
 }
@@ -1824,6 +1918,9 @@ struct Listing<'a> {
     projects: Option<&'a str>,
     priority: Option<&'a str>,
     sort: Option<&'a str>,
+    /// `phrase=`: words that must appear in order, next to each other, in one field
+    /// (ikigai-ledger 0.26, ledger #4130).
+    phrase: Option<&'a str>,
 }
 
 /// URL and presentation state only. Matching stays in the ledger and `facet::pattern`.
@@ -1835,6 +1932,8 @@ struct LabelFilters<'a> {
     projects: Option<&'a str>,
     priority: Option<&'a str>,
     sort: Option<&'a str>,
+    /// Not a label filter either; kept like `sort` (ledger #4130).
+    phrase: Option<&'a str>,
 }
 
 enum LabelChange<'a> {
@@ -1855,6 +1954,7 @@ impl LabelFilters<'_> {
             ("projects", self.projects),
             ("priority", self.priority),
             ("sort", self.sort),
+            ("phrase", self.phrase),
         ] {
             if let Some(value) = value.filter(|v| !v.is_empty()) {
                 query.push_str(&format!("&{name}={}", ikigai_fn::html::url_segment(value)));
@@ -1912,6 +2012,7 @@ impl LabelFilters<'_> {
             projects: self.projects,
             priority: self.priority,
             sort: self.sort,
+            phrase: self.phrase,
         };
         let mut query = format!("?status={}", listing.status);
         if let Some(limit) = listing.limit {
@@ -2081,6 +2182,7 @@ fn item_chips(
     String::from_utf8(writer.into_inner()).map_err(|e| render_err(e.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)] // `readable` spares the home page a second read (#4140).
 async fn ledger_listing(
     web: &Web,
     inv: &Invocation<'_>,
@@ -2089,6 +2191,7 @@ async fn ledger_listing(
     full: bool,
     flash: Option<(&str, &str)>,
     said: Option<&str>,
+    readable: Option<Vec<Ledger>>,
 ) -> Result<Representation> {
     let Listing {
         status,
@@ -2101,7 +2204,10 @@ async fn ledger_listing(
         projects,
         priority,
         sort,
+        phrase,
     } = *listing;
+    let phrase = phrase.filter(|p| !p.trim().is_empty());
+    let relevance = sort.is_some_and(|sort| sort.trim() == "relevance");
     // The page is still this ledger's (its header, its filing form), so it reads this
     // ledger even when `ledgers=` lists others; the union's own grants are the ledger's call.
     require_read(inv.capability, ledger)?;
@@ -2130,6 +2236,9 @@ async fn ledger_listing(
         );
         if let Some(text) = text {
             read = with(read, "text", text);
+        }
+        if let Some(phrase) = phrase {
+            read = with(read, "phrase", phrase);
         }
         for (name, value) in [
             ("labels", labels),
@@ -2179,14 +2288,26 @@ async fn ledger_listing(
         "offset",
         &offset.to_string(),
     );
+    // ★ "Most relevant first" is the ledger's to refuse (ledger #4130): with no search, or
+    // when a listed ledger's word index is missing or still rebuilding. The page then says so
+    // in the ledger's own sentence and lists nothing, never the same rows in another order
+    // under a heading that claims relevance.
+    let mut refused = None;
     let bytes = if empty_project {
         Vec::new()
     } else {
-        fetch(inv, rows_read.clone()).await?
+        match fetch(inv, rows_read.clone()).await {
+            Ok(bytes) => bytes,
+            Err(refusal) if relevance => {
+                refused = Some(relevance_refusal(&refusal));
+                Vec::new()
+            }
+            Err(e) => return Err(e),
+        }
     };
     let mut graph = Graph::from_turtle(&bytes).map_err(render_err)?;
     let (shown, mut order) = newest_rows(&mut graph, wanted);
-    if sort.is_some() && !empty_project {
+    if sort.is_some() && !empty_project && refused.is_none() {
         let ordered = fetch(inv, with(rows_read, "as", "application/json")).await?;
         let ordered: ikigai_ledger::json::ItemsDocument =
             serde_json::from_slice(&ordered).map_err(|e| render_err(e.to_string()))?;
@@ -2219,7 +2340,8 @@ async fn ledger_listing(
         }
     }
     enrich_authors(&mut graph, &web.passkeys);
-    let ledgers = readable_ledgers(web, inv.capability);
+    // The home page has already read them to pick its ledger (ledger #4140): once a request.
+    let ledgers = readable.unwrap_or_else(|| readable_ledgers(web, inv.capability));
     let mut children = nav(web, inv.capability, &ledgers, Some(ledger.name()));
     if let Some((kind, message)) = flash {
         children.push_str(&element("flash", &[("kind", kind)], message));
@@ -2262,6 +2384,7 @@ async fn ledger_listing(
         projects,
         priority,
         sort,
+        phrase,
     };
     let page_url = ledger_href(ledger);
     let mut chunks: Vec<String> = Vec::new();
@@ -2293,6 +2416,11 @@ async fn ledger_listing(
         )
         .await?,
     );
+    let searching = text.is_some_and(|t| !t.trim().is_empty()) || phrase.is_some();
+    if searching && !relevance && !empty_project {
+        children
+            .push_str(&relevance_offer(inv, ledger, &selected, &filters, listing, &page_url).await);
+    }
     let page_url = ledger_href(ledger);
     let items_url = format!("{}/items", ledger_href(ledger));
     let query = count.more_query(status, text).map(|q| filters.append(q));
@@ -2340,6 +2468,7 @@ async fn ledger_listing(
             ("projects", projects.unwrap_or("")),
             ("priority", priority.unwrap_or("")),
             ("sort", sort.unwrap_or("")),
+            ("phrase", phrase.unwrap_or("")),
             ("limit", &wanted.to_string()),
             ("status-tail", &status_tail),
             ("page-url", &page_url),
@@ -2347,7 +2476,17 @@ async fn ledger_listing(
             ("facet-url", &facet_url),
             (
                 "count",
-                &if let Some(sort) = sort {
+                &if let Some(refusal) = &refused {
+                    format!(
+                        "{} {status} items match; none are listed. {refusal}",
+                        count.total
+                    )
+                } else if relevance {
+                    format!(
+                        "Showing {} of {} {status} items. Most relevant items first.",
+                        count.shown, count.total
+                    )
+                } else if let Some(sort) = sort {
                     format!(
                         "Showing {} of {} {status} items. Sort: {sort}.",
                         count.shown, count.total
@@ -2390,7 +2529,7 @@ async fn ledger_listing(
             ),
             (
                 "can-write",
-                flag(inv.capability.allows(&ledger.cap_write())),
+                flag(crate::admit::offers(inv.capability, &ledger.cap_write())),
             ),
             // ⚠ The shell holds no rows, so it cannot count them: this is what decides
             // "No items match." against the list, evaluated once here.
@@ -2398,8 +2537,12 @@ async fn ledger_listing(
             // A number search this ledger holds no item for (ledger #4051), in #status and
             // said once on load by web/gonk.js (a live region does not speak what it was
             // parsed with).
-            ("page-status", said.unwrap_or("")),
-            ("page-status-announce", flag(said.is_some())),
+            ("page-status", said.or(refused.as_deref()).unwrap_or("")),
+            (
+                "page-status-announce",
+                flag(said.is_some() || refused.is_some()),
+            ),
+            ("refused", refused.as_deref().unwrap_or("")),
         ],
         &children,
     );
@@ -2600,6 +2743,104 @@ fn ledger_count_document(json: &[u8]) -> Result<ikigai_ledger::json::CountDocume
 /// which of those the viewer asked for were left out because this grant cannot read them.
 /// `asked` is the viewer's own `ledgers=`, already accepted by the ledger; `read` is the
 /// ledger's answer. The page decides nothing from this; it only says it.
+/// The sentence a page shows when the ledger refused `sort=relevance` (ledger #4130): the
+/// ledger's own words, which name the ledger and say that nothing was listed.
+fn relevance_refusal(refusal: &Error) -> String {
+    let said = match refusal {
+        Error::Unavailable(said) => said.clone(),
+        Error::InvalidArgument { detail, .. } => detail.clone(),
+        other => other.to_string(),
+    };
+    let said = said.trim().trim_end_matches('.');
+    format!("Most relevant ordering is not available: {said}.")
+}
+
+/// Whether the store's word index of `ledger`'s own graph answers now: its status resource
+/// (`urn:iki:store:text-index:graph:{graph}`, read under the viewer's own grant) says
+/// `state: ready`. Missing, stale, building, not enrolled or unreadable are all "no".
+async fn index_ready(inv: &Invocation<'_>, ledger: &Ledger) -> bool {
+    let thread = ikigai_store::graph_thread(&ledger.graph());
+    let Some(encoded) = thread.strip_prefix("urn:iki:store:graph-written:") else {
+        return false;
+    };
+    let Ok(iri) = Iri::parse(format!("urn:iki:store:text-index:graph:{encoded}")) else {
+        return false;
+    };
+    match inv.source(&iri).await {
+        Ok(status) => String::from_utf8_lossy(&status.bytes)
+            .lines()
+            .any(|line| line.trim() == "state: ready"),
+        Err(_) => false,
+    }
+}
+
+/// Under a search, the page offers "most relevant first" when every listed ledger's index
+/// answers, and says plainly which ones cannot (ledger #4130). Never offered without a search:
+/// the ledger refuses relevance then.
+async fn relevance_offer(
+    inv: &Invocation<'_>,
+    ledger: &Ledger,
+    selected: &Option<Vec<String>>,
+    filters: &LabelFilters<'_>,
+    listing: &Listing<'_>,
+    page_url: &str,
+) -> String {
+    let names: Vec<String> = match selected {
+        Some(names) => names.clone(),
+        None => vec![ledger.name().to_string()],
+    };
+    let mut not_ready = Vec::new();
+    for name in &names {
+        let ready = match Ledger::parse(name) {
+            Ok(listed) => index_ready(inv, &listed).await,
+            Err(_) => false,
+        };
+        if !ready {
+            not_ready.push(name.as_str());
+        }
+    }
+    if names.is_empty() {
+        return String::new();
+    }
+    if !not_ready.is_empty() {
+        let which = if not_ready.len() == 1 {
+            format!("ledger {}", not_ready[0])
+        } else {
+            format!("ledgers {}", not_ready.join(", "))
+        };
+        return element(
+            "relevance-off",
+            &[],
+            &format!(
+                "Most relevant ordering is not available: the search index for {which} is not \
+                 ready. It may still be rebuilding, or this server runs without one. The \
+                 results below are in the Sort field's order (by default, most recently \
+                 modified first)."
+            ),
+        );
+    }
+    let ranked = LabelFilters {
+        labels: filters.labels,
+        without: filters.without,
+        ledgers: filters.ledgers,
+        projects: filters.projects,
+        priority: filters.priority,
+        sort: Some("relevance"),
+        phrase: filters.phrase,
+    };
+    element(
+        "relevance",
+        &[
+            ("href", &ranked.url(listing, page_url, LabelChange::Keep)),
+            (
+                "items-url",
+                &ranked.url(listing, &format!("{page_url}/items"), LabelChange::Keep),
+            ),
+        ],
+        "Show the most relevant items first",
+    )
+}
+
 fn union_note(asked: &str, read: &[String]) -> String {
     let mut left_out: Vec<&str> = Vec::new();
     for name in asked.split(',').map(str::trim).filter(|n| !n.is_empty()) {
@@ -2667,22 +2908,24 @@ fn newest_rows(graph: &mut Graph, rows: usize) -> (usize, Vec<String>) {
 impl Endpoint for LedgerView {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         html_only(inv)?;
-        let status = optional(inv, "status").unwrap_or_else(|| "open".to_string());
-        let text = optional(inv, "text");
-        let labels = optional(inv, "labels");
-        let without = optional(inv, "without");
-        let limit = optional(inv, "limit");
-        let offset = optional(inv, "offset");
-        let ledgers = optional(inv, "ledgers");
-        let projects = optional(inv, "projects");
-        let priority = optional(inv, "priority");
-        let sort = optional(inv, "sort");
+        let status = optional_nonblank(inv, "status")?.unwrap_or_else(|| "open".to_string());
+        let text = optional_nonblank(inv, "text")?;
+        let labels = optional_nonblank(inv, "labels")?;
+        let without = optional_nonblank(inv, "without")?;
+        let limit = optional_nonblank(inv, "limit")?;
+        let offset = optional_nonblank(inv, "offset")?;
+        let ledgers = optional_nonblank(inv, "ledgers")?;
+        let projects = optional_nonblank(inv, "projects")?;
+        let priority = optional_nonblank(inv, "priority")?;
+        let sort = optional_nonblank(inv, "sort")?;
+        let phrase = optional_nonblank(inv, "phrase")?;
+        let mut readable = None;
         let ledger = match self.shape {
-            Shape::Home => match readable_ledgers(&self.web, inv.capability)
-                .into_iter()
-                .next()
+            Shape::Home => match readable
+                .insert(readable_ledgers(&self.web, inv.capability))
+                .first()
             {
-                Some(ledger) => ledger,
+                Some(ledger) => ledger.clone(),
                 None => {
                     // ⚠ The nav still renders: a grant may carry browse roots and no
                     // ledger at all, and such a caller used to land here with a header
@@ -2742,10 +2985,12 @@ impl Endpoint for LedgerView {
                 projects: projects.as_deref(),
                 priority: priority.as_deref(),
                 sort: sort.as_deref(),
+                phrase: phrase.as_deref(),
             },
             self.shape != Shape::Fragment,
             None,
             missing.as_deref(),
+            readable,
         )
         .await
     }
@@ -2807,8 +3052,9 @@ impl Endpoint for LedgerView {
             .optional(),
         )
         .input(arg("priority", "Comma-separated 0, 1, 2, 3, 4 or none; any may match.").optional())
-        .input(arg("sort", "Comma-separated priority, created, modified, number or landing; prefix - for descending.").optional())
+        .input(arg("sort", "Comma-separated priority, created, modified, number or landing; prefix - for descending. Or relevance by itself, with text or phrase, for the most relevant items first.").optional())
         .input(arg("text", "A case-insensitive substring of the title.").optional())
+        .input(arg("phrase", "Words that must appear in the title in this order, next to each other, ignoring case.").optional())
         .input(arg("labels", "Comma-separated labels: every label must match.").optional())
         .input(arg("without", "Comma-separated labels: none may match.").optional())
         .input(
@@ -3577,6 +3823,136 @@ async fn enrich_git_links(graph: &mut Graph, inv: &Invocation<'_>) {
     }
 }
 
+/// What a session summary shows for a field its harness did not report (ledger #3024): never 0.
+const NOT_REPORTED: &str = "not reported";
+
+/// A whole number with a comma every three digits, as written; anything else as it came.
+fn grouped(raw: &str) -> String {
+    let (sign, digits) = raw.strip_prefix('-').map_or(("", raw), |d| ("-", d));
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return raw.to_string();
+    }
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{sign}{out}")
+}
+
+/// A wall-clock time in milliseconds, in words a screen reader reads as time: `30 min 30 s`,
+/// `1 h 0 min 5 s`, `850 ms`. Anything that is not a whole number is shown as it came.
+fn wall_clock(raw: &str) -> String {
+    let Ok(ms) = raw.parse::<u64>() else {
+        return raw.to_string();
+    };
+    if ms < 1000 {
+        return format!("{ms} ms");
+    }
+    let seconds = ms / 1000;
+    let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match (h, m) {
+        (0, 0) => format!("{s} s"),
+        (0, _) => format!("{m} min {s} s"),
+        _ => format!("{h} h {m} min {s} s"),
+    }
+}
+
+/// One item's agent sessions (ledger #3024): the ledger's own `item:{id}:sessions` face, read in
+/// JSON under the viewer's capability, as raw as the ledger holds them, newest first in the
+/// ledger's order. A session posted with no summary is not in that face, so it is not here; a
+/// field the harness did not report reads [`NOT_REPORTED`]. Nothing is totaled, priced or
+/// fetched from anywhere else. Empty when the item has no summary; a refusal is a sentence.
+async fn item_sessions(inv: &Invocation<'_>, ledger: &Ledger, id: &str) -> String {
+    let read = match request(Verb::Source, &format!("{}:sessions", ledger.item(id))) {
+        Ok(read) => with(read, "as", "application/json"),
+        Err(_) => return String::new(),
+    };
+    let document = match fetch(inv, read).await {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok(),
+        Err(Error::Denied(why)) => {
+            return element(
+                "sessions",
+                &[(
+                    "refused",
+                    &format!("The ledger did not show this item's agent sessions: {why}"),
+                )],
+                "",
+            );
+        }
+        Err(_) => None,
+    };
+    let Some(document) = document else {
+        return element(
+            "sessions",
+            &[(
+                "refused",
+                "The ledger did not answer this item's agent sessions.",
+            )],
+            "",
+        );
+    };
+    let sessions = document
+        .get("sessions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if sessions.is_empty() {
+        return String::new();
+    }
+    let field = |session: &Value, key: &str| -> Option<String> {
+        match session.get(key)? {
+            Value::Null => None,
+            Value::String(s) if s.is_empty() => None,
+            Value::String(s) => Some(s.clone()),
+            other => Some(other.to_string()),
+        }
+    };
+    let mut rows = String::new();
+    for session in &sessions {
+        let shown = |key: &str, shape: fn(&str) -> String| {
+            field(session, key).map_or_else(|| NOT_REPORTED.to_string(), |v| shape(&v))
+        };
+        let same = |v: &str| v.to_string();
+        let recorded = shown("recorded", |v| {
+            // `2026-11-26T19:26:22.123Z` → `2026-11-26 19:26`; the full instant is the datetime.
+            v.get(..16)
+                .map_or_else(|| v.to_string(), |d| d.replacen('T', " ", 1))
+        });
+        rows.push_str(&element(
+            "session",
+            &[
+                ("id", &shown("session", same)),
+                ("recorded", &recorded),
+                ("datetime", &field(session, "recorded").unwrap_or_default()),
+                ("machine", &shown("machineName", same)),
+                ("harness", &shown("harness", same)),
+                ("model", &shown("model", same)),
+                ("exit", &shown("exitStatus", same)),
+                ("wall-clock", &shown("wallClockMs", wall_clock)),
+                ("turns", &shown("turns", grouped)),
+                ("input", &shown("inputTokens", grouped)),
+                ("cached-input", &shown("cachedInputTokens", grouped)),
+                ("cache-creation", &shown("cacheCreationTokens", grouped)),
+                ("output", &shown("outputTokens", grouped)),
+            ],
+            "",
+        ));
+    }
+    let noun = if sessions.len() == 1 {
+        "session"
+    } else {
+        "sessions"
+    };
+    render::wrap(
+        "sessions",
+        &[("count", &format!("{} {noun}", sessions.len()))],
+        &rows,
+    )
+}
+
 async fn item_card(
     web: &Web,
     inv: &Invocation<'_>,
@@ -3658,6 +4034,7 @@ async fn item_card(
         children.push_str(&render::wrap("inbound", &[], &inbound.xml));
     }
     linked.slots.extend(inbound.slots);
+    children.push_str(&item_sessions(inv, ledger, id).await);
     let doc = envelope(
         "page",
         &[
@@ -3839,6 +4216,7 @@ impl Endpoint for Act {
         let list_projects = take("_projects");
         let list_priority = take("_priority");
         let list_sort = take("_sort");
+        let list_phrase = take("_phrase");
         // A union page's row names its OWN ledger in `_ledger`, the action's target; the page
         // it re-renders is the listing's (ledger #3216).
         let list_ledger = take("_listLedger")
@@ -3887,7 +4265,7 @@ impl Endpoint for Act {
         // person's claim through this form is a person's. It is the transport's value — a form
         // field of that name is refused below as undeclared — and the ledger ignores it
         // everywhere else.
-        if let Ok(principal) = inv.inline_str(crate::admit::PRINCIPAL_ARG) {
+        if let Some(principal) = inv.optional_str(crate::admit::PRINCIPAL_ARG)? {
             request = with(request, crate::admit::PRINCIPAL_ARG, principal);
         }
         for (name, value) in fields {
@@ -3951,9 +4329,10 @@ impl Endpoint for Act {
                     projects: list_projects.as_deref(),
                     priority: list_priority.as_deref(),
                     sort: list_sort.as_deref(),
+                    phrase: list_phrase.as_deref(),
                 };
                 let page = list_ledger.as_ref().unwrap_or(&ledger);
-                ledger_listing(&self.web, inv, page, &listing, false, flash, None).await
+                ledger_listing(&self.web, inv, page, &listing, false, flash, None, None).await
             }
         }
     }
@@ -4588,10 +4967,10 @@ struct Asked {
 impl Asked {
     fn read(inv: &Invocation<'_>) -> Result<Asked> {
         let mut asked = Asked {
-            ledger: optional(inv, "ledger"),
-            query: optional(inv, "query"),
-            face: inv.inline_str("as").ok().map(bare).map(str::to_string),
-            graph: optional(inv, "graph"),
+            ledger: optional_nonblank(inv, "ledger")?,
+            query: optional_nonblank(inv, "query")?,
+            face: inv.optional_str("as")?.map(bare).map(str::to_string),
+            graph: optional_nonblank(inv, "graph")?,
         };
         let mut dataset_params: Vec<String> = DATASET_PARAMS
             .iter()
@@ -4599,8 +4978,9 @@ impl Asked {
             .map(|name| name.to_string())
             .collect();
         if inv.request.verb == Verb::Sink {
-            let body = inv.inline_str("content").unwrap_or("");
-            let kind = optional(inv, "content-type").map(|t| bare(&t).to_ascii_lowercase());
+            let body = inv.optional_str("content")?.unwrap_or("");
+            let kind =
+                optional_nonblank(inv, "content-type")?.map(|t| bare(&t).to_ascii_lowercase());
             match kind.as_deref() {
                 Some("application/sparql-query") => {
                     asked.query = Some(body.to_string()).filter(|q| !q.trim().is_empty());
@@ -4633,6 +5013,14 @@ impl Asked {
                 }
             }
         }
+        if let Some(face) = &asked.face {
+            if face != HTML && !PROTOCOL_FACES.contains(&face.as_str()) {
+                return Err(Error::InvalidArgument {
+                    name: "as".to_string(),
+                    detail: format!("`{face}` is not a face this SPARQL endpoint serves"),
+                });
+            }
+        }
         if let Some(name) = dataset_params.first() {
             return Err(Error::InvalidArgument {
                 name: name.clone(),
@@ -4662,6 +5050,12 @@ impl Endpoint for Sparql {
             ));
         }
         let asked = Asked::read(inv)?;
+        if self.fragment && asked.face.as_deref().is_some_and(|face| face != HTML) {
+            return Err(Error::InvalidArgument {
+                name: "as".to_string(),
+                detail: format!("this SPARQL results fragment serves only {HTML}"),
+            });
+        }
         // ★ Before `query_form`, which parses the text with spargebra on THIS thread: a query
         // past the bound is a `400`, not a parse (ledger #915). On `b16f79c` one GET of
         // `/sparql/results` nested 3000 parentheses deep aborted the process here.
@@ -4930,7 +5324,7 @@ fn require_graph(inv: &Invocation<'_>, ledger: &Ledger) -> Result<()> {
 
 // ----------------------------------------------------------------------------- passkeys
 
-const PASSKEY_OPS: [&str; 11] = [
+const PASSKEY_OPS: [&str; 12] = [
     "register-options",
     "register",
     "login-options",
@@ -4942,10 +5336,40 @@ const PASSKEY_OPS: [&str; 11] = [
     "logout",
     "logout-all",
     "session",
+    "site",
 ];
 
 struct PasskeyDoor {
     passkeys: Arc<Passkeys>,
+}
+
+/// Whether the body of the passkey step `op` names a session token (ledger #4543): the whole
+/// body for `session`, `logout` and `logout-all`, and a `session` field in the JSON of
+/// `add-grant-options`, `add-grant`, `reassert-options` and `reassert`. A `sessionId` is the
+/// token's digest, which authorizes nothing, so it is not one.
+fn names_a_body_token(op: &str, content: &str) -> bool {
+    match op {
+        "session" | "logout" | "logout-all" => !content.trim().is_empty(),
+        "add-grant-options" | "add-grant" | "reassert-options" | "reassert" => {
+            serde_json::from_str::<Value>(content)
+                .ok()
+                .is_some_and(|body| body.get("session").is_some())
+        }
+        _ => false,
+    }
+}
+
+/// What the passkey resource answers a session token in the body of an HTTP request to `op`
+/// (ledger #4543): the cookie is the session there. One sentence with single spaces, whatever
+/// the source's line breaks (ledger #4594).
+fn body_token_refusal(op: &str) -> String {
+    format!(
+        "`{op}` over HTTP takes no session token in its body: the session is the \
+         `{}` cookie your browser holds since it signed in, which this request \
+         sends when it comes from that browser. Sign in again if it has none; a \
+         token in the body is answered only on the owner's Unix socket",
+        identity::SESSION_COOKIE
+    )
 }
 
 /// `repr` with a `Set-Cookie` for the session ([`identity::session_cookie`]). A passkey answer
@@ -4957,11 +5381,15 @@ fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
 
 /// What `session` answers about `who` at `now` (ledger #3815): the scopes it holds now,
 /// `seconds` until the session ends, `writeSeconds` of write left (0 once the write bound has
-/// passed, or for a grant that only reads), and `restore`, the scopes a fresh sign-in by the
-/// same passkey would give back. A page grays out its write controls when `writeSeconds`
+/// passed, or for a grant of reads and a store budget only), and `restore`, the scopes a fresh
+/// sign-in by the same passkey would give back. A page grays out its write controls when `writeSeconds`
 /// reaches 0, and tells "write lapsed" (`restore` not empty) from "this passkey never could".
-pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
-    json!({
+pub fn session_answer(
+    who: &identity::Identity,
+    labels: &std::collections::BTreeMap<String, String>,
+    now: u64,
+) -> Value {
+    let mut answer = json!({
         "label": who.enrolled.label,
         "grant": who.enrolled.grant_names(),
         "grants": who.enrolled.grants,
@@ -4969,7 +5397,24 @@ pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
         "seconds": who.expires.saturating_sub(now),
         "writeSeconds": who.write_seconds(now),
         "restore": who.restore,
-    })
+    });
+    if let Some(person) = session_person(&who.enrolled.person, labels) {
+        answer["person"] = person;
+    }
+    answer
+}
+
+/// ★ The signed-in PERSON (ledger #4745): `{ "iri", "label" }`, the person a write through
+/// the HTTP door is stamped with ([`crate::doors::http_principal`]) and the label an item it
+/// authors reads as ([`enrich_authors`]: the person's current label, or the IRI's id when
+/// `clients.json` could not be read). Every passkey of one person answers the same, whatever
+/// its own `label`. It grants nothing: authority stays the session's `scopes`. A passkey
+/// naming no person answers `None`, and the answer has no `person` at all, never an invented
+/// one.
+fn session_person(iri: &str, labels: &std::collections::BTreeMap<String, String>) -> Option<Value> {
+    let id = identity::person_id(iri)?;
+    let label = labels.get(iri).map_or(id, String::as_str);
+    Some(json!({ "iri": iri, "label": label }))
 }
 
 fn json_repr(value: Value) -> Representation {
@@ -4984,6 +5429,54 @@ impl Endpoint for PasskeyDoor {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let op = binding(inv, "op")?;
         let now = identity::now_seconds();
+        // Who the request is, as the HTTP door derived it from the HttpOnly cookie: the
+        // principal (a PERSON since ledger #4305, which says nothing of which device), and the
+        // key of the request's own session ([`crate::doors::session_key`], ledger #4363), so
+        // the `session` answer, the idle clock, add-grant's passkey and a re-assertion are
+        // this session's and never another device's session of the same person.
+        let principal = inv.capability.principal();
+        // ★ The listener's own site (ledger #4367): the public listener marks its requests
+        // ([`crate::doors::PUBLIC_SITE_MARKER`]), and its ceremonies run at its relying party,
+        // with a `Secure` cookie; every other request is the local listener's `localhost`.
+        let site = if crate::doors::at_public_site(inv.capability) {
+            self.passkeys.public_site().cloned().ok_or_else(|| {
+                Error::Unavailable("this server has no public origin configured".to_string())
+            })?
+        } else {
+            self.passkeys.local_site().clone()
+        };
+        // ★ Only `/auth/{op}` carries that key. A request that reached this resource any other
+        // way (`/iki/gonk/passkey/{op}`, a `/k` command) names the person and no session, and
+        // is answered as signed in as nobody ([`SignedIn::Principal`]), never from another
+        // session of the person.
+        let door = match crate::doors::session_key(inv.capability) {
+            Some(key) => SignedIn::Session { key, principal },
+            None => SignedIn::Principal(principal),
+        };
+        // What a `logout-all` or `session` POST with no body is told when `door` names no live
+        // session: a request that carries a principal but no session key reached this resource
+        // by a route other than `/auth/{op}`, so it is told which route answers for its session.
+        let no_session = |route: &str| {
+            Error::NotFound(match door {
+                SignedIn::Principal(Some(_)) => format!(
+                    "this request does not say which of your sessions it is: use {route}, \
+                     which answers for the session your browser's cookie names, or send a \
+                     session token as the body"
+                ),
+                _ => "you are not signed in; sign in first, or send a session token as the body"
+                    .to_string(),
+            })
+        };
+        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
+        // A token named in the body would be a bearer credential that skips the cookie's
+        // binding to the browser that signed in, so the HTTP door refuses it on every route
+        // that reaches this resource; only the owner's Unix socket may name one. Checked before
+        // the verb is (ledger #4594): a `/k` `source` command reaches `session` as a GET with
+        // its `content=` argument, and is refused the same way as a POST.
+        let content = inv.optional_str("content")?.unwrap_or("");
+        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
+            return Err(Error::Denied(body_token_refusal(&op).into()));
+        }
         // ★ `session` is also a READ (ledger #3841): ikigai-ui's shell reads the page family's
         // session answer with a GET (`<meta name="ikigai-ui-session">`) to gray out the
         // `data-ui-write` controls once write lapses. It answers the request's OWN session
@@ -4994,10 +5487,7 @@ impl Endpoint for PasskeyDoor {
         // reads as "nothing changes". Not a 404, which every browser logs as a console error
         // on every page an anonymous reader opens.
         if inv.request.verb == Verb::Source && op == "session" {
-            if inv
-                .inline_str("content")
-                .is_ok_and(|c| !c.trim().is_empty())
-            {
+            if !content.trim().is_empty() {
                 return Err(Error::InvalidArgument {
                     name: "content".to_string(),
                     detail: "a GET of `session` answers the request's own session; \
@@ -5005,17 +5495,36 @@ impl Endpoint for PasskeyDoor {
                         .to_string(),
                 });
             }
-            return match self
-                .passkeys
-                .signed_in(SignedIn::Principal(inv.capability.principal()), now)
-            {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+            return match self.passkeys.signed_in(door, now) {
+                Some(who) => {
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that
+                    // write. This GET is what the page asks before each signed write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
                 None => Ok(json_repr(json!({}))),
             };
         }
+        // ★ `site` is a READ (ledger #4700): which relying party and origin this listener's
+        // ceremonies run at, so a page served at `gonk.http.public_origin` signs in there and
+        // not only at `localhost`. It names nothing secret: both are in the page's own URL.
+        if op == "site" {
+            if inv.request.verb != Verb::Source {
+                return Err(Error::Endpoint(
+                    "`site` is a Source only: GET /auth/site".to_string(),
+                ));
+            }
+            return Ok(json_repr(
+                json!({ "rpId": site.rp_id, "origin": site.origin }),
+            ));
+        }
         if inv.request.verb != Verb::Sink {
             return Err(Error::Endpoint(
-                "the passkey resources answer Sink only, except `session`, which is also a Source"
+                "the passkey resources answer Sink only, except `session` and `site`, which are \
+                 Sources"
                     .to_string(),
             ));
         }
@@ -5023,10 +5532,11 @@ impl Endpoint for PasskeyDoor {
             name: "content".to_string(),
             detail,
         };
-        let content = inv.inline_str("content").unwrap_or("");
-        // The passkey the door's capability names, from the HttpOnly session cookie.
-        let principal = inv.capability.principal();
-        let credential = principal.and_then(|p| p.strip_prefix(identity::PASSKEY_IRI_PREFIX));
+        // The passkeys the door's capability names, from the HttpOnly session cookie: its
+        // person's (ledger #4305), or the one passkey a session from before people names.
+        let credentials: Vec<String> = principal
+            .map(|p| self.passkeys.credentials_of(p))
+            .unwrap_or_default();
         match op.as_str() {
             "register-options" | "login-options" => {
                 let purpose = if op == "login-options" {
@@ -5038,17 +5548,19 @@ impl Endpoint for PasskeyDoor {
                 // the authenticator is asked to create anything (ledger #3384), and its invite,
                 // so the answer carries the grant the passkey's display name shows (#3387).
                 let mut grant = None;
-                if purpose == Purpose::Register {
-                    let asked = serde_json::from_str::<serde_json::Value>(content).ok();
-                    let field = |name: &str| {
-                        asked
-                            .as_ref()
-                            .and_then(|v| v.get(name)?.as_str().map(str::to_string))
-                    };
-                    if let Some(label) = field("label") {
+                if purpose == Purpose::Register && !content.trim().is_empty() {
+                    #[derive(serde::Deserialize)]
+                    struct RegisterOptions {
+                        label: Option<String>,
+                        invite: Option<String>,
+                    }
+                    let asked: RegisterOptions = serde_json::from_str(content).map_err(|e| {
+                        refused(format!("expected registration options as JSON: {e}"))
+                    })?;
+                    if let Some(label) = asked.label {
                         self.passkeys.check_label(&label).map_err(refused)?;
                     }
-                    if let Some(invite) = field("invite") {
+                    if let Some(invite) = asked.invite {
                         grant = Some(self.passkeys.invite_grant(&invite).map_err(refused)?);
                     }
                 }
@@ -5056,7 +5568,7 @@ impl Endpoint for PasskeyDoor {
                     .passkeys
                     .challenge(purpose, now)
                     .map_err(Error::Unavailable)?;
-                let mut answer = json!({ "challenge": challenge, "rpId": identity::RP_ID });
+                let mut answer = json!({ "challenge": challenge, "rpId": site.rp_id });
                 if let Some(grant) = grant {
                     answer["grant"] = json!(grant);
                 }
@@ -5065,16 +5577,17 @@ impl Endpoint for PasskeyDoor {
             "register" => {
                 let enrolled = self
                     .passkeys
-                    .register(content.as_bytes(), now)
+                    .register_at(&site, content.as_bytes(), now)
                     .map_err(refused)?;
                 Ok(json_repr(
                     json!({ "label": enrolled.label, "grant": enrolled.grant_names() }),
                 ))
             }
-            // Redeeming an invite while signed in adds its grant to THAT passkey (ledger #3388).
-            // The options answer what would be added, spending nothing, and a challenge only a
-            // fresh assertion by the signed-in passkey can answer; the session alone is never
-            // enough.
+            // Redeeming an invite while signed in adds its grant to the signed-in PERSON (ledger
+            // #3388, #4305), and so to every passkey of that person. The options answer what
+            // would be added, spending nothing, the passkey this session signs in with, and a
+            // challenge only a fresh assertion by a passkey of the same person can answer; the
+            // session alone is never enough.
             "add-grant-options" => {
                 let asked = serde_json::from_str::<serde_json::Value>(content)
                     .map_err(|e| refused(format!("not JSON: {e}")))?;
@@ -5088,7 +5601,7 @@ impl Endpoint for PasskeyDoor {
                 let token = field("session").ok();
                 let signed_in = match token.as_deref() {
                     Some(token) => SignedIn::Token(token.trim()),
-                    None => SignedIn::Principal(principal),
+                    None => door,
                 };
                 let (grant, credential) = self
                     .passkeys
@@ -5100,20 +5613,23 @@ impl Endpoint for PasskeyDoor {
                     .map_err(Error::Unavailable)?;
                 Ok(json_repr(json!({
                     "challenge": challenge,
-                    "rpId": identity::RP_ID,
+                    "rpId": site.rp_id,
                     "grant": grant,
                     "credential": credential,
                 })))
             }
+            // ★ The token rides in the HttpOnly `Set-Cookie` ONLY, never in the body (ledger
+            // #4542): the script that made the request reads the body, so a token there is a
+            // token any script on the page (or anything that logs bodies) can take. The body
+            // names the session by `sessionId`, its digest, which authorizes nothing.
             "add-grant" => {
                 let (token, who, added) = self
                     .passkeys
-                    .add_grant_as(content.as_bytes(), principal, now)
+                    .add_grant_at(&site, content.as_bytes(), door, now)
                     .map_err(|m| Error::Denied(m.into()))?;
                 let seconds = who.expires.saturating_sub(now);
                 with_cookie(
                     json_repr(json!({
-                        "session": token,
                         "sessionId": identity::session_id(&token),
                         "seconds": who.expires.saturating_sub(now),
                         "label": who.enrolled.label,
@@ -5121,25 +5637,24 @@ impl Endpoint for PasskeyDoor {
                         "grants": who.enrolled.grants,
                         "added": added,
                     })),
-                    &identity::session_cookie(&token, seconds),
+                    &site.session_cookie(&token, seconds),
                 )
             }
             "login" => {
                 let (token, who) = self
                     .passkeys
-                    .login(content.as_bytes(), now)
+                    .login_at(&site, content.as_bytes(), now)
                     .map_err(|m| Error::Denied(m.into()))?;
                 let seconds = who.expires.saturating_sub(now);
                 with_cookie(
                     json_repr(json!({
-                        "session": token,
                         "sessionId": identity::session_id(&token),
                         "seconds": seconds,
                         "label": who.enrolled.label,
                         "grant": who.enrolled.grant_names(),
                         "grants": who.enrolled.grants,
                     })),
-                    &identity::session_cookie(&token, seconds),
+                    &site.session_cookie(&token, seconds),
                 )
             }
             // Reopen write with a fresh assertion by the SAME passkey (ledger #3816). The
@@ -5155,11 +5670,11 @@ impl Endpoint for PasskeyDoor {
                 let field = |name: &str| asked.get(name).and_then(serde_json::Value::as_str);
                 let (credential, challenge) = self
                     .passkeys
-                    .reassert_options(field("session"), field("sessionId"), principal, now)
+                    .reassert_options(field("session"), field("sessionId"), door, now)
                     .map_err(refused)?;
                 Ok(json_repr(json!({
                     "challenge": challenge,
-                    "rpId": identity::RP_ID,
+                    "rpId": site.rp_id,
                     "credential": credential,
                     "userVerification": "required",
                 })))
@@ -5167,58 +5682,79 @@ impl Endpoint for PasskeyDoor {
             "reassert" => {
                 let (token, who) = self
                     .passkeys
-                    .reassert(content.as_bytes(), principal, now)
+                    .reassert_at(&site, content.as_bytes(), door, now)
                     .map_err(|m| Error::Denied(m.into()))?;
                 let seconds = who.expires.saturating_sub(now);
-                let mut answer = session_answer(&who, now);
-                answer["session"] = json!(token);
+                let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                 answer["sessionId"] = json!(identity::session_id(&token));
-                with_cookie(
-                    json_repr(answer),
-                    &identity::session_cookie(&token, seconds),
-                )
+                with_cookie(json_repr(answer), &site.session_cookie(&token, seconds))
             }
             // ★ A page cannot read its HttpOnly cookie (ledger #1591), so it names no token:
             // the door's principal, derived from that cookie, says whose sessions end, and
             // every one of them does. A token in the body (the socket, a script) still ends
             // that one session.
             "logout" => {
-                match (content.trim(), credential) {
-                    ("", Some(credential)) => {
-                        self.passkeys.logout_credential(credential, "logout");
+                match (content.trim(), credentials.is_empty()) {
+                    // Every session of the person, on every device: signing out from a page
+                    // signs the person out, and ending more is the safe direction.
+                    ("", false) => {
+                        for credential in &credentials {
+                            self.passkeys.logout_credential(credential, "logout");
+                        }
+                    }
+                    // ★ A person whose passkeys cannot be resolved (`clients.json` unreadable)
+                    // ends nothing, so it must not answer `signedOut` (ledger #4363).
+                    ("", true) if principal.is_some_and(|p| identity::person_id(p).is_some()) => {
+                        return Err(Error::Unavailable(
+                            "the sign-out did not happen: the passkeys of this person could not \
+                             be read, so no session was ended. Try again; if it keeps failing, \
+                             the operator can end them with `ikigai-gonk passkey logout --all <label>`"
+                                .to_string(),
+                        ));
                     }
                     (token, _) => self.passkeys.logout(token),
                 }
                 with_cookie(
                     json_repr(json!({ "signedOut": true })),
-                    identity::CLEAR_SESSION_COOKIE,
+                    &site.clear_session_cookie(),
                 )
             }
-            // Every session of the caller's own passkey, this one included (ledger #1824).
+            // Every session of the caller's own person, this one included (ledger #1824, #4305).
             // The token is the proof of whose: a token that is no live session ends nothing.
             "logout-all" => {
-                let ended = match (content.trim(), credential) {
-                    ("", Some(credential)) => self
-                        .passkeys
-                        .identity_of(credential, now)
-                        .map(|_| self.passkeys.logout_credential(credential, "logout-all")),
+                let ended = match (content.trim(), credentials.is_empty()) {
+                    ("", false) => self.passkeys.signed_in(door, now).map(|_| {
+                        credentials
+                            .iter()
+                            .map(|c| self.passkeys.logout_credential(c, "logout-all"))
+                            .sum()
+                    }),
                     (token, _) => self.passkeys.logout_all(token, now),
                 };
                 match ended {
                     Some(ended) => with_cookie(
                         json_repr(json!({ "signedOut": true, "sessions": ended })),
-                        identity::CLEAR_SESSION_COOKIE,
+                        &site.clear_session_cookie(),
                     ),
+                    None if content.trim().is_empty() => Err(no_session("POST /auth/logout-all")),
                     None => Err(Error::NotFound(
                         "no live session for that token".to_string(),
                     )),
                 }
             }
             "session" => match match content.trim() {
-                "" => self.passkeys.signed_in(SignedIn::Principal(principal), now),
+                "" => self.passkeys.signed_in(door, now),
                 token => self.passkeys.identity(token, now),
             } {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+                Some(who) => {
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
+                None if content.trim().is_empty() => Err(no_session("GET /auth/session")),
                 None => Err(Error::NotFound(
                     "no live session for that token".to_string(),
                 )),
@@ -5242,18 +5778,32 @@ impl Endpoint for PasskeyDoor {
                  `login-options` mint a single-use challenge; `register` enrolls a credential \
                  against a one-time invite; `login` verifies an assertion and opens a session \
                  whose capability is the union of its passkey's grants in gonk/grants.json; \
+                 `login`, `add-grant` and `reassert` set the session token in an HttpOnly \
+                 cookie and answer only its `sessionId`, never the token itself; \
                  `add-grant-options` and `add-grant` redeem an invite while signed in by adding \
-                 its grant to that passkey, against a fresh assertion by it, and re-open the \
-                 session; `reassert-options` and `reassert` reopen write with a fresh \
+                 its grant to the signed-in person (so to every passkey of that person), against \
+                 a fresh assertion by a passkey of that person, end every session of the \
+                 person's passkeys and open one new session; `reassert-options` and `reassert` reopen write with a fresh \
                  assertion by the SAME passkey, replacing only the session the body names \
-                 (`session`, or the `sessionId` a sign-in answered); `session`, `logout` and \
-                 `logout-all` (every session of that token's passkey) take the session token as \
-                 the body. `session` answers `seconds` until the session ends, `writeSeconds` \
-                 until its write lapses (12 h after the sign-in at most; past it only its read \
-                 scopes are left) and `restore`, the scopes a fresh sign-in would give back; \
+                 (`session`, or the `sessionId` a sign-in answered; with neither, the request's \
+                 own session); `session`, `logout` and `logout-all` (every session of that \
+                 token's passkey) take the session token as the body, and with no body answer \
+                 for the request's own session when it comes through /auth/{op} (through any \
+                 other route, `session` and `logout-all` name no session and say which route \
+                 to use). Over HTTP a body never names a token: the door refuses one there \
+                 (ledger #4543), and the session is the `gonk_session` cookie; only the owner's \
+                 Unix socket may name one. A \
+                 page's `logout` and `logout-all` end every session of the signed-in person, on \
+                 every device. `session` answers `seconds` until the session ends, `writeSeconds` \
+                 until its write lapses (12 h after the sign-in at most; past it only its reads \
+                 and any store time budget are left) and `restore`, the scopes a fresh \
+                 sign-in would give back; \
                  a Source of `session` (GET /auth/session) answers the same for the request's \
                  own session, and is what ikigai-ui's shell reads to gray out write controls \
-                 once write lapses. Public by design — this is how a caller with no \
+                 once write lapses. A Source of `site` (GET /auth/site) answers the \
+                 listener's relying party and origin (`rpId`, `origin`): `localhost` on the \
+                 local port, the configured `gonk.http.public_origin` on the public one. \
+                 Public by design — this is how a caller with no \
                  grant gets one — so it declares no capability. The HTTP door refuses a foreign \
                  Host or a cross-site POST before it reaches this resource (crate::admit), \
                  which is what keeps another site from filling the challenge table.",
@@ -5291,7 +5841,7 @@ struct RenderRules {
 #[async_trait]
 impl Endpoint for RenderRules {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
-        if let Ok(asked) = inv.inline_str("as") {
+        if let Some(asked) = inv.optional_str("as")? {
             if !matches!(bare(asked), "text/turtle" | "text/plain") {
                 return Err(Error::InvalidArgument {
                     name: "as".to_string(),
@@ -5335,9 +5885,21 @@ impl Endpoint for RenderRules {
 
 // ------------------------------------------------------------------------------ assets
 
-const ASSETS: [(&str, &str, &str); 3] = [
+const ASSETS: [(&str, &str, &str); 5] = [
     ("gonk.css", "text/css", include_str!("../web/gonk.css")),
     ("gonk.js", "text/javascript", include_str!("../web/gonk.js")),
+    // The proof-of-possession client gonk.js and workspace.js share (ledgers #4543, #4577).
+    (
+        "proof.js",
+        "text/javascript",
+        include_str!("../web/proof.js"),
+    ),
+    // The workspace page's signed read (ledger #4577).
+    (
+        "workspace.js",
+        "text/javascript",
+        include_str!("../web/workspace.js"),
+    ),
     // The per-browser safe-mode gate (ledger #3379, [`crate::page_assets::GATE`]).
     (
         crate::page_assets::GATE,
@@ -5350,6 +5912,7 @@ const ASSETS: [(&str, &str, &str); 3] = [
 /// [#3379](http://localhost:1062/l/default/item/3379)): `newest` first when asked, else `oldest`
 /// first, the order they were written in. gonk's own control, so it needs no deployment script.
 fn comment_order(inv: &Invocation<'_>) -> &'static str {
+    // optional-arg: deliberate: comment order is a page preference; an unreadable or unknown hint keeps the written order.
     match inv.inline_str("comments") {
         Ok("newest") => "newest",
         _ => "oldest",
@@ -5440,6 +6003,93 @@ impl Endpoint for DisplayRules {
 mod tests {
     use super::*;
 
+    /// Ledger #4594: the refusal of a body token over HTTP is one sentence a person reads, with
+    /// no run of spaces from the source's line breaks, and it names the cookie and the step.
+    #[test]
+    fn the_body_token_refusal_has_single_spaces() {
+        for op in ["session", "logout", "add-grant"] {
+            let refusal = body_token_refusal(op);
+            assert!(!refusal.contains("  "), "a run of spaces: {refusal:?}");
+            assert!(
+                refusal.starts_with(&format!("`{op}` over HTTP")),
+                "{refusal}"
+            );
+            assert!(refusal.contains(identity::SESSION_COOKIE), "{refusal}");
+        }
+    }
+
+    /// Ledger #3024: a session's counts are grouped and its wall-clock time is words; anything
+    /// that is not a whole number is shown exactly as the ledger holds it.
+    #[test]
+    fn a_session_count_is_grouped_and_its_wall_clock_is_words() {
+        for (raw, shown) in [
+            ("0", "0"),
+            ("999", "999"),
+            ("5120", "5,120"),
+            ("880000", "880,000"),
+            ("1234567", "1,234,567"),
+            ("-1000", "-1,000"),
+            ("12.5", "12.5"),
+            ("", ""),
+        ] {
+            assert_eq!(grouped(raw), shown, "{raw}");
+        }
+        for (raw, shown) in [
+            ("850", "850 ms"),
+            ("1000", "1 s"),
+            ("1830000", "30 min 30 s"),
+            ("3605000", "1 h 0 min 5 s"),
+            ("soon", "soon"),
+        ] {
+            assert_eq!(wall_clock(raw), shown, "{raw}");
+        }
+    }
+
+    /// ★ Ledger #4305, sent back from review: a person IRI renders as the person's label only
+    /// on a write a door stamped (it carries a committer). The same IRI as committer-less free
+    /// text — typed before admission refused it — reads as the text it is, never as the
+    /// person, so nobody's words can be dressed as theirs.
+    #[test]
+    fn a_typed_person_iri_is_not_dressed_as_that_persons_label() {
+        let config = tempfile::tempdir().unwrap();
+        let layout = crate::quic::Layout::in_config_home(config.path());
+        std::fs::create_dir_all(layout.clients_json().parent().unwrap()).unwrap();
+        std::fs::write(
+            layout.clients_json(),
+            r#"{"passkeys": {"bGFwdG9w": {"grant": "brian", "label": "Brian", "public_key": "AAAA"}}}"#,
+        )
+        .unwrap();
+        let passkeys = Passkeys::new(layout.clone(), 1062);
+        let person = identity::read_passkeys(&layout).unwrap()["bGFwdG9w"]
+            .person
+            .clone();
+        let turtle = format!(
+            "<urn:x:typed> a <{LEDGER_NS}Item> ; <{LEDGER_NS}author> \"{person}\" .\n\
+             <urn:x:stamped> a <{LEDGER_NS}Item> ; <{LEDGER_NS}author> <{person}> ; \
+             <{LEDGER_NS}committer> <{person}> ; <{LEDGER_NS}authorSource> \"committer\" .\n\
+             <urn:x:before> a <{LEDGER_NS}Item> ; <{LEDGER_NS}author> \
+             <urn:iki:gonk:passkey:bGFwdG9w> .\n"
+        );
+        let mut graph = Graph::from_turtle(turtle.as_bytes()).unwrap();
+        enrich_authors(&mut graph, &passkeys);
+        let shown = |s: &str| {
+            graph
+                .value(s, &format!("{}author", render::VIEW_NS))
+                .unwrap()
+        };
+        assert_eq!(shown("urn:x:typed"), person, "typed text stays text");
+        assert_eq!(
+            shown("urn:x:stamped"),
+            "Brian",
+            "a stamped person reads as its label"
+        );
+        assert_eq!(
+            shown("urn:x:before"),
+            "Brian",
+            "a pre-upgrade passkey author too"
+        );
+    }
+
     /// The header can be drawn before any kernel invocation exists (ledger #2032).
     #[test]
     fn the_header_needs_only_the_callers_capability() {
@@ -5464,6 +6114,7 @@ mod tests {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);
@@ -5496,6 +6147,7 @@ mod tests {
             projects: None,
             priority: None,
             sort: None,
+            phrase: None,
         };
         let listing = Listing {
             status: "all",
@@ -5508,6 +6160,7 @@ mod tests {
             projects: None,
             priority: None,
             sort: None,
+            phrase: None,
         };
         assert_eq!(
             filters.url(&listing, "/l/default", LabelChange::RemoveRequired("same")),
@@ -5533,6 +6186,7 @@ mod tests {
             projects: None,
             priority: None,
             sort: None,
+            phrase: None,
         };
         let query = filters.append(count.next_query("closed", Some("queue & review")).unwrap());
         assert_eq!(query, format!("?status=closed&limit={0}&offset={0}&text=queue%20%26%20review&labels=book%3Aikigai%2Cc%2B%2B%20%26%20caf%C3%A9&without=blocked%2Cdecide", rows::MAX_ROWS));
@@ -5553,6 +6207,7 @@ mod tests {
             projects: None,
             priority: None,
             sort: None,
+            phrase: None,
         };
         let query = filters.append(count.next_query("open", None).unwrap());
         assert_eq!(
@@ -5573,6 +6228,7 @@ mod tests {
             projects: filters.projects,
             priority: None,
             sort: None,
+            phrase: None,
         };
         for change in [
             LabelChange::Clear,
@@ -5739,5 +6395,22 @@ mod tests {
         );
         assert_eq!(lexical_form("DELETE WHERE {"), None);
         assert_eq!(lexical_form(""), None);
+    }
+}
+
+#[cfg(test)]
+mod optional_argument_tests {
+    use super::*;
+
+    #[test]
+    fn html_page_refuses_unreadable_face() {
+        let req = Request::new(Verb::Source, Iri::parse("urn:page").unwrap())
+            .with_arg("as", ArgRef::Inline(vec![0xff]));
+        let bindings = ikigai_core::Bindings::new();
+        let capability = ikigai_core::Capability::root();
+        let inv = Invocation::detached(&req, &bindings, &capability);
+        assert!(
+            matches!(html_only(&inv), Err(Error::InvalidArgument { name, .. }) if name == "as")
+        );
     }
 }

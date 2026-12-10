@@ -118,3 +118,38 @@ fn an_invite_on_a_bind_localhost_cannot_reach_is_refused_and_writes_nothing() {
         "a refused invite writes no grant"
     );
 }
+
+/// Ledger #4700: with `gonk.http.public_origin` set, the invite also names the public link, so a
+/// person who reaches gonk through the proxy enrolls there; the local link is printed as before.
+#[test]
+fn an_invite_with_a_public_origin_also_prints_the_public_link() {
+    let world = World::bound("127.0.0.1:1070");
+    std::fs::write(
+        world.root.join("xdg/ikigai/config.toml"),
+        "gonk.bind = \"127.0.0.1:1070\"\n\
+         gonk.http.public_origin = \"https://box.tail1.ts.net\"\n\
+         gonk.http.public_bind = \"127.0.0.1:1071\"\n",
+    )
+    .unwrap();
+    let out = world.invite();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = stdout(&out);
+    assert!(
+        said.contains("  open  http://localhost:1070/#invite="),
+        "{said}"
+    );
+    let local = said.split("localhost:1070/#invite=").nth(1).unwrap();
+    let code = local.split_whitespace().next().unwrap();
+    assert!(
+        said.contains(&format!("  or    https://box.tail1.ts.net/#invite={code}")),
+        "{said}"
+    );
+}
+
+/// Without it, there is no public link.
+#[test]
+fn an_invite_without_a_public_origin_prints_only_the_local_link() {
+    let out = World::bound("127.0.0.1:1070").invite();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stdout(&out).contains("https://"), "{}", stdout(&out));
+}

@@ -109,7 +109,8 @@ ctl:unix-paths a harness:Control ;
     harness:appliesTo <urn:iki:harness:shape:unix> .
 "#;
 
-/// A pack whose shape the subset validator refuses (`sh:or`).
+/// A pack whose shape the subset validator refuses (`sh:equals`, which ikigai-shacl 0.8.1 still
+/// refuses; `sh:or` is implemented since 0.8.1).
 const REFUSED_PACK: &str = r#"@prefix harness: <https://ikigai-rs.dev/ns/harness#> .
 @prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix sh:      <http://www.w3.org/ns/shacl#> .
@@ -118,7 +119,7 @@ const REFUSED_PACK: &str = r#"@prefix harness: <https://ikigai-rs.dev/ns/harness
 <urn:iki:harness:pack:name:odd> a harness:Pack ; rdfs:label "odd rules" ;
     harness:appliesTo <urn:odd:shape> .
 <urn:odd:shape> a sh:NodeShape ;
-    sh:or ( [ sh:path browse:rootName ; sh:hasValue "alpha" ] [ sh:path browse:rootName ; sh:hasValue "beta" ] ) .
+    sh:property [ sh:path browse:rootName ; sh:equals browse:rootName ] .
 <urn:odd:control:x> a harness:Control ; rdfs:label "odd" .
 "#;
 
@@ -329,6 +330,7 @@ fn served(scene: &Scene, packs: Config) -> Served {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     Served {
         http: Arc::new(doors::http_kernel(

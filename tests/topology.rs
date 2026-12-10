@@ -64,6 +64,7 @@ fn http_door(hub: Arc<Kernel>, config: &std::path::Path) -> Kernel {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     doors::http_kernel(hub, ikigai_gonk::web::door_space(face, None, None))
 }
@@ -172,7 +173,7 @@ impl Graph {
     }
 }
 
-/// ★ The hub names itself, and everything it composes is structured: three layers, each
+/// ★ The hub names itself, and everything it composes is structured: six layers, each
 /// an `ik:EndpointSpace` with its patterns, and not one `ik:OpaqueSpace` in the graph.
 #[test]
 fn the_hub_is_a_named_fallback_over_structured_layers_and_nothing_is_opaque() {
@@ -186,8 +187,8 @@ fn the_hub_is_a_named_fallback_over_structured_layers_and_nothing_is_opaque() {
     let layers = g.layers(spaces::HUB);
     assert_eq!(
         layers.len(),
-        5,
-        "store, ledger, render, sparql, aliases: {layers:?}"
+        6,
+        "store, ledger, render, sparql, aliases, dispatch: {layers:?}"
     );
     for layer in &layers {
         assert_eq!(g.kind(layer), "EndpointSpace", "{layer}");
@@ -234,6 +235,16 @@ fn the_hub_is_a_named_fallback_over_structured_layers_and_nothing_is_opaque() {
         ]
     );
     assert_eq!(layers[4], ikigai_ledger::alias::SPACE_ID);
+    assert_eq!(layers[5], spaces::DISPATCH);
+    let mut dispatcher = g.strs(spaces::DISPATCH, &pattern);
+    dispatcher.sort();
+    assert_eq!(
+        dispatcher,
+        [
+            "urn:iki:gonk:dispatch:{ledger}",
+            "urn:iki:gonk:dispatch:{ledger}:item:{id}"
+        ]
+    );
 
     assert!(
         g.of_kind("OpaqueSpace").is_empty(),
@@ -270,7 +281,12 @@ fn the_http_door_is_pages_then_the_hub() {
     assert_eq!(g.kind(spaces::HTTP_DOOR), "Fallback");
     assert_eq!(
         g.layers(spaces::HTTP_DOOR),
-        [spaces::PAGES, ikigai_ui::SPACE_ID, spaces::HUB]
+        [
+            spaces::PAGES,
+            ikigai_ui::SPACE_ID,
+            ikigai_gonk::workspace_page::SPACE_IDS[0],
+            spaces::HUB
+        ]
     );
 
     assert_eq!(g.kind(spaces::PAGES), "EndpointSpace");
@@ -292,7 +308,7 @@ fn the_http_door_is_pages_then_the_hub() {
 
     // The hub inside the door is the hub: same node, same layers as it reports for itself.
     assert_eq!(g.kind(spaces::HUB), "Fallback");
-    assert_eq!(g.layers(spaces::HUB).len(), 5);
+    assert_eq!(g.layers(spaces::HUB).len(), 6);
 
     assert!(
         g.of_kind("Limit").is_empty(),
@@ -398,6 +414,80 @@ fn the_12_5_walk_reaches_every_served_family_and_closes_the_rest() {
     // is where the status is pinned.
     assert_eq!(
         http.layers(spaces::HTTP_DOOR),
-        [spaces::PAGES, ikigai_ui::SPACE_ID, spaces::HUB]
+        [
+            spaces::PAGES,
+            ikigai_ui::SPACE_ID,
+            ikigai_gonk::workspace_page::SPACE_IDS[0],
+            spaces::HUB
+        ]
     );
+}
+
+/// ★ The workspace page's layer (ledger #4577), as `urn:kernel:topology` shows it to a root
+/// capability: every space in it has an id of gonk's (`workspace_page::SPACE_IDS`), so the only
+/// skolemized nodes left in the HTTP door are the hub's two from the linked crates (store and
+/// ledger, main's, pinned above). And the narrowed ikigai-ui space and example lenses list
+/// exactly the endpoints the page draws with, `UI_SERVED` and `EXAMPLE_SERVED`, and no other.
+#[test]
+fn the_workspace_page_names_every_space_and_lists_only_what_it_serves() {
+    use ikigai_gonk::workspace_page::{EXAMPLE_SERVED, SPACE_IDS, UI_SERVED};
+    let config = tempfile::tempdir().expect("a scratch config home");
+    let kernel = http_door(hub(), config.path());
+    let request = Request::new(
+        Verb::Source,
+        Iri::parse(TOPOLOGY).expect("the resource IRI"),
+    );
+    let repr = block_on(kernel.issue(request, &Capability::root())).expect("the topology renders");
+    let g = Graph::parse(std::str::from_utf8(&repr.bytes).expect("Turtle is UTF-8"));
+
+    for id in SPACE_IDS {
+        assert!(
+            g.iri(id, &format!("{RDF}type")).is_some(),
+            "`{id}` is a node of the topology"
+        );
+    }
+    let skolem: BTreeSet<String> =
+        g.0.iter()
+            .filter_map(|q| match &q.subject {
+                // A skolemized space (its doors are `…:door:n` under it).
+                NamedOrBlankNode::NamedNode(n)
+                    if n.as_str()
+                        .strip_prefix("urn:ikigai:space:_:")
+                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) =>
+                {
+                    Some(n.as_str().to_string())
+                }
+                _ => None,
+            })
+            .collect();
+    let hub_layers = g.layers(spaces::HUB);
+    let main_s: BTreeSet<String> = hub_layers[..2].iter().cloned().collect();
+    assert_eq!(
+        skolem, main_s,
+        "only the hub's store and ledger are unnamed"
+    );
+
+    for (id, served) in [
+        (SPACE_IDS[6], &UI_SERVED[..]),
+        (SPACE_IDS[7], &EXAMPLE_SERVED[..]),
+    ] {
+        let door = format!("{id}:door:");
+        let mut listed: Vec<String> = g
+            .0
+            .iter()
+            .filter(|q| {
+                matches!(&q.subject, NamedOrBlankNode::NamedNode(n) if n.as_str().starts_with(&door))
+                    && q.predicate.as_str() == format!("{IK}endpointName")
+            })
+            .map(|q| match &q.object {
+                Term::Literal(l) => l.value().to_string(),
+                other => panic!("an endpoint name is a literal: {other}"),
+            })
+            .collect();
+        listed.sort();
+        listed.dedup();
+        let mut want: Vec<String> = served.iter().map(|s| s.to_string()).collect();
+        want.sort();
+        assert_eq!(listed, want, "`{id}` lists exactly what it serves");
+    }
 }

@@ -174,6 +174,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
@@ -182,6 +183,8 @@ impl Server {
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+            public_origin: None,
+            workspaces: None,
         };
         let http_for_test = Arc::clone(&http);
         std::thread::spawn(move || {
@@ -214,6 +217,9 @@ impl Server {
         }
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -273,6 +279,23 @@ impl Server {
                 ("Sec-Fetch-Site", "same-origin".to_string()),
             ],
             body,
+        )
+    }
+
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn json_as(&self, path: &str, token: &str) -> Response {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
         )
     }
 }
@@ -781,8 +804,9 @@ impl ikigai_core::Tracer for FacetTrace {
     }
 }
 
+/// Two grouped reads, labels and priorities (ledger #4140; one crossed read before it).
 #[test]
-fn facets_issue_one_grouped_store_read_and_no_item_reads() {
+fn facets_issue_two_grouped_store_reads_and_no_item_reads() {
     use ikigai_core::{Capability, Iri, Request, Verb};
     let server = Server::start();
     load(
@@ -812,8 +836,13 @@ fn facets_issue_one_grouped_store_read_and_no_item_reads() {
         .iter()
         .filter(|e| e.target.starts_with("urn:iki:store:"))
         .collect();
-    assert_eq!(reads.len(), 1, "{reads:?}");
-    assert_eq!(reads[0].target, "urn:iki:store:graph-select");
+    assert_eq!(reads.len(), 2, "{reads:?}");
+    assert!(
+        reads
+            .iter()
+            .all(|r| r.target == "urn:iki:store:graph-select"),
+        "{reads:?}"
+    );
     assert!(
         events
             .iter()
@@ -1023,10 +1052,16 @@ fn a_browser_gets_html_pages_and_a_readable_404() {
     assert!(
         fragment
             .body
-            .starts_with("<section class='ledger' id='ledger'>"),
+            .starts_with("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>"),
         "a fragment is the section alone, no page around it: {fragment:?}"
     );
-    for asset in ["gonk.css", "gonk.js", "htmx.min.js"] {
+    for asset in [
+        "gonk.css",
+        "gonk.js",
+        "htmx.min.js",
+        "proof.js",
+        "workspace.js",
+    ] {
         let got = server.raw("GET", &format!("/static/{asset}"), &[], "");
         assert_eq!(got.status, 200, "{asset}: {got:?}");
     }
@@ -2344,15 +2379,14 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
         &authenticator.login_body(&c, &server.origin(), 1),
     );
     assert_eq!(login.status, 200, "{login:?}");
-    let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let token = v["session"].as_str().unwrap().to_string();
+    let token = common::session_cookie(&login.head).expect("the token rides in the cookie");
     let replay = server.json(
         "/auth/login",
         &authenticator.login_body(&c, &server.origin(), 2),
     );
     assert_eq!(replay.status, 403, "a challenge answers once: {replay:?}");
 
-    let who = server.json("/auth/session", &token);
+    let who = server.json_as("/auth/session", &token);
     assert_eq!(who.status, 200, "{who:?}");
     assert!(who.body.contains("\"grant\":\"brian\""), "{who:?}");
 
@@ -2389,7 +2423,7 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
         Some("not-a-session"),
     );
     assert_eq!(forged.status, 403, "{forged:?}");
-    server.json("/auth/logout", &token);
+    server.json_as("/auth/logout", &token);
     let after = server.form(
         &[
             ("_ledger", "default"),
@@ -2544,9 +2578,12 @@ fn sign_in(server: &Server, grant: &str, scopes: &[String]) -> (String, String) 
         &authenticator.login_body(&c, &server.origin(), 1),
     );
     assert_eq!(login.status, 200, "{login:?}");
-    let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let token = v["session"].as_str().unwrap().to_string();
-    let iri = identity::passkey_iri(&URL_SAFE_NO_PAD.encode(&authenticator.id));
+    let token = common::session_cookie(&login.head).expect("the token rides in the cookie");
+    // ★ What the door stamps: the passkey's PERSON (ledger #4305).
+    let iri = identity::read_passkeys(&server.layout).unwrap()
+        [&URL_SAFE_NO_PAD.encode(&authenticator.id)]
+        .person
+        .clone();
     (token, iri)
 }
 
@@ -2581,8 +2618,9 @@ fn comment_as(server: &Server, iri: &str, id: &str, text: &str, cookie: Option<&
 /// ★ Ledger #76: a write from a signed-in browser carries its author. The door already knew
 /// who the session was (it minted the capability from that knowledge) and told nobody, so a
 /// decision comment typed while signed in landed "(unattributed)". Now the transport stamps
-/// the write with `principal` — the passkey's STABLE IRI — the ledger stamps it as committer and
-/// verified author (ledger #2836), and the face renders it as the passkey's CURRENT label.
+/// the write with `principal` — the STABLE IRI of the passkey's person (ledger #4305) — the
+/// ledger stamps it as committer and verified author (ledger #2836), and the face renders it as
+/// the person's CURRENT label.
 #[test]
 fn a_signed_in_form_write_is_attributed_to_the_passkey_and_renders_its_label() {
     let server = Server::start();
@@ -2591,8 +2629,8 @@ fn a_signed_in_form_write_is_attributed_to_the_passkey_and_renders_its_label() {
         "brian",
         &grants_for("default", Authority::Write).unwrap(),
     );
-    assert!(who.starts_with("urn:iki:gonk:passkey:"), "{who}");
-    let credential = who.rsplit(':').next().unwrap().to_string();
+    assert!(who.starts_with(identity::PERSON_IRI_PREFIX), "{who}");
+    let person = identity::person_id(&who).unwrap().to_string();
 
     let filed = server.form(
         &[
@@ -2613,7 +2651,7 @@ fn a_signed_in_form_write_is_attributed_to_the_passkey_and_renders_its_label() {
     let graph = turtle(&server, &id);
     assert!(
         graph.matches(&format!("<{who}>")).count() >= 2,
-        "the item and its comment are both attributed to the passkey IRI: {graph}"
+        "the item and its comment are both attributed to the person IRI: {graph}"
     );
     assert!(
         graph.contains("committer"),
@@ -2635,7 +2673,9 @@ fn a_signed_in_form_write_is_attributed_to_the_passkey_and_renders_its_label() {
         "{page:?}"
     );
     assert!(
-        !page.body.contains("urn:iki:gonk:passkey:") && !page.body.contains("unattributed"),
+        !page.body.contains("urn:iki:gonk:passkey:")
+            && !page.body.contains(identity::PERSON_IRI_PREFIX)
+            && !page.body.contains("unattributed"),
         "{page:?}"
     );
 
@@ -2661,18 +2701,27 @@ fn a_signed_in_form_write_is_attributed_to_the_passkey_and_renders_its_label() {
         "a relabel touches the store not at all"
     );
 
-    // A passkey since deleted still names its writes: the IRI's tail, never "unattributed".
+    // A person whose last passkey is deleted is still named (ledger #4305) ...
     let mut doc: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&clients).unwrap()).unwrap();
-    assert!(doc["passkeys"]
-        .as_object_mut()
+    let credential = doc["passkeys"]
+        .as_object()
         .unwrap()
-        .remove(&credential)
-        .is_some());
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    doc["passkeys"].as_object_mut().unwrap().remove(&credential);
+    std::fs::write(&clients, doc.to_string()).unwrap();
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    assert!(page.body.contains("by desk key"), "{page:?}");
+    // ... and a person since deleted still names its writes: the IRI's tail, never
+    // "unattributed".
+    doc["people"].as_object_mut().unwrap().remove(&person);
     std::fs::write(&clients, doc.to_string()).unwrap();
     let page = server.page(&format!("/l/default/item/{id}"), None);
     assert!(
-        page.body.contains(&format!("by {credential}")) && !page.body.contains("desk key"),
+        page.body.contains(&format!("by {person}")) && !page.body.contains("desk key"),
         "{page:?}"
     );
 }
@@ -5585,4 +5634,362 @@ fn the_facet_json_face_carries_the_counts_the_html_shows() {
             .status,
         406
     );
+}
+
+/// Cookies ignore the port, so a page on another localhost port (ledger #880) can set a
+/// second `gonk_session` cookie with a longer `Path` (`document.cookie = "gonk_session=<a
+/// token of its own>; Path=/l"`). The browser then sends it FIRST, ahead of the HttpOnly one
+/// gonk set, and gonk never sets a second. The request used to run as whichever session came
+/// first; with two `gonk_session` cookies it is now signed in as nobody.
+#[test]
+fn two_session_cookies_sign_the_request_in_as_nobody() {
+    let server = Server::start();
+    let scopes = grants_for("default", Authority::Write).unwrap();
+    let (mine, _) = sign_in(&server, "brian", &scopes);
+    let other = Authenticator::named("other");
+    let invite = identity::invite(
+        &server.layout,
+        "other",
+        &scopes,
+        false,
+        30,
+        identity::now_seconds(),
+    )
+    .unwrap();
+    let c = challenge(&server, "register-options");
+    let enrolled = server.json(
+        "/auth/register",
+        &other.register_body_labeled(&c, &invite, &server.origin(), "other"),
+    );
+    assert_eq!(enrolled.status, 200, "{enrolled:?}");
+    let c = challenge(&server, "login-options");
+    let login = server.json("/auth/login", &other.login_body(&c, &server.origin(), 1));
+    assert_eq!(login.status, 200, "{login:?}");
+    let theirs = common::session_cookie(&login.head).expect("the token rides in the cookie");
+
+    let session = |cookie: String| {
+        server.raw(
+            "GET",
+            "/auth/session",
+            &[
+                ("Cookie", cookie),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+            ],
+            "",
+        )
+    };
+    let name = identity::SESSION_COOKIE;
+    let got = session(format!("{name}={theirs}; {name}={mine}"));
+    assert_eq!(got.status, 200, "{got:?}");
+    assert!(
+        !got.body.contains("\"other\""),
+        "the browser is signed in as the passkey another port's page chose: {}",
+        got.body
+    );
+    assert_eq!(got.body.trim(), "{}", "signed in as nobody: {}", got.body);
+    // Either order, and with an unrelated cookie between them.
+    let got = session(format!("{name}={mine}; theme=dark; {name}={theirs}"));
+    assert_eq!(got.body.trim(), "{}", "{}", got.body);
+    // One cookie still signs in, beside unrelated ones.
+    let got = session(format!("theme=dark; {name}={mine}"));
+    assert!(got.body.contains("\"writeSeconds\""), "{}", got.body);
+}
+
+/// The passkey resource answers only for the session the request's cookie names, whatever
+/// route reached it. Through `/auth/{op}` the door hands it that session's key (ledger #4363);
+/// a request that reaches it another way (`/iki/gonk/passkey/session`) carries only the
+/// person, and used to be answered from, and refresh, the person's NEWEST session: here the
+/// phone's, when the laptop asked. It is now answered as nobody.
+#[test]
+fn the_passkey_resource_never_answers_for_another_session_of_the_person() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    let server = Server::start();
+    let scopes = grants_for("default", Authority::Write).unwrap();
+    let laptop = Authenticator::named("laptop");
+    let phone = Authenticator::named("phone");
+    let invite = identity::invite(
+        &server.layout,
+        "brian",
+        &scopes,
+        false,
+        30,
+        identity::now_seconds(),
+    )
+    .unwrap();
+    let c = challenge(&server, "register-options");
+    let enrolled = server.json(
+        "/auth/register",
+        &laptop.register_body_labeled(&c, &invite, &server.origin(), "laptop"),
+    );
+    assert_eq!(enrolled.status, 200, "{enrolled:?}");
+    let person = identity::read_passkeys(&server.layout).unwrap()
+        [&URL_SAFE_NO_PAD.encode(&laptop.id)]
+        .person
+        .clone();
+    let (code, _, _) =
+        identity::invite_person(&server.layout, &person, 30, identity::now_seconds()).unwrap();
+    let c = challenge(&server, "register-options");
+    let enrolled = server.json(
+        "/auth/register",
+        &phone.register_body_labeled(&c, &code, &server.origin(), "phone"),
+    );
+    assert_eq!(enrolled.status, 200, "{enrolled:?}");
+    let login = |auth: &Authenticator| {
+        let c = challenge(&server, "login-options");
+        let login = server.json("/auth/login", &auth.login_body(&c, &server.origin(), 1));
+        assert_eq!(login.status, 200, "{login:?}");
+        common::session_cookie(&login.head).expect("the token rides in the cookie")
+    };
+    let at_laptop = login(&laptop);
+    std::thread::sleep(Duration::from_millis(1100));
+    let _at_phone = login(&phone);
+
+    let get = |path: &str| {
+        server.raw(
+            "GET",
+            path,
+            &[
+                (
+                    "Cookie",
+                    format!("{}={at_laptop}", identity::SESSION_COOKIE),
+                ),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+            ],
+            "",
+        )
+    };
+    let own = get("/auth/session");
+    assert_eq!(own.status, 200, "{own:?}");
+    assert!(own.body.contains("\"laptop\""), "{}", own.body);
+    let other_route = get("/iki/gonk/passkey/session");
+    assert!(
+        !other_route.body.contains("\"phone\""),
+        "the laptop's request was answered for the phone's session: {other_route:?}"
+    );
+    assert_eq!(other_route.status, 200, "{other_route:?}");
+    assert_eq!(
+        other_route.body.trim(),
+        "{}",
+        "answered as signed in as nobody: {other_route:?}"
+    );
+
+    // A sign-out by that route ends nothing, and says which route does.
+    let ended = server.raw(
+        "POST",
+        "/iki/gonk/passkey/logout-all",
+        &[
+            ("Accept", "application/json".to_string()),
+            ("Content-Type", "application/json".to_string()),
+            ("Origin", server.origin()),
+            ("Sec-Fetch-Site", "same-origin".to_string()),
+            (
+                "Cookie",
+                format!("{}={at_laptop}", identity::SESSION_COOKIE),
+            ),
+        ],
+        "",
+    );
+    assert_eq!(ended.status, 404, "{ended:?}");
+    assert!(ended.body.contains("POST /auth/logout-all"), "{ended:?}");
+    assert!(
+        !ended.body.contains("for that token"),
+        "no token was sent: {ended:?}"
+    );
+    let own = get("/auth/session");
+    assert!(
+        own.body.contains("\"laptop\""),
+        "still signed in: {}",
+        own.body
+    );
+}
+
+/// Issue `verb` on `iri` with `args` at the hub, under the root capability: what a worker and its
+/// dispatcher would send, seeded where no browser door may write.
+fn as_root(server: &Server, verb: ikigai_core::Verb, iri: &str, args: &[(&str, &str)]) -> String {
+    let mut request = ikigai_core::Request::new(verb, ikigai_core::Iri::parse(iri).unwrap());
+    for (name, value) in args {
+        request = request.with_arg(
+            *name,
+            ikigai_core::ArgRef::Inline(value.as_bytes().to_vec()),
+        );
+    }
+    let answer = futures::executor::block_on(ikigai_core::Kernel::issue(
+        &server.hub,
+        request,
+        &ikigai_core::Capability::root(),
+    ))
+    .unwrap_or_else(|e| panic!("{iri}: {e}"));
+    String::from_utf8(answer.bytes).unwrap()
+}
+
+/// Claim item `id`, hand it back, and record `summary` on that hand-back.
+fn handed_back_with(server: &Server, id: &str, summary: &str) {
+    use ikigai_core::Verb;
+    as_root(
+        server,
+        Verb::Sink,
+        "urn:iki:ledger:claim",
+        &[("item", id), ("content", "w1"), ("lease", "1h")],
+    );
+    as_root(
+        server,
+        Verb::Sink,
+        "urn:iki:ledger:comment",
+        &[("item", id), ("content", "done"), ("handback", "true")],
+    );
+    as_root(
+        server,
+        Verb::Sink,
+        &format!("urn:iki:ledger:default:item:{id}:sessions"),
+        &[("content", summary)],
+    );
+}
+
+/// The Agent sessions panel of an item page, or `None` when it has none.
+fn sessions_panel(html: &str) -> Option<&str> {
+    let panel = html.split("id='sessions-title'").nth(1)?;
+    Some(&panel[..panel.find("</section>").expect("a closed section")])
+}
+
+/// ★ Ledger #3024: an item page lists the item's agent sessions, raw, newest first, as the
+/// ledger's `item:{id}:sessions` face holds them, in a captioned table with column and row
+/// headers. A field the harness did not report reads "not reported", never 0; nothing is
+/// totaled or priced; an item with no summary has no panel; and a viewer whose grant does not
+/// reach the session graph reads the ledger's refusal as a sentence, not a table.
+#[test]
+fn an_item_page_lists_its_agent_sessions_raw_and_newest_first() {
+    let server = Server::start();
+    let (_, id) = file(&server, "Worked by two agents");
+    let (_, untouched) = file(&server, "Never worked");
+    handed_back_with(
+        &server,
+        &id,
+        r#"{"session": "older-run", "machineName": "lawnboy", "harness": "claude",
+            "model": "claude-opus-5-5", "exitStatus": 0, "wallClockMs": 1830000,
+            "turns": 41, "toolCalls": 118, "inputTokens": 5120, "cachedInputTokens": 880000,
+            "cacheCreationTokens": 64000, "outputTokens": 21000}"#,
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    handed_back_with(
+        &server,
+        &id,
+        r#"{"session": "newer-run", "machineName": "dogcow", "harness": "codex",
+            "model": "gpt-x", "exitStatus": 1, "wallClockMs": 850}"#,
+    );
+
+    for suffix in ["", "/card"] {
+        let page = server.page(&format!("/l/default/item/{id}{suffix}"), None);
+        assert_eq!(page.status, 200, "{page:?}");
+        let panel = sessions_panel(&page.body).unwrap_or_else(|| panic!("no panel: {page:?}"));
+        assert!(panel.contains(">Agent sessions</h2>"), "{panel}");
+        assert!(panel.contains("2 sessions, newest first"), "{panel}");
+        assert!(
+            panel.contains("tabindex='0'"),
+            "a scrolling table is a stop: {panel}"
+        );
+        assert!(
+            panel.contains(
+                "<caption id='sessions-table-title'>Agent sessions on this item, one row each, newest first</caption>"
+            ),
+            "{panel}"
+        );
+        for column in [
+            "Session",
+            "Recorded",
+            "Machine",
+            "Harness",
+            "Model",
+            "Exit status",
+            "Wall-clock time",
+            "Turns",
+            "Input tokens",
+            "Cached input tokens",
+            "Cache creation tokens",
+            "Output tokens",
+        ] {
+            assert!(
+                panel.contains(&format!("<th scope='col'>{column}</th>")),
+                "{column}: {panel}"
+            );
+        }
+        let newer = panel
+            .find("<th scope='row'><code>newer-run</code></th>")
+            .unwrap_or_else(|| panic!("no newer row: {panel}"));
+        let older = panel
+            .find("<th scope='row'><code>older-run</code></th>")
+            .unwrap_or_else(|| panic!("no older row: {panel}"));
+        assert!(newer < older, "newest first: {panel}");
+        let (newer_row, older_row) = (&panel[newer..older], &panel[older..]);
+        for said in [
+            "lawnboy",
+            "claude",
+            "claude-opus-5-5",
+            "30 min 30 s",
+            "41",
+            "5,120",
+            "880,000",
+            "64,000",
+            "21,000",
+        ] {
+            assert!(
+                older_row.contains(&format!(">{said}</td>")),
+                "{said}: {older_row}"
+            );
+        }
+        assert!(older_row.contains("<time datetime='"), "{older_row}");
+        for said in ["dogcow", "codex", "gpt-x", "850 ms"] {
+            assert!(
+                newer_row.contains(&format!(">{said}</td>")),
+                "{said}: {newer_row}"
+            );
+        }
+        // Turns and the four token counts were not reported: words, never a zero.
+        assert_eq!(
+            newer_row.matches(">not reported</td>").count(),
+            5,
+            "{newer_row}"
+        );
+        assert!(!newer_row.contains(">0</td>"), "{newer_row}");
+        // Raw: no totals, no prices.
+        for absent in ["Total", "total", "$", "cost", "Cost", "price"] {
+            assert!(!panel.contains(absent), "{absent}: {panel}");
+        }
+    }
+
+    // An item with no summary has no panel at all.
+    let page = server.page(&format!("/l/default/item/{untouched}"), None);
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(sessions_panel(&page.body).is_none(), "{page:?}");
+
+    // A grant from before the session graph (ledger #3661) reads the item, and the ledger's
+    // refusal of its sessions as a sentence, with no table.
+    let narrow = Server::start_configured(
+        ikigai_gonk::rules::DEFAULT_RULES,
+        vec![
+            "urn:cap:ledger:read:default".to_string(),
+            "urn:cap:store:read:graph:urn:iki:ledger:graph:default".to_string(),
+        ],
+    );
+    let (_, id) = first_item(&as_root(
+        &narrow,
+        ikigai_core::Verb::Sink,
+        "urn:iki:ledger:default:append",
+        &[("content", "Worked once")],
+    ));
+    handed_back_with(
+        &narrow,
+        &id,
+        r#"{"session": "a-run", "machineName": "m", "harness": "claude",
+            "model": "claude-opus-5-5", "exitStatus": 0, "wallClockMs": 1000}"#,
+    );
+    let page = narrow.page(&format!("/l/default/item/{id}"), None);
+    assert_eq!(page.status, 200, "{page:?}");
+    let panel = sessions_panel(&page.body).unwrap_or_else(|| panic!("no panel: {page:?}"));
+    assert!(
+        panel.contains("agent sessions: this capability does not hold `urn:cap:store:read:graph:urn:iki:ledger:graph:default:session`"),
+        "{panel}"
+    );
+    assert!(!panel.contains("<table"), "{panel}");
+    assert!(!panel.contains("a-run"), "{panel}");
 }

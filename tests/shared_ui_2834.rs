@@ -74,6 +74,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel_serving(
             hub,
@@ -87,6 +88,8 @@ impl Server {
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+            public_origin: None,
+            workspaces: None,
         };
         let edge = doors::edge_config(door.clone());
         std::thread::spawn(move || {
@@ -190,8 +193,13 @@ fn every_page_links_the_shared_files_in_order_and_pins_htmx() {
             "<script defer='defer' integrity='{}' src='/static/htmx.min.js'></script>",
             ikigai_ui::HTMX_INTEGRITY
         ));
+        // The proof client gonk.js uses comes just before it (ledger #4577).
+        let proof = at("<script defer='defer' src='/static/proof.js'></script>");
         let own = at("<script defer='defer' src='/static/gonk.js'></script>");
-        assert!(shell < htmx && htmx < own, "{path}: {page}");
+        assert!(
+            shell < htmx && htmx < proof && proof < own,
+            "{path}: {page}"
+        );
     }
 }
 

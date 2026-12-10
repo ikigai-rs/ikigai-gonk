@@ -8,6 +8,7 @@
 //!
 //! ```toml
 //! # gonk.store.max_scoped_copy_quads = 1000000  # scoped updates; default 250000; see README cost
+//! # gonk.store.text_index = false       # no word index for ledger search (ON by default)
 //! # the HTTP door (loopback only; this IS the default)
 //! gonk.bind = "127.0.0.1:1062"
 //! # gonk.port = 1062                    # shorthand for gonk.bind = "127.0.0.1:<port>"
@@ -30,6 +31,9 @@
 //! # which row a holder counts in on the Agents tab; repeatable, first match wins (src/holders.rs)
 //! # gonk.holder.alias = "lawnboy -> lawnboy-claude before 2026-10-21"
 //! gonk.mount = "prefer urn:llm:=quic://127.0.0.1:4433 ~/.config/ikigai/gonk/quic/peers/plasma"
+//! # a mount's optional last word names the peer's sector (ledger #4555): `sector=<name>`
+//! # (urn:iki:gonk:sector:name:<name>) or a whole IRI; with none, the certificate directory's
+//! # name (`plasma` above) or the socket file's stem
 //! # gonk.mount.calls_per_hour = 2000   # calls that reach the mounted model, every caller
 //!                                       # together (this IS the default; 0 for none)
 //! # any other prefix a peer serves, but never one gonk serves itself; repeatable
@@ -101,6 +105,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use ikigai_store::budget::TimeBudget;
+
 use crate::grants::{Authority, BrowseRole, ScriptAuthority};
 use crate::mount::{self, Mount};
 
@@ -145,7 +151,12 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 69] = [
+const KEYS: [&str; 80] = [
+    CACHE_POLICY_KEY,
+    CACHE_ENTRIES_KEY,
+    CACHE_BYTES_KEY,
+    CACHE_PROTECTED_KEY,
+    CACHE_PARTITION_KEY,
     crate::constraint::SAMPLE_KEY,
     crate::constraint::EVERY_KEY,
     crate::constraint::HOST_KEY,
@@ -155,6 +166,10 @@ const KEYS: [&str; 69] = [
     crate::packs::FIRINGS_KEY,
     "gonk.holder.alias",
     "gonk.store.max_scoped_copy_quads",
+    MAX_OVERDUE_KEY,
+    RESERVE_KEY,
+    CALLER_SHARE_KEY,
+    TEXT_INDEX_KEY,
     "gonk.log.access",
     "gonk.onboard",
     "gonk.onboard.door",
@@ -175,6 +190,8 @@ const KEYS: [&str; 69] = [
     "gonk.http.anonymous_sparql_budget_ms",
     "gonk.http.session_idle_minutes",
     "gonk.http.session_max_hours",
+    "gonk.http.public_origin",
+    "gonk.http.public_bind",
     "gonk.browse.root",
     "gonk.browse.github",
     "gonk.repository",
@@ -282,8 +299,8 @@ usage:
                                    it would remove and add, and writes nothing. Effective at
                                    the next request (HTTP) or connection (QUIC), with no restart
   ikigai-gonk passkey list [--config PATH]
-                                   every enrolled passkey: its label, grants, credential id
-                                   and IRI, each grant's scopes as grants.json stores them,
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
                                    and each grant an invite added to it (or that was
                                    removed), with the invite's hash
   ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
@@ -323,6 +340,20 @@ usage:
                                    --scope adds a scope no other flag names (urn:cap:exec:read:git),
                                    in the same write; a repeat, or one a flag already grants, is
                                    stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
 
   Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
   remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
@@ -669,6 +700,26 @@ pub enum Command {
         /// `--config`.
         flags: Flags,
     },
+    /// Invite a browser to enroll a new passkey of an existing person (ledger #4305).
+    PasskeyInvitePerson {
+        /// `--person`: the person's IRI, or its label.
+        person: String,
+        /// How long the invite is valid.
+        minutes: u64,
+        /// `--config` / `--port`, so the printed URL names the port the server serves on.
+        flags: Flags,
+    },
+    /// Make one enrolled passkey name another person, and record it (ledger #4305).
+    PasskeyAttach {
+        /// The label, or — with `--credential` — the credential id.
+        key: String,
+        /// Whether `key` is a label (`true`) or a credential id.
+        by_label: bool,
+        /// `--person`: the person's IRI, or its label.
+        person: String,
+        /// `--config`.
+        flags: Flags,
+    },
     /// Invite a browser to enroll a passkey under a grant.
     PasskeyInvite {
         /// The grant name (and the default label).
@@ -841,11 +892,23 @@ pub struct Flags {
 /// Everything `serve` needs, merged and validated.
 #[derive(Debug)]
 pub struct Settings {
+    /// The validated hub cache policy, or no override of core's default.
+    pub cache_policy: Option<HubCachePolicy>,
     /// Optional override of the store's scoped-update copy bound, in quads.
     /// Applied before store spaces are composed; absent preserves the store default.
     pub max_scoped_copy_quads: Option<usize>,
+    /// The store's own budget with any configured evaluation slot overrides.
+    pub store_time_budget: TimeBudget,
+    /// Whether the store keeps a word index of every ledger's own graph (titles and bodies),
+    /// which `items sort=relevance` needs (`gonk.store.text_index`, on unless a line says
+    /// `false`) — see [`crate::text_index`].
+    pub text_index: bool,
     /// The HTTP door's address. Always loopback — see [`refuse_non_loopback`].
     pub http: SocketAddr,
+    /// The public listener behind a TLS proxy (`gonk.http.public_origin` and
+    /// `gonk.http.public_bind`, ledger #4367), or `None` — and then the server behaves exactly
+    /// as it did before the keys existed.
+    pub public_http: Option<PublicHttp>,
     /// The socket path.
     pub socket: PathBuf,
     /// The QUIC door's address, and whether anyone asked for it. Whether it actually opens
@@ -926,6 +989,8 @@ pub struct Settings {
     /// The ledger a sensor's firing files an item into (`gonk.sensor.ledger`), or `None` to
     /// record the firing only.
     pub sensor_ledger: Option<String>,
+    /// Named work-item schedules fixed at startup (see [`crate::schedule`]).
+    pub schedules: Vec<crate::schedule::Schedule>,
     /// How often the lapse sweep records every ledger's lapsed leases
     /// (`gonk.ledger.lapse.every`), or `None` when the line is absent: off, as before ledger
     /// #3790 — see [`crate::lapse`].
@@ -2048,12 +2113,14 @@ fn parse_passkey(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
             return Ok(Command::PasskeyList { flags });
         }
         Some("grant") => return parse_passkey_grant(args),
-        Some(sub @ ("revoke" | "logout" | "remove-grant")) => {
+        Some(sub @ ("revoke" | "logout" | "remove-grant" | "attach")) => {
             let mut flags = Flags::default();
             let (mut label, mut credential, mut all, mut grant) = (None, None, false, None);
+            let mut person = None;
             while let Some(arg) = args.next() {
                 match arg.as_str() {
                     "--credential" => credential = Some(value(&mut args, "--credential")?),
+                    "--person" if sub == "attach" => person = Some(value(&mut args, "--person")?),
                     "--grant" if sub == "remove-grant" => {
                         grant = Some(value(&mut args, "--grant")?)
                     }
@@ -2087,6 +2154,18 @@ fn parse_passkey(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
                     ))
                 }
             };
+            if sub == "attach" {
+                let person = person.ok_or(
+                    "passkey attach: expected --person <person IRI | label> (as `passkey list` \
+                     prints it)",
+                )?;
+                return Ok(Command::PasskeyAttach {
+                    key,
+                    by_label,
+                    person,
+                    flags,
+                });
+            }
             if sub == "remove-grant" {
                 let grant = grant.ok_or(
                     "passkey remove-grant: expected --grant <name> (as `passkey list` prints it)",
@@ -2115,22 +2194,26 @@ fn parse_passkey(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
         Some(other) => {
             return Err(format!(
                 "passkey: unknown subcommand `{other}` (expected `invite`, `list`, `revoke`, \
-                 `grant add`, `grant remove` or `logout --all`)"
+                 `grant add`, `grant remove`, `attach` or `logout --all`)"
             ))
         }
         None => {
             return Err(
                 "passkey: expected `invite <name>`, `list`, `revoke <label>`, \
-                        `grant add <label> <grant>`, `grant remove <label> <grant>` or \
-                        `logout --all <label>`"
+                        `grant add <label> <grant>`, `grant remove <label> <grant>`, \
+                        `attach <label> --person <person>` or `logout --all <label>`"
                     .to_string(),
             )
         }
     }
+    let mut args = args.peekable();
+    if args.peek().map(String::as_str) == Some("--person") {
+        return parse_invite_person(args);
+    }
     let name = args
         .next()
         .filter(|name| !name.starts_with('-'))
-        .ok_or("passkey invite: expected <name>")?;
+        .ok_or("passkey invite: expected <name>, or --person <person IRI | label>")?;
     let (mut grant, mut force, mut minutes, mut flags) = (
         GrantFlags::default(),
         false,
@@ -2186,6 +2269,48 @@ fn parse_passkey(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
         nl_draft,
         scopes,
         force,
+        minutes,
+        flags,
+    })
+}
+
+/// `passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]`
+/// (ledger #4305): an invite for a new passkey of an existing person. It writes no grant, so
+/// the grant flags are refused rather than ignored.
+fn parse_invite_person(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut person, mut minutes, mut flags) =
+        (None, crate::identity::INVITE_MINUTES, Flags::default());
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--person" => person = Some(value(&mut args, "--person")?),
+            "--minutes" => {
+                let spelled = value(&mut args, "--minutes")?;
+                minutes = spelled
+                    .parse()
+                    .ok()
+                    .filter(|m| (1..=24 * 60).contains(m))
+                    .ok_or_else(|| format!("--minutes: `{spelled}` is not 1 to 1440"))?;
+            }
+            "--port" => {
+                let port = value(&mut args, "--port")?;
+                flags.port = Some(
+                    port.parse()
+                        .map_err(|_| format!("--port: `{port}` is not a port number"))?,
+                );
+            }
+            flag @ ("--config" | "--config-home" | "--data-home") => {
+                home_flag(flag, &mut args, &mut flags)?
+            }
+            other => {
+                return Err(format!(
+                    "passkey invite --person: unexpected argument `{other}` — the new passkey \
+                     holds the person's grants, so this invite takes no name and no grant flags"
+                ))
+            }
+        }
+    }
+    Ok(Command::PasskeyInvitePerson {
+        person: person.ok_or("passkey invite --person: expected <person IRI | label>")?,
         minutes,
         flags,
     })
@@ -2397,6 +2522,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     check_keys(text)?;
     let http = resolve_bind(flags.bind.as_deref(), flags.port, text)?;
     refuse_non_loopback(http)?;
+    let public_http = public_http(text, http)?;
     let socket = socket_for(flags, text, homes);
     let quic = quic_bind(flags, text, http)?;
     // ⚠ The socket's LENGTH is not checked here (ledger #1093): every subcommand reads these
@@ -2544,8 +2670,12 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     let session_max_seconds =
         session_max_seconds(value_for(text, "gonk.http.session_max_hours").as_deref())?;
     Ok(Settings {
+        cache_policy: cache_policy(text)?,
         max_scoped_copy_quads: max_scoped_copy_quads(text)?,
+        store_time_budget: store_time_budget(text)?,
+        text_index: text_index(text)?,
         http,
+        public_http,
         socket,
         quic,
         http_ledgers,
@@ -2586,6 +2716,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         sensor_ledger: crate::sensor::ledger(
             value_for(text, crate::sensor::LEDGER_KEY).as_deref(),
         )?,
+        schedules: crate::schedule::parse_config(text)?,
         lapse_every: crate::lapse::every(value_for(text, crate::lapse::EVERY_KEY).as_deref())?,
         constraint: crate::constraint::settings(
             value_for(text, crate::constraint::SAMPLE_KEY).as_deref(),
@@ -2612,6 +2743,155 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     })
 }
 
+const CACHE_POLICY_KEY: &str = "gonk.cache.policy";
+const CACHE_ENTRIES_KEY: &str = "gonk.cache.max_entries";
+const CACHE_BYTES_KEY: &str = "gonk.cache.max_bytes";
+const CACHE_PROTECTED_KEY: &str = "gonk.cache.protected_percent";
+const CACHE_PARTITION_KEY: &str = "gonk.cache.partition";
+
+/// A cache policy already built and validated by core, ready to install on the hub.
+pub struct HubCachePolicy(pub std::sync::Arc<dyn ikigai_core::cache::CachePolicy>);
+
+impl std::fmt::Debug for HubCachePolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.describe())
+    }
+}
+
+/// Cache keys use strict, single-line TOML values, not the legacy bare-value fallback.
+/// A partition is a repeatable inline table, in the config home's line-oriented format.
+fn cache_policy(text: &str) -> Result<Option<HubCachePolicy>, String> {
+    let mut config = ikigai_core::CacheConfig::default();
+    let mut globals = std::collections::BTreeMap::new();
+    let mut partitions = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !matches!(
+            key,
+            CACHE_POLICY_KEY
+                | CACHE_ENTRIES_KEY
+                | CACHE_BYTES_KEY
+                | CACHE_PROTECTED_KEY
+                | CACHE_PARTITION_KEY
+        ) {
+            continue;
+        }
+        let source = format!("{key} on line {}", index + 1);
+        if key == CACHE_PARTITION_KEY {
+            partitions.push(source.clone());
+        } else if let Some(previous) = globals.insert(key, source.clone()) {
+            return Err(format!("{source}: already set by {previous}"));
+        }
+        let mut table = format!("value = {raw}")
+            .parse::<toml::Table>()
+            .map_err(|error| format!("{source}: {error}"))?;
+        let value = table
+            .remove("value")
+            .ok_or_else(|| format!("{source}: missing value"))?;
+        match key {
+            CACHE_POLICY_KEY => {
+                config.policy = Some(
+                    value
+                        .try_into()
+                        .map_err(|error| format!("{source}: {error}"))?,
+                );
+            }
+            CACHE_PARTITION_KEY => {
+                let partition: ikigai_core::PartitionConfig = value
+                    .try_into()
+                    .map_err(|error| format!("{source}: {error}"))?;
+                // Core prints prefixes on the same line as its cache policy. Don't let
+                // control characters in a prefix masquerade as additional readout rows.
+                if partition.prefix.chars().any(char::is_control) {
+                    return Err(format!(
+                        "{source}: prefix must not contain control characters"
+                    ));
+                }
+                config.partitions.push(partition);
+            }
+            _ => {
+                let number: u64 = value
+                    .try_into()
+                    .map_err(|error| format!("{source}: {error}"))?;
+                match key {
+                    CACHE_ENTRIES_KEY => config.max_entries = Some(number),
+                    CACHE_BYTES_KEY => config.max_bytes = Some(number),
+                    CACHE_PROTECTED_KEY => config.protected_percent = Some(number),
+                    _ => unreachable!("the cache keys were matched above"),
+                }
+            }
+        }
+    }
+    if globals.is_empty() && partitions.is_empty() {
+        return Ok(None);
+    }
+    config
+        .to_policy()
+        .map(|policy| Some(HubCachePolicy(policy)))
+        .map_err(|error| {
+            let message = error.to_string();
+            // Core names a partition by index, or a global by field. An aggregate
+            // budget refusal names no single partition, so include every contributing line.
+            let reason = message.strip_prefix("cache config: ").unwrap_or(&message);
+            let policy_location = reason
+                .strip_prefix("unknown cache policy ")
+                .and_then(|reason| reason.rsplit_once(" (known:"))
+                .and_then(|(reason, _)| reason.rsplit_once(" at "))
+                .map(|(_, location)| location);
+            let partition = reason
+                .strip_prefix("partition[")
+                .or_else(|| policy_location?.strip_prefix("partition["));
+            let partition_line = partition.and_then(|tail| {
+                let (index, _) = tail.split_once("].")?;
+                partitions.get(index.parse::<usize>().ok()?)
+            });
+            let global_key = match (policy_location, reason.split_whitespace().next()) {
+                (Some("policy"), _) => Some(CACHE_POLICY_KEY),
+                (_, Some("max_entries")) => Some(CACHE_ENTRIES_KEY),
+                (_, Some("max_bytes")) => Some(CACHE_BYTES_KEY),
+                (_, Some("protected_percent")) => Some(CACHE_PROTECTED_KEY),
+                _ => None,
+            };
+            let global_line = global_key.and_then(|key| globals.get(key));
+            if let Some(line) = partition_line.or(global_line) {
+                format!("{line}: {message}")
+            } else {
+                let sources = globals
+                    .values()
+                    .chain(&partitions)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{sources}: {message}")
+            }
+        })
+}
+
+/// The key that turns the store's word index of the ledgers off (ledger #4130).
+pub const TEXT_INDEX_KEY: &str = "gonk.store.text_index";
+
+/// `gonk.store.text_index`: `true` (also no line) or `false`, once. Anything else stops the
+/// start: a misspelled `false` that left the index on, or a misspelled `true` that left it
+/// off, would look exactly like the setting in effect.
+fn text_index(text: &str) -> Result<bool, String> {
+    match values_for(text, TEXT_INDEX_KEY).as_slice() {
+        [] => Ok(true),
+        [value] if value == "true" => Ok(true),
+        [value] if value == "false" => Ok(false),
+        [value] => Err(format!(
+            "{TEXT_INDEX_KEY} = `{value}` is neither `true` nor `false`; leave it out to keep \
+             the ledgers' word index on."
+        )),
+        lines => Err(format!(
+            "{TEXT_INDEX_KEY} is given {} times; say once whether the ledgers are indexed.",
+            lines.len()
+        )),
+    }
+}
+
 /// One positive, platform-sized quad count; no line preserves the store's own default.
 fn max_scoped_copy_quads(text: &str) -> Result<Option<usize>, String> {
     const KEY: &str = "gonk.store.max_scoped_copy_quads";
@@ -2629,6 +2909,64 @@ fn max_scoped_copy_quads(text: &str) -> Result<Option<usize>, String> {
             lines.len()
         )),
     }
+}
+
+const MAX_OVERDUE_KEY: &str = "gonk.store.max_overdue";
+const RESERVE_KEY: &str = "gonk.store.reserve";
+const CALLER_SHARE_KEY: &str = "gonk.store.caller_share";
+
+fn slot_count(text: &str, key: &str) -> Result<Option<usize>, String> {
+    match values_for(text, key).as_slice() {
+        [] => Ok(None),
+        [value] => value.parse::<usize>().map(Some).map_err(|_| {
+            format!(
+                "{key} = `{value}` must be a whole number of slots from 0 to {}.",
+                usize::MAX
+            )
+        }),
+        lines => Err(format!(
+            "{key} is given {} times; set it once.",
+            lines.len()
+        )),
+    }
+}
+
+/// Reject clamps of explicit settings. Omitted settings stay the store's defaults, including
+/// how they adapt to a changed cap or reserve and how the store labels them in refusals.
+fn store_time_budget(text: &str) -> Result<TimeBudget, String> {
+    let mut budget = TimeBudget::default();
+    if let Some(cap) = slot_count(text, MAX_OVERDUE_KEY)? {
+        budget = budget.with_max_overdue(cap);
+        if budget.max_overdue() != cap {
+            return Err(format!(
+                "{MAX_OVERDUE_KEY} = `{cap}` is too small; the store needs at least one evaluation slot."
+            ));
+        }
+    }
+    let cap = budget.max_overdue();
+    if let Some(reserve) = slot_count(text, RESERVE_KEY)? {
+        budget = budget.with_reserve(reserve);
+        if budget.reserve() != reserve {
+            return Err(format!(
+                "{RESERVE_KEY} = `{reserve}` is too large for a cap of {cap}; leave at least one slot for callers."
+            ));
+        }
+    }
+    if let Some(share) = slot_count(text, CALLER_SHARE_KEY)? {
+        budget = budget.with_caller_share(share);
+        if budget.caller_share() != share {
+            let pool = cap - budget.reserve();
+            let reason = if share == 0 {
+                "a caller's share must allow at least one slot".to_string()
+            } else {
+                format!("callers have {pool} slots in total after the host reserve")
+            };
+            return Err(format!(
+                "{CALLER_SHARE_KEY} = `{share}` is out of range; {reason}."
+            ));
+        }
+    }
+    Ok(budget)
 }
 
 /// `gonk.toolbox.dist`: the RDF Toolbox's build directory, `~/`-expanded and checked
@@ -2657,8 +2995,9 @@ fn toolbox(text: &str, homes: &Homes) -> Result<Option<crate::toolbox::Toolbox>,
 /// - **The session's end**: this long after the sign-in (or the idle bound, whichever comes
 ///   first), for a session whose grant holds any read scope.
 /// - **The write bound**: `min(12 h, this)` after the sign-in. Past it the session keeps only
-///   the scopes that read ([`crate::identity::read_only`]), so it can no longer write, claim
-///   or comment, and a fresh sign-in restores the rest. A grant with no read scope ends there.
+///   its reads ([`crate::identity::read_only`]) and any store time budget, so it can no longer
+///   write, claim or comment, and a fresh sign-in restores the rest. A grant with no read
+///   scope ends there.
 ///
 /// Never unbounded: a stolen cookie still reads everything its grant covers for this long, so
 /// past 720 is refused, and so is `0`.
@@ -3169,6 +3508,112 @@ pub fn resolve_bind(
     Ok(SocketAddr::from(([127, 0, 0, 1], DEFAULT_PORT)))
 }
 
+/// The public HTTP listener (ledger #4367): a SECOND loopback listener only a TLS proxy points
+/// at (`tailscale serve`), answering as `origin`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicHttp {
+    /// The `https://` origin a browser reaches through the proxy, normalized: lowercase, no
+    /// trailing `/`, no path (`https://box.tail1.ts.net`).
+    pub origin: String,
+    /// The loopback address the proxy forwards to.
+    pub bind: SocketAddr,
+}
+
+/// `gonk.http.public_origin` and `gonk.http.public_bind`, both or neither: an `https://` origin
+/// with a host and nothing else, and a loopback address that is not the local door's.
+///
+/// ```
+/// use ikigai_gonk::config::public_http;
+/// let local = "127.0.0.1:1062".parse().unwrap();
+/// assert_eq!(public_http("", local), Ok(None));
+/// let both = "gonk.http.public_origin = \"https://Box.tail1.ts.net/\"\n\
+///             gonk.http.public_bind = \"127.0.0.1:1063\"\n";
+/// let public = public_http(both, local).unwrap().unwrap();
+/// assert_eq!(public.origin, "https://box.tail1.ts.net");
+/// assert!(public_http("gonk.http.public_bind = \"127.0.0.1:1063\"\n", local).is_err());
+/// ```
+pub fn public_http(text: &str, local: SocketAddr) -> Result<Option<PublicHttp>, String> {
+    let origin = value_for(text, "gonk.http.public_origin");
+    let bind = value_for(text, "gonk.http.public_bind");
+    let (origin, bind) = match (origin, bind) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(
+                "gonk.http.public_origin is set without gonk.http.public_bind: the \
+                 public origin is served on its own loopback port, the one the TLS proxy \
+                 forwards to — add `gonk.http.public_bind = \"127.0.0.1:<port>\"`"
+                    .to_string(),
+            )
+        }
+        (None, Some(_)) => {
+            return Err(
+                "gonk.http.public_bind is set without gonk.http.public_origin: the \
+                 public listener needs the `https://` origin browsers reach it at — add \
+                 `gonk.http.public_origin = \"https://<host>\"`"
+                    .to_string(),
+            )
+        }
+        (Some(origin), Some(bind)) => (origin, bind),
+    };
+    let origin = public_origin(&origin)?;
+    let bind: SocketAddr = bind.trim().parse().map_err(|_| {
+        format!(
+            "gonk.http.public_bind: `{bind}` is not an address and port such as \
+             `127.0.0.1:1063`"
+        )
+    })?;
+    if !crate::doors::is_loopback(bind.ip()) {
+        return Err(format!(
+            "gonk.http.public_bind: refusing {bind}, which is not loopback — the public \
+             listener is reached only through a TLS proxy on this machine (`tailscale serve`), \
+             so it binds 127.0.0.1 or [::1] like the HTTP door"
+        ));
+    }
+    if bind.port() == 0 || bind == local {
+        return Err(format!(
+            "gonk.http.public_bind: `{bind}` must be a port of its own, not 0 and not the HTTP \
+             door's {local}: the listener a request arrives on is what tells a proxied request \
+             from a local process"
+        ));
+    }
+    Ok(Some(PublicHttp { origin, bind }))
+}
+
+/// `spelled` as an `https://<host>[:port]` origin, or why it is not one.
+fn public_origin(spelled: &str) -> Result<String, String> {
+    let lower = spelled.trim().to_ascii_lowercase();
+    let Some(authority) = lower.strip_prefix("https://") else {
+        return Err(format!(
+            "gonk.http.public_origin: `{spelled}` is not an `https://` origin — a passkey and \
+             the `Secure` session cookie need TLS, which the proxy in front of gonk provides"
+        ));
+    };
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+        && host.parse::<std::net::IpAddr>().is_err()
+        && host != "localhost";
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p != 0));
+    if !host_ok || !port_ok {
+        return Err(format!(
+            "gonk.http.public_origin: `{spelled}` is not an origin such as \
+             `https://box.tail1.ts.net` — a scheme and a DNS host name (not an IP address, \
+             not `localhost`), an optional port, and no path, query or user"
+        ));
+    }
+    Ok(format!("https://{authority}"))
+}
+
 /// ★ **The HTTP door binds loopback, or the server does not start.**
 ///
 /// It is unauthenticated: it grants READ on its ledgers to whatever reaches it (and write to
@@ -3183,7 +3628,7 @@ pub fn refuse_non_loopback(addr: SocketAddr) -> Result<(), String> {
     }
     Err(format!(
         "refusing to serve HTTP on {addr}: the HTTP door is unauthenticated — it grants read \
-         and write on its ledgers to whoever reaches it — so it binds loopback only \
+         on its ledgers to whoever reaches it — so it binds loopback only \
          (127.0.0.1 or [::1]). To reach gonk from another machine, use the QUIC door, which \
          admits a connection only by a client certificate enrolled with `ikigai-gonk client \
          add`."
@@ -3209,7 +3654,7 @@ fn check_keys(text: &str) -> Result<(), String> {
     }
     let unknown: Vec<&str> = lines(text)
         .map(|(name, _)| name)
-        .filter(|name| name.starts_with("gonk.") && !KEYS.contains(name))
+        .filter(|name| name.starts_with("gonk.") && !known_key(name))
         .collect();
     if unknown.is_empty() {
         Ok(())
@@ -3220,6 +3665,10 @@ fn check_keys(text: &str) -> Result<(), String> {
             KEYS.join(", ")
         ))
     }
+}
+
+fn known_key(name: &str) -> bool {
+    KEYS.contains(&name) || name.starts_with(crate::schedule::CONFIG_PREFIX)
 }
 
 /// `~/`-expansion against `home`.
@@ -3303,6 +3752,52 @@ mod tests {
 
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn named_schedule_is_accepted_at_startup() {
+        let config = r#"gonk.schedule.upkeep = "every=1h ledger=crew labels=upkeep,maintenance""#;
+        settings(&Flags::default(), config, &homes()).unwrap();
+    }
+
+    #[test]
+    fn malformed_named_schedule_refuses_startup_and_names_the_line() {
+        for (line, reason) in [
+            (
+                r#"gonk.schedule.n = "every=59s ledger=crew labels=work""#,
+                "at least one minute",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work,""#,
+                "not a valid label",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work when=script""#,
+                "harness-*",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work execute=command""#,
+                "unknown field",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h ledger=crew labels=work"#,
+                "quoted",
+            ),
+            (
+                r#"gonk.schedule.n = "every=1h labels=work""#,
+                "missing ledger",
+            ),
+        ] {
+            let error = settings(&Flags::default(), line, &homes()).unwrap_err();
+            assert!(error.contains(line) && error.contains(reason), "{error}");
+        }
+        let line = r#"gonk.schedule.n = "every=1h ledger=crew labels=work""#;
+        let twice = format!("{line}\n{line}");
+        let error = settings(&Flags::default(), &twice, &homes()).unwrap_err();
+        assert!(
+            error.contains(line) && error.contains("already declared"),
+            "{error}"
+        );
     }
 
     /// Ledger #1907: a `gonk.browse.github` line names a SERVED root's repository on GitHub,
@@ -3648,6 +4143,26 @@ mod tests {
     }
 
     #[test]
+    fn text_index_is_on_by_default_and_a_malformed_line_fails_the_start() {
+        let read = |text: &str| settings(&Flags::default(), text, &homes());
+        assert!(read("").unwrap().text_index);
+        assert!(read("gonk.store.text_index = true\n").unwrap().text_index);
+        assert!(
+            read("gonk.store.text_index = \"true\"\n")
+                .unwrap()
+                .text_index
+        );
+        assert!(!read("gonk.store.text_index = false\n").unwrap().text_index);
+        for value in ["no", "0", "\"\"", "False", "off"] {
+            let error = read(&format!("gonk.store.text_index = {value}\n")).unwrap_err();
+            assert!(error.contains("is neither `true` nor `false`"), "{error}");
+        }
+        let error =
+            read("gonk.store.text_index = true\ngonk.store.text_index = false\n").unwrap_err();
+        assert!(error.contains("given 2 times"), "{error}");
+    }
+
+    #[test]
     fn scoped_copy_bound_is_optional_positive_and_singular() {
         let read = |text: &str| settings(&Flags::default(), text, &homes());
         assert_eq!(read("").unwrap().max_scoped_copy_quads, None);
@@ -3775,6 +4290,185 @@ mod tests {
         .is_ok());
     }
 
+    fn configured_cache(text: &str) -> std::sync::Arc<dyn ikigai_core::cache::CachePolicy> {
+        settings(&Flags::default(), text, &homes())
+            .unwrap()
+            .cache_policy
+            .expect("a cache override")
+            .0
+    }
+
+    #[test]
+    fn a_cache_policy_can_be_configured() {
+        for name in ikigai_core::CACHE_POLICIES {
+            let policy = configured_cache(&format!("gonk.cache.policy = \"{name}\"\n"));
+            assert!(policy.describe().starts_with(name), "{}", policy.describe());
+        }
+    }
+
+    #[test]
+    fn cache_entry_bound_overrides_only_the_entry_default() {
+        let expected =
+            ikigai_core::CacheBound::new(1234, ikigai_core::CacheBound::default().max_bytes);
+        assert_eq!(
+            configured_cache("gonk.cache.max_entries = 1_234 # entries\n").capacity(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cache_byte_bound_overrides_only_the_byte_default() {
+        let expected =
+            ikigai_core::CacheBound::new(ikigai_core::CacheBound::default().max_entries, 1_048_576);
+        assert_eq!(
+            configured_cache("gonk.cache.max_bytes = 1_048_576\n").capacity(),
+            expected
+        );
+    }
+
+    #[test]
+    fn cache_protected_share_is_passed_to_core() {
+        let policy = configured_cache(
+            "gonk.cache.policy = \"scan-resistant\"\ngonk.cache.protected_percent = 83\n",
+        );
+        let mut expected = ikigai_core::CacheConfig::default();
+        expected.policy = Some("scan-resistant".into());
+        expected.protected_percent = Some(83);
+        assert_eq!(policy.describe(), expected.to_policy().unwrap().describe());
+    }
+
+    #[test]
+    fn repeatable_cache_partitions_are_passed_to_core() {
+        let policy = configured_cache(
+            r#"
+gonk.cache.max_entries = 100
+gonk.cache.max_bytes = 10000
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 3000 }
+gonk.cache.partition = { prefix = "urn:feed:large:", max_bytes = 2000, max_entries = 10, policy = "scan-resistant", protected_percent = 83 }
+"#,
+        );
+        assert!(policy.partitioned());
+        assert_eq!(
+            policy.capacity(),
+            ikigai_core::cache::CacheBound::new(100, 10000)
+        );
+        let description = policy.describe();
+        assert!(
+            description.contains("urn:feed:* lru (30 entries, 3000 bytes)"),
+            "{description}"
+        );
+        assert!(
+            description.contains("urn:feed:large:* scan-resistant"),
+            "{description}"
+        );
+        assert!(
+            description.contains("rest lru (60 entries, 5000 bytes)"),
+            "{description}"
+        );
+    }
+
+    #[test]
+    fn no_cache_key_leaves_the_core_default_unmodified() {
+        let settings = settings(
+            &Flags::default(),
+            "# gonk.cache.policy = \"fifo\"\n",
+            &homes(),
+        )
+        .unwrap();
+        assert!(settings.cache_policy.is_none());
+    }
+
+    #[test]
+    fn invalid_cache_globals_are_refused_on_their_own_lines() {
+        for (key, value, why) in [
+            ("policy", r#""unknown""#, "unknown cache policy"),
+            ("policy", "lru", "invalid"),
+            ("policy", "true", "string"),
+            ("max_entries", "0", "at least 1"),
+            ("max_entries", r#""x""#, "u64"),
+            ("max_entries", "-1", "u64"),
+            ("max_bytes", "0", "at least 1"),
+            ("max_bytes", "not-a-number", "invalid"),
+            ("max_bytes", "3.5", "u64"),
+            ("protected_percent", "80", "scan-resistant setting"),
+        ] {
+            let text = format!("# test cache config\ngonk.cache.{key} = {value}\n");
+            let error = settings(&Flags::default(), &text, &homes()).unwrap_err();
+            assert!(
+                error.contains(&format!("gonk.cache.{key} on line 2")),
+                "{error}"
+            );
+            assert!(error.contains(why), "{error}");
+        }
+        let error = settings(
+            &Flags::default(),
+            "gonk.cache.policy = \"lru\"\ngonk.cache.policy = \"fifo\"\n",
+            &homes(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("line 2") && error.contains("line 1"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_policy_name_cannot_change_which_line_the_refusal_points_to() {
+        let error = settings(
+            &Flags::default(),
+            r#"gonk.cache.policy = "unknown at partition[0].policy"
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 2 }
+"#,
+            &homes(),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("gonk.cache.policy on line 1:"), "{error}");
+    }
+
+    #[test]
+    fn invalid_cache_partitions_are_refused_with_their_source_lines() {
+        for (table, why) in [
+            (r#"{ prefix = "urn:large:" }"#, "max_bytes"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, typo = true }"#,
+                "typo",
+            ),
+            (r#"{ prefix = "", max_bytes = 2 }"#, "prefix is empty"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 0 }"#,
+                "max_bytes must be at least 1",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, max_entries = 0 }"#,
+                "max_entries must be at least 1",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, policy = "unknown" }"#,
+                "unknown cache policy",
+            ),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 2, policy = "scan-resistant", protected_percent = 100 }"#,
+                "not between 1 and 99",
+            ),
+            (
+                r#"{ prefix = "urn:large:\n", max_bytes = 2 }"#,
+                "control characters",
+            ),
+            (r#"{ prefix = "urn:other:", max_bytes = 2 }"#, "given twice"),
+            (
+                r#"{ prefix = "urn:large:", max_bytes = 67108864 }"#,
+                "partitions take the whole cache",
+            ),
+        ] {
+            let text = format!(
+                "gonk.cache.partition = {{ prefix = \"urn:other:\", max_bytes = 2 }}\n\ngonk.cache.partition = {table}\n"
+            );
+            let error = settings(&Flags::default(), &text, &homes()).unwrap_err();
+            assert!(error.contains("gonk.cache.partition on line 3"), "{error}");
+            assert!(error.contains(why), "{error}");
+        }
+    }
+
     #[test]
     fn an_unknown_gonk_key_is_an_error_and_other_keys_are_not_ours() {
         let refused = settings(&Flags::default(), "gonk.prot = 1060\n", &homes()).unwrap_err();
@@ -3831,6 +4525,8 @@ mod tests {
             [Mount {
                 prefix: "urn:llm:".to_string(),
                 target: crate::mount::Target::Socket(PathBuf::from("/home/u/.ikigai/host.sock")),
+                // No `sector=` word: the default, from the peer's configured name (ledger #4555).
+                sector: "urn:iki:gonk:sector:name:host".to_string(),
             }]
         );
         assert!(!settings.explains(), "no browse root, nothing to explain");
@@ -4137,6 +4833,59 @@ mod tests {
         }
     }
 
+    /// Ledger #4305: `passkey invite --person` and `passkey attach … --person`.
+    #[test]
+    fn a_person_is_named_to_invite_for_and_attach_to() {
+        let args = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        match parse_args(args(
+            "passkey invite --person brian --minutes 5 --port 1070",
+        ))
+        .unwrap()
+        {
+            Command::PasskeyInvitePerson {
+                person,
+                minutes,
+                flags,
+            } => {
+                assert_eq!(person, "brian");
+                assert_eq!(minutes, 5);
+                assert_eq!(flags.port, Some(1070));
+            }
+            other => panic!("{other:?}"),
+        }
+        let refused =
+            parse_args(args("passkey invite --person brian --ledger default=write")).unwrap_err();
+        assert!(
+            refused.contains("takes no name and no grant flags"),
+            "{refused}"
+        );
+        match parse_args(args(
+            "passkey attach --credential cGhvbmU --person urn:iki:gonk:person:id:x",
+        ))
+        .unwrap()
+        {
+            Command::PasskeyAttach {
+                key,
+                by_label,
+                person,
+                ..
+            } => {
+                assert_eq!((key.as_str(), by_label), ("cGhvbmU", false));
+                assert_eq!(person, "urn:iki:gonk:person:id:x");
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse_args(args("passkey attach phone --person brian")).unwrap() {
+            Command::PasskeyAttach { key, by_label, .. } => {
+                assert_eq!((key.as_str(), by_label), ("phone", true))
+            }
+            other => panic!("{other:?}"),
+        }
+        let refused = parse_args(args("passkey attach phone")).unwrap_err();
+        assert!(refused.contains("expected --person"), "{refused}");
+        assert!(parse_args(args("passkey revoke phone --person brian")).is_err());
+    }
+
     /// ★ The browse graph is a SUBJECT of a grant, not a ledger — every spelling, because
     /// the tokens it mints are the point of the graph decision and an operator who cannot
     /// spell the command holds none of them.
@@ -4356,7 +5105,8 @@ mod tests {
     /// in it and stopped the server (ledger #737, from ledger #723); the reader now follows
     /// TOML's comment rule (ledger #2129), and this still reads every uncommented line in the README's
     /// fenced config blocks and in this module's own doc, and requires the value the reader
-    /// takes to be exactly the quoted value (or the bare token) the line shows.
+    /// takes to be exactly the quoted value (or the bare token) the line shows. The cache
+    /// example uses strict TOML and shared bounds, so validate its lines together.
     #[test]
     fn every_documented_config_line_reads_back_as_it_means() {
         let readme = include_str!("../README.md");
@@ -4380,6 +5130,7 @@ mod tests {
         );
         let mut wrong = Vec::new();
         let mut checked = 0;
+        let mut cache_example = Vec::new();
         for line in &documented {
             let trimmed = line.trim();
             if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains('=') {
@@ -4388,17 +5139,21 @@ mod tests {
             let Some((name, read)) = lines(trimmed).next() else {
                 continue;
             };
+            checked += 1;
+            if name.starts_with("gonk.") && !known_key(name) {
+                wrong.push(format!(
+                    "{name}: documented, but not in KEYS, so it stops the start"
+                ));
+            }
+            if name.starts_with("gonk.cache.") {
+                cache_example.push(trimmed);
+                continue;
+            }
             let spelled = trimmed.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
             let meant = match spelled.strip_prefix('"') {
                 Some(rest) => rest.split('"').next().unwrap_or(""),
                 None => spelled.split_whitespace().next().unwrap_or(""),
             };
-            checked += 1;
-            if name.starts_with("gonk.") && !KEYS.contains(&name) {
-                wrong.push(format!(
-                    "{name}: documented, but not in KEYS, so it stops the start"
-                ));
-            }
             if read != meant {
                 wrong.push(format!(
                     "{name}: the reader takes `{read}`, the line means `{meant}`"
@@ -4409,6 +5164,7 @@ mod tests {
             checked >= 10,
             "the scan found only {checked} documented lines"
         );
+        assert!(configured_cache(&cache_example.join("\n")).partitioned());
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 

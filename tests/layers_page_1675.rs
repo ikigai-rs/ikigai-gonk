@@ -332,11 +332,27 @@ const CHROME_ACCEPT: &str =
 /// A scratch gonk HTTP door with the Layers page bound over `view`.
 struct Gonk {
     addr: SocketAddr,
+    http: Arc<Kernel>,
+    page_space: Arc<dyn ikigai_core::Space>,
     layout: quic::Layout,
     _config: tempfile::TempDir,
 }
 
 impl Gonk {
+    fn invoke(&self, req: &Request) -> Result<Representation, Error> {
+        use ikigai_core::{Invocation, Resolution, Scope};
+        let Resolution::Hit(route) = self.page_space.resolve(req, &Scope::empty()) else {
+            panic!("missing endpoint for {}", req.target);
+        };
+        let cap = Capability::root();
+        block_on(route.endpoint.invoke(&Invocation::with_issuer(
+            req,
+            &route.bindings,
+            &cap,
+            &*self.http,
+        )))
+    }
+
     fn start(view: Option<Arc<LayersView>>, anonymous: Vec<String>) -> Gonk {
         Gonk::start_logged(view, anonymous, None)
     }
@@ -371,19 +387,25 @@ impl Gonk {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view);
-        let http = Arc::new(doors::http_kernel_with(Arc::clone(&hub), pages, access));
+        let (http, page_space) =
+            doors::http_kernel_serving_with_space(Arc::clone(&hub), pages, vec![], access);
+        let http = Arc::new(http);
+        let serving = Arc::clone(&http);
         let door = doors::HttpDoor {
             anonymous,
             bind: addr,
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+            public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
-                http,
+                serving,
                 doors::http_cap(door.clone()),
                 listener,
                 doors::edge_config(door),
@@ -391,6 +413,8 @@ impl Gonk {
         });
         Gonk {
             addr,
+            http,
+            page_space,
             layout,
             _config: config,
         }
@@ -435,14 +459,14 @@ impl Gonk {
             "/auth/register",
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
+        // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
         let c = challenge("login-options");
-        json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        )["session"]
-            .as_str()
-            .unwrap()
-            .to_string()
+        )
+        .session()
     }
 
     /// A person opening a page, signed in with `session`.
@@ -487,6 +511,9 @@ impl Gonk {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1711,4 +1738,126 @@ fn the_layers_polls_write_sampled_lines() {
         "{lines:#?}"
     );
     assert_eq!(of(layers_view::PAGE_IRI, "ok"), 1, "{lines:#?}");
+}
+
+#[test]
+fn the_layers_overview_poll_does_not_read_a_bad_seen_count_as_zero() {
+    let view = LayersView::new(Arc::new(Down), "quic://nowhere:1".into(), None, quick());
+    let gonk = Gonk::start(Some(view), tokens());
+    for path in ["/layers/~/wait?after=0", "/layers/~/wait?after=0&seen=5"] {
+        let page = gonk.htmx(path);
+        assert_eq!(page.status, 200, "{page:?}");
+    }
+    let refusal = gonk.htmx("/layers/~/wait?after=0&seen=five");
+    assert_eq!(refusal.status, 400, "{refusal:?}");
+    assert!(
+        refusal.body.contains("seen") && refusal.body.contains("non-negative integer"),
+        "{refusal:?}"
+    );
+}
+
+#[test]
+fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
+    let host = Host::open();
+    let view = view_as(&host, "brian", None);
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+    let first = host.message("bobby", "talk", "A message to reply to");
+    let id = first.rsplit(':').next().unwrap();
+    let req = Request::new(
+        Verb::Source,
+        Iri::parse("urn:iki:gonk:page:layer:talk").unwrap(),
+    );
+    let wait = Request::new(Verb::Source, Iri::parse(layers_view::WAIT_IRI).unwrap())
+        .with_arg("after", ArgRef::Inline(b"0".to_vec()));
+    let ordinary = gonk.page("/layers/talk");
+    assert_eq!(ordinary.status, 200, "{ordinary:?}");
+    assert!(ordinary.body.contains("id='say'"), "{ordinary:?}");
+    // The reply form names its target only once the follower has read it (the page above
+    // started the follower); asking at once raced it on a loaded CI runner.
+    assert!(
+        eventually(Duration::from_secs(20), || view
+            .snapshot()
+            .layers
+            .get("talk")
+            .is_some_and(|l| l.entries.iter().any(|e| e.iri == first))),
+        "the follower reads the new message"
+    );
+    let reply = gonk.page(&format!("/layers/talk?reply={id}"));
+    assert_eq!(reply.status, 200, "{reply:?}");
+    assert!(reply.body.contains(&first), "{reply:?}");
+
+    for (request, name) in [
+        (&req, "reply"),
+        (&wait, "layer"),
+        (&wait, "seen"),
+        (&wait, "kind"),
+        (&wait, "door"),
+    ] {
+        for arg in [
+            ArgRef::Inline(vec![0xff]),
+            ArgRef::Reference(Iri::parse("urn:test:value").unwrap()),
+            ArgRef::Content(ikigai_core::ContentId::of(b"value")),
+        ] {
+            let result = gonk
+                .invoke(&request.clone().with_arg(name, arg))
+                .map(|rep| rep.repr_type.media_type);
+            assert!(
+                matches!(&result, Err(Error::InvalidArgument { name: actual, .. })
+                if actual == name),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+/// A page load carries no proof (ledger #4543), so a passkey's say scope reaches the Layers page
+/// only as its unproven marker. The page must still OFFER the form on it: a signed-in person
+/// whose grant includes `say` was told "Your passkey's grant doesn't include posting here"
+/// on every layer (2026-12-04), because the page asked `allows(CAP_SAY)` of an unsigned GET.
+#[test]
+fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
+    let host = Host::open();
+    host.message("bobby", "talk", "hello");
+    let ledger_grants =
+        ikigai_gonk::grants::anonymous_http_grants(&["default".to_string()]).unwrap();
+    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), ledger_grants);
+    let ledger_only =
+        ikigai_gonk::grants::grants_for("default", ikigai_gonk::grants::Authority::Write).unwrap();
+
+    // A grant with read and say: the form, and no sentence saying the grant lacks it.
+    let mut poster = ledger_only.clone();
+    poster.push(CAP_READ.to_string());
+    poster.push(CAP_SAY.to_string());
+    let with = gonk.sign_in("layers-poster", &poster);
+    assert!(
+        eventually(Duration::from_secs(10), || {
+            gonk.page_as("/layers/talk", &with)
+                .body
+                .contains("id='say'")
+        }),
+        "a holder of say is offered the form on a page load with no proof"
+    );
+    // The sentence is HTML-escaped (`doesn&apos;t`), so the needle starts after the apostrophe.
+    let page = gonk.page_as("/layers/talk", &with);
+    assert!(
+        !page
+            .body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
+
+    // A grant that reads but cannot say: no form, and the sentence names the missing scope.
+    let mut reader = ledger_only;
+    reader.push(CAP_READ.to_string());
+    let without = gonk.sign_in("layers-reader-only", &reader);
+    let page = gonk.page_as("/layers/talk", &without);
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(!page.body.contains("id='say'"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
 }

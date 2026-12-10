@@ -276,6 +276,7 @@ fn failing_door() -> SocketAddr {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let failing = |name: &'static str, error: fn() -> Error| {
         FnEndpoint::new(name, move |_| Err(error()))
@@ -303,6 +304,8 @@ fn failing_door() -> SocketAddr {
         passkeys: Some(keys),
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+        public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         let _config = config;

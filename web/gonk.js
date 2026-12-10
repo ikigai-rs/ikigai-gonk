@@ -31,8 +31,8 @@
 // restarting (a 502, 503 or 504) loads itself again with backoff and says so (ledger #3811).
 //
 // ★ The session cookie is set by the SERVER, HttpOnly (ledger #1591): this script never sees the
-// token. It asks the server whether it is signed in (/auth/session), and the server reads the
-// cookie; signing out is a POST the server answers by clearing it.
+// token. It asks the server whether it is signed in (a GET of /auth/session), and the server reads
+// the cookie; signing out is a POST the server answers by clearing it.
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
@@ -67,14 +67,22 @@
 
   // Whole-match counts arrive independently. The fallback link lives outside the swap,
   // so arrival cannot remove a focused control. Failures leave the list and link usable.
+  // A redraw of the ledger page (ledger #4682) asks again, and that redraw already said so, once:
+  // the counts' arrival after it is quiet.
+  let facetQuiet = false;
   document.addEventListener("htmx:afterSwap", (e) => {
     const target = e.detail && e.detail.target;
-    if (target && target.id === "listing-facet") announce("Labels and priority counts loaded.");
+    if (target && target.id === "listing-facet") {
+      if (!facetQuiet) announce("Labels and priority counts loaded.");
+      facetQuiet = false;
+    }
   });
   function facetFailure(e) {
     const elt = e.detail && e.detail.elt;
     if (!elt || !elt.isConnected || elt.id !== "listing-facet") return;
     const sentence = "Counts could not load. Open the counts link or reload to try again.";
+    elt.inert = false;
+    facetQuiet = false;
     elt.textContent = sentence;
     announce(sentence);
   }
@@ -125,6 +133,67 @@
     const path = e.detail && e.detail.path;
     if (typeof path !== "string" || path.slice(0, 3) !== "/k/") return;
     e.detail.path = "/k?c=" + encodeURIComponent(path.slice(3));
+  });
+
+  // ------------------------------------------- proof of possession (ledger #4543)
+  //
+  // The cookie alone only READS. Every htmx write carries a `Gonk-Proof` header, made by the
+  // shared client in `web/proof.js` (loaded before this file), which says how.
+  const proofStore = window.gonkProof.store;
+  const newProofKey = window.gonkProof.newKey;
+  const proofHeader = window.gonkProof.header;
+  const proofs = new WeakMap();
+  document.addEventListener("htmx:confirm", (e) => {
+    const verb = (e.detail && e.detail.verb || "get").toUpperCase();
+    if (verb === "GET" || verb === "HEAD" || proofs.has(e.target)) return;
+    e.preventDefault();
+    const path = new URL(e.detail.path, location.href).pathname.replace(/^\/k\/.*/, "/k");
+    proofHeader(verb, path)
+      .catch(() => null)
+      .then((proof) => {
+        proofs.set(e.target, proof);
+        e.detail.issueRequest(true);
+      });
+  });
+  document.addEventListener("htmx:configRequest", (e) => {
+    if (!proofs.has(e.detail.elt)) return;
+    const proof = proofs.get(e.detail.elt);
+    proofs.delete(e.detail.elt);
+    if (proof) e.detail.headers["Gonk-Proof"] = proof;
+  });
+  // A PLAIN form (no htmx) that writes takes the same path: held at submit, signed, and sent
+  // with the proof; the answer then replaces the page the way the form's own navigation
+  // would. With no proof key in this browser (signed out, or signed in elsewhere) the form
+  // goes as it is, and the server's answer says what a write needs.
+  document.addEventListener("submit", (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || e.defaultPrevented) return;
+    if (form.hasAttribute("hx-post") || form.hasAttribute("hx-put") || form.hasAttribute("hx-delete") || form.hasAttribute("hx-patch")) return;
+    const method = (form.getAttribute("method") || "get").toUpperCase();
+    if (method === "GET" || method === "DIALOG") return;
+    const action = new URL(form.getAttribute("action") || location.href, location.href);
+    if (action.origin !== location.origin) return;
+    e.preventDefault();
+    const submitter = e.submitter || null;
+    const data = new FormData(form, submitter);
+    const body = form.enctype === "multipart/form-data" ? data : new URLSearchParams(data);
+    proofHeader(method, action.pathname)
+      .catch(() => null)
+      .then((proof) => {
+        const headers = proof ? { "Gonk-Proof": proof } : {};
+        return fetch(action.href, { method, body, headers, credentials: "same-origin", redirect: "follow" });
+      })
+      .then(async (res) => {
+        if (res.redirected) {
+          location.assign(res.url);
+          return;
+        }
+        const html = await res.text();
+        document.open();
+        document.write(html);
+        document.close();
+      })
+      .catch(() => form.submit());
   });
 
   // ------------------------------------------- a search for an item number (ledger #4051)
@@ -267,6 +336,360 @@
   };
   document.addEventListener("focusout", retry);
   document.addEventListener("change", retry);
+
+  // ------------------------------------- every page updates itself: ledgers first (ledger #4682)
+  //
+  // ★ The Queue's pattern above, generalized to the ledger page (`/l/{L}`) and an item's page
+  // (`/l/{L}/item/{N}`). `/l/{L}/rev` answers one token for the ledger's whole state, computed
+  // from two kernel-cached ledger reads (src/web/rev.rs), and says how often to ask
+  // (`data-every`, 15 s). The page part is fetched and redrawn ONLY when the token moves; the
+  // first answer is the baseline. "Has this changed" is the token, "how the page hears" is this
+  // poll, so push (ledger #4405) replaces `pagePoll` and nothing else.
+  //
+  // ⚠ The same rules as the Queue and the Dashboard: never while the tab is hidden or the
+  // Dashboard's pause is on (the same remembered choice), never over a decision in progress
+  // (`midDecision`, plus typed text and focus anywhere inside), and the hold is said once. A
+  // redraw keeps focus where it was (it never runs with focus inside) and the scroll position,
+  // and says "This page was updated." once per redraw, politely, in #status.
+  //
+  // Stage 2: the ledger's other views of the same data — its lifecycle (`/l/{L}/lifecycle`), its
+  // doctor (`/l/{L}/doctor`) and a label's group (`/l/{L}/group/label/{label}`) — answer to the
+  // same ledger token: every write that changes a state count, a doctor finding or a label
+  // stamps an item's `modified` or moves the count. They have no fragment of their own, so the
+  // redraw fetches the page itself and takes the one part (`#lifecycle`, `#doctor`,
+  // `#group-page`) out of it.
+  const PAGE_ROUTE = /^\/l\/([a-z0-9_-]+)(?:\/item\/(\d+))?\/?$/;
+  //
+  // Group 2: the facet counts. On the ledger page they are part of `#ledger`, so its redraw
+  // brings back their placeholder, which asks again (`hx-trigger="load"`); the counts it had stay
+  // on screen, inert, until the new ones arrive. Their whole page (`/l/{L}/facet?…&page=true`)
+  // answers to the same ledger token, part `#listing-facet`.
+  const VIEW_ROUTE = /^\/l\/([a-z0-9_-]+)\/(lifecycle|doctor|facet|group\/label\/[^/]+)\/?$/;
+  const VIEW_PART = { lifecycle: "lifecycle", doctor: "doctor", facet: "listing-facet" };
+  // Stage 3: the ledgers index (`/l`, part `#ledgers-index`, token `/rev/ledgers`: every
+  // readable ledger's token joined) and the Dashboard's Stalled claims (`/dashboard/stalled`,
+  // part `#dashboard-panel-stalled`, token `/rev/stalled`: the same, plus each stalled claim,
+  // because a lease running out is not a write).
+  const AGGREGATE_ROUTE = /^\/(l|dashboard\/stalled)\/?$/;
+  // Group 3: the Harness page and its control, guide, incident, coverage and firing pages (part
+  // `#harness`, token `/rev/harness`: a digest of the files they are built from, read under the
+  // viewer's grant, for the page's own `root=`).
+  const HARNESS_ROUTE = /^\/harness(?:\/(?:control|guide|incident|coverage|firing)\/[^/]+)?\/?$/;
+  // Group 4: the Views page (`/views`, part `#views`, token `/rev/views`: the views status door
+  // and the stored declaration), and a named view (`/view/{name}`), which answers what its target
+  // answers: when that page's part says which token it answers to (`data-rev-src`, as the ledger
+  // page's `#ledger` does), the view polls it and is redrawn from the view's own address, so the
+  // view's fixed arguments stay. A target with no such part (an item, a SPARQL answer) is left as
+  // it is.
+  const VIEWS_ROUTE = /^\/views\/?$/;
+  const NAMED_VIEW_ROUTE = /^\/view\/[^/]+\/?$/;
+  // Group 5: the roots (`/browse`, part `#roots`, token `/rev/browse`: the names of the roots
+  // this viewer may read) and a repository's view (`/browse/urn:repo:{root}:…`, token
+  // `/rev/browse?root=`: the root watch's epoch). The view lives INSIDE `#browse`, loaded from the
+  // `/k` adapter, so it is redrawn from there, through htmx as a person's navigation is, so the
+  // region's own handlers (line links, the file's items, the history) run as they do for that.
+  // The epoch moves for a change anywhere in the root, so a view whose answer is unchanged is not
+  // redrawn: every part is compared with what was last drawn (`pageSeen`) before it is replaced.
+  // `/k` itself is the adapter those views are read through, never a page of its own.
+  const BROWSE_ROUTE = /^\/browse(?:\/(.*))?$/;
+  // Group 6: the Feeds page (`/feed`, part `#feeds`, token `/rev/feed`: this server's copy of
+  // the layers and the viewer's subscriptions) and the inquiry client (`/inquiry` and its pending
+  // and spam views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
+  // The Layers pages have their own, faster watcher (`/layers/~/wait`, every 3 s) and stay on it.
+  const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
+  let pageRev = null;
+  // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
+  // skipped, and says nothing.
+  let pageSeen = null;
+  let pageHeld = false;
+  let pageTimer = null;
+  let pageGen = 0;
+
+  function pagePart() {
+    const l = LAYER_ROUTE.exec(location.pathname);
+    if (l) {
+      const id = l[1] === "feed" ? "feeds" : "inquiry";
+      const elt = $(id);
+      if (!elt) return null;
+      return { elt, id, rev: l[1] === "feed" ? "/rev/feed" : "/rev/inquiry", url: location.pathname + location.search };
+    }
+    const b = BROWSE_ROUTE.exec(location.pathname);
+    if (b) {
+      if (!b[1]) {
+        const elt = $("roots");
+        if (!elt) return null;
+        return { elt, id: "roots", rev: "/rev/browse", url: location.pathname + location.search };
+      }
+      const iri = decodeURI(b[1]);
+      const root = /^urn:repo:([^:]+)/.exec(iri);
+      const elt = $("browse");
+      if (!root || !elt) return null;
+      let args = "";
+      new URLSearchParams(location.search).forEach((value, name) => {
+        args += " " + name + "=" + value;
+      });
+      return {
+        elt,
+        id: "browse",
+        inner: true,
+        rev: "/rev/browse?root=" + encodeURIComponent(root[1]),
+        url: "/k?c=" + encodeURIComponent("source " + iri + args + " as=text/html"),
+      };
+    }
+    const a = AGGREGATE_ROUTE.exec(location.pathname);
+    if (a) {
+      const stalled = a[1] !== "l";
+      const id = stalled ? "dashboard-panel-stalled" : "ledgers-index";
+      const elt = $(id);
+      if (!elt) return null;
+      return {
+        elt,
+        id,
+        aggregate: true,
+        rev: stalled ? "/rev/stalled" : "/rev/ledgers",
+        url: location.pathname + location.search,
+      };
+    }
+    if (HARNESS_ROUTE.test(location.pathname)) {
+      const elt = $("harness");
+      if (!elt) return null;
+      const root = new URLSearchParams(location.search).get("root");
+      return {
+        elt,
+        id: "harness",
+        rev: "/rev/harness" + (root ? "?root=" + encodeURIComponent(root) : ""),
+        url: location.pathname + location.search,
+      };
+    }
+    if (VIEWS_ROUTE.test(location.pathname)) {
+      const elt = $("views");
+      if (!elt) return null;
+      return { elt, id: "views", rev: "/rev/views", url: location.pathname + location.search };
+    }
+    if (NAMED_VIEW_ROUTE.test(location.pathname)) {
+      const elt = document.querySelector("[data-rev-src][id]");
+      const src = elt ? elt.getAttribute("data-rev-src") : "";
+      if (!/^\/[a-z]/.test(src)) return null;
+      return { elt, id: elt.id, rev: src, url: location.pathname + location.search };
+    }
+    const v = VIEW_ROUTE.exec(location.pathname);
+    if (v) {
+      const id = VIEW_PART[v[2]] || "group-page";
+      const elt = $(id);
+      if (!elt) return null;
+      return { elt, id, rev: "/l/" + v[1] + "/rev", url: location.pathname + location.search };
+    }
+    const m = PAGE_ROUTE.exec(location.pathname);
+    if (!m) return null;
+    const ledger = "/l/" + m[1];
+    const id = m[2] ? "item" : "ledger";
+    const elt = $(id);
+    if (!elt) return null;
+    return {
+      elt,
+      id,
+      rev: ledger + "/rev",
+      url: m[2] ? ledger + "/item/" + m[2] + "/card" : ledger + "/items" + location.search,
+    };
+  }
+
+  function pageBusy(part) {
+    if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
+    if (midDecision(part.elt)) return true;
+    const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
+    return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
+  }
+
+  function pageRedraw() {
+    const part = pagePart();
+    if (!part) return;
+    if (pageBusy(part)) {
+      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
+      pageHeld = true;
+      return;
+    }
+    pageHeld = false;
+    // `Accept` names HTML: a Harness resource answers a browser its page by it (ledger #3777).
+    const headers = { "HX-Request": "true", Accept: "text/html" };
+    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        if (text === null) return;
+        const holder = document.createElement("template");
+        holder.innerHTML = text;
+        if (part.inner) {
+          browseRedraw(part, holder.innerHTML);
+          return;
+        }
+        let next = holder.content.getElementById(part.id);
+        // The index and the Stalled claims render a different page, with no such part, when the
+        // reader has lost every ledger they could read: draw that page's own content instead of
+        // leaving stale rows.
+        let drawn = next ? [next] : null;
+        if (!next && part.aggregate) {
+          const main = holder.content.getElementById("main");
+          if (main && main.firstElementChild) {
+            drawn = Array.from(main.childNodes);
+            next = main;
+          }
+        }
+        const now = pagePart();
+        // Checked again: the person may have started something while the answer was on its way.
+        if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
+          if (now && next) pageHeld = true;
+          return;
+        }
+        const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
+        if (fresh !== null && fresh === pageSeen) return;
+        pageSeen = fresh;
+        // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
+        const had = part.elt.querySelector("#listing-facet[data-loaded]");
+        const asks = next.querySelector ? next.querySelector("#listing-facet:not([data-loaded])") : null;
+        if (had && asks) {
+          asks.replaceChildren(...Array.from(had.childNodes));
+          asks.inert = true;
+          facetQuiet = true;
+        }
+        const x = window.scrollX;
+        const y = window.scrollY;
+        // A role a script gave the part (the Dashboard's tab panel) is not in the page's markup.
+        const role = part.elt.getAttribute("role");
+        if (role && drawn.length === 1 && drawn[0] === next && !next.hasAttribute("role")) next.setAttribute("role", role);
+        part.elt.replaceWith(...drawn);
+        for (const elt of drawn) {
+          if (elt.nodeType !== 1) continue;
+          markWrites(elt);
+          if (window.htmx) window.htmx.process(elt);
+        }
+        window.scrollTo(x, y);
+        announce("This page was updated.");
+      })
+      .catch(() => {});
+  }
+
+  // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
+  // what was last drawn, only while the region shows this URL's view, and never over a decision.
+  function browseRedraw(part, fresh) {
+    if (fresh === pageSeen) return;
+    const now = pagePart();
+    if (!now || now.elt !== part.elt || now.url !== part.url) return;
+    if (part.elt.getAttribute("data-view-url") !== location.pathname + location.search) return;
+    if (pageBusy(now)) {
+      pageHeld = true;
+      return;
+    }
+    pageSeen = fresh;
+    if (!window.htmx) return;
+    const x = window.scrollX;
+    const y = window.scrollY;
+    browseQuiet = true;
+    window.htmx
+      .ajax("GET", part.url, { target: part.elt, swap: "innerHTML" })
+      .then(() => {
+        window.scrollTo(x, y);
+        announce("This page was updated.");
+      })
+      .catch(() => {
+        browseQuiet = false;
+      });
+  }
+
+  // What the region shows as its baseline: the adapter's own answer, as the redraw will compare
+  // it (the region itself has been through htmx and the page's handlers by now).
+  function browseBaseline(part, gen) {
+    const headers = { "HX-Request": "true", Accept: "text/html" };
+    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        if (gen !== pageGen || text === null) return;
+        const holder = document.createElement("template");
+        holder.innerHTML = text;
+        pageSeen = holder.innerHTML;
+      })
+      .catch(() => {});
+  }
+
+  // A person's own move in the region (a link, Back) is a new view: a new baseline. The redraw's
+  // own swap is not.
+  let browseQuiet = false;
+  document.addEventListener("htmx:afterSettle", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || target.id !== "browse") return;
+    if (browseQuiet) browseQuiet = false;
+    else if (BROWSE_ROUTE.test(location.pathname)) pageRestart();
+  });
+
+  // Starts the poll afresh for whatever this URL shows now (a Dashboard tab switch changes it
+  // without a page load): the first answer is the new baseline, and an answer still on its way
+  // from before is dropped.
+  function pageRestart() {
+    pageRev = null;
+    pageSeen = null;
+    pageHeld = false;
+    pagePoll();
+  }
+
+  function pagePoll() {
+    clearTimeout(pageTimer);
+    const gen = ++pageGen;
+    const part = pagePart();
+    if (!part) return;
+    const later = (secs) => {
+      if (gen === pageGen) pageTimer = setTimeout(pagePoll, Math.max(5, secs || 15) * 1000);
+    };
+    if (document.hidden || liveRemembered()) {
+      later(15);
+      return;
+    }
+    fetch(part.rev, { cache: "no-store", credentials: "same-origin", headers: { "HX-Request": "true" } })
+      .then((res) => (res.ok ? res.text() : null))
+      .then((text) => {
+        if (gen !== pageGen) return;
+        const holder = document.createElement("template");
+        holder.innerHTML = text || "";
+        const mark = holder.content.querySelector("[data-rev]");
+        if (!mark) {
+          later(60);
+          return;
+        }
+        later(Number(mark.getAttribute("data-every")));
+        const rev = mark.getAttribute("data-rev");
+        if (pageRev === null) {
+          pageRev = rev;
+          if (part.inner) browseBaseline(part, gen);
+          else pageSeen = part.elt.outerHTML;
+          return;
+        }
+        if (rev === pageRev) return;
+        pageRev = rev;
+        pageRedraw();
+      })
+      .catch(() => later(60));
+  }
+
+  // A held redraw, let through the moment the decision is over (on a tick, as `retry` above).
+  const pageRetry = () => {
+    if (!pageHeld) return;
+    window.setTimeout(() => {
+      const part = pagePart();
+      if (pageHeld && part && !pageBusy(part)) pageRedraw();
+    }, 0);
+  };
+  document.addEventListener("focusout", pageRetry);
+  document.addEventListener("change", pageRetry);
+  document.addEventListener("input", pageRetry);
+  // A swap of the page's own part (a search, a filing) is fresh: what is held is delivered by it.
+  document.addEventListener("htmx:afterSwap", (e) => {
+    const part = pagePart();
+    if (part && e.detail && e.detail.target && (e.detail.target === part.elt || e.detail.target.id === part.id)) pageHeld = false;
+  });
+  // Coming back to the tab asks at once, as the Dashboard does (`gonk:refresh`).
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && pagePart()) pagePoll();
+  });
+  // On a tick: the Dashboard's pause preference (`liveRemembered`) is declared further down.
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", pagePoll);
+  else window.setTimeout(pagePoll, 0);
 
   // ------------------------------------------- a ticked finding needs a word (ledger #657)
   //
@@ -879,6 +1302,21 @@
   document.addEventListener("htmx:confirm", (e) => {
     if (isLive(e.target) && liveHeld(e.target)) e.preventDefault();
   });
+  // ★ A proof-bound tab's polls (ledger #4731). Its scope is one the cookie alone does not keep
+  // (`urn:cap:kernel:inspect`: the Cache tab names what other callers have read), so each GET in
+  // a `data-proof` panel is signed as a write is, after the hold above has had its say.
+  document.addEventListener("htmx:confirm", (e) => {
+    const verb = (e.detail && e.detail.verb || "get").toUpperCase();
+    if (verb !== "GET" || e.defaultPrevented || proofs.has(e.target)) return;
+    if (!e.target.closest || !e.target.closest("[data-proof]")) return;
+    e.preventDefault();
+    proofHeader("GET", new URL(e.detail.path, location.href).pathname)
+      .catch(() => null)
+      .then((proof) => {
+        proofs.set(e.target, proof);
+        e.detail.issueRequest(true);
+      });
+  });
   document.addEventListener("htmx:configRequest", (e) => {
     if (!isLive(e.target)) return;
     const tag = liveTags.get(e.target.getAttribute("hx-get"));
@@ -993,16 +1431,21 @@
   }
 
   // Said in the panel, so it stays until the person acts, with the way out that needs no script.
-  function tabFailed(tab, panel) {
+  // A proof-bound tab refused is this browser's sign-in, not gonk failing (ledger #4731).
+  function tabFailed(tab, panel, status) {
+    const refused = status === 403 && tab.hasAttribute("data-proof");
+    const said = refused
+      ? "gonk refused this tab: it needs this browser's sign-in, and this browser holds none gonk accepts. Sign in here, then load it again."
+      : "gonk did not answer, so this panel did not load.";
     const note = document.createElement("p");
     note.className = "note";
-    note.textContent = "gonk did not answer, so this panel did not load. ";
+    note.textContent = said + " ";
     const again = document.createElement("a");
     again.href = tab.getAttribute("href");
     again.textContent = "Load it again";
     note.appendChild(again);
     panel.replaceChildren(note);
-    announce("gonk did not answer, so this panel did not load.");
+    announce(said);
   }
 
   async function tabShow(tab) {
@@ -1024,27 +1467,39 @@
     waiting.className = "note";
     waiting.textContent = "Loading…";
     panel.replaceChildren(waiting);
+    await tabLoad(tab, panel, ask);
+  }
+
+  // Fetch `tab`'s panel into `panel`: signed for a proof-bound tab (ledger #4731), whose page a
+  // navigation drew with a note where the panel goes.
+  async function tabLoad(tab, panel, ask) {
     let response;
     let html;
     try {
-      response = await fetch(tab.getAttribute("data-panel-href"), {
-        headers: { Accept: "text/html" },
-        credentials: "same-origin",
-        signal: ask.signal,
-      });
+      const href = tab.getAttribute("data-panel-href");
+      const headers = { Accept: "text/html" };
+      if (tab.hasAttribute("data-proof")) {
+        const proof = await proofHeader("GET", new URL(href, location.href).pathname).catch(() => null);
+        if (proof) headers["Gonk-Proof"] = proof;
+      }
+      if (ask.signal.aborted) return;
+      response = await fetch(href, { headers, credentials: "same-origin", signal: ask.signal });
       if (response.ok) html = await response.text();
     } catch (_) {
       if (ask.signal.aborted) return; // a later switch took over
     }
     if (ask.signal.aborted) return;
     if (html === undefined) {
-      tabFailed(tab, panel);
-      if (response) liveFailed(response.status);
+      tabFailed(tab, panel, response && response.status);
+      // A refusal here is this tab's, not the page's: the other tabs still update.
+      if (response && !(response.status === 403 && tab.hasAttribute("data-proof"))) liveFailed(response.status);
       return;
     }
     panel.innerHTML = html;
     window.htmx.process(panel);
     liveAnswered();
+    // The Stalled claims poll their token; the other panels have their own fragments' timers.
+    pageRestart();
   }
 
   function tabPick(tab) {
@@ -1090,6 +1545,13 @@
       });
     }
     tabSelect(shown);
+    // A proof-bound tab navigated to (ledger #4731): its page holds a note, and the panel is asked
+    // for here, signed. Focus stays where it is; the panel arrives where the note was.
+    if (tabPanel(shown).querySelector("[data-proof-pending]")) {
+      const ask = new AbortController();
+      tabAsk = ask;
+      tabLoad(shown, tabPanel(shown), ask);
+    }
     list.addEventListener("keydown", tabKey);
     window.addEventListener("popstate", () => {
       const tab = tabOfLocation();
@@ -1176,10 +1638,7 @@
   // ------------------------------------------------------------------ bytes
 
   function toB64(buffer) {
-    const bytes = new Uint8Array(buffer);
-    let s = "";
-    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
-    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    return window.gonkProof.b64(buffer);
   }
 
   function fromB64(text) {
@@ -1215,6 +1674,12 @@
     return (err && err.message) || String(err);
   }
 
+  // ★ THE SITE THIS PAGE IS SERVED AS (ledger #4700). The local listener is the `localhost`
+  // relying party; the public listener (`gonk.http.public_origin`, ledger #4367) is its
+  // origin's host. Served over https and not at `localhost`, the page asks the server
+  // (GET /auth/site), and every ceremony runs at the answer.
+  let site = { rpId: "localhost", origin: "" };
+
   // ★ WHAT THE SYSTEM PASSKEY PICKER SHOWS (ledger #3387). Every gonk is the one `localhost`
   // relying party, so the picker lists every gonk's passkeys together, by the WebAuthn
   // `user.name` and `user.displayName` the passkey was created with. The name is the label and
@@ -1248,7 +1713,7 @@
       // Bounded: a signal that never settles must not hold the signed-in page's reload.
       await Promise.race([
         signal.call(PublicKeyCredential, {
-          rpId: "localhost",
+          rpId: site.rpId,
           userId: toB64(handle),
           ...passkeyNames(done.label, done.grant),
         }),
@@ -1265,13 +1730,14 @@
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: fromB64(challenge),
-          rpId: "localhost",
+          rpId: site.rpId,
           userVerification: "required",
           timeout: 120000,
         },
       });
       const r = cred.response;
       const done = await post("/auth/login", {
+        proofKey: await newProofKey(),
         challenge,
         id: cred.id,
         authenticatorData: toB64(r.authenticatorData),
@@ -1287,11 +1753,48 @@
     }
   }
 
+  // ★ Reassert binds a proof key (ledger #3816, #4543): a session an older gonk opened, or
+  // one this browser holds no key for, reads and writes nothing until its passkey signs a
+  // fresh challenge. The answer opens a new session bound to a new non-extractable key.
+  async function reassert() {
+    try {
+      const { challenge, credential } = await post("/auth/reassert-options", "");
+      const cred = await navigator.credentials.get({
+        publicKey: {
+          challenge: fromB64(challenge),
+          rpId: site.rpId,
+          allowCredentials: credential ? [{ type: "public-key", id: fromB64(credential) }] : [],
+          userVerification: "required",
+          timeout: 120000,
+        },
+      });
+      const r = cred.response;
+      await post("/auth/reassert", {
+        proofKey: await newProofKey(),
+        challenge,
+        id: cred.id,
+        authenticatorData: toB64(r.authenticatorData),
+        clientDataJSON: toB64(r.clientDataJSON),
+        signature: toB64(r.signature),
+      });
+      location.reload();
+    } catch (err) {
+      flash("Reopening writes did not complete: " + ceremonyError(err, "Click Reopen writes with passkey to try again."), "error");
+      const again = $("auth-reassert");
+      if (again && !again.hidden) again.focus();
+    }
+  }
+
+  // Sign-out ends every session of the person, on every device (ledger #4305). A refusal
+  // means nothing was ended (ledger #4363), so the page says so and stays signed in, with
+  // focus kept on the button, rather than reloading as if it had worked.
   async function signOut() {
     try {
       await post("/auth/logout", "");
-    } catch (_) {
-      // The server session expires on its own.
+    } catch (err) {
+      flash("Sign-out did not happen: " + ((err && err.message) || String(err)), "error");
+      $("auth-logout").focus();
+      return;
     }
     location.reload();
   }
@@ -1308,7 +1811,7 @@
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge: fromB64(challenge),
-          rp: { id: "localhost", name: "gonk" },
+          rp: { id: site.rpId, name: "gonk" },
           user: { id: user, ...passkeyNames(name, grant) },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }],
           authenticatorSelection: { residentKey: "required", userVerification: "required" },
@@ -1381,7 +1884,7 @@
       const cred = await navigator.credentials.get({
         publicKey: {
           challenge: fromB64(challenge),
-          rpId: "localhost",
+          rpId: site.rpId,
           allowCredentials: [{ type: "public-key", id: fromB64(credential) }],
           userVerification: "required",
           timeout: 120000,
@@ -1389,6 +1892,7 @@
       });
       const r = cred.response;
       const done = await post("/auth/add-grant", {
+        proofKey: await newProofKey(),
         invite,
         challenge,
         id: cred.id,
@@ -1826,9 +2330,29 @@
     if (said) announce(said.textContent);
     const login = $("auth-login");
     if (!login) return; // a fragment, not a page
-    if (location.hostname !== "localhost") {
+    // Only over https: `gonk.http.public_origin` is always an `https://` origin, and the local
+    // port is plain http, where the page asks nothing it did not ask before.
+    if (location.hostname !== "localhost" && location.protocol === "https:") {
+      try {
+        const res = await fetch("/auth/site", {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        if (res.ok) {
+          const said = await res.json();
+          if (said && typeof said.rpId === "string") site = { rpId: said.rpId, origin: String(said.origin || "") };
+        }
+      } catch (_) {
+        // No answer: the page is the local listener's, at `localhost`.
+      }
+    }
+    if (location.hostname !== site.rpId) {
       const note = $("auth-localhost");
-      note.href = location.href.replace(location.hostname, "localhost");
+      note.href = site.origin
+        ? site.origin + location.pathname + location.search + location.hash
+        : location.href.replace(location.hostname, site.rpId);
+      if (site.rpId !== "localhost") note.textContent = "Passkeys need " + site.rpId;
       note.hidden = false;
       return;
     }
@@ -1841,13 +2365,34 @@
     $("auth-logout").addEventListener("click", signOut);
     canSignIn = true;
 
+    // ★ A SIGNED-OUT LOAD MAKES NO REQUEST THAT FAILS (ledger #4443). The question is the READ
+    // (a GET of /auth/session, ledger #3841): it answers the request's own session, and `{}`
+    // with a 200 when there is none. A POST with no body asks the same but answers a signed-out
+    // caller 404, which every browser logs as a console error on every page a reader opens.
+    let who = null;
     try {
-      const who = await post("/auth/session", "");
+      const res = await fetch("/auth/session", {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (res.ok) who = await res.json();
+    } catch (_) {
+      // No answer is no session: the sign-in button stays the way in.
+    }
+    if (who && "label" in who) {
       $("auth-who").textContent = "Signed in as " + who.label + " (grant " + who.grant + ")";
       $("auth-who").hidden = false;
       $("auth-logout").hidden = false;
       signedIn = true;
-    } catch (_) {
+      // No proof key in this browser: its writes would be refused, so offer the reassert.
+      const held = await proofStore("readonly", (keys) => keys.get("session")).catch(() => null);
+      const again = $("auth-reassert");
+      if (!held && again) {
+        again.hidden = false;
+        again.addEventListener("click", reassert);
+      }
+    } else {
       login.hidden = false;
     }
     drawNotices(document);

@@ -169,6 +169,10 @@ struct Edge {
 
 impl Edge {
     fn new(controller: &str, controller_key: &str) -> Edge {
+        Self::with_budget(controller, controller_key, false)
+    }
+
+    fn with_budget(controller: &str, controller_key: &str, budget: bool) -> Edge {
         let config = tempfile::tempdir().unwrap();
         let write = |rel: &str, text: &str| {
             let path = config.path().join(rel);
@@ -215,6 +219,11 @@ impl Edge {
                  controller_key = \"controller.pub.pem\"\ntrust_dir = \"trust\"\ntrust_reload = \"live\"\n"
             ),
         );
+        if budget {
+            let path = config.path().join("layers.toml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, format!("{text}\n[entries]\nmax_bytes = \"32KiB\"\n")).unwrap();
+        }
         let state = tempfile::tempdir().unwrap();
         let key = layers_key::state_key(config.path());
         let host = ikigai_layers::Host::open(config.path(), state.path(), &key).expect("the host");
@@ -1031,6 +1040,7 @@ fn onboard_page(a: &Gonk, cap: &Capability) -> String {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = onboard::bind_page(ikigai_gonk::web::space(Arc::clone(&face)), &face);
     let http = ikigai_gonk::doors::http_kernel_serving(Arc::clone(&a.hub), pages, Vec::new(), None);
@@ -1479,4 +1489,72 @@ fn an_invite_that_cannot_check_its_name_mints_nothing() {
         other => panic!("expected the door's failure, got {other:?}"),
     }
     assert_eq!(open_codes(&keys), 0);
+}
+
+#[test]
+fn onboarding_rejects_an_unreadable_face_before_minting_an_invite() {
+    use ikigai_core::{Invocation, Resolution, Scope};
+    let (keys, public) = keystore();
+    let edge = Edge::new("brian", &public);
+    let gonk = Gonk::new(&edge, Arc::clone(&keys), &public);
+    let space = gonk.onboard.space();
+    let cap = Capability::root();
+    let invoke = |req: &Request| {
+        let Resolution::Hit(route) = space.resolve(req, &Scope::empty()) else {
+            panic!("missing endpoint for {}", req.target);
+        };
+        block_on(
+            route
+                .endpoint
+                .invoke(&Invocation::detached(req, &route.bindings, &cap)),
+        )
+    };
+    let status = Request::new(Verb::Source, Iri::parse(onboard::STATUS).unwrap());
+    assert_eq!(invoke(&status).unwrap().repr_type.media_type, "text/plain");
+    assert_eq!(
+        invoke(&status.with_arg("as", ArgRef::Inline(b"application/json".to_vec())))
+            .unwrap()
+            .repr_type
+            .media_type,
+        "application/json"
+    );
+    let invite = Request::new(Verb::Sink, Iri::parse(onboard::INVITE).unwrap())
+        .with_arg("name", ArgRef::Inline(b"new-worker".to_vec()))
+        .with_arg("kind", ArgRef::Inline(b"worker".to_vec()));
+    let before = open_codes(&keys);
+    for arg in [
+        ArgRef::Inline(vec![0xff]),
+        ArgRef::Reference(Iri::parse("urn:test:format").unwrap()),
+        ArgRef::Content(ikigai_core::ContentId::of(b"format")),
+    ] {
+        let error = invoke(&invite.clone().with_arg("as", arg));
+        assert!(matches!(error, Err(Error::InvalidArgument { name, .. }) if name == "as"));
+    }
+    assert_eq!(
+        open_codes(&keys),
+        before,
+        "a bad face did not mint an invite"
+    );
+}
+
+#[test]
+fn onboarding_reads_all_entries_from_a_budgeted_host() {
+    let (keys, public) = keystore();
+    let edge = Edge::with_budget("brian", &public, true);
+    let gonk = Gonk::new(&edge, keys, &public);
+    let minted = gonk.onboard.invite("mini", &kinds(&["worker"])).unwrap();
+    for _ in 0..25 {
+        node().request(&edge, &minted.invite.id, &minted.code);
+    }
+    let answer = edge
+        .controller_door()
+        .call(Request::new(
+            Verb::Source,
+            Iri::parse("urn:layer:enroll:entries").unwrap(),
+        ))
+        .unwrap();
+    assert!(String::from_utf8(answer.bytes)
+        .unwrap()
+        .contains("continueAfter"));
+    assert_eq!(gonk.onboard.pending().unwrap().len(), 25);
 }

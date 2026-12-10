@@ -48,7 +48,7 @@ pub(super) fn bind(space: EndpointSpace, backups: Backups) -> EndpointSpace {
         .bind(Exact::new(RESTORE_CHUNKS), RestoreChunks { backups })
 }
 
-pub(super) async fn backup(backups: &Backups, inv: &Invocation<'_>) -> Result<Representation> {
+pub(super) async fn backup(backups: &Backups, inv: &Invocation<'_>) -> Result<String> {
     let now = inv
         .now()
         .ok_or_else(|| Error::Endpoint("no backup clock".into()))?
@@ -56,9 +56,7 @@ pub(super) async fn backup(backups: &Backups, inv: &Invocation<'_>) -> Result<Re
     let dataset = backups.dataset.clone();
     let bounds = Bounds::for_caller(&dataset, inv.capability);
     let settings = backups.settings.clone();
-    off_thread(move || take(&dataset, &settings, bounds, now))
-        .await
-        .map(plain)
+    off_thread(move || take(&dataset, &settings, bounds, now)).await
 }
 
 pub(super) struct Latest {
@@ -86,6 +84,55 @@ pub(super) fn newest(dir: &Path) -> Option<Latest> {
     })
 }
 
+/// A headroom read needs only scalar metadata from the latest published manifest.
+pub(super) fn headroom(
+    dir: &Path,
+    single_at: Option<i64>,
+) -> Option<(Option<i64>, super::Measurement)> {
+    // Manifest file names are minted from the same clock as their recorded timestamp.
+    // Use the name to select the newest format even if its manifest cannot be read.
+    let path = snapshots(dir).pop()?;
+    let stamp = path.file_name()?.to_str()?.strip_prefix(PREFIX)?;
+    let named_at = chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H%M%SZ-%3f")
+        .ok()?
+        .and_utc()
+        .timestamp_millis();
+    if single_at.is_some_and(|at| named_at < at) {
+        return None;
+    }
+
+    #[derive(Deserialize)]
+    struct Counts {
+        format: String,
+        taken_at_ms: Option<i64>,
+        graphs: Option<BTreeMap<String, u64>>,
+    }
+
+    let read = || {
+        let bytes = read_archive_bytes(&path.join("manifest.json"), MANIFEST_BYTES)
+            .map_err(|_| "Could not read the newest chunk manifest.")?;
+        let counts: Counts = serde_json::from_slice(&bytes)
+            .map_err(|_| "Invalid counts in the newest chunk manifest.")?;
+        if counts.format != FORMAT {
+            return Err("Unrecognized backup manifest format.");
+        }
+        Ok(counts)
+    };
+    Some(match read() {
+        Err(reason) => (None, Err(reason)),
+        Ok(counts) => (
+            counts.taken_at_ms.filter(|at| *at >= 0),
+            counts
+                .graphs
+                .as_ref()
+                .ok_or("Quad count is not recorded in the newest chunk manifest.")
+                .and_then(|graphs| {
+                    total(graphs).map_err(|_| "Invalid quad total in the newest chunk manifest.")
+                }),
+        ),
+    })
+}
+
 struct Take {
     backups: Backups,
 }
@@ -106,7 +153,14 @@ impl Endpoint for Take {
                 ));
             }
         }
-        backup(&self.backups, inv).await
+        let started = Instant::now();
+        let report = backup(&self.backups, inv).await?;
+        Ok(backup_answer(
+            &self.backups.settings,
+            report,
+            started,
+            inv.capability.allows(crate::system::CAP_READ),
+        ))
     }
 
     fn name(&self) -> &str {

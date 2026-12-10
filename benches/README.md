@@ -70,3 +70,25 @@ the complete run to check tail stability. No machine-specific timing assertion
 is a CI test: CI checks formatting, linting, tests, and benchmark compilation.
 Fixture assertions execute when the benchmark is run. Timing noise and a finite
 fixture matrix limit any extrapolation to larger enrollments or other hardware.
+
+## glibc arena retention (Linux, ledger #4743)
+
+Build with a glibc-targeting Linux C compiler. Run each cap in a fresh process with
+glibc's environment overrides removed. Use the host's online CPU count for the
+two-arenas-per-core comparison.
+
+```sh
+cc -O2 -Wall -Wextra -Werror -pthread benches/glibc_arenas.c -o /tmp/gonk-arena-burst
+for arenas in 0 2 "$((2 * $(getconf _NPROCESSORS_ONLN)))"; do
+  env -u MALLOC_ARENA_MAX -u GLIBC_TUNABLES /tmp/gonk-arena-burst "$arenas" 3600 > "arenas-${arenas}.csv"
+done
+```
+
+A cap of zero skips `mallopt`, like gonk before the change. Of 64 persistent
+workers, eight at a time allocate and touch about 76 MiB, then free that burst.
+The active group rotates. A fixed ring of small, live allocations occupies at most
+8 MiB across all workers and models data surviving between requests. Samples are
+taken from `/proc/self/smaps_rollup` after burst memory has been freed, while threads
+are still alive. Completed waves give a rough throughput comparison. Memory
+retention and throughput depend on glibc, cores, scheduling and workload, so this
+is a benchmark, not a CI threshold or a measure of gonk request throughput.

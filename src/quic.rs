@@ -42,7 +42,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ikigai_core::Capability;
@@ -118,11 +118,17 @@ impl Layout {
     }
 
     /// One directory per trusted client.
+    ///
+    /// ★ A client fingerprint here is one peer's view of a principal: treat it as opaque, and never assume another
+    /// peer sees the same string (ledger #4555, the rule at [`crate::quic::client_iri`]).
     pub fn clients_dir(&self) -> PathBuf {
         self.quic_dir().join("clients")
     }
 
     /// Fingerprint → grant name.
+    ///
+    /// ★ The fingerprint key is one peer's view of a principal: treat it as opaque, and never assume another
+    /// peer sees the same string (ledger #4555, the rule at [`crate::quic::client_iri`]).
     pub fn clients_json(&self) -> PathBuf {
         self.dir.join("clients.json")
     }
@@ -163,7 +169,11 @@ impl Layout {
         Ok(FileLock(Some(file)))
     }
 
-    /// Grant name → scopes.
+    /// Grant name → scopes: what a fingerprint in [`clients_json`](Self::clients_json) is
+    /// granted.
+    ///
+    /// ★ The fingerprint that reaches a grant through it is one peer's view of a principal: treat it as opaque, and never assume another
+    /// peer sees the same string (ledger #4555, the rule at [`crate::quic::client_iri`]).
     pub fn grants_json(&self) -> PathBuf {
         self.dir.join("grants.json")
     }
@@ -598,6 +608,15 @@ pub const CLIENT_IRI_PREFIXES: [&str; 2] = [CLIENT_IRI_PREFIX, LEGACY_CLIENT_IRI
 /// hex, no colons) — what the access log writes as a QUIC request's `principal`, and the
 /// principal-shaped `author` a write through that connection may name.
 ///
+/// ★ **Opaque, never keyed across sectors** (ledger #4555; ikigai-core
+/// `docs/design/pairwise-identifiers.md`, task 2): the key is ONE peer's view of a principal.
+/// Treat it as opaque, and never assume another peer sees the same string. Every table keyed by it
+/// (`clients.json`, the `clients/` directory, the grants a fingerprint reaches in `grants.json`,
+/// the participants graph, an onboarding entitlement) is read by this server alone: no
+/// allowlist, registry or grant table keyed by it is ever to be shared with a service in
+/// another sector. Today a participant is known by this one fingerprint everywhere, so two
+/// services COULD join their records on it; the rule keeps per-peer identifiers open.
+///
 /// ```
 /// assert_eq!(
 ///     ikigai_gonk::quic::client_iri("AB:CD"),
@@ -653,6 +672,9 @@ pub fn same_client(a: &str, b: &str) -> bool {
 /// a certificate still trusted at the TLS handshake (trust is read at startup) kept a grant
 /// after `client remove`. Now a certificate with no entry is refused whatever `default` says,
 /// at its next connection and at its next call on a connection it already holds.
+///
+/// ★ Each fingerprint key is one peer's view of a principal: treat it as opaque, and never assume another
+/// peer sees the same string (ledger #4555, the rule at [`crate::quic::client_iri`]).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Enrolment {
     clients: BTreeMap<String, Option<String>>,
@@ -1390,19 +1412,41 @@ pub const DRAIN_CAP: Duration = Duration::from_secs(2);
 /// # Errors
 ///
 /// Why the fingerprint holds no authority, in a sentence that names the file to look at.
+///
+/// ★ `fingerprint` is one peer's view of a principal: treat it as opaque, and never assume
+/// another peer sees the same string (ledger #4555, the rule at [`client_iri`]).
 pub fn current_authority(
     layout: &Layout,
     fingerprint: &str,
 ) -> Result<(String, Capability), String> {
-    let enrolment = layout
+    read_authority(layout, fingerprint).1
+}
+
+type AuthorityResult = Result<(String, Capability), String>;
+
+// Return the enrollment even when the grants read or authority check fails, so the minter
+// can prune remembered clients using the same read path as per-request admission.
+fn read_authority(layout: &Layout, fingerprint: &str) -> (Option<Arc<Enrolment>>, AuthorityResult) {
+    let enrolment = match layout
         .enrolment_cache
-        .get(&layout.clients_json(), parse_enrolment)?;
-    let grants = layout.current_grants()?;
-    authority(&enrolment, &grants, fingerprint)
+        .get(&layout.clients_json(), parse_enrolment)
+    {
+        Ok(enrolment) => enrolment,
+        Err(why) => return (None, Err(why)),
+    };
+    let result = layout
+        .current_grants()
+        .and_then(|grants| authority(&enrolment, &grants, fingerprint));
+    (Some(enrolment), result)
 }
 
 /// The per-connection minter: re-reads both files ([`current_authority`]), and refuses —
 /// logging the full fingerprint and the fix — whenever [`authority`] does.
+///
+/// It prints the grant name on a client's first admitted connection in this process, when
+/// the name differs from the remembered name, and on the first admission after a refusal.
+/// A scope change under the same name prints nothing. The map is keyed by normalized client
+/// fingerprint and holds enrolled clients only, pruning it on each minter call.
 ///
 /// An admitted connection's [`Session`] carries the grant's capability with the client's name
 /// ([`client_iri`]) minted into it ([`authority`], core 0.1.93's `urn:cap:principal:`), and the
@@ -1411,13 +1455,26 @@ pub fn current_authority(
 /// ([`crate::admit::principal`]): `clamp` keeps the session's principal whatever capability the
 /// client carries.
 pub fn minter(layout: Layout) -> Minter {
-    Arc::new(
-        move |peer: &PeerIdentity| match current_authority(&layout, &peer.fingerprint) {
+    let remembered_grants = Mutex::new(BTreeMap::<String, String>::new());
+    Arc::new(move |peer: &PeerIdentity| {
+        let (enrolment, result) = read_authority(&layout, &peer.fingerprint);
+        let fingerprint = normalize(&peer.fingerprint);
+        // Different grant changes observed in opposite order can print an extra line in a
+        // rare race. Concurrent first admissions with the same grant print exactly one.
+        let mut remembered = remembered_grants.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(enrolment) = enrolment {
+            remembered.retain(|fingerprint, _| enrolment.is_enrolled(fingerprint));
+        }
+        match result {
             Ok((grant, capability)) => {
-                eprintln!(
-                    "ikigai-gonk: quic client {} → grant \"{grant}\"",
-                    client_iri(&peer.fingerprint)
-                );
+                if remembered.get(&fingerprint) != Some(&grant) {
+                    eprintln!(
+                        "ikigai-gonk: quic client {} → grant \"{grant}\"",
+                        client_iri(&peer.fingerprint)
+                    );
+                    remembered.insert(fingerprint, grant);
+                }
+                drop(remembered);
                 Some(Session {
                     capability,
                     file_segment: peer.segment_id.clone(),
@@ -1425,6 +1482,8 @@ pub fn minter(layout: Layout) -> Minter {
                 })
             }
             Err(why) => {
+                remembered.remove(&fingerprint);
+                drop(remembered);
                 eprintln!(
                     "ikigai-gonk: REFUSED a trusted client certificate — {why}\n  \
                      fingerprint: {}\n  \
@@ -1433,8 +1492,8 @@ pub fn minter(layout: Layout) -> Minter {
                 );
                 None
             }
-        },
-    )
+        }
+    })
 }
 
 /// Everything [`enrol`] would refuse, checked WITHOUT writing — so `client add` can ask
@@ -1781,7 +1840,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let layout = Layout::in_config_home(dir.path());
         let old = vec!["urn:cap:exec:git".to_string()];
-        assert!(put_grant(&layout, "builder", &old, true).is_err());
+        let refused = put_grant(&layout, "builder", &old, true).unwrap_err();
+        assert!(refused.contains("`urn:cap:exec:read:git`"), "{refused}");
         assert!(!layout.grants_json().exists(), "nothing was written");
     }
 

@@ -1,6 +1,6 @@
 [package]
 name = "ikigai-gonk"
-version = "0.1.2"
+version = "0.1.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["Brian Sletten <brian.sletten@gmail.com>"]
@@ -107,7 +107,8 @@ path = "src/main.rs"
 # 0.6.0, time 0.9.0, throttle 0.6.2 and engine/resolve/intray 0.7.1 all require `^0.4.2`, so the
 # graph links ONE core. `Error::Denied` now carries a `Denial` (built with `.into()` from a
 # string; a re-worded refusal keeps its scopes through `Denial::reworded`). `"0.4.2"` is `<0.5.0`.
-ikigai-core = { version = "0.4.2", features = ["declare"] }
+# The core 0.5 cascade: 0.5.7 = clean reuse on by default (ledger #4677).
+ikigai-core = { version = "0.5.7", features = ["declare"] }
 # The Meta renderer, and in a server that is not a formatting choice: a mounting client
 # reads every contract through the JSON Meta face (0.1.47+), and without it named
 # arguments are silently dropped across the mount. 0.1.69 rather than 0.1.47 because
@@ -127,7 +128,7 @@ ikigai-core = { version = "0.4.2", features = ["declare"] }
 # ★ 0.4.2 is the floor now, a BEHAVIOR one (ledger #3883): the first release carrying
 # `ik:layerKind`, `ik:LayerKinds` and `ik:LayerKindOrder`, which the Layers page's tabs read from
 # `ikigai_vocab::VOCABULARY` (`crate::layer_kinds`). Under 0.4.0 every layer is under "Other".
-ikigai-vocab = "0.4.2"
+ikigai-vocab = "0.5.7"
 # The durable dataset. `persistent` is the RocksDB backend, and it is the reason this
 # binary exists: gonk is the one process on a machine that holds `~/.ikigai/store`.
 # 0.2.4 is where the freshness half of this pin comes from, and it is the whole of what
@@ -208,7 +209,7 @@ ikigai-vocab = "0.4.2"
 # entity expansion. gonk calls none of it by name. Two behavior changes reach this server: a real
 # FILTER closing a group now counts that group into the enclosing join (the widest join gonk
 # sends is well inside the bound), and read parallelism is capped by `max_overdue` (default
-# cores/4, minimum 1; further reads wait). gonk sets no `max_overdue`. `"0.2.21"` is `<0.3.0`.
+# cores/4, minimum 1 at that release; further reads wait). `"0.2.21"` is `<0.3.0`.
 # ★ 0.2.22 is the floor now, a BEHAVIOR one (ledger #388, #1489): a scoped read whose query names
 # a constant `GRAPH <iri>` outside the caller's set is REFUSED (`InvalidArgument` on `query`,
 # naming each graph), where through 0.2.21 it was answered empty. The SPARQL page's sample and
@@ -220,7 +221,15 @@ ikigai-vocab = "0.4.2"
 # 0.5.0: Per-graph freshness and `store-graph-written` (ledger #3375). `"0.5.0"` is `<0.6.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-store = { version = "0.6.0", features = ["persistent"] }
+# ★ 0.6.4 is the floor now, a BEHAVIOR one (ledger #4448): through 0.6.3 a graph's first text
+# index build overlapping writes could settle one document high, so ikigai-ledger's `complete`
+# check (`documents:` equal to the enrolled literals) refused `sort=relevance` until a restart,
+# and `tests/text_index_4130.rs` flaked (ledger #4438). 0.6.4 bumps the index format to 3, so
+# every enrolled index rebuilds once on the first start (see the CHANGELOG). ikigai-ledger
+# 0.26.1's own `"0.6.1"` admits it. `"0.6.4"` is `<0.7.0`.
+# 0.7.2 (ledger #4721, #4729): evaluations can be issued with a wait tally (`issue_traced`), the
+# queue time gonk's door lines carry as `wait=`. `"0.7.2"` is `<0.8.0`.
+ikigai-store = { version = "0.7.2", features = ["persistent", "text-index"] }
 # Named ledgers over the store's narrow per-graph doors. 0.2.1 is the floor: through
 # 0.2.0 `item:{id}` declared the BROAD `urn:cap:store:read`, so a caller holding exactly
 # the per-ledger grant list this server hands out could list a ledger and was denied
@@ -324,7 +333,11 @@ ikigai-store = { version = "0.6.0", features = ["persistent"] }
 # what gonk's callers get from this release. `"0.24.0"` is `<0.25.0`.
 # ★ 0.25.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the
 # graph links ONE core. `"0.25.0"` is `<0.26.0`.
-ikigai-ledger = "0.25.0"
+# 0.27.2 (ledger #4721, #4729): moves with ikigai-log and ikigai-store; a listing sorted by one
+# timestamp reads its page candidates rather than every matching item. `"0.27.2"` is `<0.28.0`.
+# 0.27.6 (ledger #4825): every door serves the declared close condition, and the catalog tests pin
+# its four endpoint ids, so 0.27.6 is the true floor. `"0.27.6"` is `<0.28.0`.
+ikigai-ledger = "0.27.6"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -335,10 +348,12 @@ ikigai-ledger = "0.25.0"
 # 0.11.0 is the true floor: `AccessLog` first ships in it (ledger #3390). `"0.11.0"` is `<0.12.0`.
 # ★ 0.13.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the
 # graph links ONE core. `"0.13.0"` is `<0.14.0`.
-# ★ 0.13.0 is also the floor for the `needs=` column (ledger #3830): `Access::needs` first ships
-# in 0.12.0, which is on ikigai-core 0.3, so 0.13.0 is the first release gonk can link that has
-# it. gonk fills it from core's `Error::lacking` (ikigai-core 0.4.0, ledger #3840, above).
-ikigai-log = "0.13.0"
+# ★ `needs=` (ledger #3830): `Access::needs` first ships in 0.12.0 (on ikigai-core 0.3), so
+# the floor for it would be 0.13.0, the first release on core 0.4; the pin below is higher.
+# gonk fills it from core's `Error::lacking` (ikigai-core 0.4.0, ledger #3840).
+# 0.15.1 (ledger #4721, #4729): `WaitTally`, so a door line carries `wait=`, the milliseconds a
+# request's store evaluations queued. `"0.15.1"` is `<0.16.0`.
+ikigai-log = "0.15.1"
 # ★ Scripts as resources (ledger #939): `urn:script:*` — a published SPARQL query or plan is a
 # resource with content-addressed versions, run as a READ at `…:result` and for EFFECTS at
 # `…:runs`, every run recorded with the principal the door minted (`crate::script`). 0.2.1 is the
@@ -364,7 +379,15 @@ ikigai-log = "0.13.0"
 # ^0.2, so the graph links ONE core. `"0.4.0"` is `<0.5.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-script = "0.6.0"
+# ★ 0.6.1 is the floor now, a SECURITY one, the read-grant fix (ledger #4456, #4007;
+# ikigai-script PR 48): `…:compiled` carries the program, so it answers only a holder of the
+# script's READ grant (0.6.0 answered a holder of the run grant alone), and the compiled form
+# and a run record name only the publisher's exclusions about the script's own grants.
+# `tests/script_compiled_4456.rs` is the FLOOR TEST: red on 0.6.0. Nothing persisted changes
+# (the script atoms and run records are stored as 0.6.0 stored them; the narrowing is applied
+# when a record is answered, to records an older release wrote too), and gonk calls no new API,
+# so it needed no code change. `"0.6.1"` is `<0.7.0`, the line `ikigai-nl` 0.7.0 is on.
+ikigai-script = "0.7.0"
 # ★ The rate on ANONYMOUS script runs (ledger #1175, `crate::script::ANONYMOUS_RUNS`): one
 # `RateLimit` overlay over the script family, consulted only for a run whose capability carries
 # the anonymous door's marker, which is the advice `ikigai-script`'s README gives a host that
@@ -393,7 +416,7 @@ ikigai-script = "0.6.0"
 # unchanged (`tests/anonymous_runs_1210.rs`). `"0.5.1"` is `<0.6.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-throttle = "0.6.0"
+ikigai-throttle = "0.7.0"
 # The plan doors a `language=plan` script reaches — `urn:plan:eval`, `urn:plan:validate`,
 # `urn:plan:requires` (`plan_space::space`, behind the `plan-reader` feature). 0.1.44 is where
 # they are published, so it is the true floor. ⚠ A fresh resolve takes 0.1.46, which needs
@@ -429,7 +452,7 @@ ikigai-throttle = "0.6.0"
 # release (0.6.0): the transports at 0.6.0 require ikigai-resolve `^0.7.1`, and engine, resolve and
 # intray move together (0.7.0 was never published). 0.7's `Entry` gains `error: Option<Error>`.
 # `"0.7.1"` is `<0.8.0`.
-ikigai-engine = { version = "0.7.1", features = ["plan-reader"] }
+ikigai-engine = { version = "0.8.0", features = ["plan-reader"] }
 # `urn:shacl:validate`, which `urn:plan:validate` composes (a plan is validated against the
 # vocabulary's shapes before it is stored, and again before it runs). It is linked for the plan
 # doors ALONE, and gonk never serves it to a caller: every door refuses `urn:shacl:*` as it
@@ -476,7 +499,7 @@ ikigai-engine = { version = "0.7.1", features = ["plan-reader"] }
 # 0.6.1: Share store 0.5 for SHACL-SPARQL (ledger #3375). `"0.6.1"` is `<0.7.0`.
 # ★ 0.7.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.7.0"` is `<0.8.0`.
-ikigai-shacl = { version = "0.7.0", default-features = false, features = ["sparql"] }
+ikigai-shacl = { version = "0.8.1", default-features = false, features = ["sparql"] }
 # ★ Natural language to a DRAFT query (ledger #1138, `crate::nl`): `urn:nl:grounding` (what a
 # drafter may know, composed under the CALLER's capability), `urn:nl:sparql:check`, the prompt
 # templates, and `urn:nl:sparql`, which drafts through the mounted `urn:llm:` peer and saves a
@@ -506,7 +529,7 @@ ikigai-shacl = { version = "0.7.0", default-features = false, features = ["sparq
 # ^0.2, so the graph links ONE core. `"0.5.0"` is `<0.6.0`.
 # ★ 0.7.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.7.0"` is `<0.8.0`.
-ikigai-nl = "0.7.0"
+ikigai-nl = "0.8.0"
 # The repository browse family — `urn:repo:{root}:{tree,file,state,hash}`, `urn:repo:style`,
 # the PR pages and the W3C annotation family. 0.4.0 is the floor, and it is load-bearing
 # three times over. 0.3.0 is where the annotation family took its `urn:iki:annotation:` name,
@@ -775,7 +798,7 @@ ikigai-nl = "0.7.0"
 # ★ 0.24.1 (ledger #4069, the core 0.4.0 cascade): a SECURITY floor, past the first core-0.4 release
 # (0.24.0): git reads no longer run programs a repository's own config names (fsmonitor, hooks), and
 # gonk browses every repository it serves. `"0.24.1"` is `<0.25.0`.
-ikigai-browse = "0.24.1"
+ikigai-browse = "0.25.0"
 # The dev-tooling facades browse's PR family resolves THROUGH THE KERNEL (`urn:repo:pr:list`,
 # `:view`, `:diff`) plus `urn:repo:{status,log,branch,list}`. browse
 # does not depend on this crate: without it the PR rows answer a typed `NotFound`, so linking
@@ -797,7 +820,7 @@ ikigai-browse = "0.24.1"
 # ★ 0.7.1 (ledger #4069, the core 0.4.0 cascade): a SECURITY floor, past the first core-0.4 release
 # (0.7.0): git reads no longer run programs a repository's own config names (fsmonitor, hooks).
 # `"0.7.1"` is `<0.8.0`.
-ikigai-repo = "0.7.1"
+ikigai-repo = "0.8.0"
 # URL-template validation; already present transitively through the HTTP stack.
 url = "2"
 # The tuplespace behind the git-event review trigger (`crate::trigger`, ledger #261):
@@ -881,7 +904,7 @@ url = "2"
 # `"0.5.0"` is `<0.6.0`.
 # ★ 0.7.1 (ledger #4069, the core 0.4.0 cascade): the resolution floor (see `ikigai-engine` above).
 # `"0.7.1"` is `<0.8.0`.
-ikigai-intray = "0.7.1"
+ikigai-intray = "0.8.0"
 # The mount machinery: `MountedRemote` (override mode — the IRI forwarded unchanged, the
 # peer's catalog surfaced under its own names and tagged with its origin) and the `Resolver`
 # trait `crate::mount` implements to dial lazily. Was a dev-dependency until `gonk.mount`
@@ -921,7 +944,7 @@ ikigai-intray = "0.7.1"
 # 0.5.0: Refuse a relative or empty config home (ledger #3375). `"0.5.0"` is `<0.6.0`.
 # ★ 0.7.1 (ledger #4069, the core 0.4.0 cascade): the resolution floor (see `ikigai-engine` above):
 # ipc, quic and web 0.6.0 require `^0.7.1`. `"0.7.1"` is `<0.8.0`.
-ikigai-resolve = "0.7.1"
+ikigai-resolve = "0.8.0"
 # The owner-only socket door. 0.1.18 is the first release whose `ikigai-resolve`
 # requirement admits only versions that compile against the core floor above (through
 # 0.1.17 it admits `ikigai-resolve` 0.1.14–0.1.16, which build `Resolved { .. }` without
@@ -979,7 +1002,10 @@ ikigai-resolve = "0.7.1"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-ipc = "0.6.0"
+ikigai-ipc = "0.7.0"
+# `MAX_FRAME`, the frame a collected answer crosses a connection in: what a piped restore can
+# carry, named by the backup when an archive is past it (ledger #4832). The lock's own version.
+ikigai-wire = "0.7.0"
 # The authenticated remote door. 0.1.18 carries `Minter`, `PeerIdentity { fingerprint }`
 # and `fingerprint_of_pem` — per-connection authority minted from which certificate
 # authenticated, refused when it maps to none — with the same resolve floor as ipc.
@@ -1080,7 +1106,7 @@ ikigai-ipc = "0.6.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-quic = "0.6.0"
+ikigai-quic = "0.7.0"
 # The loopback HTTP door: `serve_with_listener`, the `CapFn` seam (a capability derived
 # per request), `HttpRequest::peer`, and the route table the browse face will extend.
 # ★ 0.1.27 is the floor for a reason this binary uses: `EdgeConfig::principal_fn`, the
@@ -1201,7 +1227,7 @@ ikigai-quic = "0.6.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-web = "0.6.0"
+ikigai-web = "0.7.0"
 # The shared UI path as resources (UX 4, ledger #2834): `urn:iki:ui:tokens.css`,
 # `urn:iki:ui:shell.js` and `urn:iki:ui:htmx`, bound in the HTTP door's kernel and served under
 # `/static/`, and `theme_chooser`, the markup of the header's theme chooser. It holds no state
@@ -1223,7 +1249,7 @@ ikigai-web = "0.6.0"
 # control inside a `data-ui-write` mark with a visible note. `"0.5.3"` is `<0.6.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-ui = "0.6.0"
+ikigai-ui = "0.7.0"
 # Compression as RESOURCES, for the backup family (`crate::backup`). Bound into the hub,
 # so a backup reaches gzip by resolving `urn:compress:gzip` through the kernel rather than
 # by calling a gzip crate — which is the whole reason a module was built instead of a
@@ -1242,7 +1268,7 @@ ikigai-ui = "0.6.0"
 # ^0.2, so the graph links ONE core. `"0.3.0"` is `<0.4.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-compress = "0.6.0"
+ikigai-compress = "0.7.0"
 # ★ The backup's archive is STREAMED into a gzip encoder (ledger #1699) instead of handed whole to
 # `urn:compress:gzip`: the dump held the dataset several times over (the SPARQL JSON answer, the
 # N-Quads, a copy of them for the call), so it now writes each quad into this encoder as it reads
@@ -1282,7 +1308,7 @@ flate2 = "1.1.10"
 # "<0.9.0". Keep the store 0.5 family on one resolver.
 # ★ 0.9.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.9.0"` is `<0.10.0`.
-ikigai-time = "0.9.0"
+ikigai-time = "0.10.0"
 # `Endpoint::invoke` is async_trait; the hub-forwarding endpoint in `doors.rs` is one.
 async-trait = "0.1"
 # `Stream`, the trait core's `ByteStream` is: the backup archive's download is a reader over the
@@ -1298,6 +1324,9 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 # `clients.json` and `grants.json` — the same two files, in the same shapes, that
 # `ikigai serve quic://…` reads.
 serde_json = "1"
+# The workspace store (ledger #3960) parses and writes RFC 3339 instants for `:as-of:`. Already in
+# the graph through ikigai-ui, which checks the same instants with it.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # `DeserializeOwned`, the bound on the bridges' one generic JSON read (`roborev::Door::json`),
 # which reads `ikigai_ledger::json`'s types. Already in the graph through serde_json.
 serde = "1"
@@ -1351,7 +1380,7 @@ toml = "0.8"
 # pre-vars on every path step; ikigai-xrust now shares them, and gonk's stylesheet has 37 named
 # templates. Measured with `examples/render-cost` (release) over 400 synthetic open items: the
 # PR for ledger #4054 has the table. `"0.10.1"` is `<0.11.0`.
-ikigai-xslt = "0.10.1"
+ikigai-xslt = "0.11.0"
 # Read the RDF/XML render projection's attributes without rewriting literal text.
 quick-xml = "0.37.5"
 # The ecosystem's one HTML helper (`ikigai_fn::html`): the header's ledger menu and the `/l`
@@ -1365,7 +1394,7 @@ quick-xml = "0.37.5"
 # renderer the layers page's entry bodies go through. `"0.11.0"` is `<0.12.0`.
 # ★ 0.12.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the
 # graph links ONE core. `"0.12.0"` is `<0.13.0`.
-ikigai-fn = "0.12.0"
+ikigai-fn = "0.13.0"
 # The passkey verifier: `verify`, `Policy`, `RegisteredCredential::from_spki_der`. ES256
 # only, no attestation parsing — the enrolment INVITE is the registration trust anchor, so
 # nothing here needs a CBOR decoder. Present from 0.1.14; the verifier has not changed since
@@ -1390,6 +1419,10 @@ ikigai-fn = "0.12.0"
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): no core dependency of its own; it releases with
 # the transports (ipc, quic, web 0.6.0), so it moves in step. `"0.6.0"` is `<0.7.0`.
 ikigai-passkey = "0.6.0"
+# The session's proof of possession (ledger #4543): every write a signed-in page makes is signed
+# by a non-extractable WebCrypto ECDSA P-256 key bound at the sign-in, and verified with the same
+# vetted crate `ikigai-passkey` verifies passkeys with — already in the graph, no second copy.
+p256 = { version = "0.13", features = ["ecdsa"] }
 # A ledger's Turtle face re-serialized as RDF/XML for the stylesheet — `oxigraph::io`,
 # already in the graph through `ikigai-store` (with the same `default-features = false`, so
 # this line adds no feature and no compile).
@@ -1447,7 +1480,7 @@ ignore = "0.4.33"
 # ^0.2, so the graph links ONE core. `"0.3.0"` is `<0.4.0`.
 # ★ 0.5.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.5.0"` is `<0.6.0`.
-ikigai-jsonld = "0.5.0"
+ikigai-jsonld = "0.6.0"
 # The RDF Toolbox at `/toolbox` (ledger #1933, `crate::toolbox`): turtle-lsp's in-browser
 # Validate, Format, SHACL and SPARQL page as `urn:toolbox:*`, over a build directory the operator
 # installs and names with `gonk.toolbox.dist`. Bound in the HTTP door ONLY, and only when that key
@@ -1457,7 +1490,7 @@ ikigai-jsonld = "0.5.0"
 # ^0.2, so the graph links ONE core. `"0.2.1"` is `<0.3.0`.
 # ★ 0.5.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.5.0"` is `<0.6.0`.
-ikigai-toolbox = "0.5.0"
+ikigai-toolbox = "0.6.0"
 # The toolbox's build directory, bound at `ikigai_toolbox::DIST` with ikigai-fs's `FileEndpoint`:
 # a jail at the configured directory, read under the caller's capability, which the HTTP door's
 # anonymous caller holds for exactly the toolbox's files (`crate::grants::toolbox_read_grants`).
@@ -1468,7 +1501,7 @@ ikigai-toolbox = "0.5.0"
 # ^0.2, so the graph links ONE core. `"0.2.2"` is `<0.3.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-fs = "0.6.0"
+ikigai-fs = "0.7.0"
 # ★ Onboarding a node by itself (ledger #2009, `crate::onboard`): the controller's tools beside
 # the controller key, and gonk's own half of applying a signed entitlement.
 # - `ikigai-layers` as a PARTICIPANT (`default-features = false`, no layer host, so no second
@@ -1491,7 +1524,11 @@ ikigai-fs = "0.6.0"
 # It still asks for ikigai-intray and ikigai-resolve `^0.6.0`, so the lock holds those two at 0.6
 # beside 0.7.1 (both on core 0.4: still ONE core); a later layers release folds them back.
 # `"0.11.0"` is `<0.12.0`.
-ikigai-layers = { version = "0.11.0", default-features = false }
+# ★ 0.14.1 (ledger #4758): a BEHAVIOR floor for the host the Layers view reads. An entries answer
+# a host's byte budget (`[entries] max_bytes`) ends early names where to continue
+# (`layers:continueAfter`, which `rdf::layers_continue_after` names here), and `last=N` answers
+# the newest N. `"0.14.1"` is `<0.15.0`.
+ikigai-layers = { version = "0.14.1", default-features = false }
 # ★ Ledger #3695: the inquiry layers client (`ikigai_inquiry::space`), mounted by
 # `crate::inquiry` in a kernel of its own whose only other space is the Layers page's confined
 # door, so its `urn:layer:` sub-requests reach that door and nothing else. gonk holds no inquiry
@@ -1504,7 +1541,7 @@ ikigai-layers = { version = "0.11.0", default-features = false }
 # `"0.1.2"` is `<0.2.0`.
 # ★ 0.2.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.2.0"` is `<0.3.0`.
-ikigai-inquiry = "0.2.0"
+ikigai-inquiry = "0.3.0"
 # ★ Ledger #3291: the one outbound HTTPS read this server makes, a host's
 # `/.well-known/ikigai/layers.json` and the certificate it names (`crate::feeds_join`), and only
 # when the owner presses Join or runs `ikigai-gonk feeds join`. `rustls` over the ring provider
@@ -1519,7 +1556,7 @@ ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # ^0.2, so the graph links ONE core. `"0.4.1"` is `<0.5.0`.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-sign = "0.6.0"
+ikigai-sign = "0.7.0"
 # The controller key's keystore (the Keychain on a Mac) and `urn:secret:generate`, which mints it
 # (`ikigai-gonk onboard init`). The server reads the key through the `Backend` trait for the one
 # signing call and never serves `urn:secret:*` at any door. 0.2.0 is the published head and the
@@ -1528,7 +1565,7 @@ ikigai-sign = "0.6.0"
 # ^0.2, so the graph links ONE core. `"0.3.0"` is `<0.4.0`.
 # ★ 0.5.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.5.0"` is `<0.6.0`.
-ikigai-secret = "0.5.0"
+ikigai-secret = "0.6.0"
 # The pairing code's proof: HMAC-SHA256 (RFC 2104) over the fingerprint, checked in constant time
 # (`Mac::verify_slice`), over the `sha2` above. Already in this graph (through the QUIC stack), so
 # this adds an edge, not a package. `"0.12.1"` is `<0.13.0`.
@@ -1543,6 +1580,10 @@ rustix = { version = "1", features = ["fs", "stdio"] }
 # `main`): the safe API over `sigaction`, as this crate forbids `unsafe`. A handler it installs
 # resets at `exec`, so the git and `gh` this process spawns still stop on a signal.
 signal-hook = "0.4"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+# The binary sets glibc's malloc arena limit before opening the store.
+libc = "0.2"
 
 [dev-dependencies]
 # The authz benchmark reads the Linux thread CPU clock outside latency samples.
@@ -1563,7 +1604,7 @@ libc = "0.2"
 # This admits 0.12.1, which preserves the baseline caller on the bounded BODIES call.
 # ★ 0.15.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the
 # graph links ONE core. `"0.15.0"` is `<0.16.0`.
-ikigai-conformance = "0.15.0"
+ikigai-conformance = "0.16.0"
 futures = "0.3"
 tempfile = "3"
 # A software authenticator: `tests/web.rs` signs real ES256 assertions, so the passkey path
@@ -1574,12 +1615,12 @@ p256 = { version = "0.13", features = ["ecdsa", "pem"] }
 # ^0.2, so the graph links ONE core. `"0.4.0"` is `<0.5.0`.
 # ★ 0.7.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.7.0"` is `<0.8.0`.
-ikigai-a11y = "0.7.0"
+ikigai-a11y = "0.8.0"
 # ikigai-ui's test kit (UI conventions D18): its palettes' contrast floor, the token lints over
 # `web/gonk.css`, and `site`, which the axe example writes its pages with.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-ui = { version = "0.6.0", features = ["testkit"] }
+ikigai-ui = { version = "0.7.0", features = ["testkit"] }
 # The scripted layer host the mirror's tests run against (ledger #1190): the published layer
 # host, in process, behind a door that mints each participant's principal. ★ 0.2.2 is the
 # floor (ledger #1316): it serves `urn:layers:me`, which the mirror and the taker read for
@@ -1612,14 +1653,17 @@ ikigai-ui = { version = "0.6.0", features = ["testkit"] }
 # grants config directories; share store/resolve 0.5 (ledger #3375). `"0.10.0"` is `<0.11.0`.
 # ★ 0.11.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4 (see the
 # normal pin above). `"0.11.0"` is `<0.12.0`.
-ikigai-layers = "0.11.0"
+# ★ 0.14.1 (ledger #4758): the host with the entries byte budget, which `tests/feeds_3285.rs`
+# configures; 0.14 seals state only to a post-quantum hybrid key (`tests/layers_key`).
+ikigai-layers = "0.14.1"
 # A scratch HTTPS server with a certificate no web PKI root signed, for the test that such a host
 # is refused (`tests/feeds_join_3291.rs`). The version already in this graph, through the QUIC
 # stack. `"0.23"` is `<0.24.0`.
 rustls = "0.23"
-# An age X25519 identity for the layer host's state key in the tests above (ikigai-layers 0.3.0's
-# own `age` floor).
-age = "0.11.1"
+# An age identity for the layer host's state key in the tests above. ★ 0.13.0 (ledger #4758):
+# ikigai-layers 0.14 seals state only to a post-quantum hybrid identity (`age::pq`), which arrives
+# in age 0.13, the version ikigai-layers 0.14.1 itself links. `"0.13.0"` is `<0.14.0`.
+age = "0.13.0"
 
 [[bench]]
 name = "authz"

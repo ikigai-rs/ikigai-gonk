@@ -110,6 +110,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
@@ -118,6 +119,8 @@ impl Server {
             passkeys: Some(passkeys),
             public: Vec::new(),
             anonymous_sparql_budget_ms: door_ms,
+            public_origin: None,
+            workspaces: None,
         };
         let served = Arc::clone(&http);
         let served_door = door.clone();
@@ -151,6 +154,9 @@ impl Server {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -226,14 +232,14 @@ impl Server {
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
         assert_eq!(enrolled.status, 200, "{enrolled:?}");
+        // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
         let c = self.challenge("login-options");
-        let login = self.json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        );
-        assert_eq!(login.status, 200, "{login:?}");
-        let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        )
+        .session()
     }
 
     fn challenge(&self, op: &str) -> String {
@@ -369,7 +375,9 @@ fn a_by_reference_budget_cannot_bypass_the_door_and_missing_references_are_refus
     };
     for target in ["urn:iki:store:graph-select", "urn:sparql:select"] {
         match block_on(server.http.issue(select(target), &anonymous)) {
-            Err(Error::Timeout(message)) => {
+            // ikigai-sparql still answers `Timeout`; ikigai-store 0.6.5 and later answer
+            // `OverBudget` for a read past its time budget (ledger #4504). Same sentence.
+            Err(Error::Timeout(message)) | Err(Error::OverBudget { detail: message }) => {
                 assert!(
                     message.contains("time budget of 300 ms"),
                     "{target}: {message}"
