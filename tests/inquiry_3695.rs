@@ -46,7 +46,7 @@ fn seeded() -> Host {
         SPAM,
         "s1",
         "a.example",
-        "Cheap watches, today only",
+        SPAM_TEXT,
         "2026-11-14T09:00:00.000Z",
     );
     host.arrive(
@@ -720,4 +720,123 @@ fn inquiry_requests_refuse_unreadable_day_and_form_values() {
         before,
         "invalid arguments did not reach the layer host"
     );
+}
+
+// Ledger #4862: exercise the real Confirm as spam POST and the holding stage's example
+// decoder, without an Ollama service.
+const SPAM_TEXT: &str = "Cheap watches, today only";
+const EMBED_MODEL: &str = "embeddinggemma:latest";
+
+struct FakeEmbedding(bool);
+
+#[async_trait::async_trait]
+impl ikigai_gonk::inquiry::Embedder for FakeEmbedding {
+    async fn embed(
+        &self,
+        model: &str,
+        text: &str,
+    ) -> Result<ikigai_inquiry::funnel::Embedding, String> {
+        assert_eq!(model, EMBED_MODEL);
+        assert_eq!(text, SPAM_TEXT);
+        if self.0 {
+            Ok(ikigai_inquiry::funnel::Embedding {
+                vector: vec![0.75, -0.25],
+                model: model.into(),
+                digest: "abc123".into(),
+            })
+        } else {
+            Err("fake model unavailable".into())
+        }
+    }
+}
+
+fn confirm_spam(backend: Option<FakeEmbedding>) -> serde_json::Value {
+    let host = seeded();
+    let embedding = backend.map(|backend| {
+        (
+            EMBED_MODEL.to_string(),
+            Arc::new(backend) as Arc<dyn ikigai_gonk::inquiry::Embedder>,
+        )
+    });
+    let inquiry = Inquiry::new_with_embedder(OWNER, None, host.door("brian"), embedding).unwrap();
+    let gonk = Gonk::start(Some(inquiry), anonymous());
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read, Token::Curate]));
+    let response = gonk.press(
+        "/inquiry/view/name/spam/action/name/confirm-spam",
+        "s1",
+        Some(&session),
+        &gonk.origin(),
+    );
+    assert_eq!(response.status, 200, "{response:?}");
+    assert!(
+        response.status_region().contains("kept it as an example"),
+        "{response:?}"
+    );
+    assert!(host.ids(SPAM).is_empty());
+    assert_eq!(host.pending(INTENT).len(), 1);
+    let examples = host.examples();
+    assert_eq!(examples.len(), 1, "{examples:?}");
+    let example = &examples[0];
+    assert_eq!(example["text"], SPAM_TEXT, "{example}");
+    example.clone()
+}
+
+#[test]
+fn confirm_spam_saves_an_embedding() {
+    let stored = confirm_spam(Some(FakeEmbedding(true)));
+    let example = ikigai_inquiry::example::SpamExample::from_node(&stored).unwrap();
+    assert_eq!(example.inquiry, "s1");
+    assert_eq!(example.vector, [0.75, -0.25]);
+    assert_eq!(example.model, EMBED_MODEL);
+    assert_eq!(example.digest, "abc123");
+}
+
+fn assert_example_has_no_vector(stored: &serde_json::Value) {
+    for field in ["embedding", "embeddingModel", "embeddingDigest"] {
+        assert!(stored.get(field).is_none(), "{stored}");
+    }
+    assert!(ikigai_inquiry::example::SpamExample::from_node(stored).is_none());
+}
+
+#[test]
+fn confirm_spam_without_an_embedder_saves_the_example_without_a_vector() {
+    assert_example_has_no_vector(&confirm_spam(None));
+}
+
+#[test]
+fn a_failed_embedder_saves_the_example_without_a_vector_and_logs_the_failure() {
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "failed_embedder_child",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        result.status.success(),
+        "{}\n{stderr}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("embedding failed (fake model unavailable)"))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("saving the spam example without a vector"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(SPAM_TEXT), "{stderr}");
+}
+
+#[test]
+#[ignore = "child process for the stderr assertion"]
+fn failed_embedder_child() {
+    assert_example_has_no_vector(&confirm_spam(Some(FakeEmbedding(false))));
 }

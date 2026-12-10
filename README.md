@@ -3779,17 +3779,34 @@ one given twice, a name that is not a layer name (`a-z`, `0-9` and `-`, at most 
 without `gonk.inquiry.owner` stops gonk at start with a sentence naming the key. Without it the
 layers are named after the owner as above.
 
+To embed new confirmed spam examples, point gonk at your local Ollama service:
+
+```toml
+gonk.inquiry.embed.endpoint = "http://127.0.0.1:11434"
+gonk.inquiry.embed.model = "embeddinggemma"
+```
+
+The endpoint is optional and needs `gonk.inquiry.owner`. The model defaults to
+`embeddinggemma` when you set the endpoint. Use the same installed model and weights as the
+holding stage, which compares only vectors from the same model and digest. Confirm as spam
+sends the raw inquiry text to this Ollama service, but does not separately send sender metadata.
+Only point the endpoint at an Ollama service you trust with that text.
+
+With no endpoint, gonk says once at startup that it saves confirmed examples without vectors.
+If Ollama fails, gonk logs the failure and still saves the example without a vector. Examples
+without vectors remain valid, but the holding stage skips them. They are not re-embedded on read.
+
 | path | what |
 |---|---|
 | `/inquiry/view/name/pending` | the pending inquiries, by site, newest first, each with a reply link and its buttons |
 | `/inquiry/view/name/spam` | one day's spam (`?day=YYYY-MM-DD`, today in UTC by default) |
 | `/inquiry/view/name/{view}/action/name/{action}` | a view's button (`POST`, `inquiry=<id>`): remove, not-spam, confirm-spam, flag-spam, block, unblock or respond, then the same view with the action's sentence (or its Conflict, naming who took the inquiry first) in the status region (a spam view's buttons carry its `day`, so the answer is that day's page) |
 
-- **It reaches the layers and nothing else, and nothing else reaches it.** The client's
-  `urn:layer:` sub-requests resolve in a kernel of its own whose only other space is the Layers
-  page's confined door (names under `urn:layer:`, `urn:layers:` and `urn:collab:` only), on a
-  QUIC connection of its own. That kernel is mounted into nothing: no socket, QUIC, script or
-  model request reaches the door or the client's `urn:iki:inquiry:` names. It writes only when
+- **Its layer and model access stays private.** The client's `urn:layer:` sub-requests use the
+  Layers page's confined door (names under `urn:layer:`, `urn:layers:` and `urn:collab:` only)
+  on a QUIC connection of its own. Its optional Ollama source is available only to Confirm as
+  spam. Neither is mounted into the hub: no socket, QUIC, script or model request reaches them
+  or the client's `urn:iki:inquiry:` names. It writes only when
   the door's `urn:layers:me` says the identity is a person, so an action is stamped as that
   person.
 - **Who may use it: a signed-in passkey holding the owner's inquiry tokens**, which gonk mints

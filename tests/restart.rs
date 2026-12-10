@@ -541,3 +541,39 @@ fn a_certificate_client_beside_a_passkey_opens_both_doors() {
         .unwrap_or_else(|| panic!("a udp 127.0.0.1:<port> quic line: {quic}"));
     assert_ne!(port, 0, "the banner names the bound port: {quic}");
 }
+
+#[test]
+fn the_inquiry_startup_warns_once_only_when_embedding_is_unconfigured() {
+    let scratch = Scratch::new();
+    let certs = scratch.dir.path().join("layer-certs");
+    std::fs::create_dir(&certs).unwrap();
+    for file in ["client.crt", "client.key", "server.crt"] {
+        // The Layers door is lazy, so these files are not used on startup.
+        std::fs::write(certs.join(file), "unused").unwrap();
+    }
+    let base = format!(
+        "gonk.layers.view = \"quic://127.0.0.1:1 {}\"\ngonk.inquiry.owner = \"brian\"\n",
+        certs.display()
+    );
+    let line = "confirmed spam examples are saved without vectors";
+    scratch.write_config(&base);
+    {
+        let running = scratch.serve(&[]);
+        assert_eq!(
+            running.banner.matches(line).count(),
+            1,
+            "{}",
+            running.banner
+        );
+    }
+    scratch.write_config(&format!(
+        "{base}gonk.inquiry.embed.endpoint = \"http://ollama.invalid:11434\"\ngonk.inquiry.embed.model = \"embeddinggemma:latest\"\n"
+    ));
+    let running = scratch.serve(&[]);
+    assert_eq!(
+        running.banner.matches(line).count(),
+        0,
+        "{}",
+        running.banner
+    );
+}

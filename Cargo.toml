@@ -19,8 +19,9 @@ path = "src/main.rs"
 # ledger, the repository browse family and three transports — and nothing else: no
 # calendar, no LLM client, no inbound-network module beyond the doors themselves — and, since
 # 0.1.1, the model it explains with is MOUNTED rather than linked (`gonk.mount`, one prefix:
-# `urn:llm:`), so the outbound surface is one configured peer over ikigai's own transports
-# rather than an HTTP client any net grant could point anywhere. What is
+# `urn:llm:`), so explanations reach a configured peer over ikigai's own transports
+# rather than an HTTP client any net grant could point anywhere. Narrow HTTP clients for
+# feeds and inquiry examples are described at the ureq entry below. What is
 # not compiled in cannot be reached, whatever a capability says; what IS compiled in is
 # reachable exactly as far as a capability carries, which is why the browse and repo
 # families below are argued one door at a time in the README rather than merely listed.
@@ -1542,11 +1543,10 @@ ikigai-layers = { version = "0.14.1", default-features = false }
 # ★ 0.2.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.2.0"` is `<0.3.0`.
 ikigai-inquiry = "0.3.0"
-# ★ Ledger #3291: the one outbound HTTPS read this server makes, a host's
-# `/.well-known/ikigai/layers.json` and the certificate it names (`crate::feeds_join`), and only
-# when the owner presses Join or runs `ikigai-gonk feeds join`. `rustls` over the ring provider
-# this graph already links, with the Mozilla roots compiled in: web PKI, and no other trust. No
-# gzip, no cookies, no proxy, and redirects are off. `"3.4"` is `<4.0.0`.
+# ★ Narrow HTTP clients, not a general net mount: public feeds' descriptor and certificate
+# on Join (ledger #3291), and the configured local Ollama's tags and embedding on Confirm as
+# spam (ledger #4862). For TLS, rustls over ring with the compiled-in Mozilla roots. No gzip,
+# cookies, proxy or redirects. `"3.4"` is `<4.0.0`.
 ureq = { version = "3.4", default-features = false, features = ["rustls"] }
 # `urn:sign:sign` and `urn:sign:verify`: the controller signs an entitlement and gonk verifies one
 # with them, in a kernel of their own that no door binds (`onboard::Signer`). 0.3.2 is the release

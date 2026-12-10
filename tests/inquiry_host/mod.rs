@@ -260,6 +260,18 @@ impl Host {
         doc["@graph"].as_array().cloned().unwrap_or_default()
     }
 
+    /// The saved examples (JSON-LD nodes) as the auditor reads them.
+    pub fn examples(&self) -> Vec<Value> {
+        let request = Request::new(
+            Verb::Source,
+            Iri::parse(format!("urn:layer:{EXAMPLE}:entries")).unwrap(),
+        )
+        .with_arg("as", ArgRef::Inline(b"application/ld+json".to_vec()));
+        let answer = self.quiet("auditor").call(request).unwrap();
+        let doc: Value = serde_json::from_slice(&answer.bytes).unwrap();
+        doc["@graph"].as_array().unwrap().clone()
+    }
+
     /// The inquiry ids pending in `layer`.
     pub fn ids(&self, layer: &str) -> Vec<String> {
         self.pending(layer)
