@@ -798,7 +798,9 @@ ikigai-nl = "0.8.0"
 # ★ 0.24.1 (ledger #4069, the core 0.4.0 cascade): a SECURITY floor, past the first core-0.4 release
 # (0.24.0): git reads no longer run programs a repository's own config names (fsmonitor, hooks), and
 # gonk browses every repository it serves. `"0.24.1"` is `<0.25.0`.
-ikigai-browse = "0.25.0"
+# 0.25.0 = the core 0.5 cascade. 0.25.1 = the repository PR page reaches older pull requests (a
+# "Show more" button) and the directory listing states its window (ledger #4853). `"0.25.1"` is `<0.26.0`.
+ikigai-browse = "0.25.1"
 # The dev-tooling facades browse's PR family resolves THROUGH THE KERNEL (`urn:repo:pr:list`,
 # `:view`, `:diff`) plus `urn:repo:{status,log,branch,list}`. browse
 # does not depend on this crate: without it the PR rows answer a typed `NotFound`, so linking

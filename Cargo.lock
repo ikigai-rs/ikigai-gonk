@@ -2492,9 +2492,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-browse"
-version = "0.25.0"
+version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ee49f433fffe3980a0259736b8658158c550a94e670fe47d168c892912ff54b"
+checksum = "288b18ef16f0b319d59c1b786cb29e44356998b9d472661e4d9d7cbbdc75e924"
 dependencies = [
  "async-trait",
  "futures-core",
