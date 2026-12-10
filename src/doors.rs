@@ -477,7 +477,7 @@ fn over_with_space(
         }
         None => space,
     };
-    let space = match access {
+    let space = match &access {
         Some(log) => Arc::new(log.over(space)) as Arc<dyn Space>,
         None => space,
     };
@@ -488,6 +488,12 @@ fn over_with_space(
             .with_clock(Arc::new(SystemClock))
             .with_cache_policy(Arc::new(NoCache)),
     );
+    // This kernel's capability floor refuses before dispatch, where the overlay above never
+    // sees it: its denial trace writes that request's line, with `needs=` (ledger #3830,
+    // `crate::access::AccessLog::refusals`).
+    if let Some(log) = &access {
+        kernel.set_tracer(log.refusals());
+    }
     (kernel, space)
 }
 

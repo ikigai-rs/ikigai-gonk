@@ -348,6 +348,9 @@ ikigai-ledger = "0.27.6"
 # 0.11.0 is the true floor: `AccessLog` first ships in it (ledger #3390). `"0.11.0"` is `<0.12.0`.
 # ★ 0.13.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the
 # graph links ONE core. `"0.13.0"` is `<0.14.0`.
+# ★ `needs=` (ledger #3830): `Access::needs` first ships in 0.12.0 (on ikigai-core 0.3), so
+# the floor for it would be 0.13.0, the first release on core 0.4; the pin below is higher.
+# gonk fills it from core's `Error::lacking` (ikigai-core 0.4.0, ledger #3840).
 # 0.15.1 (ledger #4721, #4729): `WaitTally`, so a door line carries `wait=`, the milliseconds a
 # request's store evaluations queued. `"0.15.1"` is `<0.16.0`.
 ikigai-log = "0.15.1"
