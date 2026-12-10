@@ -4,8 +4,20 @@
 // `web/proof.js` (loaded first), the way the Dashboard's Cache tab does. Focus stays where it is,
 // as on the Cache tab; the title becomes the workspace's; a failure is said in the status region.
 // Saving from the page waits on ikigai-ui's host fetch hook (ledger #4771).
+// A session that can only read is told so in plain words, which this says in the status region
+// (ledger #4769); the screen it is sent has no Save control.
 (function () {
   "use strict";
+  // Say a read-only session's plain sentence (ledger #4769) in the shell's status region, which
+  // announces it. The region is in the page from the start, so a change a moment after load is
+  // announced, where text it held at load would not be.
+  function announceReadOnly(root) {
+    var plain = root.querySelector("[data-workspace-read-only]");
+    var status = document.getElementById("status");
+    if (!plain || !status) return;
+    setTimeout(function () { status.textContent = plain.textContent; }, 150);
+  }
+  announceReadOnly(document);
   var note = document.querySelector("[data-workspace-pending]");
   if (!note || !window.gonkProof) return;
   var at = location.pathname.indexOf("/workspace/");
@@ -52,6 +64,7 @@
         if (wait) wait.remove();
         note.replaceWith(holder);
         if (window.htmx) window.htmx.process(holder);
+        announceReadOnly(holder);
       });
     })
     .catch(function () { say("This workspace could not be loaded. Reload the page to try again."); });

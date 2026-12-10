@@ -31,6 +31,16 @@
 //! workspace's owner gets the store's `Denied`, in words, and not the page
 //! (`tests/workspace_page_4577.rs`). The forms post to the store's Sink with `if-version`.
 //!
+//! ★ **A session that can only read is told so in plain words, and offered no Save** (ledger
+//! #4769). Saved workspaces are for writers only (ledger #3960), so a read-only session
+//! ([`read_only_session`]) that opens a workspace it cannot read gets the shell with
+//! [`READ_ONLY_WORDS`] where the workspace goes, and a save it posts through [`SINK_PATH`] is
+//! refused in those words, never in the kernel's sentence naming a `urn:cap:` token. One that
+//! still reads its own (a writer since downgraded, ledger #4768) gets the workspace with that
+//! sentence first and no form that posts to [`SINK_PATH`] ([`without_saves`]). `web/workspace.js`
+//! says the sentence in the shell's `#status` region, which announces it.
+//! (`tests/workspace_page_4577.rs`, `a_read_only_session_is_told_in_plain_words_and_offered_no_save`.)
+//!
 //! ★ **A pane names only a served lens, and one that does not still opens.** A save through
 //! [`SINK_PATH`] carries the store's `served-lenses` argument set to [`LENSES`], so the store
 //! refuses in words, writing nothing, any atom whose pane names another lens. The store has
@@ -508,6 +518,70 @@ fn waits_for_proof(capability: &Capability, iri: &str) -> bool {
     }
 }
 
+/// Whether the caller is a signed-in session that cannot save a workspace (ledger #4769): it
+/// names a person, and neither holds that person's workspace write nor would with a proof of
+/// possession. Saved workspaces are for writers only (ledger #3960), so this is a read-only
+/// grant, or a writer whose write has lapsed (the screen's own note tells them to sign in
+/// again). Nobody signed in is not one: their refusal stays the sign-in page's.
+pub fn read_only_session(capability: &Capability) -> bool {
+    capability.principal().is_some_and(|person| {
+        !crate::admit::offers(
+            capability,
+            &format!("{}{person}", crate::workspace_store::WRITE),
+        )
+    })
+}
+
+/// Whether a read-only session ([`read_only_session`]) asks for a workspace it cannot read
+/// either, not even with a proof: what it gets is the plain sentence, never the store's or the
+/// kernel's refusal naming a `urn:cap:` token.
+fn refused_read_only(capability: &Capability, iri: &str) -> bool {
+    if !read_only_session(capability) {
+        return false;
+    }
+    match crate::workspace_store::parse(iri) {
+        Some((_, person, name, _)) => {
+            !crate::workspace_store::may_read(capability, &person, &name)
+                && !waits_for_proof(capability, iri)
+        }
+        None => false,
+    }
+}
+
+/// The refusal a read-only session gets for a save or a workspace it cannot read, as a fetch
+/// reads it: [`READ_ONLY_WORDS`] alone.
+fn read_only_refusal() -> Error {
+    Error::Denied(READ_ONLY_WORDS.to_string().into())
+}
+
+/// `html` with every form that posts to [`SINK_PATH`] taken out: what a reader is offered of a
+/// workspace screen (ledger #4769). Every form of the screen that writes posts there (ikigai-ui's
+/// `html` target, [`descriptor`]); its links, panes and lens choosers stay.
+pub fn without_saves(html: &str) -> String {
+    let sink = SINK_PATH.split('{').next().unwrap_or(SINK_PATH);
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(start) = rest.find("<form") {
+        let open_end = rest[start..].find('>').map(|i| start + i + 1);
+        let close = rest[start..]
+            .find("</form>")
+            .map(|i| start + i + "</form>".len());
+        match (open_end, close) {
+            (Some(open_end), Some(close)) if rest[start..open_end].contains(sink) => {
+                out.push_str(&rest[..start]);
+                rest = &rest[close..];
+            }
+            (Some(open_end), _) => {
+                out.push_str(&rest[..open_end]);
+                rest = &rest[open_end..];
+            }
+            _ => break,
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// `GET /workspace/{+iri}`: the shell over the workspace, read as the caller. A navigation
 /// carries the session cookie and no proof of possession, which the store's read needs, so it
 /// gets the shell with a note where the workspace goes, and `web/workspace.js` fetches
@@ -519,18 +593,39 @@ fn page() -> AsyncFnEndpoint {
             Box::pin(async move {
                 served_lens_argument(inv)?;
                 let iri = workspace_iri(inv, "iri")?;
-                let name = if waits_for_proof(inv.capability, iri) {
+                let name = if refused_read_only(inv.capability, iri) {
+                    format!("{SHELL}page:read-only")
+                } else if waits_for_proof(inv.capability, iri) {
                     format!("{SHELL}page:waiting")
                 } else {
                     format!("{SHELL}page:workspace:{iri}")
                 };
+                let drawn = name.starts_with(&format!("{SHELL}page:workspace:"));
                 let mut request = Request::new(
                     Verb::Source,
                     Iri::parse(name.as_str())
                         .map_err(|e| Error::Endpoint(format!("`{name}`: {e}")))?,
                 );
                 request.args = inv.request.args.clone();
-                inv.issue(request).await
+                let page = inv.issue(request).await?;
+                if !(drawn && read_only_session(inv.capability)) {
+                    return Ok(page);
+                }
+                // A reader's workspace, drawn whole: no control that saves, and the plain
+                // sentence first in `main`, as the region has them (ledger #4769).
+                let html = without_saves(&String::from_utf8_lossy(&page.bytes));
+                let main = "<main id=\"main\" tabindex=\"-1\">";
+                let html = match html.find(main) {
+                    Some(at) => {
+                        let at = at + main.len();
+                        format!("{}{READ_ONLY_NOTE}{}", &html[..at], &html[at..])
+                    }
+                    None => format!("{READ_ONLY_NOTE}{html}"),
+                };
+                Ok(Representation::new(
+                    page.repr_type.clone(),
+                    html.into_bytes(),
+                ))
             })
         },
     )
@@ -563,6 +658,9 @@ fn region() -> AsyncFnEndpoint {
             Box::pin(async move {
                 served_lens_argument(inv)?;
                 let iri = workspace_iri(inv, "iri")?;
+                if refused_read_only(inv.capability, iri) {
+                    return Err(read_only_refusal());
+                }
                 let face = ikigai_ui::workspace::page_screen(inv, iri)?;
                 let get = |name: String| {
                     Iri::parse(name.as_str())
@@ -586,7 +684,16 @@ fn region() -> AsyncFnEndpoint {
                     ikigai_fn::html::html_text(&String::from_utf8_lossy(&title.bytes))
                 )
                 .into_bytes();
-                html.extend_from_slice(&screen.bytes);
+                if read_only_session(inv.capability) {
+                    // What a reader is offered: the screen without one control that saves, and
+                    // the plain sentence first, which `web/workspace.js` says in `#status`.
+                    html.extend_from_slice(READ_ONLY_NOTE.as_bytes());
+                    html.extend_from_slice(
+                        without_saves(&String::from_utf8_lossy(&screen.bytes)).as_bytes(),
+                    );
+                } else {
+                    html.extend_from_slice(&screen.bytes);
+                }
                 Ok(Representation::new(ReprType::new("text/html"), html))
             })
         },
@@ -657,6 +764,12 @@ fn sink() -> AsyncFnEndpoint {
                 if !resource.starts_with(ikigai_ui::workspace::PREFIX) {
                     return Err(Error::NotFound(format!("`{resource}` is not a workspace")));
                 }
+                // Every Sink of the store saves (a copy too, into the caller's own partition),
+                // so a read-only session is refused here, in plain words, before the kernel's
+                // floor would refuse it naming the `urn:cap:` token (ledger #4769).
+                if read_only_session(inv.capability) {
+                    return Err(read_only_refusal());
+                }
                 let mut request = Request::new(
                     Verb::Sink,
                     Iri::parse(resource)
@@ -694,11 +807,34 @@ fn sink() -> AsyncFnEndpoint {
     )
 }
 
+/// What a read-only session is told, in plain words, where a workspace or its Save would be
+/// (ledger #4769): saved workspaces are for writers only (ledger #3960).
+pub const READ_ONLY_WORDS: &str = "Saving workspaces needs write access. Ask the person who \
+invited you to give you write access.";
+
 /// What the shell holds where the workspace goes, for a navigation with no proof.
 const WAITING: &str = "<h1 id=\"workspace-waiting\">Workspace</h1>\
 <p class=\"note\" data-workspace-pending=\"\">This workspace needs this browser's sign-in to open: \
 it is read only for a request this browser signs, never for a session cookie alone. This page's \
 script signs that request, so with scripts off the workspace cannot load here.</p>";
+
+/// The plain sentence as the page shows it: a note `web/workspace.js` says in the shell's
+/// `#status` region when it arrives, so it is announced (ledger #4769).
+const READ_ONLY_NOTE: &str = concat!(
+    "<p class=\"note\" data-workspace-read-only=\"\">",
+    "Saving workspaces needs write access. Ask the person who invited you to give you write \
+     access.",
+    "</p>"
+);
+
+/// What the shell holds where the workspace goes, for a read-only session that cannot read it.
+const READ_ONLY_PAGE: &str = concat!(
+    "<h1 id=\"workspace-read-only\">Workspace</h1>",
+    "<p class=\"note\" data-workspace-read-only=\"\">",
+    "Saving workspaces needs write access. Ask the person who invited you to give you write \
+     access.",
+    "</p>"
+);
 
 /// gonk's own list of the contact graph's lenses, in place of ikigai-ui's (which names two
 /// lenses this door does not serve): the chooser offers these and `graph`.
@@ -765,6 +901,31 @@ pub fn inside() -> Fallback {
                 ),
                 "text/html",
                 WAITING.to_string(),
+            ),
+        )
+        .bind(
+            Exact::new(format!("{SHELL}title:read-only")),
+            fixed(
+                "gonk-workspace-read-only-title",
+                door(
+                    "The read-only page's title",
+                    "\"Workspace\": the title of a workspace page a read-only session opens.",
+                ),
+                "text/plain",
+                "Workspace".into(),
+            ),
+        )
+        .bind(
+            Exact::new(format!("{SHELL}fragment:read-only")),
+            fixed(
+                "gonk-workspace-read-only",
+                door(
+                    "Where a workspace goes for a session that can only read",
+                    "The plain sentence that saving workspaces needs write access, and who can \
+                     give it, where the workspace would be.",
+                ),
+                "text/html",
+                READ_ONLY_PAGE.to_string(),
             ),
         )
         .bind(
