@@ -212,7 +212,8 @@ What you will see:
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
    write does not last that long: 12 hours after the sign-in (or at the setting, if shorter)
-   the session keeps only its `urn:cap:…:read:…` scopes, so it can still read but no longer
+   the session keeps only its `urn:cap:…:read:…` scopes and any store time budget
+   (`urn:cap:store:budget:<ms>`, which changes no state), so it can still read but no longer
    write, claim or comment, until a fresh sign-in restores the rest. A grant with no read
    scope ends there. Both bounds count from the sign-in and are never moved by use: an open
    page polls, so a sliding bound would keep write alive in any open tab, or for a stolen
@@ -361,6 +362,16 @@ the passkey was created with until it is re-created.
   refused (`passkey revoke` removes a passkey). It appends a `gonk:PasskeyGrantRemoved … removed=…`
   line, and takes effect at the passkey's next request. `passkey remove-grant <label> --grant
   <name>`, the name #3388 shipped, still works and is the same command.
+- **What a downgrade does to saved workspaces** (ledger #4768). Only a person whose grant can
+  write is given their own workspace partition (`<data home>/workspaces/`): its save and its
+  read. When you downgrade a writer to read-only (`passkey grant add` a read-only grant, then
+  `passkey grant remove` the write one), the versions they saved stay on disk, nothing deletes
+  or exports them, and they KEEP THE READ of their own workspaces: they can still list and open
+  every version they saved, from their next request on, and no session ends. They cannot save
+  more: a save is refused, naming the grant it lacks (`urn:cap:ui:workspace:write:*`). They
+  never read anyone else's workspaces. A read-only person who never saved anything holds no
+  workspace grant at all, as before. Upgrade them back to write and they save again, the next
+  version on top of the ones they kept.
 - **List and revoke** (ledger #313). `ikigai-gonk passkey list` prints every enrolled passkey:
   its label, grants, credential id and IRI, then each grant's scopes as stored (ledger #3401).
   `ikigai-gonk passkey revoke <label>` (or `--credential <id>`, which a label two passkeys share
@@ -882,7 +893,7 @@ read. Add the tokens to a grant in `grants.json`:
 | Tab | Token | Reads |
 |---|---|---|
 | Cache | `urn:cap:kernel:inspect` | the hub's `urn:kernel:cache`, `:threads` and `:uncached`, under the viewer's capability: names, never argument values. Core counts no hits or misses, and the tab says so |
-| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk` and `:workers`, each JSON and each requiring the token, at every door that binds it |
+| System | `urn:cap:gonk:system:read` | `urn:iki:gonk:system:disk`, `:store`, `:gonk`, `:workers` and `:headroom`, each requiring the token at every door that binds it; all answer JSON and headroom also answers plain text |
 
 ⚠ `urn:cap:gonk:system:read` shows the store's total and where the store and the backups are on disk,
 whichever ledgers its holder may read. A graph's name and its quads are not among them (ledger #3039):
@@ -892,10 +903,58 @@ graph only to a holder of its own `urn:cap:store:read:graph:…` token, and the 
 `graphs_hidden`. Worker lines and claimed items likewise come only from ledgers the viewer may read.
 `urn:iki:store:info` carries one total, so the quads per graph are those the newest backup recorded,
 labeled as of it; counting them live would scan the store on every poll. A volume needs attention under 30 GiB free, the workers'
-own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. An open System tab reads
-`urn:iki:store:info` every 30 seconds, which on a store shared with `ikigai-browse` is a full count
-each time (72 ms per million quads, `ikigai-store`'s own measure). The commit, build time and linked
-crate versions are recorded by `build.rs`; a build with no `.git` or packaged commit says `unknown`.
+own `[disk] floor_gb` default, and a backup 15 minutes past its schedule. The System tab polls
+every 30 seconds, but its Store part reuses the full `urn:iki:store:info` count for ten minutes.
+The commit, build time and linked crate versions are recorded by `build.rs`. A build with no
+`.git` or packaged commit says `unknown`.
+
+**Headroom** (ledger #4834) is the System tab's table of limits, most used first.
+It is drawn with the page even without a script. When live updates are on, it
+refreshes with the System tab. The same report is a Source at
+`urn:iki:gonk:system:headroom`, behind `urn:cap:gonk:system:read` on HTTP, the Unix
+socket and QUIC. The default is `application/json` (a `rows` array, with a unit,
+limit, constant, current value, fraction, state, guidance and optional estimate
+on each row). Pass `as=text/plain` for sentences. An unavailable measurement
+has a reason and a null current value, never a made-up zero. The report shows
+total backup quads, not individual graph counts, and no archive names or paths.
+
+The named constants `WATCH_FRACTION` and `ACT_NOW_FRACTION` in
+`src/headroom.rs` mark **watch** at 75% and **act now** at 90%, inclusive. Below
+75% is **plenty**. For an upper bound the fraction is current ÷ limit. For a
+free-space floor it is floor ÷ free space, so 100% means the floor has been
+reached and zero free space is **act now** with no finite fraction. Successful
+backup answers and both faces of `urn:iki:gonk:backup:status` include one sentence
+for each **act now** row. The backup status JSON calls those sentences
+`headroom_warnings`. Free-space warnings are included only for a caller holding
+`urn:cap:gonk:system:read`.
+
+| Limit | What one headroom read costs |
+|---|---|
+| Piped restore frame (`ikigai_wire::MAX_FRAME`) | File length of the newest single-file archive, against the one-frame cap for a **buffered** wire exchange. Payload room is slightly smaller than the frame because of its envelope. Streamed wire exchanges are not limited to one frame. |
+| Single-file expanded bytes (`JOB_ANSWER_BYTES_MAX`) | `nquads_bytes` from the newest backup's sidecar, or not recorded if its manifest is for pieces. |
+| Single-file quads (`JOB_ANSWER_ROWS_MAX`) | The newest backup's recorded total from its sidecar or the counts in its chunk manifest. These two single-file limits are the full-authority backup's switch to pieces; a narrower caller can hit their own budget sooner. |
+| Restore expanded bytes (`RESTORE_MAX_BYTES`) | `nquads_bytes` from the newest single-file archive's sidecar. The restore ceiling is for expanded bytes, not the gzip file length. |
+| Encoded archive size (`ARCHIVE_MAX_BYTES`) | The same compressed file length as the frame row, against the archive read and restore input cap. |
+| Store and backup free space (`DISK_FLOOR_BYTES`) | One volume lookup per location, using the nearest existing ancestor for a directory not yet created. No historical disk measurements. |
+| Scheduled backup runtime (`ikigai_time::DEFAULT_JOB_TIMEOUT`) | The elapsed time recorded in the timer's most recent successful answer, compared to the job's deadline. A timed-out run is at the deadline; other failures have no recorded duration. No duration is inferred from the age of a backup or a run from before the process started. The backup's own answer compares its just-completed run. No historical runtime measurements. |
+
+The backup rows share a directory walk, one stat and one JSON read per retained
+single-file archive, and a bounded read of the latest chunk manifest if it is newer. They do
+not read, decompress or hash archive payloads and do not scan the store.
+Forecasts use the timestamps and measured sizes or counts of retained backups
+with both values recorded, including the latest chunk manifest for total quads
+if newer. They use the median of slopes from up to nine evenly spaced
+observations to all samples, then the median fitted level at the most recent
+sample. This makes a single outlier less influential. The trend is labeled as
+an estimate from N backups, with signed growth per day and an estimated UTC
+limit date when the trend grows toward the limit. Fewer than three dated
+measurements say **not enough history** and give no date. A shrinking or flat
+trend gives no date either. A projected date at or before the current time, or a newest backup older than two configured backup intervals, gives a sentence instead of a date. A rate that rounds to zero reads **not growing**. Backup warnings do not compute forecasts.
+
+No stored formats or settings change. Older sidecars are read as they stand,
+and absent fields say **not recorded**. The runtime stays in the scheduler's
+existing in-memory last answer and is unavailable after a restart until a new
+run completes.
 
 **The Dashboard's agents are questions, and each number is its question's answer.** A table per
 ledger has a row per holder that ever took a claim there, and a number per stored question: in
@@ -3543,7 +3602,10 @@ the configured identity reads at its layer door, with what is new since that vie
 and one layer per page. A channel's newest 50 entries come newest first (who, when, the kind, a
 brief's or an issue's title, repository and severity, a file's name, media type and size) with a
 form to post a message or a question, optionally in reply to one; a task layer shows its
-pending tuples and its recent takes, read-only. An open page updates itself.
+pending tuples and its recent takes, read-only. An open page updates itself. After a post or
+a question from this page, the entry shows at once when the channel feed can be read within
+15 seconds. If that read fails or times out, the confirmation says it will appear when the
+door's feed carries it.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
@@ -4771,6 +4833,42 @@ unbound name with a 500, and it is gone now that the library answers 404.) The o
 `gonk.mount`: a remote whose arrangement lives in another process, which `ikigai-resolve` does
 not yet forward. `tests/topology.rs` sources the resource through every door and walks it.
 
+### Tune the hub cache
+
+An operator's report described large read answers crowding small, frequently read answers
+out of the hub's in-memory cache. To change its policy or bounds, put dotted keys in the
+config home's `config.toml` (or the file passed with `--config`) and restart gonk:
+
+```toml
+gonk.cache.policy = "scan-resistant"
+gonk.cache.max_entries = 16384
+gonk.cache.max_bytes = 536870912
+gonk.cache.protected_percent = 80
+gonk.cache.partition = { prefix = "urn:feed:", max_bytes = 268435456, max_entries = 8192 }
+```
+
+- `policy` takes a name from core's `CACHE_POLICIES`. If a name is unknown, the startup
+  error lists the names supported by the installed version.
+- `max_entries` and `max_bytes` are positive integers for the whole cache, including
+  its partitions. The byte limit counts resident cached payload, not process memory.
+- `protected_percent` is optional and applies only to the scan-resistant policy.
+  It takes an integer from 1 to 99.
+- Repeat `gonk.cache.partition` once per IRI prefix, using one inline table per line.
+  Each table needs a distinct, nonempty `prefix` and a positive `max_bytes`. It can also
+  set `max_entries`, `policy`, and `protected_percent`. Core uses the longest matching
+  prefix. By default a partition gets the same share of entries as bytes (rounded down,
+  at least one entry) and inherits the main cache's policy. The partition budgets are
+  taken out of the whole cache and must leave both entries and bytes for unmatched IRIs.
+  A partition separates answers by IRI prefix, not by their measured size.
+
+Omitted settings use core's defaults. With no cache keys, the hub uses core's default
+policy and bounds (LRU, 4,096 entries and 64 MiB as of the pinned ikigai-core version,
+`Cargo.toml`). Those numbers are core's and can change with a core release: read the live
+values on the Dashboard's **Cache** tab. Invalid settings stop startup and identify the line or lines
+to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
+`urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
+change only the hub's in-memory cache, not the store or any persisted data.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
@@ -5135,10 +5233,35 @@ everything either side deleted and can never reproduce the backed-up state. So a
 builds a **new** store directory, and refuses a target that is not empty — or that is the
 live store, by name.
 
+Restore an archive in this host's backup directory **by name** (from the release after
+`ledger-v0.27.2`; an older gonk has no `archive=`):
+
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-store-2026-09-16T172813Z.nq.gz \
-   | sink urn:iki:gonk:restore into=/tmp/restored'
+  'sink urn:iki:gonk:restore archive=gonk-store-2026-09-16T172813Z.nq.gz into=/tmp/restored'
+```
+
+gonk reads the archive in process, through `urn:iki:gonk:backup:archive:{name}` under your
+capability, and the name is checked as that resource checks it. Give exactly one of `archive`
+and `content`.
+
+⚠ **The by-name form needs `urn:cap:gonk:backup` as well as `urn:cap:gonk:restore`, and only
+the by-name form.** The piped form needs `urn:cap:gonk:restore` alone, as before. The restore's
+contract declares only `urn:cap:gonk:restore`, so the manifold offers the restore to a holder of
+that grant alone, who is then denied `archive=`. It will be declared on the `archive` argument
+once ikigai-core's per-argument capabilities (`ArgSpec::requires`, ikigai-core 0.5.11) are
+released; gonk pins 0.5.8, which has none.
+
+**The pipe is for an archive that is NOT in this host's backup directory**, and it carries at
+most **67108864 bytes** (64 MiB) of archive: the archive travels as one collected answer, and a
+collected answer crosses a connection in one wire frame (`ikigai_wire::MAX_FRAME`). Past that the
+source is refused ("past the 67108864-byte frame a collected answer travels in"). The backup's
+answer, its status and `urn:iki:gonk:system:store` say so for an archive past it, with the
+by-name command (ledger #4832; `tests/restore_by_name_4832.rs`).
+
+```
+ikigai --connect ~/.ikigai/gonk.sock -c \
+  'source <an archive under 64 MiB> | sink urn:iki:gonk:restore into=/tmp/restored'
 ```
 
 That leaves a complete dataset beside the live one and tells you the graph set and the
@@ -5166,9 +5289,11 @@ same `urn:cap:gonk:restore`:
 
 ```
 ikigai --connect ~/.ikigai/gonk.sock -c \
-  'source urn:iki:gonk:backup:archive:gonk-scripts-2026-10-10T120000Z.json.gz \
-   | sink urn:iki:gonk:restore:scripts into=/tmp/restored-scripts'
+  'sink urn:iki:gonk:restore:scripts archive=gonk-scripts-2026-10-10T120000Z.json.gz into=/tmp/restored-scripts'
 ```
+
+(By name from the release after `ledger-v0.27.2`, with `urn:cap:gonk:backup` as well; the piped form, `source <archive> | sink urn:iki:gonk:restore:scripts
+into=…`, carries at most 67108864 bytes, as above.)
 
 It checks every path against the layout before it writes anything (a `..`, an absolute path or
 a file that is no script's is refused), writes the files into a NEW directory (never the live
@@ -6124,16 +6249,18 @@ Once a day (UTC midnight, and at a start on a later day than the file was last w
 renames `gonk.log` to `gonk.log.1`, shifts the older ones up by one, deletes `gonk.log.15`, and
 writes on in a fresh `0600` `gonk.log`. **What it holds is kept for 14 days** after the day it
 was written, plus the current day; nothing older than `gonk.log.14` is kept. Since ledger #383
-that is the startup banner and fatal errors (and any access lines an older gonk wrote there);
-the access lines themselves are in the log segments below, rotated by their own `[rotation]`.
+that includes the startup banner, diagnostic and error messages, QUIC client refusals, and a
+QUIC client's grant on its first admitted connection in this process, whenever its grant name
+changes, and on its first admission after a refusal (as well as any access lines an older gonk wrote there). Request access lines are in
+the log segments below, rotated by their own `[rotation]`.
 A pipe or a terminal on stderr is left alone and never rotated.
 
 ### The access log
 
 Every door writes one `log:Access` entry per request into gonk's **log segment**, a
 hash-chained `ikigai-log` file in `gonk/log/` beside `clients.json` (ledger #739, #383). It is
-the one record of who did what: the lines went to stderr until ledger #383, and stderr now
-carries only the startup banner and fatal errors. The entry is written by `ikigai-log`'s own
+the one record of who did what: request access lines went to stderr until ledger #383;
+stderr now carries startup and other diagnostics instead. The entry is written by `ikigai-log`'s own
 door-line helper, so every column is declared in its vocabulary and a segment transrepts to
 Turtle as it stands:
 

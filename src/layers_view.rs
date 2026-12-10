@@ -1132,6 +1132,7 @@ pub struct LayersView {
     feed_door: Confined,
     origin: String,
     feed_wait: u64,
+    post_read_timeout: Duration,
     cursors: Cursors,
     subscriptions: Subscriptions,
     /// A filtered feed's newest entries, by (feed, concepts), as read at the feed position
@@ -1191,7 +1192,27 @@ impl LayersView {
         cursors: Option<PathBuf>,
         waits: Waits,
     ) -> Arc<LayersView> {
-        LayersView::assemble(true, door, feed, origin, cursors, waits)
+        Self::with_feed_door_and_post_timeout(
+            door,
+            feed,
+            origin,
+            cursors,
+            waits,
+            crate::layer::CALL_TIMEOUT,
+        )
+    }
+
+    /// Like [`Self::with_feed_door`], with an explicit catch-up deadline for tests.
+    #[doc(hidden)]
+    pub fn with_feed_door_and_post_timeout(
+        door: Arc<dyn Door>,
+        feed: Arc<dyn Door>,
+        origin: String,
+        cursors: Option<PathBuf>,
+        waits: Waits,
+        post_read_timeout: Duration,
+    ) -> Arc<LayersView> {
+        Self::assemble(true, door, feed, origin, cursors, waits, post_read_timeout)
     }
 
     /// A view of the joined identity alone: there is no [`KEY`] line, so every layer it shows
@@ -1203,7 +1224,15 @@ impl LayersView {
         waits: Waits,
     ) -> Arc<LayersView> {
         let none: Arc<dyn Door> = Arc::new(NoOwnDoor);
-        let view = LayersView::assemble(false, Arc::clone(&none), none, origin, cursors, waits);
+        let view = Self::assemble(
+            false,
+            Arc::clone(&none),
+            none,
+            origin,
+            cursors,
+            waits,
+            crate::layer::CALL_TIMEOUT,
+        );
         view.attach_public(reader);
         view
     }
@@ -1215,6 +1244,7 @@ impl LayersView {
         origin: String,
         cursors: Option<PathBuf>,
         waits: Waits,
+        post_read_timeout: Duration,
     ) -> Arc<LayersView> {
         let subscriptions = cursors
             .as_ref()
@@ -1230,6 +1260,7 @@ impl LayersView {
             feed_door: Confined(feed),
             origin,
             feed_wait: waits.feed_secs.min(60),
+            post_read_timeout,
             cursors: Cursors::open(cursors),
             subscriptions: Subscriptions::open(subscriptions),
             filtered: Mutex::new(FilteredEntries::new()),
@@ -1541,6 +1572,26 @@ impl LayersView {
         !info.is_feed() || self.subscriptions.get(viewer, &info.name).is_some()
     }
 
+    /// Catch up a posted channel only while this view follows it and may read its feed.
+    fn catch_up_post(&self, name: &str) -> std::result::Result<(), String> {
+        let _sync = lock(&self.sync);
+        let (info, last, synced) = lock(&self.state)
+            .layers
+            .get(name)
+            .map(|l| (l.info.clone(), l.last, l.synced))
+            .ok_or_else(|| "channel no longer followed".to_string())?;
+        if !self.followed(&info) {
+            return Err("channel is not followed".to_string());
+        }
+        if !info.holds("feed") {
+            // Preserve the existing unfed-channel read, but keep it within the post's deadline.
+            self.catch_up(&info, last, u64::MAX)?;
+            return Err("channel feed is not readable".to_string());
+        }
+        let now = self.feed_last(&info)?;
+        self.catch_up(&info, if synced { last } else { 0 }, now)
+    }
+
     /// The concepts `viewer` filters this feed by, leaving out any the scheme no longer has (the
     /// door refuses a concept outside it). Empty for the whole feed, and for any other layer.
     fn filter_of(&self, viewer: &str, info: &LayerInfo) -> Vec<String> {
@@ -1654,7 +1705,6 @@ impl LayersView {
     ) -> std::result::Result<(Vec<Entry>, u64), String> {
         let iri = format!("urn:layer:{layer}:entries");
         let prefix = format!("urn:layer:{layer}:entry:");
-        let continue_after = ikigai_layers::rdf::layers_continue_after();
         let (mut after, mut window) = match start {
             Start::After(after) => (after, None),
             // An ignored `last=` is told by an answer longer than asked for, so only fewer
@@ -1687,30 +1737,18 @@ impl LayersView {
                 self.without_last(layer, true);
                 continue;
             }
-            let cursor = graph
-                .subjects
-                .iter()
-                .find_map(|s| graph.value(s, &continue_after))
-                .and_then(|v| v.parse::<u64>().ok());
+            let cursor = graph.continue_after();
             let full = page.len() as u64 >= PAGE;
             let empty = page.is_empty();
             let top = page.iter().map(|e| e.seq).max().unwrap_or(after);
             read.extend(page);
-            let next = match cursor {
-                _ if empty => break,
-                Some(cursor) => cursor,
-                None if last.is_some() || !full => {
+            match entries_next(after, top, cursor, empty, full, last.is_some()) {
+                Ok(Some(next)) => after = next,
+                Ok(None) | Err(_) => {
                     after = after.max(top);
                     break;
                 }
-                None => top,
-            };
-            // A `last=` answer starts nowhere in particular: its first page advances from 0.
-            if next <= after {
-                after = after.max(top);
-                break;
             }
-            after = next;
         }
         if let Start::Last(n) = start {
             // Paged from the start, from a host that does not answer `last=`.
@@ -2221,16 +2259,6 @@ impl LayersView {
                 &format!("The layer door at {} refused the post: ", self.origin),
             )
         })?;
-        // A layer the follower does not follow is caught up here, so the post shows at once.
-        let unfed = lock(&self.state)
-            .layers
-            .get(layer)
-            .filter(|l| !l.info.holds("feed"))
-            .map(|l| (l.info.clone(), l.last));
-        if let Some((info, last)) = unfed {
-            let _sync = lock(&self.sync);
-            let _ = self.catch_up(&info, last, u64::MAX);
-        }
         Ok(text(&answer).trim().to_string())
     }
 
@@ -2358,16 +2386,39 @@ fn door_refusal(e: Error, prefix: &str) -> Error {
     }
 }
 
+/// Decide whether an entries answer needs another page. A cursor must advance.
+pub(crate) fn entries_next(
+    after: u64,
+    top: u64,
+    cursor: Option<u64>,
+    empty: bool,
+    full: bool,
+    last: bool,
+) -> std::result::Result<Option<u64>, String> {
+    if empty {
+        return Ok(None);
+    }
+    if let Some(cursor) = cursor {
+        if cursor <= after {
+            return Err(format!(
+                "entries cursor {cursor} does not advance past {after}"
+            ));
+        }
+        return Ok(Some(cursor));
+    }
+    Ok((!last && full && top > after).then_some(top))
+}
+
 // ------------------------------------------------------------------------------ parsing
 
 /// A Turtle answer, by subject.
-struct Graph {
+pub(crate) struct Graph {
     subjects: Vec<String>,
     by: BTreeMap<String, Vec<(String, Term)>>,
 }
 
 impl Graph {
-    fn parse(bytes: &[u8]) -> std::result::Result<Graph, String> {
+    pub(crate) fn parse(bytes: &[u8]) -> std::result::Result<Graph, String> {
         let mut graph = Graph {
             subjects: Vec::new(),
             by: BTreeMap::new(),
@@ -2388,6 +2439,14 @@ impl Graph {
                 .push((quad.predicate.as_str().to_string(), quad.object));
         }
         Ok(graph)
+    }
+
+    pub(crate) fn continue_after(&self) -> Option<u64> {
+        let predicate = ikigai_layers::rdf::layers_continue_after();
+        self.subjects
+            .iter()
+            .find_map(|subject| self.value(subject, &predicate))
+            .and_then(|value| value.parse().ok())
     }
 
     fn values(&self, subject: &str, predicate: &str) -> Vec<String> {
@@ -3124,6 +3183,20 @@ pub(crate) async fn off_thread<T: Send + 'static>(
         .map_err(|e| Error::Endpoint(format!("no thread for the layer door: {e}")))?;
     rx.await
         .map_err(|_| Error::Endpoint("the layer door's call panicked".to_string()))
+}
+
+/// Bound the whole read, including waiting for the follower's synchronization lock.
+async fn catch_up_post(view: &Arc<LayersView>, name: &str) -> bool {
+    let view = Arc::clone(view);
+    let name = name.to_string();
+    matches!(
+        crate::agents::within(
+            Instant::now() + view.post_read_timeout,
+            off_thread(move || view.catch_up_post(&name))
+        )
+        .await,
+        Some(Ok(Ok(())))
+    )
 }
 
 /// Start the follower and wait (off the async thread) for the first read.
@@ -4367,11 +4440,10 @@ impl Endpoint for Say {
         let posting = Arc::clone(view);
         let on = layer.clone();
         let said = off_thread(move || posting.say(&on, turtle)).await??;
-        let flash = format!(
-            "Posted to {} as a {kind}: {said}. It appears in the list when the door's feed \
-             carries it.",
-            info.label
-        );
+        let mut flash = format!("Posted to {} as a {kind}: {said}.", info.label);
+        if !catch_up_post(view, &layer).await {
+            flash.push_str(" It appears in the list when the door's feed carries it.");
+        }
         let doc = envelope(
             "page",
             &[("view", "layers-say"), ("flash", &flash)],
@@ -5059,8 +5131,10 @@ impl Endpoint for Ask {
         let posting = Arc::clone(view);
         let on = channel.clone();
         let said = off_thread(move || posting.say(&on, turtle)).await??;
-        let flash =
-            format!("Asked in {label}: {said}. It appears there when the door's feed carries it.");
+        let mut flash = format!("Asked in {label}: {said}.");
+        if !catch_up_post(view, &channel).await {
+            flash.push_str(" It appears there when the door's feed carries it.");
+        }
         let doc = envelope(
             "page",
             &[("view", "layers-ask"), ("flash", &flash)],
@@ -5152,6 +5226,22 @@ impl Endpoint for File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entries_cursor_must_advance() {
+        assert!(entries_next(7, 8, Some(7), false, false, false).is_err());
+        assert!(entries_next(7, 8, Some(6), false, false, false).is_err());
+        assert_eq!(
+            entries_next(7, 8, Some(8), false, false, false).unwrap(),
+            Some(8)
+        );
+        assert_eq!(entries_next(7, 7, None, true, false, false).unwrap(), None);
+        assert_eq!(entries_next(7, 8, None, false, false, false).unwrap(), None);
+        assert_eq!(
+            entries_next(7, 8, None, false, true, false).unwrap(),
+            Some(8)
+        );
+    }
 
     /// A door that refuses like a host that no longer knows this certificate.
     struct Expired;

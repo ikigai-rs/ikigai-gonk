@@ -121,10 +121,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::headroom::Measurement;
+
 use async_trait::async_trait;
 use ikigai_core::{
     ArgRef, ArgSpec, Body, ByteStream, Bytes, Capability, ContentHasher, ContentId, Description,
-    Endpoint, EndpointSpace, Error, Exact, Invocation, Iri, Kernel, Replay, ReprType,
+    Endpoint, EndpointSpace, Error, Exact, InputGroup, Invocation, Iri, Kernel, Replay, ReprType,
     Representation, Request, Result, UriTemplate, Verb,
 };
 use ikigai_time::JobRegistry;
@@ -287,7 +289,10 @@ pub const SCRIPTS_FORMAT: &str = "gonk-scripts/1";
 ///
 /// ★ Why 1 GiB covers every archive a backup can write: since ledger #1699 the backup's byte
 /// bound is on the N-Quads themselves, at most [`JOB_ANSWER_BYTES_MAX`] (1 GiB), so every dump
-/// the backup writes is one this restore takes. (Before, it bounded the SPARQL JSON answer, and
+/// the backup writes is one this restore takes IN SIZE. ⚠ Not through the pipe: an archive past
+/// [`PIPE_MAX_BYTES`] (64 MiB, the wire frame) cannot cross a connection as one answer, so it
+/// restores BY NAME (`archive=<name>`, ledger #4832), which `tests/restore_by_name_4832.rs`
+/// proves over a real socket for an archive past the frame. (Before, it bounded the SPARQL JSON answer, and
 /// a quad's N-Quads line is always shorter than its JSON row.)
 /// The two assertions below are checked at COMPILE time: raising the backup's bound past this
 /// one, or a decompressor whose ceiling moved, is a build that fails rather than a backup that
@@ -296,13 +301,43 @@ pub const SCRIPTS_FORMAT: &str = "gonk-scripts/1";
 /// ⚠ The bound REFUSES rather than truncates, which is the property that matters: a
 /// truncated restore would load cleanly and be short, and the per-graph comparison below
 /// would be the only thing that noticed.
-const RESTORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
+pub(crate) const RESTORE_MAX_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// Maximum encoded archive size read or copied: **2 GiB**. This leaves room for gzip
 /// framing and incompressible data from a backup of at most 1 GiB of N-Quads.
 /// Expanded restore data still has the separate 1 GiB `RESTORE_MAX_BYTES` bound.
 /// Oversized input is refused with `OverBudget`, never returned as a truncated document.
 pub const ARCHIVE_MAX_BYTES: u64 = 2 * RESTORE_MAX_BYTES;
+
+/// The most bytes a PIPED restore can carry: **64 MiB**, `ikigai_wire::MAX_FRAME`, the frame a
+/// collected answer crosses a connection in (ledger #4832). The archive in `source
+/// urn:iki:gonk:backup:archive:<name> | sink urn:iki:gonk:restore` is one such answer, so an
+/// archive past this is refused on the way out, whatever the bounds above admit. A restore
+/// BY NAME (`archive=<name>`) reads it in process and never crosses a connection.
+pub const PIPE_MAX_BYTES: u64 = ikigai_wire::MAX_FRAME as u64;
+
+/// The sentence the backup's answer, its status and the system readout say for an archive
+/// past [`PIPE_MAX_BYTES`]: its size, that the piped restore cannot carry it, and the by-name
+/// command that restores it. `None` for an archive the pipe carries.
+///
+/// The command says "your gonk socket" in words rather than a path: the backup family is
+/// composed without the socket the host serves (`backup::Settings` holds none), and a
+/// hard-coded `~/.ikigai/gonk.sock` would be wrong for every host that configures another.
+pub fn past_the_pipe(name: &str, bytes: u64) -> Option<String> {
+    let endpoint = if name.ends_with(SCRIPTS_SUFFIX) {
+        RESTORE_SCRIPTS
+    } else {
+        RESTORE
+    };
+    (bytes > PIPE_MAX_BYTES).then(|| {
+        format!(
+            "{name} is {bytes} bytes, past the {PIPE_MAX_BYTES}-byte frame a piped restore \
+             carries, so the piped restore cannot carry it; restore it by name through your \
+             gonk socket: ikigai --connect <your gonk socket> -c 'sink {endpoint} \
+             archive={name} into=<dir>'"
+        )
+    })
+}
 
 // Every archive a backup can write is one a restore takes (ledger #1664).
 const _: () = assert!(RESTORE_MAX_BYTES >= JOB_ANSWER_BYTES_MAX);
@@ -766,7 +801,7 @@ pub fn archives(dir: &Path) -> Vec<Archive> {
 
 /// Whether `name` is an archive this server writes: `gonk-store-YYYY-MM-DDTHHMMSSZ.nq.gz`,
 /// digits where [`stamp_compact`] puts digits, and nothing before or after.
-fn is_own_archive(name: &str) -> bool {
+pub(crate) fn is_own_archive(name: &str) -> bool {
     let Some(stamp) = name
         .strip_prefix("gonk-store-")
         .and_then(|rest| rest.strip_suffix(ARCHIVE_SUFFIX))
@@ -1018,7 +1053,16 @@ struct TakeBackup {
 impl Endpoint for TakeBackup {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         match inv.request.verb {
-            Verb::Source => self.take(inv).await,
+            Verb::Source => {
+                let started = Instant::now();
+                let report = self.take(inv).await?;
+                Ok(backup_answer(
+                    &self.backups.settings,
+                    report,
+                    started,
+                    inv.capability.allows(crate::system::CAP_READ),
+                ))
+            }
             other => Err(unsupported("gonk-backup", other)),
         }
     }
@@ -1049,7 +1093,7 @@ impl Endpoint for TakeBackup {
 }
 
 impl TakeBackup {
-    async fn take(&self, inv: &Invocation<'_>) -> Result<Representation> {
+    async fn take(&self, inv: &Invocation<'_>) -> Result<String> {
         let settings = &self.backups.settings;
         // The scripts FIRST: a directory that cannot be read fails the backup before anything
         // is written, rather than leaving a store archive whose sidecar says nothing of them.
@@ -1196,6 +1240,14 @@ impl TakeBackup {
         }
         report.push_str(&format!("  sha256 (n-quads) {nquads_digest}\n"));
         report.push_str(&format!("  sha256 (archive) {archive_digest}\n"));
+        if let Some(sentence) = past_the_pipe(&name, archive.len() as u64) {
+            report.push_str(&format!("  ⚠ {sentence}\n"));
+        }
+        if let Some(scripts_archive) = &scripts_archive {
+            if let Some(sentence) = past_the_pipe(&scripts_name, scripts_archive.len() as u64) {
+                report.push_str(&format!("  ⚠ {sentence}\n"));
+            }
+        }
         match (&scripts, &scripts_archive) {
             (Some(snapshot), Some(archive)) => report.push_str(&format!(
                 "  scripts {scripts_name}: {} script(s), {} file(s), {} bytes gzipped\n",
@@ -1221,7 +1273,7 @@ impl TakeBackup {
         } else {
             report.push_str(&format!(", pruned {}\n", pruned.join(", ")));
         }
-        Ok(plain(report))
+        Ok(report)
     }
 
     /// The store's quad count, through the same door the dump used.
@@ -1368,6 +1420,90 @@ pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
+/// The newest chunked snapshot's recorded time and total, never a graph name.
+pub(crate) fn newest_chunked_measurement(
+    dir: &Path,
+    single_at: Option<i64>,
+) -> Option<(Option<i64>, Measurement)> {
+    chunked::headroom(dir, single_at)
+}
+
+fn backup_answer(
+    settings: &Settings,
+    report: String,
+    started: Instant,
+    system_read: bool,
+) -> Representation {
+    let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let warnings = headroom_warnings(settings, Ok(elapsed_ms), system_read);
+    // ikigai-time retains only the first 80 characters of the flattened answer.
+    // Keep the duration right after the archive name (whose line stays unchanged),
+    // with no new field on disk and no new state in the registry.
+    let (first, rest) = report
+        .split_once('\n')
+        .expect("each backup report starts with its name");
+    let mut out = format!("{first}\n  runtime_ms {elapsed_ms}\n{rest}");
+    append_headroom_warnings(&mut out, &warnings);
+    plain(out)
+}
+
+fn runtime_from_answer(answer: &str) -> Option<u64> {
+    let mut words = answer.split_whitespace();
+    if words.next()? != "backup" {
+        return None;
+    }
+    words.next()?; // archive name
+    if words.next()? != "runtime_ms" {
+        return None;
+    }
+    words.next()?.parse().ok()
+}
+
+/// The last scheduled run, as recorded in the existing (volatile) job answer.
+pub(crate) fn last_runtime(jobs: Option<&JobRegistry>) -> Measurement {
+    let jobs = jobs.ok_or("No backup timer is scheduled.")?;
+    let job = jobs
+        .health()
+        .into_iter()
+        .find(|job| job.target == BACKUP)
+        .ok_or("No backup timer is scheduled.")?;
+    if job.runs == 0 {
+        return Err("The scheduled backup has not completed a run yet.");
+    }
+    if job.last_output.starts_with("error: timeout: job exceeded ") {
+        return Err("The last scheduled run timed out.");
+    }
+    runtime_from_answer(&job.last_output)
+        .ok_or("Runtime is not recorded for the last scheduled run.")
+}
+
+fn headroom_warnings(settings: &Settings, runtime: Measurement, system_read: bool) -> Vec<String> {
+    let mut rows =
+        crate::headroom::rows(&settings.store_path, &settings.dir, runtime, false, 0, None);
+    warnings_for_caller(&mut rows, system_read)
+}
+
+fn warnings_for_caller(rows: &mut Vec<crate::headroom::Row>, system_read: bool) -> Vec<String> {
+    if !system_read {
+        rows.retain(|row| row.id != "store-free" && row.id != "backup-free");
+    }
+    // Past the frame, `past_the_pipe` already names the archive and the by-name restore that
+    // carries it (ledger #4832), so the frame row's act-now sentence would only repeat it with
+    // weaker advice. The headroom table keeps the row; only the sentence is dropped.
+    rows.retain(|row| {
+        !(row.id == "restore-frame" && row.current.is_some_and(|bytes| bytes > PIPE_MAX_BYTES))
+    });
+    crate::headroom::warnings(rows)
+}
+
+fn append_headroom_warnings(out: &mut String, warnings: &[String]) {
+    for warning in warnings {
+        out.push_str("  ");
+        out.push_str(warning);
+        out.push('\n');
+    }
+}
+
 // ---------------------------------------------------------------- the status
 
 struct Status {
@@ -1384,10 +1520,13 @@ impl Endpoint for Status {
                 if json {
                     Ok(Representation::new(
                         ReprType::new(JSON).with_param("charset", "utf-8"),
-                        self.json().into_bytes(),
+                        self.json(inv.capability.allows(crate::system::CAP_READ))
+                            .into_bytes(),
                     ))
                 } else {
-                    Ok(plain(self.text()))
+                    Ok(plain(
+                        self.text(inv.capability.allows(crate::system::CAP_READ)),
+                    ))
                 }
             }
             other => Err(unsupported("gonk-backup-status", other)),
@@ -1426,7 +1565,7 @@ impl Endpoint for Status {
 }
 
 impl Status {
-    fn text(&self) -> String {
+    fn text(&self, system_read: bool) -> String {
         let settings = &self.backups.settings;
         let found = archives(&settings.dir);
         let mut out = format!("backups in {}\n", settings.dir.display());
@@ -1461,6 +1600,9 @@ impl Status {
                 ),
                 Some(newest) => {
                     out.push_str(&format!("  newest    {}\n", newest.name));
+                    if let Some(sentence) = past_the_pipe(&newest.name, newest.bytes) {
+                        out.push_str(&format!("    ⚠ {sentence}\n"));
+                    }
                     match &newest.meta {
                         None => out.push_str(
                             "    ⚠ no sidecar: this archive was written but its counts were not \
@@ -1500,6 +1642,7 @@ impl Status {
             out.push_str(&format!("    {:>10}  {}\n", archive.bytes, archive.name));
         }
         out.push_str(&self.health_text());
+        append_headroom_warnings(&mut out, &self.warnings(system_read));
         out
     }
 
@@ -1568,10 +1711,18 @@ impl Status {
         }
     }
 
+    fn warnings(&self, system_read: bool) -> Vec<String> {
+        headroom_warnings(
+            &self.backups.settings,
+            last_runtime(self.backups.jobs.as_ref()),
+            system_read,
+        )
+    }
+
     /// The JSON face: the newest sidecar verbatim under `newest`, the rotation set, and the
     /// timer's health. The sidecar is passed through rather than re-rendered so that what a
     /// query reads is exactly what the backup recorded.
-    fn json(&self) -> String {
+    fn json(&self, system_read: bool) -> String {
         let settings = &self.backups.settings;
         let found = archives(&settings.dir);
         let mut newest = found
@@ -1579,11 +1730,22 @@ impl Status {
             .and_then(|a| a.meta.clone())
             .unwrap_or_else(|| "null".to_string());
         let single_time = field(&newest, "taken_at_ms").and_then(|v| v.parse::<u64>().ok());
+        let mut chunks_newest = false;
         if let Some(latest) = chunked::newest(&settings.dir)
             .filter(|latest| single_time.is_none_or(|s| latest.taken_at_ms >= s))
         {
             newest = latest.json.to_string();
+            chunks_newest = true;
         }
+        // The newest single-file archive past the pipe (ledger #4832), chosen by the text
+        // face's own rule: whenever the text prints the sentence, sidecar or none, so does
+        // `pipe`, and `pipe` is null exactly when the text says nothing.
+        let pipe = found
+            .last()
+            .filter(|_| !chunks_newest)
+            .and_then(|a| past_the_pipe(&a.name, a.bytes))
+            .map(|sentence| quote(&sentence))
+            .unwrap_or_else(|| "null".to_string());
         let rotation: Vec<String> = found
             .iter()
             .map(|a| format!("{{\"name\":{},\"bytes\":{}}}", quote(&a.name), a.bytes))
@@ -1621,13 +1783,15 @@ impl Status {
         };
         format!(
             "{{\"directory\":{},\"keep\":{},\"schedule\":{},\"newest\":{},\
-             \"rotation\":[{}],\"timer\":{}}}\n",
+             \"rotation\":[{}],\"timer\":{},\"pipe\":{},\"headroom_warnings\":{}}}\n",
             quote(&settings.dir.display().to_string()),
             settings.keep,
             schedule,
             newest,
             rotation.join(","),
-            timer
+            timer,
+            pipe,
+            serde_json::json!(self.warnings(system_read)),
         )
     }
 }
@@ -2000,6 +2164,92 @@ fn changed_while_read(path: &Path) -> Error {
 
 // ---------------------------------------------------------------- restoring
 
+/// The archive a restore loads: `content`, the archive itself (what the pipe fills), or
+/// `archive`, the name of one in this server's backup directory (ledger #4832). Exactly one.
+///
+/// ★ By name, the archive never crosses a connection. A collected answer travels in one wire
+/// frame ([`ikigai_wire::MAX_FRAME`], 64 MiB), so `source urn:iki:gonk:backup:archive:<name> |
+/// sink urn:iki:gonk:restore` cannot carry an archive past it, and the backup writes single
+/// files far larger than that. The name is read here, in process, through [`ARCHIVE`] itself
+/// and under the CALLER's capability: the same name check (no separator, no `..`, an archive
+/// suffix), the same `urn:cap:gonk:backup` it requires, and its body collected up to
+/// [`ARCHIVE_MAX_BYTES`], the bound the inline form is checked against, so a by-name restore
+/// holds no more than the inline one already does.
+async fn restore_input<'a>(inv: &'a Invocation<'_>) -> Result<std::borrow::Cow<'a, [u8]>> {
+    // A member is GIVEN when it carries a non-empty value, as `InputGroup` counts it: a
+    // Sink's engine always sends `content`, empty when nothing is piped, so the cli's
+    // `sink urn:iki:gonk:restore archive=<name> into=<dir>` arrives with an empty `content`.
+    let content = inv.optional_arg("content")?.filter(|c| !c.is_empty());
+    let archive = inv.optional_str("archive")?.filter(|a| !a.is_empty());
+    match (content, archive) {
+        (Some(content), None) => Ok(std::borrow::Cow::Borrowed(content)),
+        (None, Some(name)) => {
+            let target = iri(&ARCHIVE.replace("{name}", name))?;
+            let answer = inv.issue_body(Request::new(Verb::Source, target)).await?;
+            let cap = usize::try_from(ARCHIVE_MAX_BYTES).unwrap_or(usize::MAX);
+            let bytes = answer.bytes.collect(cap).await?;
+            Ok(std::borrow::Cow::Owned(bytes.to_vec()))
+        }
+        (Some(_), Some(_)) => Err(Error::InvalidArgument {
+            name: "archive".to_string(),
+            detail: RESTORE_BOTH.to_string(),
+        }),
+        (None, None) => Err(Error::InvalidArgument {
+            name: "content".to_string(),
+            detail: RESTORE_NEITHER.to_string(),
+        }),
+    }
+}
+
+/// The refusal of a restore given both `content` and `archive`.
+pub const RESTORE_BOTH: &str = "a restore takes exactly one of `content` (the archive itself, \
+     from the pipe) and `archive` (the name of an archive in this server's backup directory), \
+     and was given both";
+
+/// The refusal of a restore given neither `content` nor `archive`.
+pub const RESTORE_NEITHER: &str = "a restore takes exactly one of `content` (the archive \
+     itself, from the pipe) and `archive` (the name of an archive in this server's backup \
+     directory), and was given neither";
+
+/// The `archive` argument both restores take (ledger #4832). Optional: the contract's
+/// [`restore_inputs`] group says "exactly one of `content` and `archive`".
+///
+/// ⚠ Its extra capability is not declared. Given `archive=`, the inner read of
+/// `urn:iki:gonk:backup:archive:{name}` needs `urn:cap:gonk:backup`, which the kernel enforces
+/// under the caller's capability, so a holder of `urn:cap:gonk:restore` alone is offered the
+/// restore and then denied the by-name form. It is NOT added to the endpoint's `requires`,
+/// because the piped form (`content`) needs only `urn:cap:gonk:restore` and must keep its
+/// declared authority. It will be declared on this argument (`ArgSpec::requires`) once
+/// ikigai-core's per-argument capabilities (0.5.11) are released; the pinned 0.5.8 has none.
+fn archive_arg() -> ArgSpec {
+    ArgSpec::new("archive")
+        .summary(
+            "the name of an archive in this server's backup directory, as \
+             `urn:iki:gonk:backup:status` lists it, read in process through \
+             `urn:iki:gonk:backup:archive:{name}` under the caller's capability (so this form, \
+             and only this one, also needs `urn:cap:gonk:backup`), and so never carried across \
+             a connection. Give exactly one of `content` and `archive`",
+        )
+        .class(XSD_STRING)
+        .optional()
+}
+
+/// The `content` argument both restores take: the archive itself, what the pipe fills.
+/// Optional, in the "exactly one of `content` and `archive`" group (ledger #4832).
+fn content_arg(what: &str) -> ArgSpec {
+    ArgSpec::new("content")
+        .summary(format!(
+            "{what}; filled from the pipe. Give exactly one of `content` and `archive`"
+        ))
+        .class(XSD_STRING)
+        .optional()
+}
+
+/// The relation between the two: exactly one, and a pipe fills `content`.
+fn restore_inputs() -> InputGroup {
+    InputGroup::exactly_one(["content", "archive"]).pipe("content")
+}
+
 struct Restore {
     backups: Backups,
 }
@@ -2021,7 +2271,8 @@ impl Endpoint for Restore {
         Description::new("gonk-restore")
             .title("Load a backup into a NEW store directory, and verify it")
             .summary(
-                "Expands the piped archive (gzip or plain N-Quads), opens a store at \
+                "Expands the archive (gzip or plain N-Quads: piped as `content`, or named as \
+                 `archive` and read in process), opens a store at \
                  `into`, loads every quad, and then compares the restored dataset's GRAPH \
                  SET and PER-GRAPH counts against the archive — not just a total, because a \
                  total is exactly what a collapsed-to-one-graph dump preserves. `into` must \
@@ -2036,14 +2287,12 @@ impl Endpoint for Restore {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
-                         plain N-Quads (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or plain \
+                 N-Quads (at most 1 GiB)",
+            ))
+            .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(
@@ -2070,7 +2319,8 @@ impl Restore {
     async fn restore(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
-        let content = inv.inline_arg("content")?;
+        let content = restore_input(inv).await?;
+        let content: &[u8] = &content;
         check_restore_input(content)?;
         let (nquads, how) = if content.starts_with(&[0x1f, 0x8b]) {
             let expanded = inv
@@ -2640,7 +2890,8 @@ impl Endpoint for RestoreScripts {
         Description::new("gonk-restore-scripts")
             .title("Write a scripts archive into a NEW directory, and verify it")
             .summary(
-                "Expands the piped scripts archive (gzip or plain JSON), checks every path \
+                "Expands the scripts archive (gzip or plain JSON: piped as `content`, or named \
+                 as `archive` and read in process), checks every path \
                  against the scripts layout, writes the files into `into`, and then reads every \
                  script back through ikigai-script's own DirBackend: each head, every version \
                  it or its history names, every version file (checked against the digest it \
@@ -2651,14 +2902,12 @@ impl Endpoint for RestoreScripts {
             .verb(Verb::Sink)
             .verb(Verb::Meta)
             .requires(CAP_RESTORE)
-            .input(
-                ArgSpec::new("content")
-                    .summary(
-                        "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) \
-                         or plain JSON (at most 1 GiB); filled from the pipe",
-                    )
-                    .class(XSD_STRING),
-            )
+            .input(content_arg(
+                "the scripts archive: gzip (at most 2 GiB, expanding to at most 1 GiB) or \
+                 plain JSON (at most 1 GiB)",
+            ))
+            .input(archive_arg())
+            .group(restore_inputs())
             .input(
                 ArgSpec::new("into")
                     .summary(
@@ -2675,7 +2924,8 @@ impl RestoreScripts {
         use ikigai_script::Backend as _;
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
-        let content = inv.inline_arg("content")?;
+        let content = restore_input(inv).await?;
+        let content: &[u8] = &content;
         check_restore_input(content)?;
         let json = if content.starts_with(&[0x1f, 0x8b]) {
             inv.issue(
@@ -3067,7 +3317,120 @@ fn civil(millis: u64) -> (i64, u32, u32, u64, u64, u64) {
 
 #[cfg(test)]
 mod tests {
+
+    fn frame_row(current: u64) -> crate::headroom::Row {
+        crate::headroom::Row {
+            id: "restore-frame".into(),
+            name: "Piped restore frame".into(),
+            unit: "bytes".into(),
+            limit: PIPE_MAX_BYTES,
+            defined_by: "ikigai_wire::MAX_FRAME".into(),
+            current: Some(current),
+            unread: None,
+            fraction_used: Some(current as f64 / PIPE_MAX_BYTES as f64),
+            state: "act now".into(),
+            at_limit: "at".into(),
+            action: "act".into(),
+            estimate: None,
+        }
+    }
+
+    // Ledger #4834 beside #4832: below the frame the row warns early; past it the by-name
+    // sentence speaks, and the row's sentence is not repeated.
+    #[test]
+    fn the_frame_warning_yields_to_the_by_name_sentence_past_the_frame() {
+        let mut below = vec![frame_row(PIPE_MAX_BYTES - 1)];
+        assert_eq!(warnings_for_caller(&mut below, true).len(), 1);
+        let mut at = vec![frame_row(PIPE_MAX_BYTES)];
+        assert_eq!(warnings_for_caller(&mut at, true).len(), 1);
+        let mut past = vec![frame_row(PIPE_MAX_BYTES + 1)];
+        assert!(warnings_for_caller(&mut past, true).is_empty());
+        assert!(past_the_pipe("x.nq.gz", PIPE_MAX_BYTES + 1).is_some());
+    }
     use super::*;
+
+    #[test]
+    fn free_space_warnings_require_system_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rows = crate::headroom::rows(dir.path(), dir.path(), Ok(0), false, 0, None);
+        for row in &mut rows {
+            if row.id == "store-free" || row.id == "backup-free" {
+                row.current = Some(1);
+                row.fraction_used = Some(row.limit as f64);
+                row.state = "act now".into();
+            }
+        }
+        let full = warnings_for_caller(&mut rows, true);
+        assert!(full.iter().any(|w| w.contains("Store volume free space")));
+        assert!(full.iter().any(|w| w.contains("Backup volume free space")));
+        let limited = warnings_for_caller(&mut rows, false);
+        assert!(!limited.iter().any(|w| w.contains("volume free space")));
+    }
+
+    #[test]
+    fn timed_out_job_is_at_the_runtime_limit() {
+        struct Slow;
+        impl ikigai_resolve::Resolver for Slow {
+            fn issue(
+                &self,
+                _: ikigai_core::Request,
+            ) -> std::result::Result<(Representation, ikigai_resolve::CacheStatus), Error>
+            {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok((
+                    plain("late".into()),
+                    ikigai_resolve::CacheStatus::Uncacheable,
+                ))
+            }
+            fn is_cached(&self, _: &ikigai_core::Request, _: &Capability) -> bool {
+                false
+            }
+            fn entries(&self) -> Option<Vec<ikigai_core::SpaceEntry>> {
+                None
+            }
+        }
+        let next = NextRun::default();
+        let jobs = JobRegistry::new(
+            Arc::new(BackupTimer::new(Duration::from_millis(10), next)),
+            Arc::new(ikigai_core::SystemClock),
+        );
+        jobs.set_resolver(Arc::new(Slow));
+        let id = jobs
+            .schedule_with_timeout(
+                BACKUP.into(),
+                Verb::Source,
+                ikigai_time::Schedule::Every(Duration::from_secs(60)),
+                true,
+                Capability::root(),
+                Duration::from_millis(20),
+            )
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while jobs.health()[0].runs == 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rows = crate::headroom::rows(
+            dir.path(),
+            dir.path(),
+            last_runtime(Some(&jobs)),
+            false,
+            0,
+            None,
+        );
+        let row = rows.iter().find(|r| r.id == "backup-time").unwrap();
+        assert_eq!(row.state, "act now");
+        assert_eq!(
+            row.current,
+            Some(ikigai_time::DEFAULT_JOB_TIMEOUT.as_millis() as u64)
+        );
+        assert!(row.at_limit.contains("timed out"));
+        assert!(crate::headroom::warnings(&rows)
+            .iter()
+            .any(|w| w.contains("timed out")));
+        jobs.cancel(id);
+    }
 
     #[test]
     fn archive_one_byte_over_the_bound_is_refused() {
@@ -3756,7 +4119,7 @@ mod tests {
                 dataset: scratch_dataset(),
             },
         };
-        let text = status.text();
+        let text = status.text(true);
         assert!(text.contains("no sidecar"), "{text}");
         assert!(text.contains("every 1d0h"), "{text}");
     }
@@ -3778,10 +4141,10 @@ mod tests {
                 dataset: scratch_dataset(),
             },
         };
-        let text = status.text();
+        let text = status.text(true);
         assert!(text.contains("NO BACKUP HAS EVER BEEN TAKEN"), "{text}");
         assert!(text.contains("schedule  OFF"), "{text}");
-        let json = status.json();
+        let json = status.json(true);
         assert!(json.contains("\"newest\":null"), "{json}");
         assert!(json.contains("\"timer\":null"), "{json}");
     }

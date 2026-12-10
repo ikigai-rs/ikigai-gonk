@@ -35,9 +35,10 @@
 //! **Grants** (section 1, "Saved per person, shareable"): a read needs
 //! `urn:cap:ui:workspace:read:person:{person}` (the whole partition) or
 //! `urn:cap:ui:workspace:read:person:{person}:name:{name}` (one shared workspace); a save needs
-//! `urn:cap:ui:workspace:write:person:{person}`. Declared per verb (`read:*`, `write:*`, which
-//! the kernel enforces as a floor) and checked against the person in the name at runtime. The
-//! store grants nothing: a workspace adds no authority (decision 10).
+//! `urn:cap:ui:workspace:write:person:{person}`. Declared per verb: a Source
+//! declares `urn:cap:ui:workspace:read:*` and a Sink `urn:cap:ui:workspace:write:*` (ledger
+//! #4768 keeps the Sink's a write floor). The kernel enforces both as a floor, and the person in
+//! the name is checked at runtime. The store grants nothing: a workspace adds no authority (decision 10).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,6 +59,10 @@ pub const WRITE: &str = "urn:cap:ui:workspace:write:person:";
 /// What a Source declares: any workspace read grant (the floor); the person is checked after.
 pub const READ_ANY: &str = "urn:cap:ui:workspace:read:*";
 /// What a Sink declares: any workspace write grant (the floor); the person is checked after.
+///
+/// ★ Ledger #4768 keeps this the floor: a downgraded person who keeps reading what they saved
+/// holds no write grant, so a save is refused AT the floor, before the endpoint is entered, and
+/// what an action declares is what it enforces (`urn:kernel:actions` does not offer them a save).
 pub const WRITE_ANY: &str = "urn:cap:ui:workspace:write:*";
 /// The Sink argument that narrows the lenses a saved atom's panes may name: the lens names
 /// separated by spaces. A door that draws only some lenses sets it on every save it forwards
@@ -311,6 +316,37 @@ impl Versions {
             }
         }
         Ok(count)
+    }
+
+    /// Whether `person` (a person IRI, as in their workspaces' names) has saved at least one
+    /// version of any workspace (ledger #4768: a writer later downgraded to read-only keeps
+    /// reading what they saved). Stops at the first version found; an absent partition is
+    /// `false`.
+    pub fn has_saved(&self, person: &str) -> Result<bool> {
+        let Some(root) = &self.root else {
+            let memory = self.memory.lock().expect("the versions lock");
+            return Ok(memory.iter().any(|(k, v)| {
+                !v.is_empty() && workspace::parse_name(k).is_some_and(|(p, _)| p == person)
+            }));
+        };
+        let person_dir = root.join(digest(person));
+        let entries = match std::fs::read_dir(&person_dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(io(&person_dir, e)),
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| io(&person_dir, e))?.path();
+            if !path.is_dir() {
+                continue;
+            }
+            for file in std::fs::read_dir(&path).map_err(|e| io(&path, e))? {
+                if number(&file.map_err(|e| io(&path, e))?.file_name()).is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The latest version of `workspace`, if any.

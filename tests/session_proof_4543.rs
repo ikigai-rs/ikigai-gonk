@@ -35,6 +35,7 @@ fn gonk() -> Gonk {
         passkeys: Some(Arc::clone(&rp)),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     Gonk {
         _home: home,

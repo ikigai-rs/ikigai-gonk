@@ -65,6 +65,8 @@ fn gonk() -> Gonk {
         passkeys: Some(Arc::clone(&rp)),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        // The same store the pages bind, as the host does (ledger #4768).
+        workspaces: face.workspaces.clone(),
     };
     let kernel = Arc::new(doors::http_kernel(hub, web::space(face)));
     {

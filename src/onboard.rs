@@ -1462,19 +1462,25 @@ impl Onboard {
                     .with_arg("after", ArgRef::Inline(after.to_string().into_bytes()))
                     .with_arg("limit", ArgRef::Inline(PAGE_LIMIT.to_string().into_bytes()));
             let bytes = self.call(request)?;
+            let graph = crate::layers_view::Graph::parse(&bytes)?;
+            let cursor = graph.continue_after();
             let mut page: Vec<(String, Node)> = subjects(&bytes, RdfFormat::Turtle)?
                 .into_iter()
                 .filter(|(s, _)| s.starts_with(&format!("urn:layer:{layer}:entry:")))
                 .collect();
             page.sort_by_key(|(_, n)| n.seq());
-            let n = page.len();
-            if let Some((_, last)) = page.last() {
-                after = last.seq();
-            }
+            let top = page.last().map_or(after, |(_, node)| node.seq());
+            let next = crate::layers_view::entries_next(
+                after,
+                top,
+                cursor,
+                page.is_empty(),
+                page.len() >= PAGE_LIMIT,
+                false,
+            )?;
             out.extend(page);
-            if n < PAGE_LIMIT {
-                break;
-            }
+            let Some(next) = next else { break };
+            after = next;
             if out.len() >= MAX_ENTRIES {
                 return Err(format!(
                     "layer `{layer}` holds more than {MAX_ENTRIES} entries of {class}; refusing \

@@ -13,8 +13,8 @@ use ikigai_gonk::grants::{self, Authority};
 use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::watch::Watched;
 use ikigai_gonk::{
-    access, browse, compose_serving_with_ledger_routes, doors, layer, mount, queue, quic, roots,
-    trigger, verdict, watch, web,
+    access, browse, compose_serving_with_cache, doors, layer, mount, queue, quic, roots, trigger,
+    verdict, watch, web,
 };
 // ★ No `SharerWrites` here any more, and that absence is the shape of ledger #282's fix: the
 // promise is not a type this file names, it is `browse::Graph` read as a declaration.
@@ -696,11 +696,12 @@ fn serve(flags: &config::Flags) -> ! {
     }
     trigger_spaces.push(Arc::new(live_roots.space()));
     // ★ The System tab's resources (ledger #2972, `system`): told each door below, once it is bound.
-    let system = ikigai_gonk::system::System::new(
+    let system = ikigai_gonk::system::System::with_backup_jobs(
         store_path.clone(),
         settings.backup.dir.clone(),
         settings.backup.every,
         store.time_budget(),
+        jobs.clone(),
     );
     trigger_spaces.push(Arc::new(system.space()));
     // ★ What an upgraded install still needs (ledger #4369, `upgrade`): planned read-only once
@@ -747,7 +748,7 @@ fn serve(flags: &config::Flags) -> ! {
     // from the declaration graph whenever its own Sink writes it.
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(
-        compose_serving_with_ledger_routes(
+        compose_serving_with_cache(
             store,
             browse_space,
             mounted,
@@ -763,6 +764,10 @@ fn serve(flags: &config::Flags) -> ! {
             Some(&views),
             settings.lifecycles.clone(),
             &settings.lapse_labels,
+            settings
+                .cache_policy
+                .as_ref()
+                .map(|policy| Arc::clone(&policy.0)),
         )
         .0,
     );
@@ -1366,6 +1371,9 @@ fn serve(flags: &config::Flags) -> ! {
             passkeys: Some(passkeys),
             anonymous_sparql_budget_ms: settings.anonymous_sparql_budget_ms,
             public_origin: None,
+            // The same store the pages bind: a person who can no longer write keeps reading
+            // the versions they saved (ledger #4768).
+            workspaces: face.workspaces.clone(),
         };
         // Edge refusals write their own access lines (ledger #894).
         let edge = doors::edge_config_with(door.clone(), access(access::Door::Http));

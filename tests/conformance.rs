@@ -68,7 +68,13 @@ const STORE_IDS: [&str; 16] = [
     "store-load",
 ];
 
-const LEDGER_IDS: [&str; 39] = [
+const LEDGER_IDS: [&str; 43] = [
+    // ikigai-ledger 0.27.6, additive: the declared close condition (ledger #4825), its `met`
+    // question, the acknowledgment Sink and the evidence-kind read.
+    "ledger-acknowledgment",
+    "ledger-condition",
+    "ledger-condition-met",
+    "ledger-evidence-kind",
     // ikigai-ledger 0.26.x to 0.27.1, additive: the wait and offers reads, the transition action
     // and the sweep-replays read now served here (moved to ikigai-core 0.5.7, ledger #4677).
     "ledger-offers",

@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! Cache   urn:kernel:cache, :threads, :uncached   the HUB's, under the viewer's capability
-//! System  urn:iki:gonk:system:{disk,store,gonk}   crate::system
+//! System  urn:iki:gonk:system:{headroom,disk,store,gonk}   crate::system
 //!         urn:iki:gonk:system:workers             here: it reads the ledgers the viewer may
 //! ```
 //!
@@ -60,7 +60,7 @@ pub const CAP_INSPECT: &str = "urn:cap:kernel:inspect";
 /// Each worker status item's latest lines, and what is claimed now.
 pub const WORKERS: &str = "urn:iki:gonk:system:workers";
 
-/// The most cache rows a part draws. The cache holds up to 4096, and a poll redraws them.
+/// The most cache rows a part draws. A poll redraws them, regardless of the configured capacity.
 pub const MAX_ROWS: usize = 200;
 
 const RESULTS_JSON: &str = "application/sparql-results+json";
@@ -75,6 +75,7 @@ pub enum Part {
     Entries,
     Threads,
     Uncached,
+    Headroom,
     Disk,
     Store,
     Gonk,
@@ -84,10 +85,11 @@ pub enum Part {
 
 impl Part {
     /// Every part, in the order the panels list them.
-    pub const ALL: [Part; 8] = [
+    pub const ALL: [Part; 9] = [
         Part::Entries,
         Part::Threads,
         Part::Uncached,
+        Part::Headroom,
         Part::Disk,
         Part::Store,
         Part::Gonk,
@@ -108,6 +110,7 @@ impl Part {
             Part::Entries => "entries",
             Part::Threads => "threads",
             Part::Uncached => "uncached",
+            Part::Headroom => "headroom",
             Part::Disk => "disk",
             Part::Store => "store",
             Part::Gonk => "gonk",
@@ -121,6 +124,7 @@ impl Part {
             Part::Entries => "Cache entries",
             Part::Threads => "Golden threads",
             Part::Uncached => "Reads not cached",
+            Part::Headroom => "Headroom",
             Part::Disk => "Disk",
             Part::Store => "Store",
             Part::Gonk => "gonk",
@@ -269,6 +273,7 @@ pub struct CacheReadout {
     pub stale: u64,
     pub size: String,
     pub max_size: String,
+    pub policy: String,
     pub evictions: u64,
     pub rows: Vec<CacheEntry>,
     /// Lines that were not understood: counted, and never printed.
@@ -307,8 +312,8 @@ pub fn parse_cache(text: &str) -> CacheReadout {
                 out.size = size.trim().to_string();
                 out.max_size = max.trim().to_string();
             }
-        } else if body.starts_with("policy  ") {
-            continue;
+        } else if let Some(rest) = body.strip_prefix("policy  ") {
+            out.policy = rest.trim().to_string();
         } else if let Some(rest) = body.strip_prefix("evictions  ") {
             out.evictions = rest.trim().parse().unwrap_or(0);
         } else {
@@ -423,6 +428,7 @@ async fn hub_read(web: &Web, inv: &Invocation<'_>, target: &str) -> Result<Strin
 fn entries_html(readout: &CacheReadout) -> String {
     let live = readout.entries.saturating_sub(readout.stale);
     let mut out = totals(&[
+        ("Policy", readout.policy.clone()),
         (
             "Entries",
             format!("{} of at most {}", readout.entries, readout.max_entries),
@@ -850,6 +856,65 @@ fn claimed_html(workers: &Value) -> String {
     out
 }
 
+fn headroom_html(bytes: &[u8]) -> Result<String> {
+    let report: crate::headroom::Report = serde_json::from_slice(bytes)
+        .map_err(|e| Error::Endpoint(format!("{}: {e}", system::HEADROOM)))?;
+    let mut rows = String::new();
+    for limit in report.rows {
+        let current = if limit.unit == "bytes" {
+            limit.current.map_or_else(|| limit.current_text(), in_bytes)
+        } else {
+            limit.current_text()
+        };
+        let bound = if limit.unit == "bytes" {
+            in_bytes(limit.limit)
+        } else {
+            format!("{} {}", limit.limit, limit.unit)
+        };
+        let reading = if (limit.id == "store-free" || limit.id == "backup-free")
+            && limit.fraction_used.is_some_and(|fraction| fraction > 1.0)
+        {
+            format!("{} (below its floor)", limit.state)
+        } else {
+            limit.reading()
+        };
+        let cells = row(&[
+            &limit.name,
+            &current,
+            &bound,
+            &reading,
+            &limit.estimate.as_ref().map_or_else(
+                || "No historical measurements.".to_string(),
+                |estimate| estimate.text(&limit.unit),
+            ),
+            &limit.at_limit,
+            &limit.action,
+            &limit.defined_by,
+        ]);
+        if matches!(limit.state.as_str(), "act now" | "watch") {
+            rows.push_str(&cells.replacen("<tr>", "<tr class=\"needs-attention\">", 1));
+        } else {
+            rows.push_str(&cells);
+        }
+    }
+    let mut out = "<p>Most used limits first. For free space, 100% means the volume is at its free-space floor.</p>".to_string();
+    out.push_str(&table(
+        "Headroom against host limits",
+        &[
+            "Limit",
+            "Current",
+            "Bound",
+            "State",
+            "Trend",
+            "At the limit",
+            "What to do",
+            "Defined by",
+        ],
+        &rows,
+    ));
+    Ok(out)
+}
+
 /// A part's JSON read, tried again as [`hub_read`] is.
 async fn json_of(inv: &Invocation<'_>, target: &str) -> Result<Value> {
     let bytes = ui_retry::read(inv, request(Verb::Source, target)?, Via::Run)
@@ -872,6 +937,13 @@ async fn body_of(web: &Web, inv: &Invocation<'_>, part: Part) -> String {
             let (rows, unread) = parse_uncached(&text);
             uncached_html(&rows, unread)
         }),
+        Part::Headroom => ui_retry::read(
+            inv,
+            request(Verb::Source, system::HEADROOM).expect("a constant IRI"),
+            Via::Run,
+        )
+        .await
+        .and_then(|answer| headroom_html(&answer.bytes)),
         Part::Disk => match json_of(inv, system::DISK).await {
             Ok(disk) => Ok(disk_html(&disk, json_of(inv, WORKERS).await.ok().as_ref())),
             Err(error) => Err(error),
@@ -1151,6 +1223,38 @@ mod tests {
     }
 
     #[test]
+    fn headroom_accepts_quoted_text() {
+        let fixture = include_str!("../tests/fixtures/headroom/report.json");
+        let quoted = fixture.replacen("Piped restore frame", r#"Piped \"restore\" frame"#, 1);
+        assert!(headroom_html(quoted.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn headroom_displays_floor_and_unavailable_safely() {
+        let mut report: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/headroom/report.json")).unwrap();
+        let rows = report["rows"].as_array_mut().unwrap();
+        let floor = rows.iter_mut().find(|r| r["id"] == "store-free").unwrap();
+        floor["current"] = 1.into();
+        floor["fraction_used"] = 32212254720_u64.into();
+        floor["state"] = "act now".into();
+        let unavailable = rows.iter_mut().find(|r| r["id"] == "backup-time").unwrap();
+        unavailable["state"] = "unavailable".into();
+        let html = headroom_html(serde_json::to_string(&report).unwrap().as_bytes()).unwrap();
+        assert!(html.contains("below its floor"));
+        assert!(html.contains("30.0 GiB"));
+        assert!(!html.contains("3221225472000.0%"));
+        let row = html
+            .split("Scheduled backup runtime")
+            .next()
+            .unwrap()
+            .rsplit("<tr")
+            .next()
+            .unwrap();
+        assert!(!row.contains("needs-attention"));
+    }
+
+    #[test]
     fn bytes_read_in_the_largest_whole_unit() {
         assert_eq!(in_bytes(12), "12 B");
         assert_eq!(in_bytes(2048), "2.0 KiB");
@@ -1166,6 +1270,7 @@ mod tests {
         assert_eq!((out.entries, out.max_entries, out.stale), (1, 9, 1));
         assert_eq!(out.evictions, 3);
         assert_eq!(out.size, "5 B");
+        assert_eq!(out.policy, "lru");
         assert_eq!(out.unread, 1);
         assert_eq!(out.rows.len(), 1);
         assert_eq!(out.rows[0].name, "urn:a");

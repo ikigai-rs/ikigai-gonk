@@ -552,3 +552,18 @@ fn a_copy_whose_name_check_cannot_be_read_answers_that_error_and_saves_nothing()
         "no copy was saved under the next name"
     );
 }
+
+/// Ledger #4768: `has_saved` answers whether a person saved any version, on disk and in
+/// memory, and only for that person.
+#[test]
+fn has_saved_answers_for_one_person_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    for versions in [Versions::at(dir.path().join("w")), Versions::in_memory()] {
+        assert!(!versions.has_saved(ALICE).unwrap(), "nothing yet");
+        versions
+            .save(WS, &atom("Mine"), chrono::Utc::now(), None)
+            .unwrap();
+        assert!(versions.has_saved(ALICE).unwrap());
+        assert!(!versions.has_saved("urn:person:bob").unwrap(), "not bob");
+    }
+}

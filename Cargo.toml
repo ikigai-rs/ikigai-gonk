@@ -1,6 +1,6 @@
 [package]
 name = "ikigai-gonk"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["Brian Sletten <brian.sletten@gmail.com>"]
@@ -335,7 +335,9 @@ ikigai-store = { version = "0.7.2", features = ["persistent", "text-index"] }
 # graph links ONE core. `"0.25.0"` is `<0.26.0`.
 # 0.27.2 (ledger #4721, #4729): moves with ikigai-log and ikigai-store; a listing sorted by one
 # timestamp reads its page candidates rather than every matching item. `"0.27.2"` is `<0.28.0`.
-ikigai-ledger = "0.27.2"
+# 0.27.6 (ledger #4825): every door serves the declared close condition, and the catalog tests pin
+# its four endpoint ids, so 0.27.6 is the true floor. `"0.27.6"` is `<0.28.0`.
+ikigai-ledger = "0.27.6"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -998,6 +1000,9 @@ ikigai-resolve = "0.8.0"
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
 ikigai-ipc = "0.7.0"
+# `MAX_FRAME`, the frame a collected answer crosses a connection in: what a piped restore can
+# carry, named by the backup when an archive is past it (ledger #4832). The lock's own version.
+ikigai-wire = "0.7.0"
 # The authenticated remote door. 0.1.18 carries `Minter`, `PeerIdentity { fingerprint }`
 # and `fingerprint_of_pem` — per-connection authority minted from which certificate
 # authenticated, refused when it maps to none — with the same resolve floor as ipc.
