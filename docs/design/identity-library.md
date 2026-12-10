@@ -7,7 +7,9 @@ extraction. It opens with 14 decisions for the owner and ends in build items, ea
 one worker, for the owner to file.
 
 Checked on `main` at `8f4f09f` (2026-12-09). Each fact names the file and the line or symbol
-it was read from. A fact that could not be confirmed says so where it appears.
+it was read from. A fact that could not be confirmed says so where it appears. Every line
+number is true AT `8f4f09f` and is not meant to follow `main` past it: a later move of `main`
+is not by itself a reason to refresh this note.
 
 ## Decisions for the owner
 
@@ -41,8 +43,8 @@ be answered in one line.
    other process reads. Making them a parameter only adds a migration.
 5. **Does the session proof's verification move to `ikigai-sign`?** Recommend no, for now. The
    proof is a raw P-256 P1363 signature over a fixed string. `ikigai-sign` (gonk pins
-   `"0.7.0"` at `Cargo.toml:1551`; `Cargo.lock` resolves 0.7.1) verifies signature graphs
-   through the kernel. Its one P-256 verifier, `verify_es256` (0.7.1's `src/lib.rs:1137`), is
+   `"0.7.0"` at `Cargo.toml:1556`; `Cargo.lock` resolves 0.7.1) verifies signature graphs
+   through the kernel. Its one P-256 verifier, `verify_es256` (0.7.1's `src/lib.rs:1103`), is
    private, and it refuses a high-S signature by design (its comment cites ledger #857).
    WebCrypto's ECDSA does not normalize S, and gonk's `proof_verifies` accepts either S
    (`p256`'s `VerifyingKey::verify`). Routed through a low-S-only check, browser proofs with
@@ -140,13 +142,13 @@ be answered in one line.
 
 | File | Lines | What it holds |
 | ---- | ----- | ------------- |
-| `src/identity.rs` | 4706 | All of it: people, passkeys, the `Site` (relying party and origin), challenges, registration, login, sessions and their two bounds, the session proof, invites, revoke, attach, grant add and remove, `passkeys.log`, the people migration and the sessions format-1 migration |
-| `src/quic.rs` | 2113; `Layout`, `FileLock`, `read_object`, `write_private`, `grant_refusal`, `Enrolment`, `parse_enrolment`, `enrol`, `unenrol`, `rotate_enrolment`, `put_grant`, `client_iri`, `CLIENT_IRI_PREFIXES` | The state directory's paths, the per-file locks, the private atomic write, the certificate map in `clients.json`, grant reading and writing (`put_grant` at `:1358`, `enrol` at `:1556`) |
+| `src/identity.rs` | 4855 | All of it: people, passkeys, the `Site` (relying party and origin), challenges, registration, login, sessions and their two bounds, the session proof, invites, revoke, attach, grant add and remove, `passkeys.log`, the people migration and the sessions format-1 migration |
+| `src/quic.rs` | 2147; `Layout`, `FileLock`, `read_object`, `write_private`, `grant_refusal`, `Enrolment`, `parse_enrolment`, `enrol`, `unenrol`, `rotate_enrolment`, `put_grant`, `client_iri`, `CLIENT_IRI_PREFIXES` | The state directory's paths, the per-file locks, the private atomic write, the certificate map in `clients.json`, grant reading and writing (`put_grant` at `:1358`, `enrol` at `:1556`) |
 | `src/refresh.rs` | 841 | Three more writers of `grants.json`, each under `lock_grants` with a backup: `refresh` (`client refresh --write`, `:346`), `respell_exec` (at every start, `:555`, called from `src/main.rs:354`) and `set_grant` (`grant set`, `:623`) |
 | `src/file_cache.rs` | 183 | The parse cache `quic.rs` reads `clients.json`, its passkeys and `grants.json` through (`src/quic.rs:59` to `:61`). It is keyed by device, inode, length, nanosecond mtime and ctime, mode and owner (`Stamp`, `:10` to `:18`), not by mtime alone |
-| `src/onboard.rs` | 3054 | Enrolls and unenrolls certificates and their grants from verified entitlements (`quic::enrol_refusal`, `enrol`, `unenrol` at `:2170`, `:2188`, `:2184`, `:2205`) |
+| `src/onboard.rs` | 3060 | Enrolls and unenrolls certificates and their grants from verified entitlements (`quic::enrol_refusal`, `enrol`, `unenrol` at `:2170`, `:2188`, `:2184`, `:2205`) |
 | `src/participants.rs` | 162 | The participants graph keyed by principal (`ledger enroll`); names a certificate's principal through `quic::client_iri_of` (`:103` to `:104`) |
-| `src/backup.rs` | 3788 | `stamp_compact` and `stamp_iso_ms`, which name the people backup (`src/identity.rs:846`) and stamp every `passkeys.log` line (`:1208`); `CAP_BACKUP` and `CAP_RESTORE`, which no grant may hold (`src/grants.rs:1080`) |
+| `src/backup.rs` | 4151 | `stamp_compact` and `stamp_iso_ms`, which name the people backup (`src/identity.rs:846`) and stamp every `passkeys.log` line (`:1208`); `CAP_BACKUP` and `CAP_RESTORE`, which no grant may hold (`src/grants.rs:1080`) |
 | `src/upgrade.rs` | 465 | The startup plan that names `client refresh --write` when a stored grant lacks what newer roles mint (module docs, `:11`) |
 | `src/dashboard.rs` | 1584 | `Tab::proof_bound` (`:181`), which asks `identity::split_unproven` whether a tab's read needs a proof |
 | `src/grants.rs` | 1506 | gonk's grant COMPUTATION: from `--ledger`, `--browse` and other flags to scopes, over gonk's own modules; `RETIRED_EXEC` (`:1004`) and `CAP_GONK_ADMIN` (`:1080`). It stays the host's. |
@@ -382,9 +384,9 @@ Constants that are not config today: `CHALLENGE_SECONDS` (5 min), `INVITE_MINUTE
 
 | Need | Provided by | What the library does |
 | ---- | ----------- | --------------------- |
-| WebAuthn assertion verification (signature, rp id hash, flags, sign count) | `ikigai-passkey::verify`, `RegisteredCredential`, `Assertion`, `Policy` (gonk pins `ikigai-passkey = "0.6.0"`, `Cargo.toml:1413`) | Calls it, as `identity.rs` does today. It parses no authenticator data of its own beyond what registration needs to build a `RegisteredCredential`. |
-| Carrying `Set-Cookie` on an answer, with its header-injection check and its cacheability rule | `ikigai-web::with_headers` and `EndpointHeader::SetCookie` (gonk pins `ikigai-web = "0.7.0"`, `Cargo.toml:1222`; `entity.rs`) | Returns the cookie VALUE only (`cookie()`, `clear_cookie()`). The host attaches it with `with_headers`, as `web.rs` does at line 5378 today. |
-| Signature graphs, `urn:sign:` | `ikigai-sign` (gonk pins `"0.7.0"`, `Cargo.toml:1551`) | Nothing. The session proof is not a signature graph (decision 5). |
+| WebAuthn assertion verification (signature, rp id hash, flags, sign count) | `ikigai-passkey::verify`, `RegisteredCredential`, `Assertion`, `Policy` (gonk pins `ikigai-passkey = "0.6.0"`, `Cargo.toml:1418`) | Calls it, as `identity.rs` does today. It parses no authenticator data of its own beyond what registration needs to build a `RegisteredCredential`. |
+| Carrying `Set-Cookie` on an answer, with its header-injection check and its cacheability rule | `ikigai-web::with_headers` and `EndpointHeader::SetCookie` (gonk pins `ikigai-web = "0.7.0"`, `Cargo.toml:1227`; `entity.rs`) | Returns the cookie VALUE only (`cookie()`, `clear_cookie()`). The host attaches it with `with_headers`, as `web.rs` does at line 5378 today. |
+| Signature graphs, `urn:sign:` | `ikigai-sign` (gonk pins `"0.7.0"`, `Cargo.toml:1556`) | Nothing. The session proof is not a signature graph (decision 5). |
 
 The private atomic write, the per-file locks and the random source (`getrandom`) have no
 equivalent in those three crates, at the versions gonk's `Cargo.lock` resolves its pins to
@@ -420,7 +422,7 @@ does not depend on `ikigai-log`. It runs no kernel server and serves no route.
 
 | Option | What it costs at release time | The publish sequence for the first release |
 | ------ | ----------------------------- | ------------------------------------------ |
-| **`ikigai-identity` in the `ikigai-cli` workspace, with its own version line** (recommended) | One more crate in a workspace that already releases `ikigai-passkey` and `ikigai-web`, and a fix lands in one PR beside the verifier it calls. Cost: every identity fix waits for an `ikigai-cli` release, and gonk takes a pin bump for it. gonk pins `ikigai-passkey = "0.6.0"` (`Cargo.toml:1413`) while crates.io has `0.7.0`, so that lag already exists. With its own version line (as `ikigai-time` has, `0.10.0`) it moves only when it changes. | Item 1 merges unpublished; `0.1.0-rc.1` is published alone; gonk's item 2 branch pins `=0.1.0-rc.1` and goes green; `0.1.0` is published from the same source; the branch re-pins `"0.1.0"`, goes green again and merges (decision 8). |
+| **`ikigai-identity` in the `ikigai-cli` workspace, with its own version line** (recommended) | One more crate in a workspace that already releases `ikigai-passkey` and `ikigai-web`, and a fix lands in one PR beside the verifier it calls. Cost: every identity fix waits for an `ikigai-cli` release, and gonk takes a pin bump for it. gonk pins `ikigai-passkey = "0.6.0"` (`Cargo.toml:1418`) while crates.io has `0.7.0`, so that lag already exists. With its own version line (as `ikigai-time` has, `0.10.0`) it moves only when it changes. | Item 1 merges unpublished; `0.1.0-rc.1` is published alone; gonk's item 2 branch pins `=0.1.0-rc.1` and goes green; `0.1.0` is published from the same source; the branch re-pins `"0.1.0"`, goes green again and merges (decision 8). |
 | The same workspace, as a lockstep member (`version.workspace = true`) | Released at the workspace's version (`0.7.0` at `ikigai-cli` main `3e34075`), so it takes a new MINOR at every cascade from `ikigai-core`, whether it changed or not. Under `0.x` a new minor is a breaking version to Cargo, so every cascade forces every host to bump its pin, and the version stops saying when a crate that OWNS PERSISTED STATE changed its files or its migration chain: a ceiling on what the version can tell a host. | A pre-release of one member alone is not possible; the first publish is the workspace's next release, after item 2 is proved some other way. |
 | A repository of its own (`ikigai-rs/ikigai-identity`) | Its own release cadence, tags and CI. Cost: one more repository to tag, sign and verify (the shared signer workflow), and a second place `ikigai-passkey` breaking changes must be chased. | As the recommended row, from its own repository's release workflow. |
 | A workspace member inside `ikigai-gonk` | The least work on day one. Cost: gonk's repository becomes the second host's dependency, gonk's release becomes its release, and the name says gonk. | Published with a gonk release. |
@@ -524,23 +526,23 @@ impl Identity {
     /// returns its passkey's credential id (for `allowCredentials`) and a fresh sealed
     /// challenge, as today's `(String, String)`.
     pub fn reassert_options(&self, token: Option<&SessionToken>, session_id: Option<&str>, door: SignedIn<'_>, now: u64) -> Result<(CredentialId, Challenge), IdentityError>;
-    /// Today's `add_grant_preview_as` (`:2904` to `:2917`), which the route calls
+    /// Today's `add_grant_preview_as` (`:2946` to `:2959`), which the route calls
     /// (`src/web.rs:5608`): it refuses before any ceremony when the session is not live, the
     /// invite names a person, the invite is not valid, or the person already holds the grant;
     /// it returns the grant and the credential id of the session's passkey, as today's
-    /// `(String, String)`. Today's token-only `add_grant_preview` (`:2894`) is this with
+    /// `(String, String)`. Today's token-only `add_grant_preview` (`:2936`) is this with
     /// `SignedIn::Token`, so the library has the one function and gonk's adapter keeps both
     /// names. The challenge is the route's next call, `challenge(…, Purpose::AddGrant, …)`.
     pub fn add_grant_preview(&self, signed_in: SignedIn<'_>, invite: &InviteCode, now: u64) -> Result<(GrantName, CredentialId), IdentityError>;
     /// Reads the server makes for its pages and doors:
-    pub fn check_label(&self, label: &str) -> Result<(), IdentityError>;      // `:2460`
-    pub fn invite_grant(&self, invite: &InviteCode) -> Result<GrantName, IdentityError>; // `:2473`
-    pub fn none_enrolled(&self) -> bool;                                       // `:2509`
-    pub fn labels(&self) -> BTreeMap<CredentialId, String>;                    // `:2519`
+    pub fn check_label(&self, label: &str) -> Result<(), IdentityError>;      // `:2502`
+    pub fn invite_grant(&self, invite: &InviteCode) -> Result<GrantName, IdentityError>; // `:2515`
+    pub fn none_enrolled(&self) -> bool;                                       // `:2551`
+    pub fn labels(&self) -> BTreeMap<CredentialId, String>;                    // `:2561`
     /// Every credential a principal names: one for a passkey IRI, each passkey of a person.
-    pub fn credentials_of(&self, principal: &str) -> Vec<CredentialId>;       // `:3368`
+    pub fn credentials_of(&self, principal: &str) -> Vec<CredentialId>;       // `:3410`
     /// Whether the session has bound a proof key.
-    pub fn bound(&self, token: &SessionToken) -> bool;                         // `:3478`
+    pub fn bound(&self, token: &SessionToken) -> bool;                         // `:3520`
 
     /// AUTHENTICATION ONLY: who holds this session, which passkey, its bounds and proof key.
     /// The host reads no scope from it. In today's order (`Passkeys::identity_at`,
@@ -609,11 +611,11 @@ pub mod operator {
     /// backup's path, which the CLI prints.
     pub fn set_grant(host: &Host, grant: &GrantName, scopes: &[String], force: bool, now_millis: u64) -> Result<GrantSet, IdentityError>;
     /// Reads the CLI and the host's other modules make today:
-    pub fn resolve_person(host: &Host, key: &str) -> Result<(PersonId, Person), IdentityError>; // `:1380`
-    pub fn grant_changes(host: &Host) -> Result<Vec<GrantLogLine>, IdentityError>;            // `:1213`
-    /// Person by passkey IRI, for the ledger-side re-keying (`:2185`).
+    pub fn resolve_person(host: &Host, key: &str) -> Result<(PersonId, Person), IdentityError>; // `:1419`
+    pub fn grant_changes(host: &Host) -> Result<Vec<GrantLogLine>, IdentityError>;            // `:1252`
+    /// Person by passkey IRI, for the ledger-side re-keying (`:2226`).
     pub fn passkey_people(host: &Host) -> Result<BTreeMap<String, PersonId>, IdentityError>;
-    /// The passkey IRIs a person was known by before people (`:2196`), for dispatch cursors.
+    /// The passkey IRIs a person was known by before people (`:2237`), for dispatch cursors.
     pub fn former_principals(host: &Host, principal: &str) -> Vec<String>;
 }
 
