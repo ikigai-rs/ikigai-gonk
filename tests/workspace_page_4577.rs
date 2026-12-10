@@ -104,8 +104,12 @@ const SESSION_HOURS: u64 = 240;
 /// a live session's cookie, bound at the sign-in to [`ProofKey::new`], the key the browser signs
 /// with.
 fn person(g: &Gonk, name: &str) -> (String, String) {
+    person_with(g, name, Authority::Write)
+}
+
+fn person_with(g: &Gonk, name: &str, authority: Authority) -> (String, String) {
     let auth = Authenticator::named(name);
-    let scopes = grants_for("default", Authority::Write).unwrap();
+    let scopes = grants_for("default", authority).unwrap();
     let code =
         identity::invite(&g.layout, name, &scopes, false, 30, identity::now_seconds()).unwrap();
     let now = identity::now_seconds();
@@ -1424,4 +1428,65 @@ fn a_stored_pane_naming_an_unserved_lens_says_so_and_the_page_still_opens() {
             assert!(!drew_operations(&body), "{body}");
         }
     }
+}
+
+/// ★ Ledger #4769: a read-only session refused a workspace, or a save, is told so in plain
+/// words (no `urn:cap:` token), and the refusal page announces the sentence as an alert; a
+/// writer still gets the screen and its Save.
+#[test]
+fn a_read_only_session_is_told_in_plain_words_and_a_writer_still_saves() {
+    let g = gonk();
+    let (reader, at_reader) = person_with(&g, "reader", Authority::Read);
+    let mine = workspace(&reader);
+    let words = ikigai_gonk::workspace_page::READ_ONLY_WORDS;
+    for refused in [
+        page(&g, &mine, Some(&at_reader)),
+        issue(
+            &g,
+            Verb::Source,
+            &format!("urn:iki:gonk:ui:door:region:workspace:resource:{mine}"),
+            &[],
+            Some(&at_reader),
+        ),
+        issue(
+            &g,
+            Verb::Sink,
+            &format!("urn:iki:gonk:ui:door:sink:workspace:resource:{mine}"),
+            &[("content", std::str::from_utf8(&atom("Mine")).unwrap())],
+            Some(&at_reader),
+        ),
+    ] {
+        match refused {
+            Err(Error::Denied(text)) => assert_eq!(&*text, words),
+            other => panic!("expected the plain refusal: {other:?}"),
+        }
+    }
+    // Over HTTP the sentence is the whole refusal: no token, and no Save control.
+    let (status, body) = get(&g, &path_of(&mine), Some(&at_reader), true);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains(words), "{body}");
+    assert!(!body.contains("urn:cap:"), "{body}");
+    assert!(!body.contains("Save layout"), "{body}");
+    // The refusal page announces that sentence as an alert.
+    let doc = ikigai_gonk::render::envelope(
+        "page",
+        &[("view", "refusal"), ("full", "true"), ("title", "Denied")],
+        &ikigai_gonk::render::element(
+            "refusal",
+            &[
+                ("kind", "grant"),
+                ("heading", "Denied"),
+                ("sentence", words),
+                ("alert", "true"),
+            ],
+            "",
+        ),
+    );
+    let html = ikigai_gonk::render::render(&doc, true).unwrap();
+    assert!(html.contains(&format!("role='alert'>{words}")), "{html}");
+
+    let (alice, at_alice) = person(&g, "alice");
+    let ws = save(&g, &alice, &at_alice, "Alice's desk");
+    let ok = page(&g, &ws, Some(&at_alice)).expect("a writer opens it");
+    assert!(ok.contains("Save layout"), "{ok}");
 }
