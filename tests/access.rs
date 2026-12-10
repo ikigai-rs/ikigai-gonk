@@ -569,3 +569,93 @@ fn the_refusal_is_the_kernels_and_the_contract_is_whole() {
     assert_eq!(contract(&logged), contract(&plain));
     assert!(read.contains("urn:cap:exec:read:git"), "{read}");
 }
+
+/// A writer in the shape ikigai-repo gives a repository write: Sink and Delete, declaring
+/// `urn:cap:exec:write:git`.
+struct RepoWrite;
+
+#[async_trait::async_trait]
+impl ikigai_core::Endpoint for RepoWrite {
+    async fn invoke(
+        &self,
+        _inv: &ikigai_core::Invocation<'_>,
+    ) -> ikigai_core::Result<ikigai_core::Representation> {
+        Ok(ikigai_core::Representation::new(
+            ikigai_core::ReprType::new("text/plain"),
+            "written\n",
+        ))
+    }
+
+    fn name(&self) -> &str {
+        "repo-write"
+    }
+
+    fn describe(&self) -> ikigai_core::Description {
+        ikigai_core::Description::new(self.name())
+            .verb(Verb::Sink)
+            .verb(Verb::Delete)
+            .requires("urn:cap:exec:write:git")
+    }
+}
+
+/// ★ Ledger #3830, round 3: a WRITE the door kernel's floor refuses is a line too, naming what
+/// it lacked, on the socket door and the HTTP door, for a Sink and a Delete. The floor refuses
+/// before dispatch, so the line comes from the kernel's denial trace, not from the endpoint
+/// overlay; and it is exactly one line per refusal.
+#[test]
+fn a_refused_write_line_names_the_capability_it_lacked() {
+    let space = ikigai_core::EndpointSpace::new()
+        .bind(ikigai_core::Exact::new("urn:repo:write"), RepoWrite);
+    let hub = Arc::new(Kernel::new(Arc::new(space)));
+    let old = Capability::scoped(["urn:cap:exec:git"]);
+    for (door_word, make) in [
+        (
+            "socket",
+            Box::new(|hub: Arc<Kernel>, sink| {
+                doors::door_kernel_with(hub, Some(AccessLog::to(Door::Socket, sink)))
+            }) as Box<dyn Fn(Arc<Kernel>, ikigai_gonk::access::Sink) -> Kernel>,
+        ),
+        (
+            "http",
+            Box::new(|hub: Arc<Kernel>, sink| {
+                doors::http_kernel_with(
+                    hub,
+                    ikigai_core::EndpointSpace::new(),
+                    Some(AccessLog::to(Door::Http, sink)),
+                )
+            }),
+        ),
+    ] {
+        for (verb, verb_word) in [(Verb::Sink, "sink"), (Verb::Delete, "delete")] {
+            let (lines, sink) = collector();
+            let door = make(Arc::clone(&hub), sink);
+            let refused = issue(
+                &door,
+                Request::new(verb, Iri::parse("urn:repo:write").unwrap())
+                    .with_arg("in", ArgRef::Inline(b"x".to_vec())),
+                &old,
+            );
+            assert!(
+                matches!(refused, Err(ikigai_core::Error::Denied(_))),
+                "{door_word} {verb_word}: {refused:?}"
+            );
+            let line = line_for(&lines, "urn:repo:write");
+            eprintln!("example ({door_word} {verb_word}): {line}");
+            assert_eq!(value(&line, "door"), door_word, "{line}");
+            assert_eq!(value(&line, "verb"), verb_word, "{line}");
+            assert_eq!(value(&line, "outcome"), "denied", "{line}");
+            assert_eq!(
+                column(&line, "needs").as_deref(),
+                Some("urn:cap:exec:write:git"),
+                "{line}"
+            );
+            let written = lines
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains(" log:Access urn:repo:write "))
+                .count();
+            assert_eq!(written, 1, "one line per refusal");
+        }
+    }
+}

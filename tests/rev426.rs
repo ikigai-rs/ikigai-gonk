@@ -42,9 +42,10 @@ fn explain(k: &Kernel) -> String {
 
 /// `urn:kernel:explain` promises "the scopes a real request would be Denied for". At a door
 /// it must say what the hub's floor will refuse, as the hub's own explanation does.
+///
+/// Round 3: the door kernel keeps its floor for every verb, so its `describe()` keeps
+/// `requires` and explain reads it.
 #[test]
-#[ignore = "NOT FIXED (finding 1): core 0.4.2's explain and its floor read the same describe() of \
-            the same resolution, so the door cannot keep `requires` for one and not the other"]
 fn explain_at_the_door_names_what_the_hub_floor_refuses() {
     let hub = repo_hub();
     let door = doors::door_kernel(Arc::clone(&hub));
@@ -58,9 +59,12 @@ fn explain_at_the_door_names_what_the_hub_floor_refuses() {
     );
 }
 
-/// The PR claimed the refusal sentence is the kernel's word for word, for every caller. An
-/// HTTP caller navigated from another page carries the foreign-page marker, and gets the
-/// kernel's sentence followed by the foreign-page sentence: that new text is pinned here.
+/// The PR claims the refusal sentence is the kernel's word for word, for every caller. An
+/// HTTP caller navigated from another page carries the foreign-page marker.
+///
+/// Round 3: the door kernel's own floor refuses again, before dispatch and so before the
+/// admission's foreign-page explanation, so the door's sentence is the kernel's, word for
+/// word, as on main and as the review first asked; and it carries what it lacked.
 #[test]
 fn a_foreign_page_floor_refusal_keeps_the_kernels_sentence() {
     let hub = repo_hub();
@@ -73,13 +77,9 @@ fn a_foreign_page_floor_refusal_keeps_the_kernels_sentence() {
     let own = futures::executor::block_on(hub.issue(ask(), &cap)).expect_err("refused");
     let got = futures::executor::block_on(door.issue(ask(), &cap)).expect_err("refused");
     eprintln!("hub: {own}\ndoor: {got}");
-    // The new wording is kept (hub review of PR 426, finding 2): the kernel's sentence, then
-    // the foreign-page sentence, as a derivation refused under the marker has always read.
-    assert_eq!(
-        got.to_string(),
-        format!("{own}. {}", ikigai_gonk::admit::FOREIGN_PAGE_SENTENCE)
-    );
+    assert_eq!(got.to_string(), own.to_string());
     assert_eq!(got.lacking(), own.lacking());
+    assert_eq!(got.lacking(), ["urn:cap:exec:read:git"]);
 }
 
 struct Write;
@@ -112,9 +112,9 @@ fn threads(k: &Kernel) -> String {
     String::from_utf8(rep.bytes.to_vec()).unwrap()
 }
 
-/// A Sink or Delete the hub's floor refuses never ran, so the door kernel must not treat it
-/// as a write that ran and failed: it cuts no thread (core: only a caller holding the
-/// declared scopes may cause that cut).
+/// A refused Sink or Delete never ran, so the door kernel must not treat it as a write that
+/// ran and failed: it cuts no thread (core: only a caller holding the declared scopes may cause
+/// that cut). The door's own floor refuses it before dispatch, which cuts nothing.
 #[test]
 fn a_refused_write_at_the_door_cuts_no_thread() {
     let space = EndpointSpace::new().bind(ikigai_core::Exact::new("urn:repo:write"), Write);
