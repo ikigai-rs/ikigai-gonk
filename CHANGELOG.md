@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A harness pack names its shape with `harness:rootShape` (ledger #4918). A pack's own shape, and the narrowing shape of a guide, control or incident in it, is now read from `harness:rootShape`, so `harness:appliesTo` keeps its harness-vocabulary meaning: the tool a hook rule applies to. For this release only, the old form still loads: a `harness:appliesTo` whose object is an IRI is read as the shape, and gonk prints one stderr line per pack, once per process, `pack <iri>: harness:appliesTo for a shape is deprecated; use harness:rootShape`. On a subject that carries both, `rootShape` wins and the line says so. A string `appliesTo` (a tool word) is never read as a shape.
+  - **Upgrade: rename the property in your packs.** Packs written for older releases load unchanged in this release and print the deprecation line. Replace each shape-valued `harness:appliesTo <shape>` with `harness:rootShape <shape>` before the next release, which drops the old form. Nothing persisted changes. An older gonk does not read `rootShape`, so before downgrading, keep the old form in your packs.
 - Confirm as spam can now embed the example through a local Ollama (ledger #4862). Configure
   `gonk.inquiry.embed.endpoint` and optionally `gonk.inquiry.embed.model` (default `embeddinggemma`).
   Without an endpoint, startup says so once and examples are saved without a vector. If embedding
