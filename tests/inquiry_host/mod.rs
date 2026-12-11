@@ -30,7 +30,8 @@ pub const INTENT: &str = "inquiry-intent-brian";
 
 /// Who holds what at the host: Brian (a person) uses every view and action, the edge drops
 /// arrivals, the auditor reads everything for the tests' own checks, and `plasma-gonk` is a
-/// machine holding Brian's verbs.
+/// machine holding Brian's verbs. Olive is a person on the grant an operator had before
+/// ikigai-inquiry 0.4.0 (ledger #4909): `read` on the holding layer, no `take`.
 /// A stand-in for the edge's keyed sender hash: 64 lowercase hex digits, distinct per inquiry
 /// id (the id's bytes in hex, zero-padded on the left). Ids in these tests are well under 32
 /// bytes, so no two collide.
@@ -46,7 +47,12 @@ fn sender_of(id: &str) -> String {
 fn verbs(slug: &str, layer: &str) -> &'static [&'static str] {
     match (slug, layer) {
         ("brian" | "plasma-gonk", INQUIRY | SPAM) => &["read", "out", "take"],
-        ("brian" | "plasma-gonk", HOLD) => &["read"],
+        // ikigai-inquiry 0.4.0's held actions take from the holding layer (ledger #4909).
+        ("brian" | "plasma-gonk", HOLD) => &["read", "take"],
+        ("olive", INQUIRY | SPAM) => &["read", "out", "take"],
+        ("olive", HOLD) => &["read"],
+        ("olive", EXAMPLE) => &["say"],
+        ("olive", INTENT) => &["out"],
         ("brian" | "plasma-gonk", EXAMPLE) => &["say"],
         ("brian" | "plasma-gonk", INTENT) => &["out"],
         ("edge", INQUIRY | SPAM | HOLD) => &["out"],
@@ -56,7 +62,7 @@ fn verbs(slug: &str, layer: &str) -> &'static [&'static str] {
 }
 
 const LAYERS: [&str; 5] = [INQUIRY, SPAM, HOLD, EXAMPLE, INTENT];
-const SLUGS: [&str; 4] = ["brian", "plasma-gonk", "edge", "auditor"];
+const SLUGS: [&str; 5] = ["brian", "plasma-gonk", "edge", "auditor", "olive"];
 
 pub fn participant(slug: &str) -> String {
     format!("urn:collab:participant:{slug}")
@@ -149,6 +155,7 @@ impl Host {
              @prefix ik: <https://ikigai-rs.dev/ns#> .\n\
              <urn:collab:participant:brian> a foaf:Person .\n\
              <urn:collab:participant:auditor> a foaf:Person .\n\
+             <urn:collab:participant:olive> a foaf:Person .\n\
              <urn:collab:participant:plasma-gonk> a ik:Machine ; \
              prov:actedOnBehalfOf <urn:collab:participant:brian> .\n\
              <urn:collab:participant:edge> a prov:SoftwareAgent ; \

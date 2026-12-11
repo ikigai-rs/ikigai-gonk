@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Moved to ikigai-inquiry 0.4.0 (ledger #4909). The pending view lists the inquiries the holding
+  stage has not judged under "Not yet judged", each with **Not spam** (`held-not-spam`: to your
+  inquiries, trained as ham) and **Spam** (`held-spam`: to spam marked confirmed, kept as an
+  example, trained as spam). A spam row shows its full message in a disclosure, and the spam
+  view links to the previous and next day. Those links now name the view's own path
+  (`/inquiry/view/name/spam?day=…`), so they also work on the page an action's POST answers
+  with. Not spam on a held inquiry needs `urn:cap:inquiry:triage:{owner}` and
+  `urn:cap:inquiry:curate:{owner}`, like Not spam; Spam on a held inquiry needs
+  `urn:cap:inquiry:curate:{owner}`, like Confirm as spam. An inquiry action or view this gonk
+  does not know (the crate's `Action` and `View` are now `#[non_exhaustive]`) is refused for
+  every caller, whatever its grant. Spam on a held inquiry saves its example without a vector,
+  even with `gonk.inquiry.embed.endpoint` set: only Confirm as spam sends text to Ollama.
+  - **Upgrade: add grants.** The identity the `gonk.layers.view` line names (the inquiry
+    client's door identity) needs `read` and `take` on the holding layer at the layer host.
+    Add `"read", "take"` to its line under the holding layer's mount (`inquiry-hold-{owner}`,
+    or the layer `gonk.inquiry.layers` names `holding`) in the collaboration's manifest,
+    for example `plasma-gonk = ["read", "take"]`. Each person who presses the two new buttons
+    needs the tokens in their passkey's grant in `grants.json`: `urn:cap:inquiry:triage:{owner}`
+    and `urn:cap:inquiry:curate:{owner}` for Not spam, and `urn:cap:inquiry:curate:{owner}`
+    for Spam. A grant that already holds both for Not spam on spam needs nothing new.
+  - **Without them:** without `read` on the holding layer, the whole pending view is an error,
+    not a page without the held list: grant it before you upgrade. With `read` and no `take`,
+    the held list is shown and both buttons are refused with the host's message naming the
+    missing grant (`urn:cap:layer:take:inquiry-hold-{owner}`). The inquiry stays held, but
+    ikigai-inquiry 0.4.0 writes the copy before the take is refused. Each refused Not spam
+    leaves a copy in your inquiries, and each refused Spam leaves a copy in spam and an example.
+    Add `take` before anyone uses the buttons. A passkey without the tokens is refused by gonk
+    before anything reaches the host, and the refusal names the missing token.
+  - Before downgrading, nothing needs undoing. Earlier gonk releases do not show the held list.
+    They leave the new grants unused.
+
 - Confirm as spam can now embed the example through a local Ollama (ledger #4862). Configure
   `gonk.inquiry.embed.endpoint` and optionally `gonk.inquiry.embed.model` (default `embeddinggemma`).
   Without an endpoint, startup says so once and examples are saved without a vector. If embedding

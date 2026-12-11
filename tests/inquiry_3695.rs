@@ -34,7 +34,7 @@ use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::inquiry::{Inquiry, Token};
 use ikigai_gonk::{compose, doors, quic, web};
 use ikigai_store::DurableStore;
-use inquiry_host::{Host, INQUIRY, INTENT, OWNER, SPAM};
+use inquiry_host::{Host, HOLD, INQUIRY, INTENT, OWNER, SPAM};
 
 /// The day the spam arrived, which the spam view is asked for.
 const DAY: &str = "2026-11-14";
@@ -839,4 +839,238 @@ fn a_failed_embedder_saves_the_example_without_a_vector_and_logs_the_failure() {
 #[ignore = "child process for the stderr assertion"]
 fn failed_embedder_child() {
     assert_example_has_no_vector(&confirm_spam(Some(FakeEmbedding(false))));
+}
+
+// ------------------------------------------------- ledger #4909: ikigai-inquiry 0.4.0's held list
+
+const HELD_NOT_SPAM: &str = "/inquiry/view/name/pending/action/name/held-not-spam";
+const HELD_SPAM: &str = "/inquiry/view/name/pending/action/name/held-spam";
+
+/// [`seeded`], and one inquiry the holding stage has not judged.
+fn seeded_with_held() -> Host {
+    let host = seeded();
+    host.arrive(
+        HOLD,
+        "h1",
+        "c.example",
+        "Is this a real question?",
+        "2026-11-14T11:00:00.000Z",
+    );
+    host
+}
+
+/// How many pending tuples of `layer` are inquiry `id`.
+fn count(host: &Host, layer: &str, id: &str) -> usize {
+    host.ids(layer).iter().filter(|i| *i == id).count()
+}
+
+#[test]
+fn the_pending_view_lists_the_held_inquiries_with_their_two_buttons() {
+    let host = seeded_with_held();
+    let gonk = Gonk::over(&host, "brian");
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read]));
+    let pending = gonk.page("/inquiry/view/name/pending", Some(&session));
+    assert_eq!(pending.status, 200, "{pending:?}");
+    assert!(pending.body.contains("Not yet judged"), "{pending:?}");
+    assert!(
+        pending.body.contains("Is this a real question?"),
+        "{pending:?}"
+    );
+    for path in [HELD_NOT_SPAM, HELD_SPAM] {
+        assert!(
+            pending.body.contains(&format!("action=\"{path}\"")),
+            "{path}: {pending:?}"
+        );
+    }
+    no_inline_style(&pending);
+    assert_eq!(host.ids(HOLD), ["h1"], "reading moved nothing");
+}
+
+#[test]
+fn held_not_spam_needs_triage_and_curate_then_moves_the_held_inquiry_once() {
+    let host = seeded_with_held();
+    let gonk = Gonk::over(&host, "brian");
+
+    // Every token but curate: refused, naming it, and the host hears nothing.
+    let short = gonk.sign_in(
+        "short",
+        &tokens(&[Token::Read, Token::Triage, Token::Block, Token::Respond]),
+    );
+    let refused = gonk.press(HELD_NOT_SPAM, "h1", Some(&short), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(
+        refused.body.contains(&Token::Curate.iri(OWNER)),
+        "the refusal names the missing token: {refused:?}"
+    );
+    // Curate alone: refused, naming triage.
+    let curate = gonk.sign_in("curate", &tokens(&[Token::Read, Token::Curate]));
+    let refused = gonk.press(HELD_NOT_SPAM, "h1", Some(&curate), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(
+        refused.body.contains(&Token::Triage.iri(OWNER)),
+        "the refusal names the missing token: {refused:?}"
+    );
+    assert_eq!(host.seen(), 0, "the layer host saw {:?}", host.targets());
+    assert_eq!(host.ids(HOLD), ["h1"]);
+    assert_eq!(host.ids(INQUIRY), ["q1"]);
+    assert!(host.pending(INTENT).is_empty());
+
+    let both = gonk.sign_in(
+        "curator",
+        &tokens(&[Token::Read, Token::Triage, Token::Curate]),
+    );
+    let moved = gonk.press(HELD_NOT_SPAM, "h1", Some(&both), &gonk.origin());
+    assert_eq!(moved.status, 200, "{moved:?}");
+    assert!(
+        moved
+            .status_region()
+            .contains("Moved inquiry h1 from not yet judged to your inquiries."),
+        "{}",
+        moved.status_region()
+    );
+    no_inline_style(&moved);
+    assert!(host.ids(HOLD).is_empty());
+    assert_eq!(count(&host, INQUIRY, "h1"), 1);
+    let intents = host.pending(INTENT);
+    assert_eq!(intents.len(), 1, "{intents:?}");
+    assert_eq!(intents[0]["intent"], "train-ham");
+    assert_eq!(intents[0]["inquiry"], "h1");
+
+    // A page loaded before the first press, pressed again: the Conflict, and nothing moves.
+    let again = gonk.press(HELD_NOT_SPAM, "h1", Some(&both), &gonk.origin());
+    assert_eq!(again.status, 200, "{again:?}");
+    assert!(
+        again.status_region().contains("flash error"),
+        "{}",
+        again.status_region()
+    );
+    assert_eq!(count(&host, INQUIRY, "h1"), 1, "moved exactly once");
+    assert!(host.ids(HOLD).is_empty());
+    assert_eq!(host.pending(INTENT).len(), 1, "no second intent");
+}
+
+#[test]
+fn held_spam_needs_curate_then_moves_the_held_inquiry_once() {
+    let host = seeded_with_held();
+    let gonk = Gonk::over(&host, "brian");
+
+    let short = gonk.sign_in(
+        "short",
+        &tokens(&[Token::Read, Token::Triage, Token::Block, Token::Respond]),
+    );
+    let refused = gonk.press(HELD_SPAM, "h1", Some(&short), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(
+        refused.body.contains(&Token::Curate.iri(OWNER)),
+        "the refusal names the missing token: {refused:?}"
+    );
+    assert_eq!(host.seen(), 0, "the layer host saw {:?}", host.targets());
+    assert_eq!(host.ids(HOLD), ["h1"]);
+    assert_eq!(host.ids(SPAM), ["s1"]);
+    assert!(host.examples().is_empty());
+
+    let curate = gonk.sign_in("curate", &tokens(&[Token::Read, Token::Curate]));
+    let moved = gonk.press(HELD_SPAM, "h1", Some(&curate), &gonk.origin());
+    assert_eq!(moved.status, 200, "{moved:?}");
+    assert!(
+        moved
+            .status_region()
+            .contains("Moved inquiry h1 from not yet judged to spam"),
+        "{}",
+        moved.status_region()
+    );
+    assert!(host.ids(HOLD).is_empty());
+    assert_eq!(count(&host, SPAM, "h1"), 1);
+    assert_eq!(count(&host, INQUIRY, "h1"), 0);
+    let copy = host
+        .pending(SPAM)
+        .into_iter()
+        .find(|n| n["inquiry"] == "h1")
+        .unwrap();
+    assert_eq!(copy["reason"], "confirmed");
+    assert_eq!(copy["attributedTo"], inquiry_host::participant("brian"));
+    assert_eq!(host.examples().len(), 1);
+    let intents = host.pending(INTENT);
+    assert_eq!(intents.len(), 1, "{intents:?}");
+    assert_eq!(intents[0]["intent"], "train-spam");
+
+    let again = gonk.press(HELD_SPAM, "h1", Some(&curate), &gonk.origin());
+    assert_eq!(again.status, 200, "{again:?}");
+    assert!(
+        again.status_region().contains("flash error"),
+        "{}",
+        again.status_region()
+    );
+    assert_eq!(count(&host, SPAM, "h1"), 1, "moved exactly once");
+    assert_eq!(host.examples().len(), 1, "no second example");
+    assert_eq!(host.pending(INTENT).len(), 1, "no second intent");
+}
+
+/// The spam view's day links on the page an action's POST answers with, whose URL is the
+/// action's path: they name the view's own path (`Mount::spam_view_path`). A relative `?day=…`
+/// would resolve against the action path and GET the action, not the view.
+#[test]
+fn a_day_link_after_an_action_points_at_the_view_path() {
+    let host = seeded();
+    let gonk = Gonk::over(&host, "brian");
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read, Token::Triage]));
+
+    let read = gonk.page(&spam_path(), Some(&session));
+    assert_eq!(read.status, 200, "{read:?}");
+    let previous = "href=\"/inquiry/view/name/spam?day=2026-11-13\"";
+    let next = "href=\"/inquiry/view/name/spam?day=2026-11-15\"";
+    assert!(read.body.contains(previous), "{read:?}");
+
+    let answered = gonk.press(
+        &format!("{REMOVE}?day={DAY}"),
+        "s1",
+        Some(&session),
+        &gonk.origin(),
+    );
+    assert_eq!(answered.status, 200, "{answered:?}");
+    assert!(
+        answered.body.contains(&format!("Spam for {DAY}")),
+        "{answered:?}"
+    );
+    assert!(answered.body.contains(previous), "{answered:?}");
+    assert!(answered.body.contains(next), "{answered:?}");
+    assert!(!answered.body.contains("href=\"?day="), "{answered:?}");
+    assert!(
+        !answered
+            .body
+            .contains("href=\"/inquiry/view/name/spam/action/"),
+        "{answered:?}"
+    );
+}
+
+/// An operator who upgrades without the new grants (ledger #4909): the identity holds `read`
+/// on the holding layer but not `take`. The held list is still shown; a held action is refused
+/// by the layer host, and the refusal names the grant it lacks.
+#[test]
+fn without_take_on_holding_the_held_list_shows_and_the_buttons_are_refused() {
+    let host = seeded_with_held();
+    let gonk = Gonk::over(&host, "olive");
+    let session = gonk.sign_in(
+        "olive",
+        &tokens(&[Token::Read, Token::Triage, Token::Curate]),
+    );
+    let pending = gonk.page("/inquiry/view/name/pending", Some(&session));
+    assert_eq!(pending.status, 200, "{pending:?}");
+    assert!(
+        pending.body.contains("Is this a real question?"),
+        "{pending:?}"
+    );
+    let take = format!("urn:cap:layer:take:{HOLD}");
+    for path in [HELD_NOT_SPAM, HELD_SPAM] {
+        let refused = gonk.press(path, "h1", Some(&session), &gonk.origin());
+        assert_eq!(refused.status, 403, "{path}: {refused:?}");
+        assert!(
+            refused.body.contains(&take),
+            "{path}: the refusal names the missing grant: {refused:?}"
+        );
+        // The inquiry stays held. (ikigai-inquiry 0.4.0 puts the copy out before the take is
+        // refused, so a copy is left behind; the CHANGELOG's upgrade note says so.)
+        assert_eq!(host.ids(HOLD), ["h1"], "{path}");
+    }
+    assert!(host.pending(INTENT).is_empty(), "no training intent");
 }
