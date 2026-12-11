@@ -238,7 +238,13 @@ fn a_window_past_the_time_budget_ends_the_stream_with_an_error() {
     load(&hub, &nquads(ACME, 120_000, 0));
     let answer = block_on(hub.issue_body(export_request(ACME), &tenant())).expect("opened");
     let failed = drain(answer.bytes);
-    assert!(matches!(failed, Err(Error::Timeout(_))), "{failed:?}");
+    // ikigai-store 0.6.5 and later answer a read past its time budget with `OverBudget`
+    // (ledger #4504); before that, `Timeout`.
+    assert!(
+        matches!(&failed, Err(Error::Timeout(_)))
+            || matches!(&failed, Err(Error::OverBudget { detail }) if detail.contains("time budget")),
+        "{failed:?}"
+    );
 }
 
 /// The same export through the QUIC door a tenant's certificate reaches, read off the wire as

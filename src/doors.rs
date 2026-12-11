@@ -36,10 +36,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ikigai_core::{
-    Bindings, Body, CachePolicy, Capability, Description, Endpoint, EndpointSpace, EntryFacts,
-    Expiry, Fallback, Invocation, Iri, Kernel, Representation, Request, Resolution, Resolved,
-    Result, Scope, Space, SpaceEntry, SpaceKind, SystemClock, Topology, Verb,
+    Bindings, Body, BodyIssue, CachePolicy, Capability, Description, Endpoint, EndpointSpace,
+    EntryFacts, Expiry, Fallback, Invocation, Iri, Kernel, Representation, Request, Resolution,
+    Resolved, Result, Scope, Space, SpaceEntry, SpaceKind, SystemClock, Topology, Verb,
 };
+use ikigai_log::WaitTally;
 use ikigai_vocab::TurtleRenderer;
 use ikigai_web::{
     AdmitFn, CapFn, EdgeConfig, EndpointHeader, HttpRequest, PrincipalFn, Refusal, Route,
@@ -267,8 +268,23 @@ impl Forward {
 
 #[async_trait]
 impl Endpoint for Forward {
+    /// ★ Issued TRACED when the door line this request writes takes a `wait=` (ledger #4721,
+    /// #4729): a [`WaitTally`] collects the `wait` notes the store's evaluations make inside the
+    /// hub, and its sum goes to the line's tally ([`crate::access::add_wait`]), answered or
+    /// refused. With no tally open (the access log off) the hub is issued as before.
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
-        let answer = self.hub.issue(self.request(inv), inv.capability).await?;
+        let request = self.request(inv);
+        let answer = if crate::access::tallying() {
+            let tally = Arc::new(WaitTally::new());
+            let answer = self
+                .hub
+                .issue_traced(request, inv.capability, Arc::clone(&tally) as _)
+                .await;
+            crate::access::add_wait(tally.waited_ms());
+            answer?
+        } else {
+            self.hub.issue(request, inv.capability).await?
+        };
         Ok(if self.wire {
             for_the_wire(answer)
         } else {
@@ -280,10 +296,22 @@ impl Endpoint for Forward {
     /// stream (the backup archive's download, a file) reaches the door as that body, rather
     /// than being collected by the hub under its default stream budget first.
     async fn invoke_body(&self, inv: &Invocation<'_>) -> Result<Representation<Body>> {
-        let answer = self
-            .hub
-            .issue_body(self.request(inv), inv.capability)
-            .await?;
+        let request = self.request(inv);
+        let answer = if crate::access::tallying() {
+            let tally = Arc::new(WaitTally::new());
+            let answer = self
+                .hub
+                .issue_body_with(
+                    request,
+                    inv.capability,
+                    BodyIssue::new().traced(Arc::clone(&tally) as _),
+                )
+                .await;
+            crate::access::add_wait(tally.waited_ms());
+            answer?
+        } else {
+            self.hub.issue_body(request, inv.capability).await?
+        };
         Ok(if self.wire {
             for_the_wire(answer)
         } else {
@@ -449,7 +477,7 @@ fn over_with_space(
         }
         None => space,
     };
-    let space = match access {
+    let space = match &access {
         Some(log) => Arc::new(log.over(space)) as Arc<dyn Space>,
         None => space,
     };
@@ -460,6 +488,12 @@ fn over_with_space(
             .with_clock(Arc::new(SystemClock))
             .with_cache_policy(Arc::new(NoCache)),
     );
+    // This kernel's capability floor refuses before dispatch, where the overlay above never
+    // sees it: its denial trace writes that request's line, with `needs=` (ledger #3830,
+    // `crate::access::AccessLog::refusals`).
+    if let Some(log) = &access {
+        kernel.set_tracer(log.refusals());
+    }
     (kernel, space)
 }
 
@@ -528,6 +562,9 @@ pub fn http_kernel_serving_with_space(
     let mut layers: Vec<Arc<dyn Space>> =
         vec![Arc::new(pages), Arc::new(UiShared(ikigai_ui::space()))];
     layers.extend(faces);
+    // The workspace page (ledger #4577): ikigai-ui's `Pages` family and what it draws with,
+    // inside a level whose only public names are the routed ones (`workspace_page::DOOR`).
+    layers.extend(crate::workspace_page::spaces());
     let mut forwarding = HubSpace::new(hub);
     forwarding.page_views = true;
     layers.push(Arc::new(forwarding));
@@ -667,6 +704,11 @@ pub struct HttpDoor {
     /// caller holds only what its signed-in person holds; `Host` must be the origin's host, a
     /// write's `Origin` the origin, and a passkey signs in only if it was registered there.
     pub public_origin: Option<identity::Site>,
+    /// The workspace store the page space binds (`<data home>/workspaces`, ledger #3960), the
+    /// same one [`crate::web::Web::workspaces`] holds, or `None` when none is bound. The door
+    /// asks it one thing: whether a person who can no longer write has saved anything, and so
+    /// keeps the read of their own partition (`http_proven_identity`, ledger #4768).
+    pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
 /// The HTTP door's capability: a function of the REQUEST, not a constant.
@@ -715,7 +757,7 @@ pub struct HttpDoor {
 pub fn http_cap(door: HttpDoor) -> CapFn {
     Arc::new(move |request: &HttpRequest| {
         let now = identity::now_seconds();
-        let identity = http_identity(&door, request, now);
+        let identity = http_proven_identity(&door, request, now);
         let capability = Capability::scoped(http_scopes_for(&door, request, identity.as_ref()));
         match identity.map(|who| who.enrolled.person) {
             // A person IRI is always an absolute IRI with no `*`, so this cannot fail; if it
@@ -757,6 +799,142 @@ pub fn http_principal(door: HttpDoor) -> PrincipalFn {
 pub fn http_principal_of(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<String> {
     let identity = http_identity(door, request, now)?;
     Some(identity.enrolled.person)
+}
+
+/// ★ **A cookie alone only reads** (ledger #4543). A request — ANY method, `GET` and `HEAD`
+/// included, since a read may compose a write below it (a script run, a view that sinks) —
+/// keeps its session's write scopes only when it carries a
+/// [`identity::PROOF_HEADER`] signed by the key the session bound at its sign-in, over this
+/// method and path (the request target up to any `?`), a fresh timestamp and an unspent door-issued nonce
+/// ([`identity::Passkeys::proven`]). Without one — no proof, a stale or replayed one, another
+/// key's, or a session an older gonk opened with no key — it keeps the READ half, exactly as
+/// past the write bound ([`identity::split_unproven`]), so a write is refused and the name it
+/// carries still stands. A navigation reads exactly as before, and the page still offers its
+/// forms from [`crate::admit::UNPROVEN_PREFIX`] markers: a stolen cookie value still reads, and
+/// writes nothing, whatever the method.
+///
+/// Spent here, in the capability, which the edge computes once per request; never in
+/// [`http_principal`], which only names who asked.
+fn proof_gated(
+    door: &HttpDoor,
+    request: &HttpRequest,
+    identity: Option<identity::Identity>,
+    now: u64,
+) -> Option<identity::Identity> {
+    let mut identity = identity?;
+    let proven = match (door.passkeys.as_ref(), session_token(request)) {
+        (Some(passkeys), Some(token)) => passkeys.proven(
+            &token,
+            &request.method,
+            request.raw_target.split('?').next().unwrap_or_default(),
+            request.header(identity::PROOF_HEADER),
+            now,
+        ),
+        _ => false,
+    };
+    if !proven {
+        let (kept, writes) = identity::split_unproven(&identity.scopes);
+        identity.scopes = kept;
+        // What the page may still OFFER: a marker per scope held back, which no grant may name
+        // (it is under the door prefix) and nothing dispatches on. The item page renders its
+        // forms from it; the form's own POST signs and gets the scope back.
+        identity.scopes.extend(
+            writes
+                .iter()
+                .map(|w| format!("{}{w}", crate::admit::UNPROVEN_PREFIX)),
+        );
+        identity.restore.extend(writes);
+    }
+    Some(identity)
+}
+
+/// The session's identity as [`http_cap`] judges it: [`http_identity`], plus, when the session
+/// can write ([`writes_somewhere`]), the person's
+/// OWN workspace partition (ledger #3960, [`crate::grants::workspace_grants`]), then
+/// [`proof_gated`]. A session that cannot write gets no workspace grant, except that a person
+/// who has saved versions ([`has_saved`]), a writer since downgraded, keeps the READ of their
+/// own partition alone: never the save, and never anyone else's (ledger #4768, Brian
+/// 2026-12-06). Upgraded back to write, they hold both again and save on top of what they kept.
+/// The read lasts the session; the save lapses with its write bound, as every other write a
+/// session holds does, and then joins [`identity::Identity::restore`], the scopes a fresh
+/// sign-in gives back, as the bound's other lapsed writes do.
+///
+/// ★ Both join the session's scopes BEFORE the proof gate, so a browser save to the workspace
+/// store needs the same signed request ([`identity::PROOF_HEADER`], ledger #4543) as every
+/// other write. The read needs it too: `urn:cap:ui:workspace:read:…` is not spelled as one of
+/// the reads a bare cookie keeps ([`identity::split_unproven`]), so a copied cookie reads
+/// nobody's workspace, as it opens no Cache tab. A cookie alone gets only the unproven
+/// markers for them, never the scopes.
+fn http_proven_identity(
+    door: &HttpDoor,
+    request: &HttpRequest,
+    now: u64,
+) -> Option<identity::Identity> {
+    let identity = http_identity(door, request, now).map(|mut identity| {
+        if !writes_somewhere(&identity) {
+            // Writers only (Brian, 2026-12-05): a read-only session holds no workspace, unless
+            // the person saved some while they could write (ledger #4768, Brian 2026-12-06).
+            // Then they keep the READ of their own partition, and never the save.
+            if has_saved(door, &identity.enrolled.person) {
+                let read = format!(
+                    "{}{}",
+                    crate::workspace_store::READ,
+                    identity.enrolled.person
+                );
+                if !identity.scopes.contains(&read) {
+                    identity.scopes.push(read);
+                }
+            }
+            return identity;
+        }
+        let lapsed = now >= identity.write_expires;
+        for scope in crate::grants::workspace_grants(&identity.enrolled.person) {
+            let held = if lapsed && scope.starts_with(crate::workspace_store::WRITE) {
+                &mut identity.restore
+            } else {
+                &mut identity.scopes
+            };
+            if !held.contains(&scope) {
+                held.push(scope);
+            }
+        }
+        identity
+    });
+    proof_gated(door, request, identity, now)
+}
+
+/// Whether the session's WHOLE grant can change state somewhere: [`identity::Identity::scopes`]
+/// together with [`identity::Identity::restore`], judged by [`identity::split_unproven`] ("is
+/// anything here not a read?"). Only such a session is given its own workspace partition
+/// (writers only, Brian 2026-12-05); a read-only invite gets no workspace grant at all, neither
+/// the save nor the read of its own partition, unless it has saved versions ([`has_saved`],
+/// ledger #4768), when it gets the read alone. A workspace shared with it would arrive through
+/// a separate shared-read grant, which nothing mints yet.
+///
+/// ⚠ `restore` counts: past the write bound, [`identity::Passkeys::identity`] has already moved
+/// a writer's writes there, and judging `scopes` alone would take that writer's own workspace
+/// READ away with them. And ⚠ not [`identity::read_only`]: it wants `read` in the fourth
+/// segment, so it counts read-last reads (`urn:cap:gonk:layers:read`) and kept families
+/// (`urn:cap:net:`) as writes, which [`identity::split_unproven`] does not. The one scope
+/// [`identity::split_unproven`] holds back that changes no state, `urn:cap:kernel:inspect`
+/// (ledger #4731), is an operator's, and no read-only invite grants it.
+fn writes_somewhere(identity: &identity::Identity) -> bool {
+    let all: Vec<String> = identity
+        .scopes
+        .iter()
+        .chain(&identity.restore)
+        .cloned()
+        .collect();
+    !identity::split_unproven(&all).1.is_empty()
+}
+
+/// Whether `person` has saved at least one workspace version in the door's store (ledger
+/// #4768). No store bound: `false`. A store that cannot be read answers `false` too, so a
+/// broken disk takes away a downgraded person's read and never widens anyone's grant.
+fn has_saved(door: &HttpDoor, person: &str) -> bool {
+    door.workspaces
+        .as_ref()
+        .is_some_and(|versions| versions.has_saved(person).unwrap_or(false))
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
@@ -1110,7 +1288,7 @@ pub fn http_scopes(door: &HttpDoor, request: &HttpRequest, now: u64) -> Vec<Stri
     if let Some(marker) = http_refusal(door, request) {
         return vec![marker.to_string()];
     }
-    let identity = http_identity(door, request, now);
+    let identity = http_proven_identity(door, request, now);
     http_scopes_for(door, request, identity.as_ref())
 }
 
@@ -1183,7 +1361,39 @@ fn http_scopes_for(
     if public_listener && is_auth_path(request) {
         scopes.push(PUBLIC_SITE_MARKER.to_string());
     }
+    // ★ Ledger #4543: every capability this door computes says it came over HTTP, so the
+    // passkey resource refuses a session token named in a request BODY, by whatever route the
+    // request reached it (`/auth/{op}`, `/iki/gonk/passkey/{op}`, a `/k` `source` command):
+    // over HTTP the session is the `gonk_session` cookie alone, and a body token would be a
+    // bearer credential that skips the cookie's proof of possession. One marker on every
+    // request, so it splits no cache. No other route reaches that resource (ledger #4594): a
+    // `/k` `sink` command reaches the annotation family and a finding only, and a script runs
+    // in the hub, which binds no passkey resource (it is this door's own), so a plan naming one
+    // is refused at publish and an ad hoc plan's step resolves nothing.
+    // `tests/session_body_routes_4594.rs` holds all four.
+    scopes.push(HTTP_DOOR_MARKER.to_string());
     scopes
+}
+
+/// The marker on every capability the HTTP door computes (ledger #4543): what the passkey
+/// resource reads to refuse a session token in the body of an HTTP request, which only the
+/// owner's Unix socket may name. Under [`crate::admit::DOOR_PREFIX`], so no grant may name it,
+/// and no HTTP caller can drop it.
+pub const HTTP_DOOR_MARKER: &str = "urn:iki:gonk:door:http";
+
+/// Whether `capability` came through the HTTP door ([`HTTP_DOOR_MARKER`]).
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::doors::{over_http, HTTP_DOOR_MARKER};
+/// assert!(over_http(&Capability::scoped([HTTP_DOOR_MARKER])));
+/// assert!(!over_http(&Capability::scoped(["urn:cap:ledger:read:default"])));
+/// assert!(!over_http(&Capability::root()));
+/// ```
+pub fn over_http(capability: &Capability) -> bool {
+    capability
+        .scopes()
+        .is_some_and(|scopes| scopes.iter().any(|s| s == HTTP_DOOR_MARKER))
 }
 
 /// The marker the public listener adds to a request to the passkey resource (`/auth/…`):
@@ -1570,6 +1780,10 @@ fn routes() -> Vec<Route> {
             "urn:iki:gonk:fragment:dashboard-part:uncached",
         ),
         route(
+            "/dashboard/part/headroom",
+            "urn:iki:gonk:fragment:dashboard-part:headroom",
+        ),
+        route(
             "/dashboard/part/disk",
             "urn:iki:gonk:fragment:dashboard-part:disk",
         ),
@@ -1602,6 +1816,26 @@ fn routes() -> Vec<Route> {
         route(crate::dashboard::NOTE_PATH, crate::dashboard::NOTE_IRI),
         route("/l/{ledger}", "urn:iki:gonk:page:ledger:{ledger}"),
         route("/l/{ledger}/items", "urn:iki:gonk:fragment:items:{ledger}"),
+        route(crate::web::rev::PATH, crate::web::rev::TEMPLATE),
+        route(crate::web::rev::INDEX_PATH, crate::web::rev::INDEX_TEMPLATE),
+        route(
+            crate::web::rev::STALLED_PATH,
+            crate::web::rev::STALLED_TEMPLATE,
+        ),
+        route(
+            crate::web::rev::HARNESS_PATH,
+            crate::web::rev::HARNESS_TEMPLATE,
+        ),
+        route(crate::web::rev::VIEWS_PATH, crate::web::rev::VIEWS_TEMPLATE),
+        route(
+            crate::web::rev::BROWSE_PATH,
+            crate::web::rev::BROWSE_TEMPLATE,
+        ),
+        route(
+            crate::layers_view::FEEDS_REV_PATH,
+            crate::layers_view::FEEDS_REV_IRI,
+        ),
+        route(crate::inquiry::REV_PATH, crate::inquiry::REV_IRI),
         route(
             "/l/{ledger}/facet",
             "urn:iki:gonk:fragment:facet:ledger:{ledger}",
@@ -1621,6 +1855,36 @@ fn routes() -> Vec<Route> {
             "urn:iki:gonk:fragment:item:{ledger}:{id}",
         ),
         route("/act", "urn:iki:gonk:act"),
+        // Ledger #4577: a workspace as a page in ikigai-ui's shell (`crate::workspace_page`),
+        // the shell's own artifacts by the paths its template links, and the screen's forms.
+        route(
+            crate::workspace_page::PAGE_PATH,
+            crate::workspace_page::PAGE_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::REGION_PATH,
+            crate::workspace_page::REGION_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::SINK_PATH,
+            crate::workspace_page::SINK_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::VIEW_PATH,
+            crate::workspace_page::VIEW_TEMPLATE,
+        ),
+        route(
+            crate::workspace_page::LENS_PATH,
+            crate::workspace_page::LENS_TEMPLATE,
+        ),
+        route("/ui/tokens.css", ikigai_ui::TOKENS_CSS),
+        route("/ui/shell.js", "urn:iki:ui:shell.js"),
+        route("/ui/htmx", "urn:iki:ui:htmx"),
+        route(
+            "/ui/scene-renderer.js",
+            "urn:iki:gonk:ui:door:artifact:scene-renderer.js",
+        ),
+        route("/ui/base.css", "urn:iki:gonk:ui:door:artifact:base.css"),
         route("/sparql", "urn:iki:gonk:sparql"),
         route("/sparql/results", "urn:iki:gonk:fragment:sparql"),
         route("/render-rules", "urn:iki:gonk:render-rules"),
@@ -1745,7 +2009,7 @@ fn routes() -> Vec<Route> {
 /// It exists for [`crate::render::rehome`]: a stored link at gonk's old origin is rewritten only
 /// when its path is one of these, so a link to anything else on that port is left alone. `tests/doors.rs` holds it to the route table, so a route added there and
 /// forgotten here fails a test rather than leaving its old links pointing at the old port.
-pub const GONK_PATHS: [&str; 27] = [
+pub const GONK_PATHS: [&str; 33] = [
     "/",
     "/l",
     crate::dashboard::PAGE_PATH,
@@ -1761,6 +2025,7 @@ pub const GONK_PATHS: [&str; 27] = [
     "/auth/",
     "/static/",
     "/k",
+    "/rev/",
     "/queue",
     "/browse",
     "/layers",
@@ -1775,6 +2040,12 @@ pub const GONK_PATHS: [&str; 27] = [
     "/script/",
     "/nl/",
     crate::batch::BATCH_PATH,
+    // The workspace page (ledger #4577, [`crate::workspace_page`]) and the shell's artifacts.
+    "/workspace/",
+    "/workspace-region/",
+    "/workspace-sink/",
+    "/lens/",
+    "/ui/",
 ];
 
 /// Whether `path` (no query, no fragment) is one of [`GONK_PATHS`].
@@ -1898,6 +2169,7 @@ mod tests {
             passkeys: None,
             anonymous_sparql_budget_ms: 1_000,
             public_origin: None,
+            workspaces: None,
         };
         let admit = super::http_admit_with(door, Some(log));
         for method in ["GET", "HEAD", "POST", "DELETE"] {

@@ -103,6 +103,7 @@ impl Server {
             toolbox: with_toolbox,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let toolbox = with_toolbox.then(|| Toolbox::at(dist.path().to_path_buf()).unwrap());
         let anonymous = anonymous_http_grants(readable).unwrap();
@@ -121,6 +122,7 @@ impl Server {
             public,
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         let edge = doors::edge_config(door.clone());
         let edge = if with_toolbox {
@@ -229,13 +231,12 @@ impl Server {
         );
         assert_eq!(registered.status, 200, "{registered:?}");
         let c = challenge("login-options");
-        let login = self.post_json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        );
-        assert_eq!(login.status, 200, "{login:?}");
-        let v: serde_json::Value = serde_json::from_slice(&login.body).expect("a JSON session");
-        v["session"].as_str().unwrap().to_string()
+        )
+        .session()
     }
 
     /// A person opening a page by typing its address.

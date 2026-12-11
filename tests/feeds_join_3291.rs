@@ -370,6 +370,7 @@ impl Gonk {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, views);
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), pages));
@@ -380,6 +381,7 @@ impl Gonk {
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
@@ -408,6 +410,9 @@ impl Gonk {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -492,13 +497,12 @@ impl Gonk {
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
         let c = challenge("login-options");
-        json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        )["session"]
-            .as_str()
-            .unwrap()
-            .to_string()
+        )
+        .session()
     }
 }
 

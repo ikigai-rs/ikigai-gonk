@@ -461,6 +461,9 @@ impl Gonk {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        if let Some(proof) = common::proof_line(self.http, method, path, headers) {
+            head.push_str(&proof);
+        }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -534,13 +537,13 @@ impl Gonk {
         );
         assert_eq!(status, 200, "{body}");
         let c = challenge("login-options");
-        let (status, body) = self.json(
+        let answer = common::post_page(
+            self.http,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
         );
-        assert_eq!(status, 200, "{body}");
-        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        assert_eq!(answer.status, 200, "{answer:?}");
+        answer.session()
     }
 
     /// The mechanical route over HTTP: `method path`, `body` as the content, signed in when

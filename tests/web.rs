@@ -174,6 +174,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
@@ -183,6 +184,7 @@ impl Server {
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         let http_for_test = Arc::clone(&http);
         std::thread::spawn(move || {
@@ -215,6 +217,9 @@ impl Server {
         }
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -274,6 +279,23 @@ impl Server {
                 ("Sec-Fetch-Site", "same-origin".to_string()),
             ],
             body,
+        )
+    }
+
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn json_as(&self, path: &str, token: &str) -> Response {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
         )
     }
 }
@@ -1030,10 +1052,16 @@ fn a_browser_gets_html_pages_and_a_readable_404() {
     assert!(
         fragment
             .body
-            .starts_with("<section class='ledger' id='ledger'>"),
+            .starts_with("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>"),
         "a fragment is the section alone, no page around it: {fragment:?}"
     );
-    for asset in ["gonk.css", "gonk.js", "htmx.min.js"] {
+    for asset in [
+        "gonk.css",
+        "gonk.js",
+        "htmx.min.js",
+        "proof.js",
+        "workspace.js",
+    ] {
         let got = server.raw("GET", &format!("/static/{asset}"), &[], "");
         assert_eq!(got.status, 200, "{asset}: {got:?}");
     }
@@ -2351,15 +2379,14 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
         &authenticator.login_body(&c, &server.origin(), 1),
     );
     assert_eq!(login.status, 200, "{login:?}");
-    let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let token = v["session"].as_str().unwrap().to_string();
+    let token = common::session_cookie(&login.head).expect("the token rides in the cookie");
     let replay = server.json(
         "/auth/login",
         &authenticator.login_body(&c, &server.origin(), 2),
     );
     assert_eq!(replay.status, 403, "a challenge answers once: {replay:?}");
 
-    let who = server.json("/auth/session", &token);
+    let who = server.json_as("/auth/session", &token);
     assert_eq!(who.status, 200, "{who:?}");
     assert!(who.body.contains("\"grant\":\"brian\""), "{who:?}");
 
@@ -2396,7 +2423,7 @@ fn a_passkey_identity_adds_its_grant_and_only_its_grant() {
         Some("not-a-session"),
     );
     assert_eq!(forged.status, 403, "{forged:?}");
-    server.json("/auth/logout", &token);
+    server.json_as("/auth/logout", &token);
     let after = server.form(
         &[
             ("_ledger", "default"),
@@ -2551,8 +2578,7 @@ fn sign_in(server: &Server, grant: &str, scopes: &[String]) -> (String, String) 
         &authenticator.login_body(&c, &server.origin(), 1),
     );
     assert_eq!(login.status, 200, "{login:?}");
-    let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let token = v["session"].as_str().unwrap().to_string();
+    let token = common::session_cookie(&login.head).expect("the token rides in the cookie");
     // ★ What the door stamps: the passkey's PERSON (ledger #4305).
     let iri = identity::read_passkeys(&server.layout).unwrap()
         [&URL_SAFE_NO_PAD.encode(&authenticator.id)]
@@ -5639,8 +5665,7 @@ fn two_session_cookies_sign_the_request_in_as_nobody() {
     let c = challenge(&server, "login-options");
     let login = server.json("/auth/login", &other.login_body(&c, &server.origin(), 1));
     assert_eq!(login.status, 200, "{login:?}");
-    let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-    let theirs = v["session"].as_str().unwrap().to_string();
+    let theirs = common::session_cookie(&login.head).expect("the token rides in the cookie");
 
     let session = |cookie: String| {
         server.raw(
@@ -5714,8 +5739,7 @@ fn the_passkey_resource_never_answers_for_another_session_of_the_person() {
         let c = challenge(&server, "login-options");
         let login = server.json("/auth/login", &auth.login_body(&c, &server.origin(), 1));
         assert_eq!(login.status, 200, "{login:?}");
-        let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        common::session_cookie(&login.head).expect("the token rides in the cookie")
     };
     let at_laptop = login(&laptop);
     std::thread::sleep(Duration::from_millis(1100));

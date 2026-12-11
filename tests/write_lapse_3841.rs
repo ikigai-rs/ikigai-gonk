@@ -58,6 +58,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
@@ -67,6 +68,7 @@ impl Server {
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
@@ -92,6 +94,9 @@ impl Server {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
+        }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
@@ -114,6 +119,23 @@ impl Server {
                 ("Sec-Fetch-Site", "same-origin".to_string()),
             ],
             body,
+        )
+    }
+
+    /// A passkey step as the page sends it: the session in the cookie, no body (ledger #4543:
+    /// over HTTP a body names no token).
+    fn json_as(&self, path: &str, token: &str) -> Response {
+        self.raw(
+            "POST",
+            path,
+            &[
+                ("Accept", "application/json".to_string()),
+                ("Content-Type", "application/json".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("{}={token}", identity::SESSION_COOKIE)),
+            ],
+            "",
         )
     }
 
@@ -180,13 +202,12 @@ impl Server {
 
     fn login(&self, authenticator: &Authenticator, count: u32) -> String {
         let c = self.challenge("login-options");
-        let login = self.json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), count),
-        );
-        assert_eq!(login.status, 200, "{login:?}");
-        let v: Value = serde_json::from_str(&login.body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        )
+        .session()
     }
 }
 
@@ -392,7 +413,7 @@ fn no_session_and_a_live_writer_see_no_change() {
     assert_ne!(by_token.status, 200, "{by_token:?}");
 
     // The POST gonk.js makes is unchanged.
-    let posted = server.json("/auth/session", &token);
+    let posted = server.json_as("/auth/session", &token);
     assert_eq!(posted.status, 200, "{posted:?}");
 }
 

@@ -95,6 +95,7 @@ fn http_door(hub: &Arc<Kernel>, config: &std::path::Path) -> Arc<Kernel> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     Arc::new(ikigai_gonk::doors::http_kernel(
         Arc::clone(hub),

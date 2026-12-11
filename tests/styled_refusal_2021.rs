@@ -83,6 +83,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(
             Arc::clone(&hub),
@@ -95,6 +96,7 @@ impl Server {
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             let edge = refusal::install(doors::edge_config(door.clone()), door.clone(), face);
@@ -124,6 +126,9 @@ impl Server {
         }
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -195,13 +200,12 @@ impl Server {
         );
         assert_eq!(enrolled.status, 200, "{enrolled:?}");
         let c = self.challenge("login-options");
-        let login = self.json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        );
-        assert_eq!(login.status, 200, "{login:?}");
-        let v: serde_json::Value = serde_json::from_str(&login.body).unwrap();
-        v["session"].as_str().unwrap().to_string()
+        )
+        .session()
     }
 
     fn challenge(&self, op: &str) -> String {

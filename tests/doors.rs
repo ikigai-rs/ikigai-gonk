@@ -21,13 +21,27 @@ mod ready;
 use futures::executor::block_on;
 use ikigai_core::{ArgRef, Capability, Error, Iri, Kernel, Request, Verb};
 use ikigai_gonk::grants::{grants_for, Authority};
-use ikigai_gonk::{compose, doors, quic};
+use ikigai_gonk::{compose, doors, quic, system};
 use ikigai_resolve::Resolver;
 use ikigai_store::DurableStore;
 
 fn hub() -> Arc<Kernel> {
     Arc::new(compose(
         DurableStore::in_memory().expect("an in-memory store"),
+    ))
+}
+
+fn hub_with_system(dir: &std::path::Path) -> Arc<Kernel> {
+    let store = DurableStore::in_memory().expect("an in-memory store");
+    let system = system::System::new(dir.into(), dir.into(), None, store.time_budget());
+    Arc::new(ikigai_gonk::compose_with(
+        store,
+        None,
+        Vec::new(),
+        vec![Arc::new(system.space())],
+        None,
+        None,
+        None,
     ))
 }
 
@@ -134,6 +148,24 @@ fn the_socket_door_serves_the_hub() {
     );
 }
 
+#[test]
+fn headroom_requires_system_read_at_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("gonk.sock");
+    let path = socket.clone();
+    let door = doors::door_kernel(hub_with_system(dir.path()));
+    std::thread::spawn(move || ikigai_ipc::serve(door, &path));
+    let client = ready::socket(&socket);
+    let read = || request(Verb::Source, system::HEADROOM, &[]);
+    let denied = client.issue_as(read(), &Capability::scoped(["urn:cap:ledger:read:default"]));
+    assert!(matches!(denied, Err(Error::Denied(_))), "{denied:?}");
+    let (answer, _) = client
+        .issue_as(read(), &Capability::scoped([system::CAP_READ]))
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    assert_eq!(json["rows"].as_array().unwrap().len(), 8);
+}
+
 /// A client that MOUNTS the socket door — the shape of every config-home `mount` line, and so
 /// of `ikigai mcp`, the daemon, `ikigai serve` and `ikigai-web` — must never be told it may
 /// cache an answer only the hub can invalidate.
@@ -197,7 +229,11 @@ fn the_quic_door_admits_by_grant_and_refuses_a_stranger() {
         &layout,
         "alpha",
         &alpha.fingerprint,
-        &grants_for("default", Authority::Write).unwrap(),
+        &grants_for("default", Authority::Write)
+            .unwrap()
+            .into_iter()
+            .chain([system::CAP_READ.to_string()])
+            .collect::<Vec<_>>(),
         false,
     )
     .unwrap();
@@ -214,7 +250,10 @@ fn the_quic_door_admits_by_grant_and_refuses_a_stranger() {
     // picks one by bind-and-release (ledger #1300, field guide 9h).
     let udp = ikigai_quic::bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let addr: SocketAddr = udp.local_addr().unwrap();
-    let (door, minter) = (doors::door_kernel(hub()), quic::minter(layout.clone()));
+    let (door, minter) = (
+        doors::quic_kernel_with(hub_with_system(dir.path()), None, layout.clone()),
+        quic::minter(layout.clone()),
+    );
     let server_identity = ikigai_quic::Identity {
         cert_pem: server.cert_pem.clone(),
         key_pem: server.key_pem,
@@ -273,6 +312,19 @@ fn the_quic_door_admits_by_grant_and_refuses_a_stranger() {
             other => panic!("{iri} under a default-ledger grant must be Denied, got {other:?}"),
         }
     }
+
+    let read = || request(Verb::Source, system::HEADROOM, &[("as", "text/plain")]);
+    let denied = client.issue_as(
+        read(),
+        &Capability::scoped(grants_for("default", Authority::Read).unwrap()),
+    );
+    assert!(matches!(denied, Err(Error::Denied(_))), "{denied:?}");
+    let (answer, _) = client
+        .issue_as(read(), &Capability::scoped([system::CAP_READ]))
+        .unwrap();
+    assert!(String::from_utf8(answer.bytes)
+        .unwrap()
+        .contains("Piped restore frame"));
 
     // Trusted by TLS, enrolled nowhere: refused at the connection.
     match ikigai_quic::connect(addr, &identity(&beta), &server.cert_pem) {
@@ -333,6 +385,7 @@ fn the_http_door_grants_its_ledgers_to_loopback_and_nothing_more() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let kernel = Arc::new(doors::http_kernel(hub, ikigai_gonk::web::space(face)));
     let door = doors::HttpDoor {
@@ -342,6 +395,7 @@ fn the_http_door_grants_its_ledgers_to_loopback_and_nothing_more() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let cap = doors::http_cap(door.clone());
     let edge = doors::edge_config(door.clone());
@@ -498,6 +552,7 @@ fn the_public_http_door_cannot_reach_the_backup_family() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let kernel = Arc::new(doors::http_kernel(
         Arc::clone(&hub),
@@ -510,6 +565,7 @@ fn the_public_http_door_cannot_reach_the_backup_family() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
@@ -605,6 +661,7 @@ fn the_http_door_takes_the_librarys_edge_bounds() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     });
     assert_eq!(config.header_timeout, ikigai_web::DEFAULT_HEADER_TIMEOUT);
     assert_eq!(config.body_timeout, ikigai_web::DEFAULT_BODY_TIMEOUT);
@@ -774,6 +831,7 @@ fn every_route_the_http_door_serves_is_a_gonk_path() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     }));
     assert!(!config.routes.routes.is_empty());
     for route in &config.routes.routes {

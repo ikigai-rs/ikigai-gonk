@@ -75,9 +75,19 @@ impl Scratch {
         String::from_utf8(out.stdout).unwrap()
     }
 
+    fn write_config(&self, text: &str) {
+        let config = self.gonk_dir().parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("config.toml"), text).unwrap();
+    }
+
     /// `passkey invite brian`; the invite code.
     fn invite(&self) -> String {
-        let printed = self.run(&[
+        self.invite_with(&[])
+    }
+
+    fn invite_with(&self, extra: &[&str]) -> String {
+        let mut args = vec![
             "passkey",
             "invite",
             "brian",
@@ -85,7 +95,9 @@ impl Scratch {
             "default=delete",
             "--port",
             "1",
-        ]);
+        ];
+        args.extend_from_slice(extra);
+        let printed = self.run(&args);
         let at = printed
             .find("#invite=")
             .unwrap_or_else(|| panic!("no invite link in: {printed}"));
@@ -340,15 +352,96 @@ fn a_passkey_enrolled_over_http_survives_a_restart() {
 
     // And the passkey still signs in, at the new port's origin.
     let c = second.challenge("login-options");
-    let (status, body) = second.json(
+    let token = common::post_page(
+        ([127, 0, 0, 1], second.port).into(),
         "/auth/login",
         &Authenticator::new().login_body(&c, &second.origin(), 1),
+    )
+    .session();
+    let answer = common::post_page_signed_in(
+        ([127, 0, 0, 1], second.port).into(),
+        &token,
+        "/auth/session",
+        "",
     );
-    assert_eq!(status, 200, "{body}");
-    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
-    let (status, who) = second.json("/auth/session", v["session"].as_str().unwrap());
+    let (status, who) = (answer.status, answer.body);
     assert_eq!(status, 200, "{who}");
     assert!(who.contains("\"grant\":\"brian\""), "{who}");
+}
+
+#[test]
+fn cache_settings_reach_the_running_hub_and_its_operator_dashboard() {
+    let scratch = Scratch::new();
+    let invite = scratch.invite_with(&["--scope", ikigai_gonk::operator::CAP_INSPECT]);
+    let auth = Authenticator::new();
+
+    let cache_readout = |server: &Running, counter| {
+        let addr = ([127, 0, 0, 1], server.port).into();
+        let challenge = server.challenge("login-options");
+        let token = common::post_page(
+            addr,
+            "/auth/login",
+            &auth.login_body(&challenge, &server.origin(), counter),
+        )
+        .session();
+        let path = "/dashboard/part/entries";
+        let (_, proof) = common::ProofKey::new().header(addr, &token, "GET", path);
+        let (status, body) = server.request(
+            "GET",
+            path,
+            &[
+                ("Accept", "text/html".to_string()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("Cookie", format!("gonk_session={token}")),
+                ("Gonk-Proof", proof),
+            ],
+            "",
+        );
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+
+    let first = scratch.serve(&["--no-quic", "--no-backup"]);
+    let challenge = first.challenge("register-options");
+    let (status, body) = first.json(
+        "/auth/register",
+        &auth.register_body(&challenge, &invite, &first.origin()),
+    );
+    assert_eq!(status, 200, "{body}");
+    let default = ikigai_core::CacheConfig::default().to_policy().unwrap();
+    let body = cache_readout(&first, 1);
+    assert!(
+        body.contains(&format!("<dt>Policy</dt><dd>{}</dd>", default.describe())),
+        "{body}"
+    );
+    drop(first);
+
+    scratch.write_config(
+        r#"
+gonk.cache.policy = "fifo"
+gonk.cache.max_entries = 123
+gonk.cache.max_bytes = 10485760
+gonk.cache.partition = { prefix = "urn:large:", max_bytes = 4194304, max_entries = 23 }
+"#,
+    );
+    let second = scratch.serve(&["--no-quic", "--no-backup"]);
+    let body = cache_readout(&second, 2);
+    assert!(body.contains("of at most 123</dd>"), "{body}");
+    assert!(body.contains("of at most 10.0 MB</dd>"), "{body}");
+    assert!(
+        body.contains("<dt>Policy</dt><dd>partitioned (urn:large:* fifo (23 entries, 4194304 bytes); rest fifo (100 entries, 6291456 bytes))</dd>"),
+        "{body}"
+    );
+}
+
+#[test]
+fn invalid_cache_settings_refuse_startup_with_the_file_and_line() {
+    let scratch = Scratch::new();
+    scratch.write_config("# A cache override\ngonk.cache.max_bytes = 0\n");
+    let said = scratch.refused(&["--no-quic", "--no-backup"]);
+    assert!(said.contains("gonk.cache.max_bytes on line 2"), "{said}");
+    assert!(said.contains("max_bytes must be at least 1"), "{said}");
+    assert!(said.contains("config.toml"), "{said}");
 }
 
 #[test]
@@ -447,4 +540,40 @@ fn a_certificate_client_beside_a_passkey_opens_both_doors() {
         .and_then(|port| port.parse().ok())
         .unwrap_or_else(|| panic!("a udp 127.0.0.1:<port> quic line: {quic}"));
     assert_ne!(port, 0, "the banner names the bound port: {quic}");
+}
+
+#[test]
+fn the_inquiry_startup_warns_once_only_when_embedding_is_unconfigured() {
+    let scratch = Scratch::new();
+    let certs = scratch.dir.path().join("layer-certs");
+    std::fs::create_dir(&certs).unwrap();
+    for file in ["client.crt", "client.key", "server.crt"] {
+        // The Layers door is lazy, so these files are not used on startup.
+        std::fs::write(certs.join(file), "unused").unwrap();
+    }
+    let base = format!(
+        "gonk.layers.view = \"quic://127.0.0.1:1 {}\"\ngonk.inquiry.owner = \"brian\"\n",
+        certs.display()
+    );
+    let line = "confirmed spam examples are saved without vectors";
+    scratch.write_config(&base);
+    {
+        let running = scratch.serve(&[]);
+        assert_eq!(
+            running.banner.matches(line).count(),
+            1,
+            "{}",
+            running.banner
+        );
+    }
+    scratch.write_config(&format!(
+        "{base}gonk.inquiry.embed.endpoint = \"http://ollama.invalid:11434\"\ngonk.inquiry.embed.model = \"embeddinggemma:latest\"\n"
+    ));
+    let running = scratch.serve(&[]);
+    assert_eq!(
+        running.banner.matches(line).count(),
+        0,
+        "{}",
+        running.banner
+    );
 }

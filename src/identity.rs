@@ -77,9 +77,10 @@
 //! use ([`Passkeys::write_seconds`], [`Passkeys::max_seconds`]):
 //!
 //! - **The write bound**, `issued + min(SESSION_SECONDS, session_max_hours)`: 12 h at most.
-//!   Past it the session's scopes are filtered one by one to those [`read_only`] passes, so it
-//!   can still read but no longer write, claim or comment. A fresh sign-in by the same passkey
-//!   restores the rest ([`Identity::restore`]).
+//!   Past it the session's scopes are filtered one by one to those [`read_only`] passes, plus
+//!   any store time budget (`urn:cap:store:budget:<ms>`, ledger #4810, [`split_past_write`]),
+//!   so it can still read but no longer write, claim or comment. A fresh sign-in by the same
+//!   passkey restores the rest ([`Identity::restore`]).
 //! - **The session's end**, `issued + session_max_hours` (up to
 //!   [`READ_ONLY_SESSION_SECONDS`], 30 days), or the idle bound, whichever comes first. A
 //!   grant with no read scope has nothing left past the write bound, so its session ends there.
@@ -132,12 +133,21 @@
 //!   rewritten whole; a session that ended is gone from it, and its ending is in the segment.
 //!
 //! ★ **The server sets the session cookie, `HttpOnly`** ([#1591](http://localhost:1062/l/default/item/1591)):
-//! `login` and `add-grant` answer through `ikigai_web::with_headers` with a `Set-Cookie`
-//! ([`session_cookie`]), and the HTTP door accepts that header from an endpoint
-//! (`EndpointHeader::SetCookie`, `crate::doors::edge_config_with`). No script on any
-//! `http://localhost:*` page (cookies are scoped by host, not port) can read the token. The page
-//! names no token: `session`, `logout`, `logout-all` and `add-grant` read the passkey from the
-//! capability's principal, which the door derives from the cookie.
+//! `login`, `add-grant` and `reassert` answer through `ikigai_web::with_headers` with a
+//! `Set-Cookie` ([`session_cookie`]), and the HTTP door accepts that header from an endpoint
+//! (`EndpointHeader::SetCookie`, `crate::doors::edge_config_with`). ★ **The cookie is the only
+//! place the token travels** ([#4542](http://localhost:1062/l/default/item/4542)): those
+//! answers' JSON bodies carry `sessionId` (the token's SHA-256, [`session_id`], which names a
+//! session and authorizes nothing) but never the token, so the script that made the request,
+//! any other script on the page, and anything that logs response bodies see no bearer
+//! credential. No script on any `http://localhost:*` page (cookies are scoped by host, not
+//! port) can read the token. The page names no token: `session`, `logout`, `logout-all`,
+//! `add-grant-options`, `add-grant` and `reassert` read the session from the capability's
+//! principal and session key, which the door derives from the cookie. ★ Over HTTP no body
+//! names a token at all (ledger #4543): the passkey resource refuses one there
+//! (`crate::doors::HTTP_DOOR_MARKER`), whatever route the request took, since a body token
+//! would skip the cookie's binding to the browser that signed in. Only the owner's Unix socket
+//! may still name a token in the body of those requests.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
@@ -283,7 +293,8 @@ impl SignedIn<'_> {
 
 /// How long a session may WRITE (anything beyond read) at most, however busy it is and
 /// whatever `gonk.http.session_max_hours` says; also that setting's default. Past it the
-/// session keeps only its read scopes ([`Passkeys::write_seconds`]).
+/// session keeps only its read scopes and its store budget ([`split_past_write`],
+/// [`Passkeys::write_seconds`]).
 pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
 
 /// The longest `gonk.http.session_max_hours` may make a session, which past
@@ -292,9 +303,11 @@ pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
 pub const READ_ONLY_SESSION_SECONDS: u64 = 720 * 60 * 60;
 
 /// Whether every scope in `scopes` only reads (`urn:cap:<family>:read:…`). Anything else —
-/// write, claim, comment, an alias scheme, a token this rule does not know — can write, and
-/// so lapses at [`SESSION_SECONDS`] after the sign-in. An empty list is not read-only: it grants nothing, and
-/// gains nothing from a longer session.
+/// write, claim, comment, an alias scheme, a token this rule does not know — is not a read,
+/// so a grant holding it is not read-only. A store budget (`urn:cap:store:budget:<ms>`) is
+/// not a read here either: it changes no state and outlives the write bound
+/// ([`split_past_write`]), but never makes a session last longer by itself. An empty list is
+/// not read-only: it grants nothing, and gains nothing from a longer session.
 ///
 /// ```
 /// use ikigai_gonk::identity::read_only;
@@ -317,8 +330,8 @@ pub fn read_only(scopes: &[String]) -> bool {
         })
 }
 
-/// `scopes` split into those that only read ([`read_only`], one by one) and the rest: what a
-/// session keeps past its write bound, and what lapses there.
+/// `scopes` split into those that only read ([`read_only`], one by one) and the rest. What a
+/// session keeps past its write bound is [`split_past_write`]: these reads and a store budget.
 ///
 /// ```
 /// use ikigai_gonk::identity::split_reads;
@@ -333,6 +346,85 @@ pub fn split_reads(scopes: &[String]) -> (Vec<String>, Vec<String>) {
         .iter()
         .cloned()
         .partition(|scope| read_only(std::slice::from_ref(scope)))
+}
+
+/// The families an unproven request keeps beside its reads ([`split_unproven`], ledger #4543):
+/// scopes that change no state by themselves. A derivation (`urn:cap:net:`) spends but writes
+/// only through a store or ledger write scope; a script run (`urn:cap:script:run:`) runs under
+/// the caller's capability, so a Sink it composes needs a write scope too; `urn:cap:store:answer:`
+/// sizes an answer. An allowlist: a family added later is held back until someone decides.
+///
+/// ★ **`urn:cap:kernel:inspect` stays out, on purpose** (ledger
+/// [#4731](http://localhost:1062/l/default/item/4731)). It changes nothing, but the Dashboard's
+/// Cache tab it opens shows the NAMES of what other callers have read (`crate::operator` shows
+/// names, never arguments), so a copied session cookie must not see them. Kept out, the tab is
+/// proof-bound: a navigation to it draws its page with a note and no readout, and `web/gonk.js`
+/// asks for its panel and parts with the same proof of possession it signs writes with
+/// (`crate::dashboard::Tab::proof_bound`). A request without the proof is refused it, as before.
+/// A page whose READ needs a scope this list drops is treated the same way, or says why not.
+///
+/// ★ **`urn:cap:store:budget:` is kept** (ledger #4810): `<ms>` lengthens the store time a read
+/// may take. Safe because it changes no state, and only lengthens a read the grant already
+/// allows, inside the caller's share and the store's ceiling. Whatever follows the prefix is
+/// kept, an empty value or `*` or a word (`urn:cap:store:budget:forever`) too, and is inert:
+/// the store gives the base. Without it every
+/// page GET ran at the store's 5 s base and was refused over-budget. Past the write bound it
+/// is kept too ([`split_past_write`]).
+pub const UNPROVEN_KEEPS: [&str; 4] = [
+    "urn:cap:net:",
+    "urn:cap:script:run:",
+    "urn:cap:store:answer:",
+    BUDGET_PREFIX,
+];
+
+/// The scope prefix of a store time budget grant (`urn:cap:store:budget:<ms>`).
+pub const BUDGET_PREFIX: &str = "urn:cap:store:budget:";
+
+/// What a session keeps past its write bound, and what lapses: the reads ([`split_reads`])
+/// and a store budget grant, which changes no state and only lengthens a read. It is NOT a
+/// read for [`read_only`] or [`split_reads`], so it never lengthens a session by itself.
+/// Only the prefix `urn:cap:store:budget:` is kept: `urn:cap:store:budget` and
+/// `urn:cap:store:budgetary:…` lapse. What follows the colon is not looked at, so an empty
+/// value (`urn:cap:store:budget:`), `urn:cap:store:budget:*` and a word
+/// (`urn:cap:store:budget:forever`) are kept too and are inert: the store gives the base.
+///
+/// ```
+/// use ikigai_gonk::identity::split_past_write;
+/// let scopes = ["urn:cap:ledger:read:acme".to_string(),
+///               "urn:cap:store:budget:15000".to_string(),
+///               "urn:cap:ledger:write:acme".to_string()];
+/// let (kept, lapsed) = split_past_write(&scopes);
+/// assert_eq!(kept, ["urn:cap:ledger:read:acme", "urn:cap:store:budget:15000"]);
+/// assert_eq!(lapsed, ["urn:cap:ledger:write:acme"]);
+/// ```
+pub fn split_past_write(scopes: &[String]) -> (Vec<String>, Vec<String>) {
+    scopes.iter().cloned().partition(|scope| {
+        scope.starts_with(BUDGET_PREFIX) || read_only(std::slice::from_ref(scope))
+    })
+}
+
+/// `scopes` split into what a request with no proof of possession keeps — the reads
+/// ([`read_only`]) and [`UNPROVEN_KEEPS`] — and the rest, which can change state.
+///
+/// ```
+/// use ikigai_gonk::identity::split_unproven;
+/// let scopes = ["urn:cap:ledger:read:acme".to_string(),
+///               "urn:cap:net:localhost".to_string(),
+///               "urn:cap:ledger:write:acme".to_string(),
+///               "urn:cap:annotate".to_string()];
+/// let (kept, rest) = split_unproven(&scopes);
+/// assert_eq!(kept, ["urn:cap:ledger:read:acme", "urn:cap:net:localhost"]);
+/// assert_eq!(rest, ["urn:cap:ledger:write:acme", "urn:cap:annotate"]);
+/// ```
+pub fn split_unproven(scopes: &[String]) -> (Vec<String>, Vec<String>) {
+    scopes.iter().cloned().partition(|scope| {
+        read_only(std::slice::from_ref(scope))
+            // gonk's own fixed reads are spelled with `read` LAST (`urn:cap:gonk:layers:read`).
+            || (scope.starts_with("urn:cap:gonk:") && scope.ends_with(":read"))
+            || UNPROVEN_KEEPS
+                .iter()
+                .any(|family| scope.starts_with(family))
+    })
 }
 
 /// How long a session lasts with no request carrying it (the idle bound), when no
@@ -1719,6 +1811,9 @@ pub enum Purpose {
     /// ([`Passkeys::reassert`], ledger #3816): no other ceremony's challenge can be spent on it,
     /// nor it on another.
     Reassert,
+    /// A proof-of-possession nonce ([`Passkeys::proof_nonce`], ledger #4543): spent by one
+    /// signed write, never by a ceremony.
+    Proof,
 }
 
 impl Purpose {
@@ -1729,6 +1824,7 @@ impl Purpose {
             Purpose::Login => b'l',
             Purpose::AddGrant => b'g',
             Purpose::Reassert => b'a',
+            Purpose::Proof => b'p',
         }
     }
 }
@@ -1753,14 +1849,84 @@ struct Session {
     /// The `last_seen` the file holds: a request writes the file only once this is
     /// [`SEEN_WRITE_SECONDS`] behind, so a polling page does not write it every few seconds.
     stored_seen: u64,
+    /// The public half of the browser's NON-extractable WebCrypto ECDSA P-256 key the page made
+    /// at the sign-in (ledger #4543), as its SEC1 point, base64url. Every write this session
+    /// makes is signed by it ([`Passkeys::proven`]). `None` for a session an older gonk wrote:
+    /// it reads, and writes nothing until the passkey re-asserts and binds a key.
+    proof_key: Option<String>,
 }
 
 /// How stale the file's `last_seen` may be before a request writes it again. A restart can
 /// only make the idle bound end a session this much SOONER, never later.
 const SEEN_WRITE_SECONDS: u64 = 60;
 
-/// The `gonk/sessions.json` format version this server writes and reads.
-const SESSIONS_FORMAT: u64 = 1;
+/// The `gonk/sessions.json` format version this server writes and reads. Format 2 (ledger
+/// #4543) adds `proof_key` to a session; a format-1 file is read, backed up to
+/// [`sessions_backup`] once, and rewritten as format 2, its sessions keyless.
+const SESSIONS_FORMAT: u64 = 2;
+
+/// The format-1 `gonk/sessions.json` shape older gonks wrote (and, before #3388, with `grant`).
+const OLDER_SESSIONS_FORMAT: u64 = 1;
+
+/// Where the migration keeps the format-1 `gonk/sessions.json` it replaced.
+pub fn sessions_backup(layout: &Layout) -> std::path::PathBuf {
+    let path = layout.sessions_json();
+    path.with_file_name("sessions.json.format-1.bak")
+}
+
+/// How far a proof's timestamp may be from the server's clock, either way, in seconds.
+pub const PROOF_SKEW_SECONDS: u64 = 120;
+
+/// The request header a page's signed write carries: `<unix seconds>.<nonce>.<signature>`,
+/// the signature base64url of the 64-byte IEEE P1363 `r‖s` WebCrypto makes, over
+/// [`proof_message`].
+pub const PROOF_HEADER: &str = "gonk-proof";
+
+/// What a proof signs: the method, the request path (as sent, up to any `?`), the
+/// timestamp and the door-issued nonce, one per line after a fixed tag.
+///
+/// ```
+/// use ikigai_gonk::identity::proof_message;
+/// assert_eq!(proof_message("POST", "/k", 7, "n"), "gonk-proof-1\nPOST\n/k\n7\nn");
+/// ```
+pub fn proof_message(method: &str, target: &str, timestamp: u64, nonce: &str) -> String {
+    format!("gonk-proof-1\n{method}\n{target}\n{timestamp}\n{nonce}")
+}
+
+/// The `proofKey` a sign-in body carries, checked to be a P-256 SEC1 point (base64url), or
+/// `None` when the body has none (an older page, a socket caller).
+fn proof_key_of(v: &Value) -> Result<Option<String>, String> {
+    match v.get("proofKey") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => {
+            let bytes = URL_SAFE_NO_PAD
+                .decode(text.trim())
+                .map_err(|_| "`proofKey` is not base64url".to_string())?;
+            p256::ecdsa::VerifyingKey::from_sec1_bytes(&bytes)
+                .map_err(|_| "`proofKey` is not a P-256 public key".to_string())?;
+            Ok(Some(URL_SAFE_NO_PAD.encode(&bytes)))
+        }
+        Some(_) => Err("`proofKey` is not a string".to_string()),
+    }
+}
+
+/// Whether `signature` (base64url P1363) by the SEC1 key `key` (base64url) signs `message`.
+fn proof_verifies(key: &str, message: &str, signature: &str) -> bool {
+    use p256::ecdsa::signature::Verifier;
+    let (Ok(key), Ok(sig)) = (
+        URL_SAFE_NO_PAD.decode(key),
+        URL_SAFE_NO_PAD.decode(signature),
+    ) else {
+        return false;
+    };
+    let (Ok(key), Ok(sig)) = (
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(&key),
+        p256::ecdsa::Signature::from_slice(&sig),
+    ) else {
+        return false;
+    };
+    key.verify(message.as_bytes(), &sig).is_ok()
+}
 
 impl Session {
     /// Why this session is over at `now`, or `None` while it is live.
@@ -1815,6 +1981,7 @@ impl State {
                         "issued": s.issued,
                         "last_seen": s.last_seen,
                         "expires": s.expires,
+                        "proof_key": s.proof_key,
                     }),
                 )
             })
@@ -1853,16 +2020,40 @@ fn load_sessions(layout: &Layout, now: u64) -> Option<(HashMap<String, Session>,
             return None;
         }
     };
-    if doc.get("format").and_then(Value::as_u64) != Some(SESSIONS_FORMAT) {
+    let format = doc.get("format").and_then(Value::as_u64);
+    if format != Some(SESSIONS_FORMAT) && format != Some(OLDER_SESSIONS_FORMAT) {
         eprintln!(
             "ikigai-gonk: {} is not format {SESSIONS_FORMAT}; no session restored",
             path.display()
         );
         return None;
     }
+    // ★ Ledger #4543: a file an older gonk wrote has no `proof_key`. It is kept as it was
+    // (once: a backup already there is an earlier run's and stays), and the caller rewrites it
+    // as format 2, atomically ([`quic::write_private`]); its sessions read and write nothing
+    // until their passkey re-asserts. A format-2 file is never backed up again: idempotent.
+    let older = format == Some(OLDER_SESSIONS_FORMAT);
+    if older {
+        let backup = sessions_backup(layout);
+        let kept = backup.exists() || quic::write_private(&backup, &text).is_ok();
+        if !kept {
+            eprintln!(
+                "ikigai-gonk: {} could not be backed up to {}; no session restored",
+                path.display(),
+                backup.display()
+            );
+            return None;
+        }
+        eprintln!(
+            "ikigai-gonk: {} migrated to format {SESSIONS_FORMAT} (backup {}): its sessions \
+             read, and write again once their passkey re-asserts",
+            path.display(),
+            backup.display()
+        );
+    }
     let log_seen = doc.get("log_seen").and_then(Value::as_u64).unwrap_or(0);
     let mut sessions = HashMap::new();
-    let mut dropped = false;
+    let mut dropped = older;
     for (hash, entry) in doc
         .get("sessions")
         .and_then(Value::as_object)
@@ -1910,6 +2101,16 @@ fn load_sessions(layout: &Layout, now: u64) -> Option<(HashMap<String, Session>,
                         expires,
                         last_seen,
                         stored_seen: last_seen,
+                        // A key that is not a P-256 point binds nothing: the session reads.
+                        proof_key: entry
+                            .get("proof_key")
+                            .and_then(Value::as_str)
+                            .filter(|key| {
+                                URL_SAFE_NO_PAD.decode(key).ok().is_some_and(|bytes| {
+                                    p256::ecdsa::VerifyingKey::from_sec1_bytes(&bytes).is_ok()
+                                })
+                            })
+                            .map(str::to_string),
                     },
                 );
             }
@@ -1973,7 +2174,8 @@ pub struct Passkeys {
 pub struct Identity {
     /// The enrollment.
     pub enrolled: Enrolled,
-    /// The grant's scopes, resolved now: only those that read once the write bound has passed.
+    /// The grant's scopes, resolved now: once the write bound has passed, only those that read
+    /// and a store budget ([`split_past_write`]).
     pub scopes: Vec<String>,
     /// When the session ends at the latest (the absolute bound), in seconds since the epoch.
     /// It ends sooner if no request carries it for the idle bound.
@@ -1982,15 +2184,16 @@ pub struct Identity {
     /// later than `expires`.
     pub write_expires: u64,
     /// The grant's scopes the write bound took from `scopes`, which a fresh sign-in by the same
-    /// passkey restores; empty before the write bound, and for a grant that only reads.
+    /// passkey restores; empty before the write bound, and for a grant of reads and a store budget only.
     pub restore: Vec<String>,
 }
 
 impl Identity {
     /// The seconds of write this session has left at `now`: 0 once the write bound has passed,
-    /// and for a session whose scopes only read (a read-only grant, or write lapsed).
+    /// and for a session whose scopes change no state ([`split_past_write`] leaves nothing
+    /// behind: a read-only grant, reads plus a store budget, or write lapsed).
     pub fn write_seconds(&self, now: u64) -> u64 {
-        if split_reads(&self.scopes).1.is_empty() {
+        if split_past_write(&self.scopes).1.is_empty() {
             0
         } else {
             self.write_expires.saturating_sub(now)
@@ -2120,14 +2323,15 @@ impl Passkeys {
 
     /// How long after its sign-in a session may write: [`SESSION_SECONDS`], or the setting if
     /// that is shorter. Absolute, never moved by use; past it the session keeps only its read
-    /// scopes.
+    /// scopes and its store budget ([`split_past_write`]).
     pub fn write_seconds(&self) -> u64 {
         self.max_seconds.min(SESSION_SECONDS)
     }
 
     /// How long a session whose grant holds `scopes` lasts at most: the setting if any scope
     /// only reads ([`read_only`]), since that scope outlives the write bound; otherwise
-    /// [`Passkeys::write_seconds`], where nothing would be left.
+    /// [`Passkeys::write_seconds`], where nothing would be left to read with. A store budget
+    /// outlives the write bound too, but does not count here: alone it reads nothing.
     pub fn lifetime(&self, scopes: &[String]) -> u64 {
         if split_reads(scopes).0.is_empty() {
             self.write_seconds()
@@ -2546,6 +2750,7 @@ impl Passkeys {
 
     fn sign_in(&self, site: &Site, body: &[u8], now: u64) -> Result<(String, Identity), String> {
         let v: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
+        let proof_key = proof_key_of(&v)?;
         let verified = self.verify_assertion(site, &v, Purpose::Login, now)?;
         // Answered only now that a passkey signed it ([`MAX_PENDING`]).
         self.answer_challenge(&verified.challenge, verified.expires, now)?;
@@ -2564,7 +2769,7 @@ impl Passkeys {
             write_passkey(&self.layout, &lock, &enrolled)?;
         }
         drop(lock);
-        self.open_session(enrolled, "login", now)
+        self.open_session(enrolled, "login", proof_key, now)
     }
 
     /// Check a `navigator.credentials.get` answer in `v` (`{challenge, id, authenticatorData,
@@ -2635,6 +2840,7 @@ impl Passkeys {
         &self,
         enrolled: Enrolled,
         op: &'static str,
+        proof_key: Option<String>,
         now: u64,
     ) -> Result<(String, Identity), String> {
         let scopes = scopes_of_all(&self.layout, &enrolled.grants)?;
@@ -2683,6 +2889,7 @@ impl Passkeys {
                 expires,
                 last_seen: now,
                 stored_seen: now,
+                proof_key,
             },
         );
         state.dirty = true;
@@ -2922,7 +3129,10 @@ impl Passkeys {
             ));
         }
         drop(lock);
-        let (token, identity) = self.open_session(current, "add-grant", now)?;
+        let proof_key = serde_json::from_slice::<Value>(body)
+            .map_err(|e| format!("not JSON: {e}"))
+            .and_then(|v| proof_key_of(&v))?;
+        let (token, identity) = self.open_session(current, "add-grant", proof_key, now)?;
         Ok((token, identity, redeemed))
     }
 
@@ -3064,6 +3274,7 @@ impl Passkeys {
     ) -> Result<(String, Identity), String> {
         let v: Value = serde_json::from_slice(body).map_err(|e| format!("not JSON: {e}"))?;
         let field = |name: &str| v.get(name).and_then(Value::as_str);
+        let proof_key = proof_key_of(&v)?;
         let key = self.reassert_target(field("session"), field("sessionId"), door)?;
         let who = self
             .identity_at(key.clone(), now)
@@ -3112,7 +3323,7 @@ impl Passkeys {
                 why: Some("reasserted"),
             },
         );
-        self.open_session(enrolled, "reassert", now)
+        self.open_session(enrolled, "reassert", proof_key, now)
     }
 
     /// End a session. Unknown tokens are not an error: signing out twice is still signed out.
@@ -3255,6 +3466,66 @@ impl Passkeys {
         ended
     }
 
+    /// A fresh nonce for one signed write (ledger #4543): sealed here like a challenge, good
+    /// for [`CHALLENGE_SECONDS`], spent by the first write it proves.
+    pub fn proof_nonce(&self, now: u64) -> Result<String, String> {
+        self.challenge(Purpose::Proof, now)
+    }
+
+    /// Whether `proof` (the [`PROOF_HEADER`] value) proves that the browser holding the session
+    /// `token` made THIS request, `method` to `target`, at `now`: signed by the key the session
+    /// bound at its sign-in, over a timestamp within [`PROOF_SKEW_SECONDS`] and a nonce issued
+    /// here, not yet spent. A proof that verifies spends its nonce, so a replay is refused.
+    /// `false` for a session with no key (an older gonk's), no proof, or any other key's.
+    pub fn proven(
+        &self,
+        token: &str,
+        method: &str,
+        target: &str,
+        proof: Option<&str>,
+        now: u64,
+    ) -> bool {
+        let Some(proof) = proof else {
+            return false;
+        };
+        let mut parts = proof.trim().splitn(3, '.');
+        let (Some(timestamp), Some(nonce), Some(signature)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            return false;
+        };
+        let Ok(timestamp) = timestamp.parse::<u64>() else {
+            return false;
+        };
+        if timestamp.abs_diff(now) > PROOF_SKEW_SECONDS {
+            return false;
+        }
+        let Some(key) = self.state.lock().ok().and_then(|state| {
+            state
+                .sessions
+                .get(&sha256_hex(token.as_bytes()))
+                .and_then(|s| s.proof_key.clone())
+        }) else {
+            return false;
+        };
+        let Ok(expires) = self.check_challenge(nonce, Purpose::Proof, now) else {
+            return false;
+        };
+        let message = proof_message(&method.to_ascii_uppercase(), target, timestamp, nonce);
+        proof_verifies(&key, &message, signature)
+            && self.answer_challenge(nonce, expires, now).is_ok()
+    }
+
+    /// Whether the session `token` names has bound a proof key (ledger #4543).
+    pub fn bound(&self, token: &str) -> bool {
+        self.state.lock().is_ok_and(|state| {
+            state
+                .sessions
+                .get(&sha256_hex(token.as_bytes()))
+                .is_some_and(|s| s.proof_key.is_some())
+        })
+    }
+
     fn identity_at(&self, key: String, now: u64) -> Option<Identity> {
         let (credential_id, issued, expires) = {
             let mut state = self.state.lock().ok()?;
@@ -3319,11 +3590,12 @@ impl Passkeys {
         };
         let scopes = scopes_of_all(&self.layout, &enrolled.grants).ok()?;
         // ★ The grant is re-read NOW, and so are both bounds: past the write bound only the
-        // read scopes are left (ledger #3815), and a grant with none ends there.
+        // read scopes (ledger #3815) and a store budget (ledger #4810) are left, and a grant
+        // with no read scope ends there.
         let expires = expires.min(issued.saturating_add(self.lifetime(&scopes)));
         let write_expires = expires.min(issued.saturating_add(self.write_seconds()));
         let (scopes, restore) = if write_expires <= now {
-            split_reads(&scopes)
+            split_past_write(&scopes)
         } else {
             (scopes, Vec::new())
         };
@@ -3733,6 +4005,7 @@ mod tests {
                 expires: now + rp.lifetime(&scopes),
                 last_seen: now,
                 stored_seen: now,
+                proof_key: None,
             },
         );
         state.dirty = true;
@@ -3825,7 +4098,7 @@ mod tests {
                 .and_then(|mut p| p.remove("cmVhZGVy"));
             match reader {
                 Some(reader) => {
-                    rp.open_session(reader, "login", 1_000).unwrap();
+                    rp.open_session(reader, "login", None, 1_000).unwrap();
                 }
                 None => {
                     session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
@@ -3837,7 +4110,7 @@ mod tests {
             .unwrap()
             .remove("b3duZXI")
             .unwrap();
-        let opened = rp.open_session(owner, "login", 1_010);
+        let opened = rp.open_session(owner, "login", None, 1_010);
         assert!(
             opened.is_ok(),
             "the owner cannot sign in: {}",
@@ -3860,14 +4133,14 @@ mod tests {
         let mut tokens = vec![first];
         for n in 1..MAX_SESSIONS_PER_PASSKEY as u64 {
             tokens.push(
-                rp.open_session(reader.clone(), "login", 1_000 + n)
+                rp.open_session(reader.clone(), "login", None, 1_000 + n)
                     .unwrap()
                     .0,
             );
         }
         let now = 1_000 + MAX_SESSIONS_PER_PASSKEY as u64;
         assert!(tokens.iter().all(|t| rp.identity(t, now).is_some()));
-        let (newest, _) = rp.open_session(reader, "login", now).unwrap();
+        let (newest, _) = rp.open_session(reader, "login", None, now).unwrap();
         assert!(rp.identity(&tokens[0], now).is_none(), "the oldest ended");
         assert!(tokens[1..].iter().all(|t| rp.identity(t, now).is_some()));
         assert!(
@@ -3904,7 +4177,7 @@ mod tests {
         let mut idle = Vec::new();
         for n in 1..MAX_SESSIONS_PER_PASSKEY as u64 {
             idle.push(
-                rp.open_session(reader.clone(), "login", 1_000 + n)
+                rp.open_session(reader.clone(), "login", None, 1_000 + n)
                     .unwrap()
                     .0,
             );
@@ -3912,7 +4185,7 @@ mod tests {
         // The first sign-in is used again; none of the later ones is.
         let now = 1_100;
         assert!(rp.identity(&daily, now).is_some());
-        let (newest, _) = rp.open_session(reader, "login", now + 1).unwrap();
+        let (newest, _) = rp.open_session(reader, "login", None, now + 1).unwrap();
         assert!(
             rp.identity(&daily, now + 1).is_some(),
             "the session signed in first but used just now stays"
@@ -4064,6 +4337,112 @@ mod tests {
         assert!(rp.identity(&fresh, 1_006).is_some());
     }
 
+    #[test]
+    fn a_budget_grant_is_kept_unproven_and_past_the_write_bound() {
+        let budget = "urn:cap:store:budget:15000".to_string();
+        let scopes = vec![
+            "urn:cap:ledger:read:acme".to_string(),
+            "urn:cap:ledger:write:acme".to_string(),
+            budget.clone(),
+        ];
+        let (kept, rest) = split_unproven(&scopes);
+        assert!(
+            kept.contains(&budget),
+            "unproven keeps the budget: {kept:?}"
+        );
+        assert_eq!(rest, ["urn:cap:ledger:write:acme"]);
+        let (kept, rest) = split_past_write(&scopes);
+        assert!(kept.contains(&budget), "{kept:?}");
+        assert_eq!(rest, ["urn:cap:ledger:write:acme"]);
+        // A budget never makes a read-only grant write, nor a session longer by itself.
+        let reader = vec!["urn:cap:ledger:read:acme".to_string(), budget.clone()];
+        assert!(split_past_write(&reader).1.is_empty());
+        assert!(!read_only(&[budget]));
+    }
+
+    /// `BUDGET_PREFIX` is the store's own budget family, `ikigai_store::budget::CAP_BUDGET`,
+    /// without its `*`: a hand copy that drifted would keep a scope the store never reads.
+    #[test]
+    fn the_budget_prefix_is_the_stores_budget_family() {
+        assert_eq!(
+            BUDGET_PREFIX,
+            ikigai_store::budget::CAP_BUDGET.trim_end_matches('*')
+        );
+    }
+
+    /// What the `## Tokens` section of ledger #4810 rests on: a store budget alone never makes a
+    /// session longer. A grant with no read ends at the write bound, with or without a budget or
+    /// a write; a read is what outlasts it.
+    #[test]
+    fn a_budget_never_lengthens_a_session_only_a_read_does() {
+        let passkeys = Passkeys::new(
+            crate::quic::Layout::in_config_home(std::path::Path::new("/nonexistent")),
+            1062,
+        )
+        .with_max_seconds(240 * 3_600);
+        let list = |scopes: &[&str]| scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let write_bound = passkeys.write_seconds();
+        let longest = passkeys.max_seconds();
+        assert!(longest > write_bound);
+        let budget = "urn:cap:store:budget:15000";
+        assert_eq!(
+            passkeys.lifetime(&list(&[budget])),
+            write_bound,
+            "budget alone"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:write:acme", budget])),
+            write_bound,
+            "a write plus a budget"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:read:acme", budget])),
+            longest,
+            "a read plus a budget: the read outlasts the write bound"
+        );
+        assert_eq!(
+            passkeys.lifetime(&list(&["urn:cap:ledger:read:acme"])),
+            longest,
+            "the read alone, as with the budget"
+        );
+    }
+
+    /// Only `urn:cap:store:budget:` followed by something is kept: a longer family name and
+    /// the bare family are held back by both splits. A value that is not a number is kept and
+    /// is inert, since the store ignores a budget it cannot parse.
+    #[test]
+    fn only_the_budget_family_itself_is_kept() {
+        for held in ["urn:cap:store:budgetary:1", "urn:cap:store:budget"] {
+            let scopes = vec!["urn:cap:ledger:read:acme".to_string(), held.to_string()];
+            assert_eq!(
+                split_unproven(&scopes).1,
+                [held],
+                "unproven holds back {held}"
+            );
+            assert_eq!(
+                split_past_write(&scopes).1,
+                [held],
+                "past write lapses {held}"
+            );
+        }
+        let base = std::time::Duration::from_secs(5);
+        let budget = ikigai_store::budget::TimeBudget::new(base);
+        for inert in [
+            "urn:cap:store:budget:forever",
+            "urn:cap:store:budget:",
+            "urn:cap:store:budget:*",
+        ] {
+            let scopes = vec!["urn:cap:ledger:read:acme".to_string(), inert.to_string()];
+            assert!(split_unproven(&scopes).1.is_empty(), "{inert} is kept");
+            assert!(split_past_write(&scopes).1.is_empty(), "{inert} is kept");
+            assert_eq!(
+                budget.for_capability(&ikigai_core::Capability::scoped(scopes)),
+                base,
+                "the store gives the base for {inert}"
+            );
+        }
+    }
+
     /// ★ `gonk.http.session_max_hours = 240` (ledger #3229): a read-only grant's session runs
     /// past 12 h, to 240 h, across a restart, and never had write to lose; a write grant's
     /// session under the same setting only reads past 12 h (ledger #3815); and so does a
@@ -4188,7 +4567,7 @@ mod tests {
         let writer = session_as(&rp, "d3JpdGU", "writer", Authority::Write, 1_000);
         let reader = session_as(&rp, "cmVhZA", "reader", Authority::Read, 1_000);
         let answer = |token: &str, now: u64| {
-            crate::web::session_answer(&rp.identity(token, now).unwrap(), now)
+            crate::web::session_answer(&rp.identity(token, now).unwrap(), &rp.labels(), now)
         };
         let end = 1_000 + 240 * 3_600;
         let write = 1_000 + SESSION_SECONDS;
@@ -4222,6 +4601,37 @@ mod tests {
         assert_eq!(never["writeSeconds"], 0, "{never}");
         assert_eq!(never["restore"], json!([]), "{never}");
         assert_eq!(never["seconds"], end - 1_060);
+    }
+
+    /// ★ Ledger #4745: the session answer names its passkey's person as `{ iri, label }`, the
+    /// label being the person's as an authored item shows it, or the IRI's id when no label is
+    /// known; a passkey that names no person answers no `person` at all, never a null.
+    #[test]
+    fn the_session_answer_names_the_person_or_omits_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let rp = Passkeys::new_at(Layout::in_config_home(dir.path()), 1060, 1_000);
+        let token = session_as(&rp, "d3JpdGU", "writer", Authority::Write, 1_000);
+        let mut who = rp.identity(&token, 1_000).unwrap();
+        let iri = who.enrolled.person.clone();
+        let labels = rp.labels();
+        let answer = crate::web::session_answer(&who, &labels, 1_000);
+        assert_eq!(
+            answer["person"],
+            json!({ "iri": iri, "label": labels[&iri] }),
+            "{answer}"
+        );
+        assert_eq!(answer["label"], "d3JpdGU", "the passkey's own label stays");
+
+        let unread = crate::web::session_answer(&who, &BTreeMap::new(), 1_000);
+        assert_eq!(
+            unread["person"]["label"],
+            person_id(&iri).unwrap(),
+            "{unread}"
+        );
+
+        who.enrolled.person = String::new();
+        let none = crate::web::session_answer(&who, &labels, 1_000);
+        assert!(none.get("person").is_none(), "{none}");
     }
 
     /// ★ A grant with no read scope has nothing left past the write bound (ledger #3815): its

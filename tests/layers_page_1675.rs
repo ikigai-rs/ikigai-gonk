@@ -387,6 +387,7 @@ impl Gonk {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view);
         let (http, page_space) =
@@ -400,6 +401,7 @@ impl Gonk {
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             runtime.block_on(ikigai_web::serve_with_listener(
@@ -457,14 +459,14 @@ impl Gonk {
             "/auth/register",
             &authenticator.register_body(&c, &invite, &self.origin()),
         );
+        // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
         let c = challenge("login-options");
-        json(
+        common::post_page(
+            self.addr,
             "/auth/login",
             &authenticator.login_body(&c, &self.origin(), 1),
-        )["session"]
-            .as_str()
-            .unwrap()
-            .to_string()
+        )
+        .session()
     }
 
     /// A person opening a page, signed in with `session`.
@@ -509,6 +511,9 @@ impl Gonk {
         );
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1754,7 +1759,8 @@ fn the_layers_overview_poll_does_not_read_a_bad_seen_count_as_zero() {
 #[test]
 fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
     let host = Host::open();
-    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), tokens());
+    let view = view_as(&host, "brian", None);
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
     let first = host.message("bobby", "talk", "A message to reply to");
     let id = first.rsplit(':').next().unwrap();
     let req = Request::new(
@@ -1766,6 +1772,16 @@ fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
     let ordinary = gonk.page("/layers/talk");
     assert_eq!(ordinary.status, 200, "{ordinary:?}");
     assert!(ordinary.body.contains("id='say'"), "{ordinary:?}");
+    // The reply form names its target only once the follower has read it (the page above
+    // started the follower); asking at once raced it on a loaded CI runner.
+    assert!(
+        eventually(Duration::from_secs(20), || view
+            .snapshot()
+            .layers
+            .get("talk")
+            .is_some_and(|l| l.entries.iter().any(|e| e.iri == first))),
+        "the follower reads the new message"
+    );
     let reply = gonk.page(&format!("/layers/talk?reply={id}"));
     assert_eq!(reply.status, 200, "{reply:?}");
     assert!(reply.body.contains(&first), "{reply:?}");
@@ -1792,4 +1808,56 @@ fn layers_pages_refuse_unreadable_reply_and_poll_arguments() {
             );
         }
     }
+}
+
+/// A page load carries no proof (ledger #4543), so a passkey's say scope reaches the Layers page
+/// only as its unproven marker. The page must still OFFER the form on it: a signed-in person
+/// whose grant includes `say` was told "Your passkey's grant doesn't include posting here"
+/// on every layer (2026-12-04), because the page asked `allows(CAP_SAY)` of an unsigned GET.
+#[test]
+fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
+    let host = Host::open();
+    host.message("bobby", "talk", "hello");
+    let ledger_grants =
+        ikigai_gonk::grants::anonymous_http_grants(&["default".to_string()]).unwrap();
+    let gonk = Gonk::start(Some(view_as(&host, "brian", None)), ledger_grants);
+    let ledger_only =
+        ikigai_gonk::grants::grants_for("default", ikigai_gonk::grants::Authority::Write).unwrap();
+
+    // A grant with read and say: the form, and no sentence saying the grant lacks it.
+    let mut poster = ledger_only.clone();
+    poster.push(CAP_READ.to_string());
+    poster.push(CAP_SAY.to_string());
+    let with = gonk.sign_in("layers-poster", &poster);
+    assert!(
+        eventually(Duration::from_secs(10), || {
+            gonk.page_as("/layers/talk", &with)
+                .body
+                .contains("id='say'")
+        }),
+        "a holder of say is offered the form on a page load with no proof"
+    );
+    // The sentence is HTML-escaped (`doesn&apos;t`), so the needle starts after the apostrophe.
+    let page = gonk.page_as("/layers/talk", &with);
+    assert!(
+        !page
+            .body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
+
+    // A grant that reads but cannot say: no form, and the sentence names the missing scope.
+    let mut reader = ledger_only;
+    reader.push(CAP_READ.to_string());
+    let without = gonk.sign_in("layers-reader-only", &reader);
+    let page = gonk.page_as("/layers/talk", &without);
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(!page.body.contains("id='say'"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("include posting here (urn:cap:gonk:layers:say)"),
+        "{}",
+        page.body
+    );
 }

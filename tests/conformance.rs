@@ -68,7 +68,19 @@ const STORE_IDS: [&str; 16] = [
     "store-load",
 ];
 
-const LEDGER_IDS: [&str; 35] = [
+const LEDGER_IDS: [&str; 43] = [
+    // ikigai-ledger 0.27.6, additive: the declared close condition (ledger #4825), its `met`
+    // question, the acknowledgment Sink and the evidence-kind read.
+    "ledger-acknowledgment",
+    "ledger-condition",
+    "ledger-condition-met",
+    "ledger-evidence-kind",
+    // ikigai-ledger 0.26.x to 0.27.1, additive: the wait and offers reads, the transition action
+    // and the sweep-replays read now served here (moved to ikigai-core 0.5.7, ledger #4677).
+    "ledger-offers",
+    "ledger-sweep-replays",
+    "ledger-transition",
+    "ledger-wait",
     "alias",
     "alias-scheme",
     "ledger-append",
@@ -365,7 +377,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 58] = [
+const WEB_IDS: [&str; 65] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",
@@ -400,6 +412,13 @@ const WEB_IDS: [&str; 58] = [
     "gonk-page-ledger",
     "gonk-fragment-items",
     "gonk-fragment-facet",
+    // A ledger's revision token, polled by its pages (ledger #4682).
+    "gonk-fragment-rev",
+    "gonk-fragment-rev-browse",
+    "gonk-fragment-rev-ledgers",
+    "gonk-fragment-rev-harness",
+    "gonk-fragment-rev-stalled",
+    "gonk-fragment-rev-views",
     "gonk-page-item",
     "gonk-fragment-item",
     "gonk-page-doctor",
@@ -432,12 +451,24 @@ const WEB_IDS: [&str; 58] = [
     "gonk-lens-gonk-item-query",
     "gonk-lens-gonk-dashboard",
     "gonk-lens-gonk-dashboard-query",
+    // The workspace store, every version kept (ledger #3960).
+    "gonk-workspace-store",
 ];
 
 /// `ikigai_ui::space()` in the HTTP door (ledger #2834): the shared UI artifacts, inherited like
 /// the store's and the ledger's, and walked by `ikigai-ui`'s own suite.
 // 0.4.1 adds the family-aware chooser resolver (ledger #2902).
-const UI_IDS: [&str; 8] = [
+const UI_IDS: [&str; 15] = [
+    // The workspace page (ledger #4577): the routed endpoints of `workspace_page::DOOR`, the
+    // only names of its level the door lists (the rest resolve only from inside the level, and
+    // `tests/workspace_page_4577.rs` asks for each from outside).
+    "gonk-workspace-artifact-css",
+    "gonk-workspace-artifact-js",
+    "gonk-workspace-lens",
+    "gonk-workspace-page",
+    "gonk-workspace-region",
+    "gonk-workspace-sink",
+    "gonk-workspace-view",
     "ui-chooser",
     "ui-htmx",
     "ui-shell-js",
@@ -475,6 +506,27 @@ fn live_session(config: &std::path::Path) -> String {
     token
 }
 
+/// The probe person's workspace the walk reads and saves (ledger #3960): the `rest` binding's
+/// example, `urn:person:probe:name:probe`.
+const PROBE_WORKSPACE: &str = "urn:iki:ui:workspace:person:urn:person:probe:name:probe";
+
+/// A workspace atom `ikigai_ui::workspace::validate` accepts.
+const PROBE_ATOM: &str = r#"{"label":"Probe","layout":{"pane":"item"},"panes":{"item":{"label":"Item","content":"lens:gonk-item:resource:urn:iki:ledger:default:item:1"}}}"#;
+
+/// An in-memory workspace store holding version 1 of [`PROBE_WORKSPACE`].
+fn probe_workspaces() -> ikigai_gonk::workspace_store::Versions {
+    let versions = ikigai_gonk::workspace_store::Versions::in_memory();
+    versions
+        .save(
+            PROBE_WORKSPACE,
+            PROBE_ATOM.as_bytes(),
+            chrono::Utc::now(),
+            None,
+        )
+        .expect("the probe atom is a workspace");
+    versions
+}
+
 fn http_door(hub: Arc<Kernel>, config: &std::path::Path) -> Kernel {
     http_door_with_space(hub, config).0
 }
@@ -499,6 +551,9 @@ fn http_door_with_space(hub: Arc<Kernel>, config: &std::path::Path) -> (Kernel, 
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        // Bound here so the walk checks the workspace store (ledger #3960), with one version
+        // of the probe's workspace already saved for its Source to read.
+        workspaces: Some(probe_workspaces()),
     });
     doors::http_kernel_serving_with_space(hub, ikigai_gonk::web::space(face), Vec::new(), None)
 }
@@ -666,6 +721,17 @@ fn the_http_door_conforms() {
              resolves it where roots exist",
         )
         .opt_out_check(
+            "gonk-page-dashboard-cache",
+            Check::Enforced,
+            "the gate is `urn:cap:kernel:inspect` held OR held back behind the door's unproven \
+             marker (ledger #4731): the scope is proof-bound, and a browser's navigation carries \
+             no proof, so the page answers it with a note and no readout and its panel and parts \
+             declare and enforce the scope. Declared, the kernel would refuse the navigation \
+             before the page could say what it needs. \
+             `tests/dashboard_operator_2972.rs::each_new_resource_declares_and_enforces_its_capability` \
+             checks the gate",
+        )
+        .opt_out_check(
             "gonk-root-description",
             Check::Enforced,
             "the gate is `urn:cap:browse:read:{root}`, a capability keyed by the binding, which an \
@@ -791,6 +857,24 @@ fn the_http_door_conforms() {
         // With no session cookie it answers `{}`, the shell's "nothing changes". A binding
         // names the ENTRY for every verb, so the Sink walk is at `session` too: it is given a
         // live session's token, minted before the door opened, and answers that session.
+        // The workspace store (ledger #3960): its Source reads the probe's version 1, saved
+        // before the door opened; its Sink saves a real atom, which the suite's generic `x` is
+        // not. Each is given the probe person's own grant, the one the door gives a session.
+        .fixture(
+            Fixture::new("gonk-workspace-store", Verb::Source)
+                .binding("rest", "urn:person:probe:name:probe")
+                .capability(Capability::scoped(
+                    ikigai_gonk::grants::workspace_grants("urn:person:probe"),
+                )),
+        )
+        .fixture(
+            Fixture::new("gonk-workspace-store", Verb::Sink)
+                .binding("rest", "urn:person:probe:name:probe")
+                .arg("content", PROBE_ATOM)
+                .capability(Capability::scoped(
+                    ikigai_gonk::grants::workspace_grants("urn:person:probe"),
+                )),
+        )
         .fixture(Fixture::new("gonk-passkey", Verb::Source).binding("op", "session"))
         .fixture(
             Fixture::new("gonk-passkey", Verb::Sink)

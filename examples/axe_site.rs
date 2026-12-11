@@ -31,10 +31,11 @@ mod inquiry_host;
 #[path = "../tests/kinds_host/mod.rs"]
 mod kinds_host;
 
-const PAGES: [(&str, &str); 43] = [
+const PAGES: [(&str, &str); 44] = [
     ("home.html", "/"),
     ("ledgers.html", "/l"),
     ("dashboard.html", "/dashboard"),
+    ("dashboard-system.html", "/dashboard/system"),
     // Ledger #3717: the Stalled claims tab.
     ("dashboard-stalled.html", "/dashboard/stalled"),
     ("ledger.html", "/l/default"),
@@ -148,12 +149,14 @@ const PAGES: [(&str, &str); 43] = [
     ),
 ];
 
-const FILES: [(&str, &str); 6] = [
+const FILES: [(&str, &str); 7] = [
     ("static/tokens.css", "text/css"),
     ("static/gonk.css", "text/css"),
     ("static/gonk-frame.css", "text/css"),
     ("static/shell.js", "text/javascript"),
     ("static/htmx.min.js", "text/javascript"),
+    // The proof client gonk.js uses, loaded before it (ledger #4577).
+    ("static/proof.js", "text/javascript"),
     ("static/gonk.js", "text/javascript"),
 ];
 
@@ -316,6 +319,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
     let http = Arc::new(doors::http_kernel_serving(
@@ -331,6 +335,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let edge = doors::edge_config(door.clone());
     std::thread::spawn(move || {
@@ -384,6 +389,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel_serving(
@@ -403,6 +409,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let edge = doors::edge_config(door.clone());
     std::thread::spawn(move || {
@@ -466,6 +473,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let down = ikigai_core::FnEndpoint::new("down", |_| {
         Err(ikigai_core::Error::Unavailable(
@@ -483,6 +491,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let edge = ikigai_gonk::refusal::install(doors::edge_config(door.clone()), door.clone(), face);
     std::thread::spawn(move || {
@@ -630,17 +639,49 @@ fn main() {
         file: None,
         browse: true,
     }];
+    // Headroom's states and trend are in the actual System page axe checks.
+    let backups = config.path().join("backups");
+    std::fs::create_dir(&backups).unwrap();
+    let now = chrono::Utc::now();
+    for (day, size_mib) in [(0, 54), (1, 57), (2, 60)] {
+        let taken = now - chrono::Duration::days(2 - day);
+        let name = format!("gonk-store-{}.nq.gz", taken.format("%Y-%m-%dT%H%M%SZ"));
+        std::fs::File::create(backups.join(&name))
+            .unwrap()
+            .set_len(size_mib * (1 << 20))
+            .unwrap();
+        std::fs::write(
+            backups.join(format!("{name}.meta.json")),
+            serde_json::json!({
+                "taken_at_ms": taken.timestamp_millis(),
+                "quads": 8_000_000 + day,
+                "nquads_bytes": 950_000_000 + day * 10_000_000,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let system = ikigai_gonk::system::System::new(
+        config.path().to_path_buf(),
+        backups,
+        None,
+        store.time_budget(),
+    );
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(compose_serving(
         store,
         Some(Arc::new(browsed.space)),
         Vec::new(),
-        vec![Arc::new(git_object::space("configured", &repositories))],
+        vec![
+            Arc::new(git_object::space("configured", &repositories)),
+            Arc::new(system.space()),
+        ],
         None,
         None,
         None,
         Some(&views),
     ));
+    system.attach(&hub);
     views.start(&hub, Capability::root()).unwrap();
     let saved = ikigai_gonk::views_page::declaration(
         &[ikigai_gonk::views_page::Rule {
@@ -924,6 +965,8 @@ fn main() {
         faces: vec!["demo".to_string(), "intake".to_string()],
         // The inquiry client's header link, for the fixture's anonymous holder of its token.
         inquiry: Some(inquiry_host::OWNER.to_string()),
+        // Ledger #4577: a workspace to draw as a page (`workspace.html` below), in memory.
+        workspaces: Some(ikigai_gonk::workspace_store::Versions::in_memory()),
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [
@@ -983,6 +1026,8 @@ fn main() {
             ikigai_gonk::views::write_grant(),
             "urn:cap:exec:read:git".to_string(),
             "urn:cap:browse:read:fixture".to_string(),
+            // The fixture alone gives the anonymous viewer the operator readout.
+            ikigai_gonk::system::CAP_READ.to_string(),
         ])
         // ⚠ The fixture: the real server mints the inquiry tokens for NO anonymous caller.
         .chain(
@@ -998,8 +1043,10 @@ fn main() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     let edge = doors::edge_config(door.clone());
+    let drawn = (Arc::clone(&http), door.anonymous.clone());
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(
             http,
@@ -1078,6 +1125,19 @@ fn main() {
         assert_eq!(status, 200, "{path}");
         bodies.push((name.to_string(), "text/html; charset=utf-8", body));
     }
+    let (status, headroom) = get(addr, "/dashboard/part/headroom");
+    assert_eq!(status, 200, "live headroom fixture");
+    let headroom_text = std::str::from_utf8(&headroom).unwrap();
+    assert!(headroom_text.contains("act now (93.8%)"), "{headroom_text}");
+    assert!(
+        headroom_text.contains("estimate from 3 backups"),
+        "{headroom_text}"
+    );
+    bodies.push((
+        "dashboard/part/headroom".into(),
+        "text/html; charset=utf-8",
+        headroom,
+    ));
     for (name, media) in FILES {
         let (status, body) = get(addr, &format!("/{name}"));
         assert_eq!(status, 200, "/{name}");
@@ -1097,6 +1157,29 @@ fn main() {
         "text/html; charset=utf-8",
         framed,
     ));
+    // Ledger #4577: a workspace as a page, as a signed-in person's browser shows it once
+    // `web/workspace.js` has fetched it signed (a static site has no sign-in: the fixture's
+    // root capability only saves the workspace, and the page is drawn under the owner's scoped
+    // workspace read, the anonymous grants plus `urn:cap:ui:workspace:read:person:urn:person:axe`;
+    // the shell over the workspace, its panes the contact lenses), with the shell's artifacts at
+    // the paths it links them.
+    bodies.push((
+        "workspace.html".to_string(),
+        "text/html; charset=utf-8",
+        workspace_page(&drawn.0, &drawn.1),
+    ));
+    for (name, media) in [
+        ("ui/base.css", "text/css"),
+        ("ui/scene-renderer.js", "text/javascript"),
+        ("ui/tokens.css", "text/css"),
+        ("ui/shell.js", "text/javascript"),
+        ("ui/htmx", "text/javascript"),
+        ("static/workspace.js", "text/javascript"),
+    ] {
+        let (status, body) = get(addr, &format!("/{name}"));
+        assert_eq!(status, 200, "/{name}");
+        bodies.push((name.to_string(), media, body));
+    }
     // A browser asks for one on every first load; the checker fails on a 404 in the console.
     bodies.push(("favicon.ico".to_string(), "image/x-icon", Vec::new()));
     // Ledger #3841: every page names its session answer, and the shell reads it on load. The
@@ -1112,4 +1195,40 @@ fn main() {
         .collect();
     ikigai_ui::testkit::site::write(&out, &files).expect("the site");
     println!("{} pages in {}", PAGES.len(), out.display());
+}
+
+/// The workspace page (ledger #4577) for a workspace saved in the fixture's store: the page
+/// `GET /workspace/{+iri}` answers its owner's signed read, drawn under the fixture's anonymous
+/// grant and the owner's workspace read (`urn:cap:ui:workspace:read:person:{owner}`). Like a
+/// person's session, it holds no read of the example graph, so the panes say that it is withheld.
+fn workspace_page(http: &Kernel, anonymous: &[String]) -> Vec<u8> {
+    let ws = "urn:iki:ui:workspace:person:urn:person:axe:name:desk";
+    let atom = r#"{"label":"Axe desk","layout":{"split":"row","children":[{"share":400,"pane":"a"},{"share":600,"pane":"b"}]},"panes":{"a":{"label":"First pane","content":"lens:contact-graph:resource:urn:iki:ui:example:graph:contact"},"b":{"label":"Second pane","content":"lens:contact-list:resource:urn:iki:ui:example:graph:contact"}}}"#;
+    block_on(
+        http.issue(
+            Request::new(Verb::Sink, Iri::parse(ws).expect("an IRI"))
+                .with_arg("content", ArgRef::Inline(atom.as_bytes().to_vec())),
+            &Capability::root(),
+        ),
+    )
+    .expect("the workspace saves");
+    let owner = Capability::scoped(anonymous.iter().cloned().chain([format!(
+        "{}urn:person:axe",
+        ikigai_gonk::workspace_store::READ
+    )]));
+    let page = block_on(http.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse(format!("urn:iki:gonk:ui:door:page:workspace:{ws}")).expect("an IRI"),
+        ),
+        &owner,
+    ))
+    .expect("the workspace page");
+    let html = page.bytes.to_vec();
+    let text = String::from_utf8_lossy(&html);
+    assert!(
+        text.contains("Second pane") && !text.contains("data-workspace-pending"),
+        "the workspace drawn, not the note: {text}"
+    );
+    html
 }

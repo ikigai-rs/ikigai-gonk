@@ -42,13 +42,14 @@
 //! # ★ The client's door is the Layers page's, and nothing else in gonk can use it
 //!
 //! The client holds no authority of its own: each view and action works by sub-requests to
-//! `urn:layer:{layer}:…`. Those resolve in a kernel of this module's own, whose only other space
+//! `urn:layer:{layer}:…`. Those resolve in a kernel of this module's own, whose layer space
 //! is `DoorSpace` over the Layers page's confined door ([`crate::layers_view::confined`]), so
 //! they reach the configured identity's door and nowhere else. That kernel is mounted into
 //! nothing: no `urn:layer:` name resolves through gonk's hub from the socket, QUIC, a script or
 //! the model, and neither do the client's `urn:iki:inquiry:` names. A write leaves only when
 //! `urn:layers:me` says the identity is a PERSON (`PersonWrites`), so what an action writes is
-//! stamped as that person, never as this server.
+//! stamped as that person, never as this server. An optional Ollama source is bound only
+//! in the private kernel for Confirm as spam.
 //!
 //! # ★ Who may use it: a signed-in passkey holding the owner's inquiry tokens
 //!
@@ -71,15 +72,18 @@ use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ArgRef, Bindings, Capability, Description, Endpoint, EndpointSpace, Error, Expiry, Fallback,
-    Invocation, Iri, Kernel, Representation, Request, Resolution, Resolved, Result, Scope, Space,
-    SystemClock, UriTemplate, Verb,
+    ArgRef, Bindings, Capability, Description, Endpoint, EndpointSpace, Error, Exact, Expiry,
+    Fallback, Invocation, Iri, Kernel, Representation, Request, Resolution, Resolved, Result,
+    Scope, Space, SystemClock, UriTemplate, Verb,
 };
 use ikigai_inquiry::{Action, Layers, Mount, View};
 
 use crate::layer::Door;
 use crate::render::{self, envelope};
 use crate::web::{self, Web};
+
+mod embed;
+pub use embed::{EmbedConfig, Embedder, EMBED_ENDPOINT_KEY, EMBED_MODEL_KEY};
 
 /// The config key.
 pub const KEY: &str = "gonk.inquiry.owner";
@@ -376,7 +380,16 @@ impl Endpoint for DoorCall {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let door = Arc::clone(&self.0);
         let request = inv.request.clone();
-        let answer = crate::layers_view::off_thread(move || door.call(request)).await??;
+        let answer = crate::layers_view::off_thread(move || door.call(request))
+            .await?
+            .map_err(|error| {
+                // A layer reply must never impersonate the local pre-write fallback signal.
+                if embed::is_failure(&error) {
+                    Error::Endpoint(error.to_string())
+                } else {
+                    error
+                }
+            })?;
         // A layer changes under every action: nothing it answers is kept, here or upstream.
         Ok(answer.with_expiry(Expiry::Always))
     }
@@ -439,8 +452,11 @@ impl Door for PersonWrites {
 /// actions posting under that view's base) over the same confined door.
 pub struct Inquiry {
     owner: String,
+    /// The five layers' names, for the pages' revision token (ledger #4682).
+    layers: Vec<String>,
     pending: Kernel,
     spam: Kernel,
+    confirm_with_embedding: Option<Kernel>,
 }
 
 impl Inquiry {
@@ -457,6 +473,20 @@ impl Inquiry {
         layers: Option<Layers>,
         door: Arc<dyn Door>,
     ) -> std::result::Result<Arc<Inquiry>, String> {
+        Self::new_with_embedder(owner, layers, door, None)
+    }
+
+    /// Like [`Self::new`], with an optional model and private embedding source for Confirm as spam.
+    ///
+    /// # Errors
+    ///
+    /// The same owner and layer name errors as [`Self::new`].
+    pub fn new_with_embedder(
+        owner: &str,
+        layers: Option<Layers>,
+        door: Arc<dyn Door>,
+        embedding: Option<(String, Arc<dyn Embedder>)>,
+    ) -> std::result::Result<Arc<Inquiry>, String> {
         Layers::for_owner(owner).map_err(|e| format!("{KEY} `{owner}`: {e}"))?;
         let layers = match layers {
             Some(layers) => layers.checked().map_err(|e| format!("{LAYERS_KEY}: {e}"))?,
@@ -466,20 +496,46 @@ impl Inquiry {
             door,
             person: OnceLock::new(),
         }));
-        let kernel = |view: View| {
-            let client = ikigai_inquiry::space(
+        let kernel = |mount, extra: Option<EndpointSpace>| {
+            let mut spaces: Vec<Arc<dyn Space>> = vec![
+                Arc::new(ikigai_inquiry::space(mount)),
+                Arc::new(DoorSpace(Arc::clone(&door))),
+            ];
+            if let Some(extra) = extra {
+                spaces.push(Arc::new(extra));
+            }
+            Kernel::new(Arc::new(Fallback::new(spaces))).with_clock(Arc::new(SystemClock))
+        };
+        let view_kernel = |view| {
+            kernel(
                 Mount::new(layers.clone())
                     .views([view])
                     .action_base(action_base(view)),
-            );
-            let spaces: Vec<Arc<dyn Space>> =
-                vec![Arc::new(client), Arc::new(DoorSpace(Arc::clone(&door)))];
-            Kernel::new(Arc::new(Fallback::new(spaces))).with_clock(Arc::new(SystemClock))
+                None,
+            )
         };
+        let confirm_with_embedding = embedding.map(|(model, source)| {
+            kernel(
+                Mount::new(layers.clone())
+                    .views([])
+                    .embedder(Iri::parse(embed::SOURCE).expect("a fixed IRI"))
+                    .embed_model(model),
+                Some(EndpointSpace::new().bind(Exact::new(embed::SOURCE), embed::Source(source))),
+            )
+        });
+        let names = vec![
+            layers.inquiry.clone(),
+            layers.spam.clone(),
+            layers.holding.clone(),
+            layers.examples.clone(),
+            layers.intents.clone(),
+        ];
         Ok(Arc::new(Inquiry {
             owner: owner.to_string(),
-            pending: kernel(View::Pending),
-            spam: kernel(View::Spam),
+            layers: names,
+            pending: view_kernel(View::Pending),
+            spam: view_kernel(View::Spam),
+            confirm_with_embedding,
         }))
     }
 
@@ -545,7 +601,18 @@ impl Inquiry {
             Iri::parse(action.iri()).expect("the crate's own IRI"),
         )
         .with_arg("inquiry", ArgRef::Inline(id.as_bytes().to_vec()));
-        let answer = self.kernel(view).issue(request, capability).await?;
+        let plain = self.kernel(view);
+        let answer = match (action, &self.confirm_with_embedding) {
+            (Action::ConfirmSpam, Some(embedded)) => {
+                match embedded.issue(request.clone(), capability).await {
+                    // ikigai-inquiry 0.3 embeds before any write. Only that local failure
+                    // permits a second invocation, now through the mount without an embedder.
+                    Err(e) if embed::is_failure(&e) => plain.issue(request, capability).await,
+                    result => result,
+                }
+            }
+            _ => plain.issue(request, capability).await,
+        }?;
         Ok(String::from_utf8_lossy(&answer.bytes).trim().to_string())
     }
 }
@@ -865,6 +932,62 @@ impl Endpoint for ActionPost {
                 )
                 .optional(),
             )
+            .output("text/html")
+    }
+}
+
+// ---------------------------------------------------------------- the pages' revision token
+
+/// The inquiry pages' revision token (ledger #4682, group 6), routed at [`REV_PATH`].
+pub const REV_IRI: &str = "urn:iki:gonk:fragment:rev:inquiry";
+/// Where the HTTP door routes it.
+pub const REV_PATH: &str = "/rev/inquiry";
+
+/// `/rev/inquiry`: the layers' token for `/inquiry` and its two views. The client reads its five
+/// layers through the Layers page's door, and that page's follower keeps this process's copy of
+/// the same layers ([`crate::layers_view::LayersView::mark`]), so the token is each of the five
+/// layers' last feed position there, read from memory under one lock: no door call, nothing
+/// rendered. A layer that copy does not follow contributes `-` and never moves; that page then
+/// catches up on a reload. A caller without [`Token::Read`] is answered `-`.
+pub(crate) struct InquiryRev {
+    /// The Layers pages' view, whose copy is read.
+    pub(crate) views: crate::layers_view::Views,
+    /// The client, for its owner and its layers' names.
+    pub(crate) inquiry: Option<Arc<Inquiry>>,
+}
+
+#[async_trait]
+impl Endpoint for InquiryRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(
+                "a revision answers Source only".to_string(),
+            ));
+        }
+        let rev = match (&self.inquiry, self.views.current()) {
+            (Some(inquiry), Some(view))
+                if inv.capability.allows(&Token::Read.iri(&inquiry.owner)) =>
+            {
+                let names: Vec<&str> = inquiry.layers.iter().map(String::as_str).collect();
+                view.mark(&names)
+            }
+            _ => "-".to_string(),
+        };
+        Ok(crate::web::rev::token(&rev))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-inquiry"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new("gonk-fragment-rev-inquiry")
+            .title("The inquiry pages' revision token")
+            .summary(
+                "One token over the inquiry layers' last feed positions in this server's copy, \
+                 and how often a page should ask. A page redraws only when it changes.",
+            )
+            .verb(Verb::Source)
             .output("text/html")
     }
 }

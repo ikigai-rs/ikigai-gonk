@@ -283,6 +283,7 @@ fn main() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), pages));
@@ -297,6 +298,7 @@ fn main() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         let mut n = 0;

@@ -13,8 +13,8 @@ use ikigai_gonk::grants::{self, Authority};
 use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::watch::Watched;
 use ikigai_gonk::{
-    access, browse, compose_serving_with_ledger_routes, doors, layer, mount, queue, quic, roots,
-    trigger, verdict, watch, web,
+    access, browse, compose_serving_with_cache, doors, layer, mount, queue, quic, roots, trigger,
+    verdict, watch, web,
 };
 // ★ No `SharerWrites` here any more, and that absence is the shape of ledger #282's fix: the
 // promise is not a type this file names, it is `browse::Graph` read as a declaration.
@@ -260,10 +260,41 @@ fn bridge_door(
     quic.unwrap_or_else(|| ikigai_gonk::bridge::Door::Socket(read_settings(flags).socket))
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn configure_malloc_arenas() -> String {
+    use std::os::unix::ffi::OsStrExt;
+
+    const ARENAS: libc::c_int = 2;
+    // glibc reads both settings at process startup. Preserve the operator's setting,
+    // including 0 (glibc's CPU-based default), rather than parsing or rewriting it.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() {
+        "leaving the glibc malloc arena limit to MALLOC_ARENA_MAX".into()
+    } else if std::env::var_os("GLIBC_TUNABLES").is_some_and(|value| {
+        value
+            .as_bytes()
+            .split(|&byte| byte == b':')
+            .any(|entry| entry.starts_with(b"glibc.malloc.arena_max="))
+    }) {
+        "leaving the glibc malloc arena limit to GLIBC_TUNABLES".into()
+    // SAFETY: mallopt takes two integers and no pointers. We call it on the startup
+    // thread before opening the store or creating any request-serving threads.
+    } else if unsafe { libc::mallopt(libc::M_ARENA_MAX, ARENAS) } == 1 {
+        format!("set the glibc malloc arena limit to {ARENAS}")
+    } else {
+        format!("could not set the glibc malloc arena limit to {ARENAS}")
+    }
+}
+
 fn serve(flags: &config::Flags) -> ! {
+    // Do not print yet: log setup may start a rotation thread, so tune malloc before
+    // log setup and report the result after it has made the log private.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let allocator = configure_malloc_arenas();
     // Before any line is written: the log names each caller, so it is owner-only and rotated
     // daily, 14 kept (ledger #3159).
     ikigai_gonk::logfile::narrow_and_rotate();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    eprintln!("gonk: {allocator}");
     // Ledger #375: this process's instance id, drawn before anything can render a page.
     let instance = ikigai_gonk::instance::id();
     let homes = Homes::resolve(flags).unwrap_or_else(|e| fail(&e));
@@ -445,7 +476,8 @@ fn serve(flags: &config::Flags) -> ! {
             sock = settings.socket.display()
         ))
     });
-    // Configure before any store clone or space captures the scoped-update bound.
+    // Configure before any store clone or space captures the store bounds.
+    let store = store.with_time_budget(settings.store_time_budget);
     let store = match settings.max_scoped_copy_quads {
         Some(quads) => store.with_max_scoped_copy_quads(quads),
         None => store,
@@ -566,7 +598,7 @@ fn serve(flags: &config::Flags) -> ! {
     let mut mounted: Vec<Arc<dyn ikigai_core::Space>> = settings
         .mounts
         .iter()
-        .map(|m| mount::space(m, &model_calls))
+        .map(|m| mount::space_recorded(m, &model_calls, record.clone()))
         .collect();
     // ★ The layer bindings' mounts (ledger #1190): `urn:layer:{layer}` per `gonk.layer` line,
     // then `urn:layers:` and `urn:collab:`, on one door nothing dials until it is used.
@@ -674,10 +706,12 @@ fn serve(flags: &config::Flags) -> ! {
     }
     trigger_spaces.push(Arc::new(live_roots.space()));
     // ★ The System tab's resources (ledger #2972, `system`): told each door below, once it is bound.
-    let system = ikigai_gonk::system::System::new(
+    let system = ikigai_gonk::system::System::with_backup_jobs(
         store_path.clone(),
         settings.backup.dir.clone(),
         settings.backup.every,
+        store.time_budget(),
+        jobs.clone(),
     );
     trigger_spaces.push(Arc::new(system.space()));
     // ★ What an upgraded install still needs (ledger #4369, `upgrade`): planned read-only once
@@ -696,6 +730,9 @@ fn serve(flags: &config::Flags) -> ! {
     // started once the hub exists, and reads the ledgers out of the store each sweep.
     let lapses = ikigai_gonk::lapse::Lapses::new(settings.lapse_every, backup::NextRun::default());
     trigger_spaces.push(Arc::new(ikigai_gonk::lapse::space(lapses.clone())));
+    let schedules =
+        ikigai_gonk::schedule::Schedules::new(settings.schedules.clone(), scripts.backend());
+    trigger_spaces.push(Arc::new(schedules.space()));
     let dispatch_cursor_path = dispatch_cursor_path(&homes);
     // Reader state belongs in the data home, outside the database and its backups.
     ikigai_gonk::private_store_dir(dispatch_cursor_path.parent().expect("cursor directory"))
@@ -721,7 +758,7 @@ fn serve(flags: &config::Flags) -> ! {
     // from the declaration graph whenever its own Sink writes it.
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(
-        compose_serving_with_ledger_routes(
+        compose_serving_with_cache(
             store,
             browse_space,
             mounted,
@@ -737,10 +774,17 @@ fn serve(flags: &config::Flags) -> ! {
             Some(&views),
             settings.lifecycles.clone(),
             &settings.lapse_labels,
+            settings
+                .cache_policy
+                .as_ref()
+                .map(|policy| Arc::clone(&policy.0)),
         )
         .0,
     );
     scripts.attach(&hub);
+    schedules
+        .start(&hub)
+        .unwrap_or_else(|e| fail(&format!("cannot start named schedules: {e}")));
     system.attach(&hub);
     move_passkey_claims(&hub, &layout);
     upgrade.attach(&hub);
@@ -766,14 +810,21 @@ fn serve(flags: &config::Flags) -> ! {
         }
         _ => format!("off (no {} line)", ikigai_gonk::onboard::KEY),
     };
-    // ★ The query sensors (ledger #3726, `sensor`): every published `harness-*` script, run on
-    // a tick of its own, recording each firing in the one record and filing an item where
-    // `gonk.sensor.ledger` names a ledger.
-    let sensors = Arc::new(ikigai_gonk::sensor::Sensors::new(
-        scripts.backend(),
-        record.clone(),
-        settings.sensor_ledger.clone(),
-    ));
+    // The shared tick is unchanged for harness scripts without a named schedule.
+    // Those scripts record each firing and file where `gonk.sensor.ledger` names a ledger.
+    let sensors = Arc::new(
+        ikigai_gonk::sensor::Sensors::new(
+            scripts.backend(),
+            record.clone(),
+            settings.sensor_ledger.clone(),
+        )
+        .with_scheduled(
+            settings
+                .schedules
+                .iter()
+                .filter_map(|schedule| schedule.when().map(str::to_owned)),
+        ),
+    );
     let sensor_line = match settings.sensor_every {
         Some(every) => {
             // The last tick's time, so a restart phases the first tick to it (ledger #4364).
@@ -794,7 +845,7 @@ fn serve(flags: &config::Flags) -> ! {
                 ikigai_gonk::sensor::Pace::system(stamp),
             );
             format!(
-                "every {} the published urn:script:{}* run as {} reads; a firing is a {} line{}",
+                "every {} unscheduled published urn:script:{}* run as {} reads; a firing is a {} line{}",
                 humanize(every),
                 ikigai_gonk::sensor::PREFIX,
                 ikigai_gonk::script::CEILING.join(" and "),
@@ -851,14 +902,27 @@ fn serve(flags: &config::Flags) -> ! {
     // ★ The inquiry client (ledger #3695): the Layers page's door and identity, on a door of its
     // own, in a kernel mounted into nothing, and dialled by nothing until a view is first opened.
     let inquiry = match (&settings.inquiry, &settings.layers_view) {
-        (Some(owner), Some(view)) => Some(
-            ikigai_gonk::inquiry::Inquiry::new(
-                owner,
-                settings.inquiry_layers.clone(),
-                ikigai_gonk::layers_view::dial(view),
+        (Some(owner), Some(view)) => {
+            let embedding = settings
+                .inquiry_embedding
+                .as_ref()
+                .map(|config| config.ollama());
+            if embedding.is_none() {
+                eprintln!(
+                    "gonk inquiry: no {} configured; confirmed spam examples are saved without vectors",
+                    ikigai_gonk::inquiry::EMBED_ENDPOINT_KEY
+                );
+            }
+            Some(
+                ikigai_gonk::inquiry::Inquiry::new_with_embedder(
+                    owner,
+                    settings.inquiry_layers.clone(),
+                    ikigai_gonk::layers_view::dial(view),
+                    embedding,
+                )
+                .unwrap_or_else(|e| fail(&e)),
             )
-            .unwrap_or_else(|e| fail(&e)),
-        ),
+        }
         _ => None,
     };
     let inquiry_line = match &inquiry {
@@ -1164,6 +1228,11 @@ fn serve(flags: &config::Flags) -> ! {
             faces: ikigai_gonk::face::listed(&settings.faces),
             // The header offers the inquiry client to a holder of its read token (ledger #3695).
             inquiry: settings.inquiry.clone(),
+            // Every version of every person's workspace atoms, under the data directory
+            // (ledger #3960). The directories are made `0700` at the first save.
+            workspaces: Some(ikigai_gonk::workspace_store::Versions::at(
+                homes.data.join("workspaces"),
+            )),
         });
         let pages = web::door_space_with(
             Arc::clone(&face),
@@ -1330,6 +1399,9 @@ fn serve(flags: &config::Flags) -> ! {
             passkeys: Some(passkeys),
             anonymous_sparql_budget_ms: settings.anonymous_sparql_budget_ms,
             public_origin: None,
+            // The same store the pages bind: a person who can no longer write keeps reading
+            // the versions they saved (ledger #4768).
+            workspaces: face.workspaces.clone(),
         };
         // Edge refusals write their own access lines (ledger #894).
         let edge = doors::edge_config_with(door.clone(), access(access::Door::Http));
@@ -1677,7 +1749,12 @@ fn mount_line(settings: &config::Settings, explains: bool) -> String {
         .mounts
         .iter()
         .filter(|mount| mount.prefix != mount::LLM_PREFIX)
-        .map(|mount| format!("{}* at {} (prefer)", mount.prefix, mount.target))
+        .map(|mount| {
+            format!(
+                "{}* at {} (sector {}; prefer)",
+                mount.prefix, mount.target, mount.sector
+            )
+        })
         .collect();
     let others = if others.is_empty() {
         String::new()
@@ -1696,17 +1773,18 @@ fn llm_line(settings: &config::Settings, explains: bool) -> String {
     };
     if !explains {
         return format!(
-            "{} — mounted, but no gonk.browse.root, so nothing here derives through it",
-            mount.target
+            "{} (sector {}) — mounted, but no gonk.browse.root, so nothing here derives through it",
+            mount.target, mount.sector
         );
     }
     let tiers = &settings.explain;
     format!(
-        "{} (prefer; dialed on first use) — explain/review bound; file {} @{}, dir {} @{}, \
+        "{} (sector {}; prefer; dialed on first use) — explain/review bound; file {} @{}, dir {} @{}, \
          review {} @{}, pr {} @{} tokens; at most {} model calls an hour, every caller \
          together (gonk.mount.calls_per_hour). Deriving needs urn:cap:net:{}, which \
          `--browse derive` mints and nothing else does",
         mount.target,
+        mount.sector,
         tiers.file.provider,
         tiers.file.max_tokens,
         tiers.dir.provider,
@@ -2713,6 +2791,19 @@ fn passkey_attach(key: &str, by_label: bool, person: &str, flags: &config::Flags
     println!("  recorded in {}", identity::audit_log(&layout).display());
 }
 
+/// The invite at the public origin too, when `gonk.http.public_origin` is set (ledger #4700):
+/// the passkey it enrolls is that origin's, for a browser that reaches gonk through the proxy.
+fn print_public_invite(settings: &config::Settings, code: &str) {
+    if let Some(public) = &settings.public_http {
+        println!("  or    {}/#invite={code}", public.origin);
+        println!(
+            "  (the public link enrolls a passkey for {}, the local one for localhost; each signs \
+             in only where it was made)",
+            public.origin
+        );
+    }
+}
+
 /// `ikigai-gonk passkey invite --person <person>` (ledger #4305): an invite for a new passkey
 /// of an existing person.
 fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
@@ -2738,6 +2829,7 @@ fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()
     );
+    print_public_invite(&settings, &code);
 }
 
 /// `ikigai-gonk passkey revoke <label> | --credential <id>` (ledger #313).
@@ -2869,6 +2961,7 @@ fn passkey_invite(
         "  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in {}",
         layout.clients_json().display()
     );
+    print_public_invite(&settings, &code);
 }
 
 /// Stop on SIGTERM or SIGINT (ledger #3326): the first drains the QUIC door, whose thread exits

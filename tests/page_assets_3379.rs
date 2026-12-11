@@ -110,6 +110,7 @@ impl Server {
             toolbox: false,
             faces: vec!["site".to_string()],
             inquiry: None,
+            workspaces: None,
         });
         let faces = vec![Face::at("site", dist.path().to_path_buf()).unwrap()];
         let public: Vec<String> = faces.iter().flat_map(Face::grants).collect();
@@ -126,6 +127,7 @@ impl Server {
             public,
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         std::thread::spawn(move || {
             let edge = face::route(doors::edge_config(door.clone()));
@@ -340,6 +342,7 @@ fn the_deployments_assets_are_on_every_covered_page() {
             "/static/gonk.css",
             "/static/shell.js",
             "/static/htmx.min.js",
+            "/static/proof.js",
             "/static/gonk.js",
         ] {
             let at = head

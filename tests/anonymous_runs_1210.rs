@@ -352,6 +352,7 @@ fn over_http_an_anonymous_plan_and_check_stop_at_the_door_budget() {
         toolbox: false,
         faces: Vec::new(),
         inquiry: None,
+        workspaces: None,
     });
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
     let door = doors::HttpDoor {
@@ -361,6 +362,7 @@ fn over_http_an_anonymous_plan_and_check_stop_at_the_door_budget() {
         public: Vec::new(),
         anonymous_sparql_budget_ms: DOOR_MS,
         public_origin: None,
+        workspaces: None,
     };
     std::thread::spawn(move || {
         runtime.block_on(ikigai_web::serve_with_listener(

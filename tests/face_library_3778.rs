@@ -66,6 +66,7 @@ impl Server {
             toolbox: false,
             faces: face::listed(&faces),
             inquiry: None,
+            workspaces: None,
         });
         let public: Vec<String> = faces.iter().flat_map(Face::grants).collect();
         let http = Arc::new(doors::http_kernel_serving(
@@ -81,6 +82,7 @@ impl Server {
             public,
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         let edge = face::route(doors::edge_config(door.clone()));
         let cap = doors::http_cap(door);

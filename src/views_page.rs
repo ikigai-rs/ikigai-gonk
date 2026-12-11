@@ -164,7 +164,7 @@ pub(crate) async fn listing_elements(
             &links,
         ));
     }
-    if inv.capability.allows(&write_grant()) && in_force.rewritable {
+    if crate::admit::offers(inv.capability, &write_grant()) && in_force.rewritable {
         let base = stored(inv).await?.unwrap_or_else(|| NO_DECLARATION.into());
         let hidden = fields
             .iter()
@@ -486,7 +486,7 @@ impl ViewsPage {
             });
         children.push_str(&status_element(&status, stored.as_deref()));
 
-        let may_write = inv.capability.allows(&write_grant());
+        let may_write = crate::admit::offers(inv.capability, &write_grant());
         let editable = may_write && in_force.rewritable;
         if !may_write {
             children.push_str(&element(

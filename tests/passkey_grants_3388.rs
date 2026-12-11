@@ -486,50 +486,53 @@ fn redeeming_while_signed_in_works_over_http() {
     assert_eq!(status, 200, "{body}");
     let (_, options) = post(&gonk, "/auth/login-options", "{}");
     let challenge: Value = serde_json::from_str(&options).unwrap();
-    let (status, body) = post(
-        &gonk,
+    // The token rides in the HttpOnly cookie only, never the body (ledger #4542).
+    let session = common::post_page(
+        gonk.http,
         "/auth/login",
         &laptop.login_body(challenge["challenge"].as_str().unwrap(), &origin, 1),
-    );
-    assert_eq!(status, 200, "{body}");
-    let session = serde_json::from_str::<Value>(&body).unwrap()["session"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    )
+    .session();
 
     let write = grants_for("default", Authority::Write).unwrap();
     let code = identity::invite(&gonk.layout, "writer", &write, false, 5, now).unwrap();
-    let asked = json!({ "session": session, "invite": code }).to_string();
-    let (status, body) = post(&gonk, "/auth/add-grant-options", &asked);
+    // Over HTTP the cookie names the session; a body names no token (ledger #4543).
+    let asked = json!({ "invite": code }).to_string();
+    let answer =
+        common::post_page_signed_in(gonk.http, &session, "/auth/add-grant-options", &asked);
+    let (status, body) = (answer.status, answer.body);
     assert_eq!(status, 200, "{body}");
     let options: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(options["grant"], "writer", "{body}");
     assert_eq!(options["credential"], base64_id(&laptop), "{body}");
 
     // The session alone, posted straight to add-grant, is refused.
-    let (status, body) = post(&gonk, "/auth/add-grant", &asked);
+    let answer = common::post_page_signed_in(gonk.http, &session, "/auth/add-grant", &asked);
+    let (status, body) = (answer.status, answer.body);
     assert!((400..500).contains(&status), "{status} {body}");
 
-    let widen = add_grant_body(
-        &laptop,
+    let mut widen: Value = serde_json::from_str(&laptop.login_body(
         options["challenge"].as_str().unwrap(),
         &origin,
         2,
-        &session,
-        &code,
-    );
-    let (status, body) = post(&gonk, "/auth/add-grant", &widen);
-    assert_eq!(status, 200, "{body}");
-    let done: Value = serde_json::from_str(&body).unwrap();
+    ))
+    .unwrap();
+    widen["invite"] = code.clone().into();
+    let widened =
+        common::post_page_signed_in(gonk.http, &session, "/auth/add-grant", &widen.to_string());
+    assert_eq!(widened.status, 200, "{widened:?}");
+    let done = widened.json();
     assert_eq!(done["added"], "writer");
     assert_eq!(done["grants"], json!(["viewer", "writer"]));
     assert_eq!(done["grant"], "viewer, writer");
-    let fresh = done["session"].as_str().unwrap();
-    assert_ne!(fresh, session);
+    assert!(done.get("session").is_none(), "{done}");
+    let fresh = &widened.session();
+    assert_ne!(fresh, &session);
 
-    let (status, _) = post(&gonk, "/auth/session", &session);
-    assert_eq!(status, 404, "the old session ended");
-    let (status, body) = post(&gonk, "/auth/session", fresh);
+    let old = common::post_page_signed_in(gonk.http, &session, "/auth/session", "");
+    assert_eq!(old.status, 404, "the old session ended");
+    let answer = common::post_page_signed_in(gonk.http, fresh, "/auth/session", "");
+    let (status, body) = (answer.status, answer.body);
     assert_eq!(status, 200, "{body}");
     let who: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(who["grants"], json!(["viewer", "writer"]), "{body}");

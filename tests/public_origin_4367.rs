@@ -53,6 +53,7 @@ fn door(bind: SocketAddr, passkeys: &Arc<Passkeys>, public: Option<Site>) -> doo
         public: Vec::new(),
         anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
         public_origin: public,
+        workspaces: None,
     }
 }
 
@@ -88,6 +89,7 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let local_door = door(local, &passkeys, None);
@@ -134,6 +136,9 @@ impl Server {
         let mut head = format!("{method} {path} HTTP/1.1\r\n");
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(proof) = common::proof_line(to, method, path, headers) {
+            head.push_str(&proof);
         }
         head.push_str(&format!(
             "Content-Length: {}\r\nConnection: close\r\n\r\n",
@@ -355,7 +360,8 @@ fn a_phone_passkey_joins_the_person_at_the_public_relying_party() {
         .find(|l| l.to_ascii_lowercase().starts_with("set-cookie:"))
         .expect("a session cookie");
     assert!(cookie.contains("; Secure"), "{cookie}");
-    let token = json(&got)["session"].as_str().unwrap().to_string();
+    let token = common::session_cookie(&got.head).expect("the token rides in the cookie");
+    assert!(json(&got).get("session").is_none(), "{got:?}");
     // …and its session holds the person's grants there.
     let got = server.get(
         server.public,
@@ -385,8 +391,14 @@ fn a_phone_passkey_joins_the_person_at_the_public_relying_party() {
         Some(person.as_str())
     );
     let scopes = doors::http_scopes(&door, &request, identity::now_seconds());
+    // A cookie-only GET carries no proof, so it holds the grant's reads and is OFFERED its
+    // writes (an `unproven` marker each, ledger #4543); a signed write gets them back.
+    let capability = ikigai_core::Capability::scoped(scopes.clone());
     for grant in grants_for("default", Authority::Write).unwrap() {
-        assert!(scopes.contains(&grant), "{grant} in {scopes:?}");
+        assert!(
+            ikigai_gonk::admit::offers(&capability, &grant),
+            "{grant} in {scopes:?}"
+        );
     }
 
     // The local listener's cookie has no `Secure`, as before.
@@ -414,6 +426,101 @@ fn a_phone_passkey_joins_the_person_at_the_public_relying_party() {
         got.status, 403,
         "a public passkey at the local listener: {got:?}"
     );
+}
+
+/// Ledger [#4745](http://localhost:1062/l/default/item/4745): the session answer names the
+/// signed-in PERSON as `person: { iri, label }`, the IRI a write is stamped with and the label
+/// an item it authors reads as. A laptop's passkey signed in at the local listener and a
+/// phone's passkey of the same person signed in at the public listener answer one person,
+/// while each keeps its own passkey `label`; another person's passkey answers another.
+#[test]
+fn the_session_answer_names_the_signed_in_person_on_both_listeners() {
+    let server = Server::start();
+    let (laptop, phone, desk) = (
+        Authenticator::named("laptop"),
+        Authenticator::named("phone"),
+        Authenticator::named("desk"),
+    );
+    let person = enroll_laptop(&server, &laptop);
+    let now = identity::now_seconds();
+    let (invite, _, _) = identity::invite_person(&server.layout, &person, 30, now).unwrap();
+    let (c, _) = challenge_of(&server.public_json("/auth/register-options", "{}"));
+    let got = server.public_json(
+        "/auth/register",
+        &phone.register_body_labeled(&c, &invite, ORIGIN, "phone"),
+    );
+    assert_eq!(got.status, 200, "{got:?}");
+
+    // Another person: a plain invite enrolls a passkey with a person of its own.
+    let scopes = grants_for("default", Authority::Read).unwrap();
+    let invite = identity::invite(&server.layout, "viewer", &scopes, false, 30, now).unwrap();
+    let (c, _) = challenge_of(&server.local_json("/auth/register-options", "{}"));
+    let got = server.local_json(
+        "/auth/register",
+        &desk.register_body_labeled(&c, &invite, &server.local_origin(), "desk"),
+    );
+    assert_eq!(got.status, 200, "{got:?}");
+
+    let sign_in_local = |auth: &Authenticator| {
+        let (c, _) = challenge_of(&server.local_json("/auth/login-options", "{}"));
+        let got = server.local_json(
+            "/auth/login",
+            &auth.login_body(&c, &server.local_origin(), 1),
+        );
+        assert_eq!(got.status, 200, "{got:?}");
+        common::session_cookie(&got.head).expect("a session cookie")
+    };
+    let laptop_token = sign_in_local(&laptop);
+    let desk_token = sign_in_local(&desk);
+    let (c, _) = challenge_of(&server.public_json("/auth/login-options", "{}"));
+    let got = server.public_json("/auth/login", &phone.login_body_at(&c, ORIGIN, HOST, 1));
+    assert_eq!(got.status, 200, "{got:?}");
+    let phone_token = common::session_cookie(&got.head).expect("a session cookie");
+
+    let local_host = format!("localhost:{}", server.local.port());
+    let session = |to: SocketAddr, host: &str, token: &str| {
+        let got = server.get(to, host, "/auth/session", Some(token));
+        assert_eq!(got.status, 200, "{got:?}");
+        json(&got)
+    };
+    let at_laptop = session(server.local, &local_host, &laptop_token);
+    let at_phone = session(server.public, HOST, &phone_token);
+    let at_desk = session(server.local, &local_host, &desk_token);
+
+    // The label the ledger shows for an item this person authors.
+    let shown = server.passkeys.labels()[&person].clone();
+    let expected = serde_json::json!({ "iri": person, "label": shown });
+    assert_eq!(at_laptop["person"], expected, "{at_laptop}");
+    assert_eq!(at_phone["person"], expected, "{at_phone}");
+    assert_ne!(
+        at_laptop["label"], at_phone["label"],
+        "each passkey's own label"
+    );
+    assert_eq!(at_phone["label"], "phone", "{at_phone}");
+
+    let desk_person = identity::read_passkeys(&server.layout)
+        .unwrap()
+        .into_values()
+        .find(|e| e.label == "desk")
+        .expect("the desk's passkey")
+        .person;
+    assert_ne!(desk_person, person);
+    assert_eq!(at_desk["person"]["iri"], desk_person.as_str(), "{at_desk}");
+    assert_ne!(at_desk["person"]["iri"], at_laptop["person"]["iri"]);
+    assert_eq!(
+        at_desk["person"]["label"],
+        server.passkeys.labels()[&desk_person].as_str(),
+        "{at_desk}"
+    );
+
+    // It grants nothing: the person IRI is no scope.
+    for answer in [&at_laptop, &at_phone, &at_desk] {
+        let scopes = answer["scopes"].as_array().unwrap();
+        assert!(
+            !scopes.iter().any(|s| s == &answer["person"]["iri"]),
+            "{answer}"
+        );
+    }
 }
 
 #[test]
@@ -463,4 +570,66 @@ fn each_config_error_refuses_the_start() {
         let refused = public_http(&text, local).unwrap_err();
         assert!(refused.contains(says), "{text}: {refused}");
     }
+}
+
+/// Ledger #4700: the page learns which site it is served as. `GET /auth/site` answers the
+/// local listener's `localhost` and the public listener's configured origin, signed out, so the
+/// page's passkey gate compares against it instead of the literal `localhost`.
+#[test]
+fn each_listener_tells_the_page_its_own_site() {
+    let server = Server::start();
+    let local = server.get(
+        server.local,
+        &format!("localhost:{}", server.local.port()),
+        "/auth/site",
+        None,
+    );
+    assert_eq!(local.status, 200, "{local:?}");
+    assert_eq!(
+        json(&local),
+        serde_json::json!({ "rpId": "localhost", "origin": server.local_origin() })
+    );
+    let public = server.get(server.public, HOST, "/auth/site", None);
+    assert_eq!(public.status, 200, "{public:?}");
+    assert_eq!(
+        json(&public),
+        serde_json::json!({ "rpId": HOST, "origin": ORIGIN })
+    );
+    // A Sink of it is refused: it is a read only.
+    let posted = server.public_json("/auth/site", "");
+    assert_ne!(posted.status, 200, "{posted:?}");
+}
+
+/// The page's half of ledger #4700, pinned as WIRING (`tests/browser/public_origin_4700.mjs`
+/// runs it): no ceremony names the literal `localhost`, and the gate compares the page's host
+/// against the site the server answered.
+#[test]
+fn the_page_gates_on_the_site_the_server_names() {
+    let js = include_str!("../web/gonk.js");
+    assert!(
+        js.contains("fetch(\"/auth/site\""),
+        "the page asks its site"
+    );
+    assert!(
+        js.contains("location.protocol === \"https:\""),
+        "only an https page asks: the local port's http pages make no new request"
+    );
+    assert!(
+        js.contains("location.hostname !== site.rpId"),
+        "the gate is the site's"
+    );
+    assert_eq!(
+        js.matches("rpId: \"localhost\"").count(),
+        1,
+        "only the default site names localhost"
+    );
+    assert_eq!(
+        js.matches("rpId: site.rpId").count(),
+        4,
+        "every get() and signal runs at the site"
+    );
+    assert!(
+        !js.contains("id: \"localhost\""),
+        "no creation is pinned to localhost"
+    );
 }

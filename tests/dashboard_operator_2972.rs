@@ -5,6 +5,8 @@
 //! at 320 and 1280 px, only the shown panel polling) is `tests/browser/dashboard_operator_2972.mjs`.
 //! The ledger names and the workers' lines are neutral samples.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use ikigai_core::{ArgRef, Capability, Error, Iri, Kernel, Request, Verb};
 use ikigai_gonk::backup::{self, Backups};
 use ikigai_gonk::dashboard::Tab;
 use ikigai_gonk::grants::{grants_for_all, Authority};
-use ikigai_gonk::identity::Passkeys;
+use ikigai_gonk::identity::{self, Passkeys, Purpose};
 use ikigai_gonk::operator::{self, Part};
 use ikigai_gonk::system::{self, System};
 use ikigai_gonk::{compose_with, doors, quic, web};
@@ -28,6 +30,8 @@ struct Server {
     addr: SocketAddr,
     hub: Arc<Kernel>,
     http: Arc<Kernel>,
+    layout: quic::Layout,
+    passkeys: Arc<Passkeys>,
     _dirs: Vec<tempfile::TempDir>,
 }
 
@@ -62,12 +66,19 @@ impl Server {
         let (store, handle) =
             DurableStore::in_memory_shared_declaring(SharerWrites::only_the_default_graph())
                 .unwrap();
+        let budget = store
+            .time_budget()
+            .with_max_overdue(8)
+            .with_reserve(2)
+            .with_caller_share(5);
+        let store = store.with_time_budget(budget);
         let dataset = backup::Dataset::new(&store, handle);
         let every = std::time::Duration::from_secs(86_400);
         let system = System::new(
             store_dir.path().to_path_buf(),
             backups.path().to_path_buf(),
             Some(every),
+            store.time_budget(),
         );
         system.listening("HTTP", addr.to_string());
         let hub = Arc::new(compose_with(
@@ -92,7 +103,7 @@ impl Server {
         ));
         system.attach(&hub);
         let layout = quic::Layout::in_config_home(config.path());
-        let passkeys = Arc::new(Passkeys::new(layout, addr.port()));
+        let passkeys = Arc::new(Passkeys::new(layout.clone(), addr.port()));
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
             ledgers: configured.iter().map(|s| s.to_string()).collect(),
@@ -108,15 +119,17 @@ impl Server {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         let door = doors::HttpDoor {
             anonymous,
             bind: addr,
-            passkeys: Some(passkeys),
+            passkeys: Some(Arc::clone(&passkeys)),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
             public_origin: None,
+            workspaces: None,
         };
         let serving = Arc::clone(&http);
         std::thread::spawn(move || {
@@ -131,6 +144,8 @@ impl Server {
             addr,
             hub,
             http,
+            layout,
+            passkeys,
             _dirs: vec![config, store_dir, backups],
         }
     }
@@ -144,10 +159,15 @@ impl Server {
     }
 
     fn get(&self, path: &str, site: &str) -> (u16, String) {
+        self.get_with(path, site, "")
+    }
+
+    /// [`Server::get`] with `extra` header lines, each ending in `\r\n`.
+    fn get_with(&self, path: &str, site: &str, extra: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(self.addr).expect("connect");
         let head = format!(
             "GET {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: text/html\r\n\
-             Sec-Fetch-Site: {site}\r\nConnection: close\r\n\r\n",
+             Sec-Fetch-Site: {site}\r\n{extra}Connection: close\r\n\r\n",
             self.addr.port()
         );
         stream.write_all(head.as_bytes()).unwrap();
@@ -170,6 +190,45 @@ impl Server {
         let (status, body) = self.get(path, "same-origin");
         assert_eq!(status, 200, "{path}: {body}");
         body
+    }
+
+    /// A browser signed in on a passkey whose grant reads `default` and holds `extra`, binding
+    /// [`common::ProofKey::new`] as the page does: the session's token.
+    fn signed_in(&self, extra: &[&str]) -> String {
+        let auth = common::Authenticator::new();
+        let now = identity::now_seconds();
+        let mut scopes = grants_for_all(&["default".to_string()], Authority::Read).unwrap();
+        scopes.extend(extra.iter().map(|s| s.to_string()));
+        let code = identity::invite(&self.layout, "operator", &scopes, false, 30, now).unwrap();
+        let challenge = self.passkeys.challenge(Purpose::Register, now).unwrap();
+        let origin = self.passkeys.origin().to_string();
+        self.passkeys
+            .register(
+                auth.register_body(&challenge, &code, &origin).as_bytes(),
+                now,
+            )
+            .expect("enrolls");
+        let challenge = self.passkeys.challenge(Purpose::Login, now).unwrap();
+        self.passkeys
+            .login(auth.login_body(&challenge, &origin, 1).as_bytes(), now)
+            .expect("signs in")
+            .0
+    }
+
+    /// A GET of `path` from the browser signed in with `token`: with the proof of possession
+    /// `web/gonk.js` signs when `signed`, the cookie alone otherwise.
+    fn get_signed_in(&self, token: &str, path: &str, signed: bool) -> (u16, String) {
+        let mut extra = format!("Cookie: {}={token}\r\n", identity::SESSION_COOKIE);
+        if signed {
+            let (name, value) = common::ProofKey::new().header(
+                self.addr,
+                token,
+                "GET",
+                path.split('?').next().unwrap(),
+            );
+            extra.push_str(&format!("{name}: {value}\r\n"));
+        }
+        self.get_with(path, "same-origin", &extra)
     }
 
     fn act(&self, ledger: &str, action: &str, args: &[(&str, &str)]) {
@@ -197,6 +256,61 @@ fn tab_link(name: &str) -> String {
 }
 
 #[test]
+fn system_shows_headroom_before_a_backup_outgrows_its_restore_frame() {
+    let server = Server::operator();
+    let dir = server._dirs[2].path();
+    let name = "gonk-store-2026-11-01T000000Z.nq.gz";
+    std::fs::File::create(dir.join(name))
+        .unwrap()
+        .set_len(60 * 1024 * 1024)
+        .unwrap();
+    std::fs::write(
+        dir.join(format!("{name}.meta.json")),
+        r#"{"taken_at_ms":1793491200000,"quads":42,"nquads_bytes":2600}"#,
+    )
+    .unwrap();
+    let page = server.page("/dashboard/system");
+    assert!(
+        page.contains("Piped restore frame"),
+        "no warning before the frame fills"
+    );
+    assert!(page.contains("act now (93.8%)"));
+    let fragment = server.fragment(&Part::Headroom.path());
+    for marker in [
+        "data-live=\"readout\"",
+        "hx-get=\"/dashboard/part/headroom\"",
+        "role=\"region\" tabindex=\"0\" aria-label=\"Headroom against host limits\"",
+        "<th scope=\"col\">State</th>",
+        "<th scope=\"row\">Piped restore frame</th>",
+        "act now (93.8%)",
+        "Not enough history (1 backup with this measurement).",
+    ] {
+        assert!(fragment.contains(marker), "Missing {marker}: {fragment}");
+    }
+    assert_eq!(fragment.matches("<th scope=\"row\">").count(), 8);
+    assert!(!fragment.contains(name));
+
+    let path = "/k?c=source%20urn:iki:gonk:system:headroom";
+    assert_eq!(server.get(path, "same-origin").0, 200);
+    let no_token = Server::start(&["default"], &["default"], &[]);
+    assert_eq!(no_token.get(path, "same-origin").0, 403);
+    assert_eq!(server.get(path, "cross-site").0, 403);
+
+    for (face, needle) in [
+        (
+            "text/plain",
+            "Piped restore frame: 62914560 bytes [limit 67108864 bytes",
+        ),
+        ("application/json", r#""current":62914560"#),
+    ] {
+        let path = format!("{path}%20as={face}");
+        let (status, body) = server.get(&path, "same-origin");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(needle), "{body}");
+    }
+}
+
+#[test]
 fn each_panel_renders_alone() {
     let server = Server::operator();
     let cache = server.fragment(&Tab::Cache.panel_path());
@@ -206,14 +320,14 @@ fn each_panel_renders_alone() {
             "{cache}"
         );
     }
-    for part in ["disk", "store", "gonk", "workers", "claimed"] {
+    for part in ["headroom", "disk", "store", "gonk", "workers", "claimed"] {
         assert!(
             !cache.contains(&format!("/dashboard/part/{part}")),
             "{cache}"
         );
     }
     let system = server.fragment(&Tab::System.panel_path());
-    for part in ["disk", "store", "gonk", "workers", "claimed"] {
+    for part in ["headroom", "disk", "store", "gonk", "workers", "claimed"] {
         assert!(
             system.contains(&format!("hx-get=\"/dashboard/part/{part}\"")),
             "{system}"
@@ -307,6 +421,7 @@ fn each_new_resource_declares_and_enforces_its_capability() {
     let reader =
         Capability::scoped(grants_for_all(&["default".to_string()], Authority::Read).unwrap());
     let mut resources: Vec<(String, &str, &Arc<Kernel>)> = vec![
+        (system::HEADROOM.to_string(), system::CAP_READ, &server.hub),
         (system::DISK.to_string(), system::CAP_READ, &server.hub),
         (system::STORE.to_string(), system::CAP_READ, &server.hub),
         (system::GONK.to_string(), system::CAP_READ, &server.hub),
@@ -316,8 +431,19 @@ fn each_new_resource_declares_and_enforces_its_capability() {
             &server.http,
         ),
     ];
+    // ★ The Cache tab's PAGE declares nothing (ledger #4731): `urn:cap:kernel:inspect` is
+    // proof-bound, and a browser's navigation carries no proof, so the page answers it with a note
+    // and no readout. It still refuses a caller who does not hold the scope, as checked below.
+    let page = Iri::parse(ikigai_gonk::dashboard::CACHE_PAGE_IRI).unwrap();
+    assert!(Tab::Cache.proof_bound() && !Tab::System.proof_bound());
+    assert!(server.http.describe(&page).unwrap().requires.is_empty());
+    let refused = futures::executor::block_on(Kernel::issue(
+        &server.http,
+        request(Verb::Source, ikigai_gonk::dashboard::CACHE_PAGE_IRI, &[]),
+        &reader,
+    ));
+    assert!(matches!(refused, Err(Error::Denied(_))), "{refused:?}");
     for (iri, tab) in [
-        (ikigai_gonk::dashboard::CACHE_PAGE_IRI, Tab::Cache),
         (ikigai_gonk::dashboard::CACHE_PANEL_IRI, Tab::Cache),
         (ikigai_gonk::dashboard::SYSTEM_PAGE_IRI, Tab::System),
         (ikigai_gonk::dashboard::SYSTEM_PANEL_IRI, Tab::System),
@@ -347,7 +473,7 @@ fn each_new_resource_declares_and_enforces_its_capability() {
     }
     // The hub's own answers to a holder, as JSON.
     let holder = Capability::scoped([system::CAP_READ]);
-    for iri in [system::DISK, system::STORE, system::GONK] {
+    for iri in [system::HEADROOM, system::DISK, system::STORE, system::GONK] {
         let answer = futures::executor::block_on(Kernel::issue(
             &server.hub,
             request(Verb::Source, iri, &[]),
@@ -458,6 +584,16 @@ fn the_system_tab_says_what_each_row_is_and_what_to_do() {
     assert!(store.contains("Source urn:iki:gonk:backup"), "{store}");
     assert!(store.contains("2.0 KiB"), "the size on disk: {store}");
     assert!(store.contains("<dt>Quads</dt><dd>"), "{store}");
+    for (label, value) in [
+        ("Evaluation slot cap", 8),
+        ("Host-only slots", 2),
+        ("Slots per caller", 5),
+    ] {
+        assert!(
+            store.contains(&format!("<dt>{label}</dt><dd>{value}</dd>")),
+            "{store}"
+        );
+    }
     assert!(!store.contains("<dd>could not be read"), "{store}");
 
     // One backup: fine, its time and age, and the quads per graph it recorded.
@@ -615,4 +751,61 @@ fn a_readout_says_only_a_change_in_what_needs_attention() {
     assert!(JS.contains("if (kind === \"readout\") liveSayAttention(elt, next);"));
     assert!(JS.contains("\" needs attention.\""));
     assert!(JS.contains("\" no longer needs attention.\""));
+}
+
+/// ★ Ledger #4731: `urn:cap:kernel:inspect` is proof-bound. A browser that signed in opens the
+/// Cache tab through a navigation, whose page holds no cache name and loads its panel with the
+/// proof of possession `web/gonk.js` signs; the panel and each part asked with the cookie alone
+/// (a copied session cookie) are refused, and the same asks signed are answered.
+#[test]
+fn the_cache_tab_opens_for_a_signed_in_browser_and_never_for_its_cookie_alone() {
+    let server = Server::start(&["default"], &[], &[]);
+    let token = server.signed_in(&[INSPECT]);
+
+    // The navigation: the tab is there, and says it needs this browser's sign-in.
+    let (status, page) = server.get_signed_in(&token, "/dashboard/cache", false);
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains(&tab_link("cache")), "{page}");
+    assert!(page.contains("data-proof-pending"), "{page}");
+    assert!(page.contains("needs this browser"), "{page}");
+    assert!(
+        !page.contains("Cache entries"),
+        "no readout without the proof: {page}"
+    );
+    assert!(!page.contains("/dashboard/part/"), "{page}");
+    let (status, ledgers) = server.get_signed_in(&token, "/dashboard/ledgers", false);
+    assert_eq!(status, 200, "{ledgers}");
+    assert!(ledgers.contains(&tab_link("cache")), "{ledgers}");
+
+    // The readouts: refused to the cookie alone, answered to the signed ask.
+    let mut paths = vec![Tab::Cache.panel_path()];
+    paths.extend(
+        Part::ALL
+            .iter()
+            .filter(|part| part.tab() == Tab::Cache)
+            .map(|part| part.path()),
+    );
+    for path in &paths {
+        let (status, body) = server.get_signed_in(&token, path, false);
+        assert_eq!(status, 403, "{path} without the proof: {body}");
+        let (status, body) = server.get_signed_in(&token, path, true);
+        assert_eq!(status, 200, "{path} signed: {body}");
+    }
+    let (_, panel) = server.get_signed_in(&token, &Tab::Cache.panel_path(), true);
+    assert!(panel.contains("Cache entries"), "{panel}");
+
+    // Another site's navigation with the same cookie gets nothing of it.
+    let cookie = format!("Cookie: {}={token}\r\n", identity::SESSION_COOKIE);
+    assert_eq!(
+        server.get_with("/dashboard/cache", "cross-site", &cookie).0,
+        403
+    );
+
+    // A sign-in whose grant does not hold it is refused the page, and is not offered the tab.
+    let viewer = Server::start(&["default"], &[], &[]);
+    let token = viewer.signed_in(&[]);
+    let (status, _) = viewer.get_signed_in(&token, "/dashboard/cache", false);
+    assert_eq!(status, 403);
+    let (_, ledgers) = viewer.get_signed_in(&token, "/dashboard/ledgers", false);
+    assert!(!ledgers.contains(&tab_link("cache")), "{ledgers}");
 }

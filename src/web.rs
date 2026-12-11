@@ -16,6 +16,9 @@
 //! /l/{ledger}                urn:iki:gonk:page:ledger:{ledger}      Source  a ledger, filtered
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
+//! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
+//! /rev/ledgers              urn:iki:gonk:fragment:rev:ledgers      Source  /l's token: every readable ledger's, joined
+//! /rev/stalled              urn:iki:gonk:fragment:rev:stalled      Source  /dashboard/stalled's token
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
 //! /l/{ledger}/item/{id}      urn:iki:gonk:page:item:{ledger}:{id}   Source  one item
 //! /l/{ledger}/item/{id}/card urn:iki:gonk:fragment:item:{…}:{id}    Source  the same, as a fragment
@@ -85,6 +88,7 @@ use crate::rules::{self, Rules};
 mod facet;
 pub use facet::{FacetDocument, LabelCount, PriorityCount, FACET_SCHEMA};
 mod group;
+pub mod rev;
 
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 const XSD_NON_NEGATIVE_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#nonNegativeInteger";
@@ -185,6 +189,11 @@ pub struct Web {
     /// [`crate::inquiry`], ledger [#3695](http://localhost:1062/l/default/item/3695)), so the
     /// header offers it to a caller holding that owner's read token. `None`: no client, no link.
     pub inquiry: Option<String>,
+    /// The workspace store (ledger [#3960](http://localhost:1062/l/default/item/3960),
+    /// [`crate::workspace_store`]): every version of every person's workspace atoms, kept under
+    /// gonk's data directory (`<data home>/workspaces`). `None`: no workspace name is bound,
+    /// and a read or a save of one answers `404` as before.
+    pub workspaces: Option<crate::workspace_store::Versions>,
 }
 
 /// Bind the face.
@@ -363,6 +372,35 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
+        .bind(template(rev::TEMPLATE), rev::LedgerRev)
+        .bind(
+            template(rev::INDEX_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Index,
+            },
+        )
+        .bind(
+            template(rev::HARNESS_TEMPLATE),
+            rev::HarnessRev {
+                web: Arc::clone(&web),
+                packs: Arc::clone(&packs),
+            },
+        )
+        .bind(template(rev::VIEWS_TEMPLATE), rev::ViewsRev)
+        .bind(
+            template(rev::BROWSE_TEMPLATE),
+            rev::BrowseRev {
+                web: Arc::clone(&web),
+            },
+        )
+        .bind(
+            template(rev::STALLED_TEMPLATE),
+            rev::AggregateRev {
+                web: Arc::clone(&web),
+                which: rev::Aggregate::Stalled,
+            },
+        )
         .bind(
             template("urn:iki:gonk:fragment:items:{ledger}"),
             LedgerView {
@@ -521,6 +559,13 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
     // The item lens and the Dashboard lens (ledger #3959, [`crate::lenses`]): the data of the
     // item and Dashboard views above, so bound with them, in the pages and not the hub.
     let space = crate::lenses::bind(space);
+    // The workspace store (ledger #3960): bound only when this server keeps one, under its
+    // data directory. Each read and save is judged under the caller's own grant, and a person
+    // holds one on their own partition alone ([`crate::grants::workspace_grants`]).
+    let space = match &web.workspaces {
+        Some(versions) => crate::workspace_store::bind(space, versions.clone()),
+        None => space,
+    };
     crate::dashboard::bind_operator(space, &operator_web)
         .named(crate::spaces::iri(crate::spaces::PAGES))
 }
@@ -553,7 +598,15 @@ pub fn door_space_with(
         &web,
         layers_view.clone(),
     );
-    let pages = crate::layers_view::bind(pages, &web, layers_view);
+    let pages = crate::layers_view::bind(pages, &web, layers_view.clone());
+    // The inquiry pages' revision token (ledger #4682), over the Layers page's copy.
+    let pages = pages.bind(
+        ikigai_core::Exact::new(crate::inquiry::REV_IRI),
+        crate::inquiry::InquiryRev {
+            views: layers_view,
+            inquiry: inquiry.clone(),
+        },
+    );
     // The inquiry client's pages (ledger #3695): bound unconfigured too, to say so.
     let pages = crate::inquiry::bind(pages, &web, inquiry);
     crate::onboard::bind_page(pages, &web).named(crate::spaces::iri(crate::spaces::PAGES))
@@ -1458,9 +1511,9 @@ fn enrich_items(
     for item in graph.subjects_of_type(&format!("{LEDGER_NS}Item")) {
         let own = Ledger::item_iri(&item).map(|(own, _)| own);
         let ledger = own.as_ref().unwrap_or(ledger);
-        let can_write = inv.capability.allows(&ledger.cap_write());
-        let can_delete = inv.capability.allows(&ledger.cap_delete());
-        let can_purge = inv.capability.allows(&ledger.cap_purge());
+        let can_write = crate::admit::offers(inv.capability, &ledger.cap_write());
+        let can_delete = crate::admit::offers(inv.capability, &ledger.cap_delete());
+        let can_purge = crate::admit::offers(inv.capability, &ledger.cap_purge());
         let id = item
             .rsplit_once(":item:")
             .map(|(_, id)| id)
@@ -2476,7 +2529,7 @@ async fn ledger_listing(
             ),
             (
                 "can-write",
-                flag(inv.capability.allows(&ledger.cap_write())),
+                flag(crate::admit::offers(inv.capability, &ledger.cap_write())),
             ),
             // ⚠ The shell holds no rows, so it cannot count them: this is what decides
             // "No items match." against the list, evaluated once here.
@@ -5271,7 +5324,7 @@ fn require_graph(inv: &Invocation<'_>, ledger: &Ledger) -> Result<()> {
 
 // ----------------------------------------------------------------------------- passkeys
 
-const PASSKEY_OPS: [&str; 11] = [
+const PASSKEY_OPS: [&str; 12] = [
     "register-options",
     "register",
     "login-options",
@@ -5283,10 +5336,40 @@ const PASSKEY_OPS: [&str; 11] = [
     "logout",
     "logout-all",
     "session",
+    "site",
 ];
 
 struct PasskeyDoor {
     passkeys: Arc<Passkeys>,
+}
+
+/// Whether the body of the passkey step `op` names a session token (ledger #4543): the whole
+/// body for `session`, `logout` and `logout-all`, and a `session` field in the JSON of
+/// `add-grant-options`, `add-grant`, `reassert-options` and `reassert`. A `sessionId` is the
+/// token's digest, which authorizes nothing, so it is not one.
+fn names_a_body_token(op: &str, content: &str) -> bool {
+    match op {
+        "session" | "logout" | "logout-all" => !content.trim().is_empty(),
+        "add-grant-options" | "add-grant" | "reassert-options" | "reassert" => {
+            serde_json::from_str::<Value>(content)
+                .ok()
+                .is_some_and(|body| body.get("session").is_some())
+        }
+        _ => false,
+    }
+}
+
+/// What the passkey resource answers a session token in the body of an HTTP request to `op`
+/// (ledger #4543): the cookie is the session there. One sentence with single spaces, whatever
+/// the source's line breaks (ledger #4594).
+fn body_token_refusal(op: &str) -> String {
+    format!(
+        "`{op}` over HTTP takes no session token in its body: the session is the \
+         `{}` cookie your browser holds since it signed in, which this request \
+         sends when it comes from that browser. Sign in again if it has none; a \
+         token in the body is answered only on the owner's Unix socket",
+        identity::SESSION_COOKIE
+    )
 }
 
 /// `repr` with a `Set-Cookie` for the session ([`identity::session_cookie`]). A passkey answer
@@ -5298,11 +5381,15 @@ fn with_cookie(repr: Representation, cookie: &str) -> Result<Representation> {
 
 /// What `session` answers about `who` at `now` (ledger #3815): the scopes it holds now,
 /// `seconds` until the session ends, `writeSeconds` of write left (0 once the write bound has
-/// passed, or for a grant that only reads), and `restore`, the scopes a fresh sign-in by the
-/// same passkey would give back. A page grays out its write controls when `writeSeconds`
+/// passed, or for a grant of reads and a store budget only), and `restore`, the scopes a fresh
+/// sign-in by the same passkey would give back. A page grays out its write controls when `writeSeconds`
 /// reaches 0, and tells "write lapsed" (`restore` not empty) from "this passkey never could".
-pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
-    json!({
+pub fn session_answer(
+    who: &identity::Identity,
+    labels: &std::collections::BTreeMap<String, String>,
+    now: u64,
+) -> Value {
+    let mut answer = json!({
         "label": who.enrolled.label,
         "grant": who.enrolled.grant_names(),
         "grants": who.enrolled.grants,
@@ -5310,7 +5397,24 @@ pub fn session_answer(who: &identity::Identity, now: u64) -> Value {
         "seconds": who.expires.saturating_sub(now),
         "writeSeconds": who.write_seconds(now),
         "restore": who.restore,
-    })
+    });
+    if let Some(person) = session_person(&who.enrolled.person, labels) {
+        answer["person"] = person;
+    }
+    answer
+}
+
+/// ★ The signed-in PERSON (ledger #4745): `{ "iri", "label" }`, the person a write through
+/// the HTTP door is stamped with ([`crate::doors::http_principal`]) and the label an item it
+/// authors reads as ([`enrich_authors`]: the person's current label, or the IRI's id when
+/// `clients.json` could not be read). Every passkey of one person answers the same, whatever
+/// its own `label`. It grants nothing: authority stays the session's `scopes`. A passkey
+/// naming no person answers `None`, and the answer has no `person` at all, never an invented
+/// one.
+fn session_person(iri: &str, labels: &std::collections::BTreeMap<String, String>) -> Option<Value> {
+    let id = identity::person_id(iri)?;
+    let label = labels.get(iri).map_or(id, String::as_str);
+    Some(json!({ "iri": iri, "label": label }))
 }
 
 fn json_repr(value: Value) -> Representation {
@@ -5363,6 +5467,16 @@ impl Endpoint for PasskeyDoor {
                     .to_string(),
             })
         };
+        // ★ Ledger #4543: over HTTP the session is the `gonk_session` cookie and nothing else.
+        // A token named in the body would be a bearer credential that skips the cookie's
+        // binding to the browser that signed in, so the HTTP door refuses it on every route
+        // that reaches this resource; only the owner's Unix socket may name one. Checked before
+        // the verb is (ledger #4594): a `/k` `source` command reaches `session` as a GET with
+        // its `content=` argument, and is refused the same way as a POST.
+        let content = inv.optional_str("content")?.unwrap_or("");
+        if crate::doors::over_http(inv.capability) && names_a_body_token(&op, content) {
+            return Err(Error::Denied(body_token_refusal(&op).into()));
+        }
         // ★ `session` is also a READ (ledger #3841): ikigai-ui's shell reads the page family's
         // session answer with a GET (`<meta name="ikigai-ui-session">`) to gray out the
         // `data-ui-write` controls once write lapses. It answers the request's OWN session
@@ -5373,10 +5487,7 @@ impl Endpoint for PasskeyDoor {
         // reads as "nothing changes". Not a 404, which every browser logs as a console error
         // on every page an anonymous reader opens.
         if inv.request.verb == Verb::Source && op == "session" {
-            if inv
-                .optional_str("content")?
-                .is_some_and(|c| !c.trim().is_empty())
-            {
+            if !content.trim().is_empty() {
                 return Err(Error::InvalidArgument {
                     name: "content".to_string(),
                     detail: "a GET of `session` answers the request's own session; \
@@ -5385,13 +5496,35 @@ impl Endpoint for PasskeyDoor {
                 });
             }
             return match self.passkeys.signed_in(door, now) {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+                Some(who) => {
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that
+                    // write. This GET is what the page asks before each signed write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
                 None => Ok(json_repr(json!({}))),
             };
         }
+        // ★ `site` is a READ (ledger #4700): which relying party and origin this listener's
+        // ceremonies run at, so a page served at `gonk.http.public_origin` signs in there and
+        // not only at `localhost`. It names nothing secret: both are in the page's own URL.
+        if op == "site" {
+            if inv.request.verb != Verb::Source {
+                return Err(Error::Endpoint(
+                    "`site` is a Source only: GET /auth/site".to_string(),
+                ));
+            }
+            return Ok(json_repr(
+                json!({ "rpId": site.rp_id, "origin": site.origin }),
+            ));
+        }
         if inv.request.verb != Verb::Sink {
             return Err(Error::Endpoint(
-                "the passkey resources answer Sink only, except `session`, which is also a Source"
+                "the passkey resources answer Sink only, except `session` and `site`, which are \
+                 Sources"
                     .to_string(),
             ));
         }
@@ -5399,7 +5532,6 @@ impl Endpoint for PasskeyDoor {
             name: "content".to_string(),
             detail,
         };
-        let content = inv.optional_str("content")?.unwrap_or("");
         // The passkeys the door's capability names, from the HttpOnly session cookie: its
         // person's (ledger #4305), or the one passkey a session from before people names.
         let credentials: Vec<String> = principal
@@ -5486,6 +5618,10 @@ impl Endpoint for PasskeyDoor {
                     "credential": credential,
                 })))
             }
+            // ★ The token rides in the HttpOnly `Set-Cookie` ONLY, never in the body (ledger
+            // #4542): the script that made the request reads the body, so a token there is a
+            // token any script on the page (or anything that logs bodies) can take. The body
+            // names the session by `sessionId`, its digest, which authorizes nothing.
             "add-grant" => {
                 let (token, who, added) = self
                     .passkeys
@@ -5494,7 +5630,6 @@ impl Endpoint for PasskeyDoor {
                 let seconds = who.expires.saturating_sub(now);
                 with_cookie(
                     json_repr(json!({
-                        "session": token,
                         "sessionId": identity::session_id(&token),
                         "seconds": who.expires.saturating_sub(now),
                         "label": who.enrolled.label,
@@ -5513,7 +5648,6 @@ impl Endpoint for PasskeyDoor {
                 let seconds = who.expires.saturating_sub(now);
                 with_cookie(
                     json_repr(json!({
-                        "session": token,
                         "sessionId": identity::session_id(&token),
                         "seconds": seconds,
                         "label": who.enrolled.label,
@@ -5551,8 +5685,7 @@ impl Endpoint for PasskeyDoor {
                     .reassert_at(&site, content.as_bytes(), door, now)
                     .map_err(|m| Error::Denied(m.into()))?;
                 let seconds = who.expires.saturating_sub(now);
-                let mut answer = session_answer(&who, now);
-                answer["session"] = json!(token);
+                let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                 answer["sessionId"] = json!(identity::session_id(&token));
                 with_cookie(json_repr(answer), &site.session_cookie(&token, seconds))
             }
@@ -5613,7 +5746,14 @@ impl Endpoint for PasskeyDoor {
                 "" => self.passkeys.signed_in(door, now),
                 token => self.passkeys.identity(token, now),
             } {
-                Some(who) => Ok(json_repr(session_answer(&who, now))),
+                Some(who) => {
+                    let mut answer = session_answer(&who, &self.passkeys.labels(), now);
+                    // ★ Ledger #4543: the nonce the page's next write signs, spent by that write.
+                    if let Ok(nonce) = self.passkeys.proof_nonce(now) {
+                        answer["proofNonce"] = Value::String(nonce);
+                    }
+                    Ok(json_repr(answer))
+                }
                 None if content.trim().is_empty() => Err(no_session("GET /auth/session")),
                 None => Err(Error::NotFound(
                     "no live session for that token".to_string(),
@@ -5638,6 +5778,8 @@ impl Endpoint for PasskeyDoor {
                  `login-options` mint a single-use challenge; `register` enrolls a credential \
                  against a one-time invite; `login` verifies an assertion and opens a session \
                  whose capability is the union of its passkey's grants in gonk/grants.json; \
+                 `login`, `add-grant` and `reassert` set the session token in an HttpOnly \
+                 cookie and answer only its `sessionId`, never the token itself; \
                  `add-grant-options` and `add-grant` redeem an invite while signed in by adding \
                  its grant to the signed-in person (so to every passkey of that person), against \
                  a fresh assertion by a passkey of that person, end every session of the \
@@ -5648,14 +5790,20 @@ impl Endpoint for PasskeyDoor {
                  token's passkey) take the session token as the body, and with no body answer \
                  for the request's own session when it comes through /auth/{op} (through any \
                  other route, `session` and `logout-all` name no session and say which route \
-                 to use), except that a \
+                 to use). Over HTTP a body never names a token: the door refuses one there \
+                 (ledger #4543), and the session is the `gonk_session` cookie; only the owner's \
+                 Unix socket may name one. A \
                  page's `logout` and `logout-all` end every session of the signed-in person, on \
                  every device. `session` answers `seconds` until the session ends, `writeSeconds` \
-                 until its write lapses (12 h after the sign-in at most; past it only its read \
-                 scopes are left) and `restore`, the scopes a fresh sign-in would give back; \
+                 until its write lapses (12 h after the sign-in at most; past it only its reads \
+                 and any store time budget are left) and `restore`, the scopes a fresh \
+                 sign-in would give back; \
                  a Source of `session` (GET /auth/session) answers the same for the request's \
                  own session, and is what ikigai-ui's shell reads to gray out write controls \
-                 once write lapses. Public by design — this is how a caller with no \
+                 once write lapses. A Source of `site` (GET /auth/site) answers the \
+                 listener's relying party and origin (`rpId`, `origin`): `localhost` on the \
+                 local port, the configured `gonk.http.public_origin` on the public one. \
+                 Public by design — this is how a caller with no \
                  grant gets one — so it declares no capability. The HTTP door refuses a foreign \
                  Host or a cross-site POST before it reaches this resource (crate::admit), \
                  which is what keeps another site from filling the challenge table.",
@@ -5737,9 +5885,21 @@ impl Endpoint for RenderRules {
 
 // ------------------------------------------------------------------------------ assets
 
-const ASSETS: [(&str, &str, &str); 3] = [
+const ASSETS: [(&str, &str, &str); 5] = [
     ("gonk.css", "text/css", include_str!("../web/gonk.css")),
     ("gonk.js", "text/javascript", include_str!("../web/gonk.js")),
+    // The proof-of-possession client gonk.js and workspace.js share (ledgers #4543, #4577).
+    (
+        "proof.js",
+        "text/javascript",
+        include_str!("../web/proof.js"),
+    ),
+    // The workspace page's signed read (ledger #4577).
+    (
+        "workspace.js",
+        "text/javascript",
+        include_str!("../web/workspace.js"),
+    ),
     // The per-browser safe-mode gate (ledger #3379, [`crate::page_assets::GATE`]).
     (
         crate::page_assets::GATE,
@@ -5843,6 +6003,21 @@ impl Endpoint for DisplayRules {
 mod tests {
     use super::*;
 
+    /// Ledger #4594: the refusal of a body token over HTTP is one sentence a person reads, with
+    /// no run of spaces from the source's line breaks, and it names the cookie and the step.
+    #[test]
+    fn the_body_token_refusal_has_single_spaces() {
+        for op in ["session", "logout", "add-grant"] {
+            let refusal = body_token_refusal(op);
+            assert!(!refusal.contains("  "), "a run of spaces: {refusal:?}");
+            assert!(
+                refusal.starts_with(&format!("`{op}` over HTTP")),
+                "{refusal}"
+            );
+            assert!(refusal.contains(identity::SESSION_COOKIE), "{refusal}");
+        }
+    }
+
     /// Ledger #3024: a session's counts are grouped and its wall-clock time is words; anything
     /// that is not a whole number is shown exactly as the ledger holds it.
     #[test]
@@ -5939,6 +6114,7 @@ mod tests {
             toolbox: false,
             faces: Vec::new(),
             inquiry: None,
+            workspaces: None,
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);

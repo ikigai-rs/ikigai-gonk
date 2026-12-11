@@ -264,6 +264,7 @@ pub struct Sensors {
     backend: Arc<dyn Backend>,
     record: Option<Arc<Record>>,
     ledger: Option<String>,
+    scheduled: BTreeSet<String>,
     /// The sensors the last tick found firing.
     firing: Mutex<BTreeSet<String>>,
 }
@@ -280,8 +281,15 @@ impl Sensors {
             backend,
             record,
             ledger,
+            scheduled: BTreeSet::new(),
             firing: Mutex::new(BTreeSet::new()),
         }
+    }
+
+    /// Queries named by a schedule run on that schedule, not on the shared legacy tick.
+    pub fn with_scheduled(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.scheduled.extend(names);
+        self
     }
 
     /// Run every published sensor once, against `hub`, at `now_ms`.
@@ -294,7 +302,10 @@ impl Sensors {
             }
         };
         let mut readings = Vec::new();
-        for name in names.into_iter().filter(|n| n.starts_with(PREFIX)) {
+        for name in names
+            .into_iter()
+            .filter(|n| n.starts_with(PREFIX) && !self.scheduled.contains(n))
+        {
             if let Some(reading) = self.read(hub, &name, now_ms).await {
                 readings.push(reading);
             }
@@ -321,7 +332,7 @@ impl Sensors {
             filed: None,
             error: None,
         };
-        let answer = match self.run(hub, name, &version.source, now_ms).await {
+        let answer = match run(hub, name, &version.source, now_ms).await {
             Ok(rows) => rows,
             Err(e) => {
                 reading.error = Some(e);
@@ -357,31 +368,6 @@ impl Sensors {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(name);
-    }
-
-    /// Run the sensor as root: what it reads is `granted ∩ ceiling`, decided by the library.
-    /// The answer's row count (an ASK's `true` is one).
-    async fn run(
-        &self,
-        hub: &Kernel,
-        name: &str,
-        source: &str,
-        now_ms: u64,
-    ) -> std::result::Result<usize, String> {
-        let target = Iri::parse(format!("{}{name}:result", ikigai_script::name::PREFIX))
-            .map_err(|e| e.to_string())?;
-        let mut request = Request::new(Verb::Source, target).with_arg("as", inline(RESULTS_JSON));
-        let declares_now = ikigai_script::sparql::analyze(source, &SparqlDoor::store())
-            .map(|a| a.parameters.iter().any(|p| p.name == NOW))
-            .unwrap_or(false);
-        if declares_now {
-            request = request.with_arg(NOW, inline(&date_time(now_ms)));
-        }
-        let answer = hub
-            .issue(request, &Capability::root())
-            .await
-            .map_err(|e| e.to_string())?;
-        rows(&answer.bytes)
     }
 
     fn record_firing(&self, name: &str, version: &str, rows: usize, now_ms: u64) {
@@ -493,6 +479,63 @@ impl Sensors {
             }
         }
     }
+}
+
+/// Run one named schedule's condition, refusing anything that is not a published sensor.
+pub(crate) async fn condition(
+    backend: &dyn Backend,
+    hub: &Kernel,
+    name: &str,
+    now_ms: u64,
+) -> Result<bool, String> {
+    let missing = || format!("`{name}` is not a published harness ASK or SELECT");
+    let head = backend
+        .head(name)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(missing)?;
+    if head.state != State::Published {
+        return Err(missing());
+    }
+    let version = backend
+        .version(name, &head.version)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(missing)?;
+    if version.language != Language::Sparql {
+        return Err(missing());
+    }
+    // Older published scripts predate the sensor publish hook. Check before issuing the result.
+    let analysis = ikigai_script::sparql::analyze(&version.source, &SparqlDoor::store())
+        .map_err(|e| e.to_string())?;
+    if !matches!(analysis.form, Form::Ask | Form::Select) {
+        return Err(missing());
+    }
+    run(hub, name, &version.source, now_ms)
+        .await
+        .map(|rows| rows > 0)
+}
+
+/// Run the sensor as root: what it reads is `granted ∩ ceiling`, decided by the library.
+/// The answer's row count (an ASK's `true` is one).
+async fn run(
+    hub: &Kernel,
+    name: &str,
+    source: &str,
+    now_ms: u64,
+) -> std::result::Result<usize, String> {
+    let target = Iri::parse(format!("{}{name}:result", ikigai_script::name::PREFIX))
+        .map_err(|e| e.to_string())?;
+    let mut request = Request::new(Verb::Source, target).with_arg("as", inline(RESULTS_JSON));
+    let declares_now = ikigai_script::sparql::analyze(source, &SparqlDoor::store())
+        .map(|a| a.parameters.iter().any(|p| p.name == NOW))
+        .unwrap_or(false);
+    if declares_now {
+        request = request.with_arg(NOW, inline(&date_time(now_ms)));
+    }
+    let answer = hub
+        .issue(request, &Capability::root())
+        .await
+        .map_err(|e| e.to_string())?;
+    rows(&answer.bytes)
 }
 
 /// How long after a start the first tick runs: one `every` after the last tick

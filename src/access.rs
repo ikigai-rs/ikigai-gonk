@@ -9,11 +9,13 @@
 //! `ikigai-log`'s own door-line helper ([`ikigai_log::AccessLog`], ledger #3390) into ONE
 //! hash-chained segment in gonk's data home ([`crate::quic::Layout::log_dir`], `gonk/log/`),
 //! beside the passkey sign-ins ([`crate::identity::Passkeys::auditing`]). stderr keeps the
-//! startup banner and fatal errors only, so each request has one record:
+//! startup banner, other diagnostics, QUIC client refusals, and grant announcements on first
+//! admission, grant name changes, and first admission after a refusal. Each request has one
+//! access record:
 //!
 //! ```text
-//! 2026-11-10T14:03:12.345Z log:Access urn:iki:gonk:page:queue seq=12 door=http verb=source outcome=ok bytes=48213 dur=231 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous
-//! 2026-11-10T14:03:12.410Z log:Access urn:iki:ledger:items seq=13 door=socket verb=source outcome=ok bytes=5120 dur=3 principal=urn:iki:host:gonk:owner credential=https://ikigai-rs.dev/ns/log#socketOwner
+//! 2026-11-10T14:03:12.345Z log:Access urn:iki:gonk:page:queue seq=12 door=http verb=source outcome=ok bytes=48213 dur=231 wait=4 principal=anon credential=https://ikigai-rs.dev/ns/log#anonymous
+//! 2026-11-10T14:03:12.410Z log:Access urn:iki:ledger:items seq=13 door=socket verb=source outcome=ok bytes=5120 dur=3 wait=0 principal=urn:iki:host:gonk:owner credential=https://ikigai-rs.dev/ns/log#socketOwner
 //! ```
 //!
 //! The columns are the helper's and are declared in `ikigai-log`'s vocabulary, so a segment
@@ -28,9 +30,11 @@
 //! | `outcome` | `ok`, or the kernel's error kind (`denied`, `not-found`, `invalid-argument`, …) |
 //! | `bytes` | the representation's body length; absent on an error |
 //! | `dur` | milliseconds, from the door's issue to its answer |
+//! | `wait` | milliseconds the request's store evaluations queued, summed (ledger #4721, #4729); absent when the request made no store evaluation, a cached read among them |
 //! | `principal` | who, as THIS door authenticated them: [`OWNER_PRINCIPAL`] on the socket; the client's `urn:iki:host:gonk:client:<fingerprint>` on QUIC; a signed-in passkey's IRI on HTTP; `anon` for anyone the door did not authenticate, on a read as on a write — explicit, so "nobody said who" is in the record |
 //! | `credential` | how the door knew: `log:socketOwner`, `log:clientCertificate`, `log:passkey`, `log:anonymous` |
 //! | `q` | HTTP only: the request's arguments AS SERVED, percent-encoded; absent when none. The caller's query, plus every declared default the kernel filled in before dispatch (core 0.1.104+, ledger #19) |
+//! | `needs` | on `outcome=denied` only: what a kernel's declared capability floor found the request lacked, never worked out here (ledger #3830). The door kernel's own floor refuses before dispatch: its line names the first scope it lacked, from the kernel's denial trace ([`AccessLog::refusals`]). A refusal that comes back through dispatch (the hub's floor on a sub-request, say) names every scope `Error::lacking` carries (core 0.4, ledger #3840). Absent when the refusal is an endpoint's or the door's own rule, with nothing declared missing: never guessed |
 //!
 //! Past [`MAX_FIELD`] bytes the subject and `q` are cut and end in `…`, a character the
 //! encoding never writes, so a cut is unambiguous.
@@ -45,15 +49,24 @@
 //! `clients.json` / the passkey enrollment, read by the admission). Threading it to this
 //! overlay is a change of its own.
 //!
-//! # ★ Per request, never the global tracer
+//! # ★ Per request; the door kernels' tracer writes refusals only
 //!
 //! The principal comes from the capability the door MINTED ([`crate::admit::principal`]),
 //! request by request, so three doors and every passkey and client are attributed separately.
-//! gonk installs no tracer at all — not with `set_tracer`, which would build a trace event for
-//! every resolution, cached reads included, on the ledger's microsecond read path, and not per
-//! call either: none of the three transport crates offers a seam to issue a request through
-//! `Kernel::issue_traced`, so the kernel's own resolutions are not in the segment. The door
-//! line is. And a write to the log goes through `FileSink` with `std::fs`, never by resolving,
+//! The kernel's own resolutions are not in the segment: none of the three transport crates
+//! offers a seam to issue a request through `Kernel::issue_traced`. The door line is.
+//!
+//! ★ **One tracer, on each logged DOOR kernel, never the hub's** (ledger #3830): [`AccessLog::refusals`],
+//! installed with `set_tracer`, writes the line of a request the door kernel's capability floor
+//! refused before dispatch, which no endpoint ever sees. It ignores every other event. The hub,
+//! whose cached reads are the ledger's microsecond read path, has none, and with the log off
+//! no door has one either.
+//!
+//! ★ **The one traced issue is the hub's, and it logs nothing** (ledger #4721, #4729): while a
+//! line is open, each hub read the request makes (`doors::Forward`) is issued through
+//! `Kernel::issue_traced` with an `ikigai_log::WaitTally` that forwards no event, so the store's
+//! `wait` notes reach the line's `wait=` column and nothing else is recorded. With the log off
+//! no tally is open and the hub is issued untraced. And a write to the log goes through `FileSink` with `std::fs`, never by resolving,
 //! so it can never be a trace event of its own (the recursion hazard the log's T5 brief named).
 //!
 //! # The segments: where, who reads them, and the backup
@@ -84,10 +97,11 @@
 //! - **who an anonymous request is from.** `anon`, and nothing that identifies the caller: no
 //!   address. A `?principal=` a reader typed is never taken for one (ledger #864, R6).
 //! - **a refusal the door kernel makes before dispatch** (a refusal the HTTP EDGE makes is
-//!   written by the edge itself, [`AccessLog::refused_at_edge`], ledger #894) — a capability
-//!   floor's denial, a name nothing binds (`404`), a nesting refusal — and the kernel's own
-//!   `urn:kernel:*` operations and Meta answers, which no endpoint of this server's spaces
-//!   handles.
+//!   written by the edge itself, [`AccessLog::refused_at_edge`], ledger #894) — a name nothing
+//!   binds (`404`), a nesting refusal — and the kernel's own `urn:kernel:*` operations and Meta
+//!   answers, which no endpoint of this server's spaces handles. ★ The one refusal before
+//!   dispatch that IS a line is the door kernel's capability floor, with its `needs`, read from
+//!   the kernel's denial trace ([`AccessLog::refusals`], ledger #3830).
 //!
 //! # ★ A poll is sampled, not logged every time (ledger [#767](http://localhost:1060/l/default/item/767))
 //!
@@ -120,8 +134,7 @@
 //! names no long poll now.) A subject
 //! named by [`AccessLog::sampling_long_polls`] writes when it FAILED or once per
 //! [`POLL_SAMPLE_EVERY`]; its duration is the wait, not a symptom, and says nothing. A refusal is
-//! an outcome other than `ok`, so it is always written (a capability floor's refusal is the
-//! kernel's, before dispatch, and is not a line at all: see above).
+//! an outcome other than `ok`, so it is always written.
 //! [`AccessLog::gonk_polls`] names gonk's polls for every door.
 //!
 //! ⚠ **What this does not bound.** The rest of the log grows with what people do, which is
@@ -129,6 +142,7 @@
 //! for as long as it is slow — on purpose: that is the incident. Rotation is the segment's
 //! (`[rotation]` in `gonk.log.toml`), verified and sealed by `ikigai-log`.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -136,8 +150,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ArgRef, Body, Capability, Description, Endpoint, Error, Invocation, Iri, Representation,
-    Request, Resolution, Result, Scope, Space, SpaceEntry, Topology, Verb,
+    ArgRef, Body, Capability, Denial, Description, Endpoint, Error, Invocation, Iri,
+    Representation, Request, Resolution, Result, Scope, Space, SpaceEntry, Topology, TraceEvent,
+    Tracer, Verb, DENIED_NOTE,
 };
 use ikigai_log::{
     Access, Caller, ClosureSink, Credential, Destination, Entry, LogConfig, LogHandle, Principal,
@@ -484,6 +499,14 @@ impl AccessLog {
         self.record.access(&access);
     }
 
+    /// The tracer that writes the line for a request the door kernel's own capability floor
+    /// refused before dispatch (`Refusals`): install it on the kernel built over
+    /// [`AccessLog::over`] with `Kernel::set_tracer` (ledger
+    /// [#3830](http://localhost:1062/l/default/item/3830)). `doors` does, for every door.
+    pub fn refusals(&self) -> Arc<dyn Tracer> {
+        Arc::new(Refusals { log: self.clone() })
+    }
+
     /// Wrap `space` so every host-issued request resolved through it writes a line.
     pub fn over(&self, space: Arc<dyn Space>) -> Logged {
         Logged {
@@ -504,9 +527,13 @@ pub struct Logged {
 
 impl Space for Logged {
     fn resolve(&self, request: &Request, scope: &Scope) -> Resolution {
+        let resolution = self.inner.resolve(request, scope);
+        if let Resolution::Hit(_) = &resolution {
+            resolved_here(self.log.door, request);
+        }
         // `map_endpoint` carries the resolution's canonical name and answering space through,
         // and leaves a limiter alone — the two things a hand-written wrap gets wrong.
-        self.inner.resolve(request, scope).map_endpoint(|endpoint| {
+        resolution.map_endpoint(|endpoint| {
             Arc::new(Timed {
                 inner: endpoint,
                 log: self.log.clone(),
@@ -525,6 +552,135 @@ impl Space for Logged {
     fn topology(&self) -> Topology {
         self.inner.topology()
     }
+}
+
+thread_local! {
+    /// The request this thread's door kernel resolved last through a [`Logged`] space, as its
+    /// line would carry it: what [`Refusals`] writes when the kernel's floor refuses it.
+    static RESOLVED: RefCell<Option<Request>> = const { RefCell::new(None) };
+}
+
+/// Keep `request`, as a line carries it, for [`Refusals`]: its verb and target, and on the HTTP
+/// door the arguments `q` writes (never [`UNLOGGED`]'s, so never a write's body).
+///
+/// The kernel runs its capability floor right after resolution, with no `.await` between (core
+/// 0.5.7, `Kernel::issue_answer`), so a floor refusal of a request is traced on the thread that
+/// resolved it, before that thread resolves anything else.
+fn resolved_here(door: Door, request: &Request) {
+    let mut kept = Request::new(request.verb, request.target.clone());
+    if door == Door::Http {
+        for (name, value) in &request.args {
+            if !UNLOGGED.contains(&name.as_str()) {
+                kept = kept.with_arg(name.as_str(), value.clone());
+            }
+        }
+    }
+    RESOLVED.with(|slot| *slot.borrow_mut() = Some(kept));
+}
+
+/// The door line of a request the door kernel's capability floor refused (ledger
+/// [#3830](http://localhost:1062/l/default/item/3830)), with `needs=` naming the scope it
+/// lacked.
+///
+/// The floor is the kernel's, and it refuses BEFORE dispatch, so the endpoint [`Logged`] wraps
+/// is never entered and [`Timed`] writes nothing. The refusal itself (`Error::Denied`, whose
+/// `Error::lacking` names the scopes) goes back to the transport crate that issued the request
+/// (`ikigai-ipc`, `ikigai-quic`, `ikigai-web`), and none of them hands it to gonk. What the
+/// kernel DOES hand an observer is its denial trace: an event tagged `DENIED_NOTE` with the
+/// target, the capability that was not enough and the first scope it lacked
+/// (`Kernel::trace_denial`). This tracer turns a request's ROOT denial (no parent span: the
+/// door's own request, not a page's sub-request) into its line, with the verb and arguments
+/// the [`Logged`] space kept when it resolved it ([`resolved_here`]).
+///
+/// The check stays the kernel's: this decides nothing, it writes what the kernel decided.
+///
+/// ⚠ Limits, stated:
+///
+/// - `needs=` names the FIRST scope the floor found missing, the one the refusal's sentence
+///   names: the trace note carries that one, not the whole of `Error::lacking`.
+/// - a request a client asks to have traced (`ikigai-ipc`'s traced issue) records into the
+///   client's collector, not the kernel's installed tracer, so its refusal writes no line, as
+///   before.
+/// - an installed tracer makes the door kernel build a trace event for every invocation it
+///   resolves; this one drops all but the denials at once.
+struct Refusals {
+    log: AccessLog,
+}
+
+impl Tracer for Refusals {
+    fn record(&self, event: TraceEvent) {
+        if event.parent.is_some() {
+            return;
+        }
+        let Some((_, lacking)) = event.notes.iter().find(|(key, _)| key == DENIED_NOTE) else {
+            return;
+        };
+        let Some(request) = RESOLVED.with(|slot| slot.borrow_mut().take()) else {
+            return;
+        };
+        // A refusal this door did not resolve (a `urn:kernel:*` operation's own floor) is not
+        // paired with a request, and writes nothing rather than another request's line.
+        if request.target.as_str() != event.target {
+            return;
+        }
+        let capability = match event.capability {
+            None => Capability::root(),
+            Some(scopes) => Capability::scoped(scopes),
+        };
+        let refusal = Error::Denied(Denial::lacking(
+            "refused by the capability floor",
+            vec![lacking.clone()],
+        ));
+        if self.log.writes(&event.target, false, 0) {
+            let line = access(
+                millis(SystemTime::now()),
+                self.log.door,
+                &request,
+                &capability,
+                Err(&refusal),
+                0,
+            );
+            self.log.record.access(&line);
+        }
+    }
+}
+
+tokio::task_local! {
+    /// The `wait=` tally of the door line this task is answering, if one is open: opened by
+    /// [`tallied`] around a request that arrived at a door, added to by [`add_wait`].
+    static WAITED: Arc<Mutex<Option<u64>>>;
+}
+
+/// `work`, with a fresh `wait=` tally open around it, and the milliseconds the store
+/// evaluations it issued queued, summed: `None` when none reported a wait (no store evaluation,
+/// or every read it made was a cache hit).
+///
+/// A task-local, as [`crate::budget::within_run`] carries a script run's budget: the kernel
+/// issues a page's sub-requests on the task that issued the page, so every hub read a request
+/// makes ([`crate::doors`]' `Forward`) adds to the tally of the line that request writes.
+async fn tallied<F: std::future::Future>(work: F) -> (F::Output, Option<u64>) {
+    let tally = Arc::new(Mutex::new(None));
+    let output = WAITED.scope(Arc::clone(&tally), work).await;
+    let waited = *tally.lock().unwrap_or_else(|e| e.into_inner());
+    (output, waited)
+}
+
+/// Whether this task is answering a door line that takes a `wait=` ([`tallied`]): when it is
+/// not (the access log is off, or the request is the hub's own), a hub read is issued untraced
+/// and costs nothing more.
+pub(crate) fn tallying() -> bool {
+    WAITED.try_with(|_| ()).is_ok()
+}
+
+/// Add `waited_ms` (a hub read's [`ikigai_log::WaitTally::waited_ms`]) to the tally of the door
+/// line this task is answering. Nothing when no tally is open, or when the read reported no
+/// wait; saturating, as `ikigai-log`'s own sum is.
+pub(crate) fn add_wait(waited_ms: Option<u64>) {
+    let Some(ms) = waited_ms else { return };
+    let _ = WAITED.try_with(|tally| {
+        let mut total = tally.lock().unwrap_or_else(|e| e.into_inner());
+        *total = Some(total.unwrap_or(0).saturating_add(ms));
+    });
 }
 
 /// The endpoint [`Logged`] resolves to: the real one, timed.
@@ -550,13 +706,14 @@ impl Timed {
         started: SystemTime,
         clock: Instant,
         answer: std::result::Result<usize, &Error>,
+        waited_ms: Option<u64>,
     ) {
         let dur_ms = clock.elapsed().as_millis();
         if self
             .log
             .writes(inv.request.target.as_str(), answer.is_ok(), dur_ms)
         {
-            let access = access(
+            let mut access = access(
                 millis(started),
                 self.log.door,
                 inv.request,
@@ -564,6 +721,9 @@ impl Timed {
                 answer,
                 dur_ms,
             );
+            if let Some(waited_ms) = waited_ms {
+                access = access.wait_ms(waited_ms);
+            }
             self.log.record.access(&access);
         }
     }
@@ -578,8 +738,14 @@ impl Endpoint for Timed {
         }
         let started = SystemTime::now();
         let clock = Instant::now();
-        let answer = self.inner.invoke(inv).await;
-        self.record(inv, started, clock, answer.as_ref().map(|r| r.bytes.len()));
+        let (answer, waited_ms) = tallied(self.inner.invoke(inv)).await;
+        self.record(
+            inv,
+            started,
+            clock,
+            answer.as_ref().map(|r| r.bytes.len()),
+            waited_ms,
+        );
         answer
     }
 
@@ -593,11 +759,11 @@ impl Endpoint for Timed {
         }
         let started = SystemTime::now();
         let clock = Instant::now();
-        let answer = self.inner.invoke_body(inv).await;
+        let (answer, waited_ms) = tallied(self.inner.invoke_body(inv)).await;
         let bytes = answer
             .as_ref()
             .map(|r| r.bytes.len_hint().map_or(0, |n| n as usize));
-        self.record(inv, started, clock, bytes);
+        self.record(inv, started, clock, bytes, waited_ms);
         answer
     }
 
@@ -769,13 +935,21 @@ pub fn access(
         Timestamp::from_millis(at_ms),
         request.target.as_str(),
         door.as_str(),
-        verb(request.verb),
+        verb_word(request.verb),
         outcome,
         caller(door, capability),
     )
     .duration_ms(u64::try_from(dur_ms).unwrap_or(u64::MAX));
-    if let Ok(bytes) = answer {
-        line = line.bytes(bytes as u64);
+    match answer {
+        Ok(bytes) => line = line.bytes(bytes as u64),
+        // What the refusal lacked, as a KERNEL's declared floor found it (`Error::lacking`,
+        // core 0.4, ledger #3840; the door kernel's own, via `Refusals`): never worked out here. An endpoint's own run-time refusal
+        // lacks nothing declared, so its line has no `needs` column rather than a guess.
+        Err(e) => {
+            for scope in e.lacking() {
+                line = line.needs(scope.as_str());
+            }
+        }
     }
     // `q` is the HTTP door's: the other two doors' arguments are a client's protocol, not a
     // reader's query.
@@ -795,7 +969,8 @@ pub fn access(
     line
 }
 
-fn verb(verb: Verb) -> &'static str {
+/// The word a line's `verb=` column carries for `verb`.
+pub(crate) fn verb_word(verb: Verb) -> &'static str {
     match verb {
         Verb::Source => "source",
         Verb::Sink => "sink",
