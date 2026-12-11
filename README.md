@@ -1543,13 +1543,15 @@ browse:targetCustomer browse:valuesFrom <urn:iki:scheme:customer> .
 
 **A pack names itself** with `<urn:iki:harness:pack:name:{pack}> a harness:Pack`, an
 `rdfs:label` and an `owl:versionInfo`; its guides, controls and incidents keep their own IRIs. It
-**applies by shape**: `<pack> harness:appliesTo <shape>`, a SHACL node shape in the pack's own
+**applies by shape**: `<pack> harness:rootShape <shape>`, a SHACL node shape in the pack's own
 file, over root descriptions. It applies to every root whose description conforms, checked with
 ikigai-shacl's subset validator (`ikigai_shacl::core_shacl`, which gonk never serves). The shape's
 own targets are ignored; it is aimed at one description at a time. A shape the subset validator
 refuses (`sh:or`, a property path) is stated on the page in words, and the pack is not loaded
-there. **A rule can narrow further** with its own `harness:appliesTo <shape>`: it stays only on
-the roots that match that shape too. The motivating pack, and two narrower rules:
+there. **A rule can narrow further** with its own `harness:rootShape <shape>`: it stays only on
+the roots that match that shape too. An IRI-valued `harness:appliesTo` is still accepted for this
+release with a deprecation line on stderr, and the next release drops it; a string `appliesTo`
+remains the hook rule's tool word. The motivating pack, and two narrower rules:
 
 ```turtle
 @prefix harness: <https://ikigai-rs.dev/ns/harness#> .
@@ -1559,7 +1561,7 @@ the roots that match that shape too. The motivating pack, and two narrower rules
 @prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
 
 <urn:iki:harness:pack:name:iki> a harness:Pack ; rdfs:label "iki rules" ; owl:versionInfo "1.4" ;
-    harness:appliesTo <urn:iki:harness:shape:ikigai-rs> .
+    harness:rootShape <urn:iki:harness:shape:ikigai-rs> .
 
 <urn:iki:harness:shape:ikigai-rs> a sh:NodeShape ; rdfs:label "are owned by ikigai-rs on GitHub" ;
     sh:property [ sh:path browse:githubOwner ; sh:hasValue "ikigai-rs" ] .
@@ -1573,9 +1575,9 @@ the roots that match that shape too. The motivating pack, and two narrower rules
     sh:property [ sh:path browse:topLevelFile ; sh:hasValue "Cargo.toml" ] .
 
 <urn:iki:harness:control:rust-ci> a harness:Control ; rdfs:label "gate: Rust CI is green" ;
-    harness:appliesTo <urn:iki:harness:shape:rust> .
+    harness:rootShape <urn:iki:harness:shape:rust> .
 <urn:iki:harness:control:axe-in-ci> a harness:Control ; rdfs:label "gate: axe runs in CI" ;
-    harness:appliesTo <urn:iki:harness:shape:public-library> .
+    harness:rootShape <urn:iki:harness:shape:public-library> .
 ```
 
 **Explicit adoption still works**: a root's own `.gonk/harness/harness.ttl` may write
@@ -3830,12 +3832,33 @@ without vectors remain valid, but the holding stage skips them. They are not re-
 - **Nothing is stored.** Inquiry text is a stranger's text: the crate escapes it onto the page,
   and gonk keeps no copy (no cache, no file, no log line with text, no ledger write).
 
+## Where gonk keeps its secrets (ledger #4506)
+
+gonk keeps two kinds of secret: the onboarding controller's key and each open invite's pairing
+code. Both go through one ikigai-secret store, chosen once at start (and by `onboard init`):
+
+- **A `[secret]` section in `config.toml`** names the stores and routes, in ikigai-secret's
+  format; `[[secret.route]]` with `match = "ikigai-gonk.*"` moves gonk's secrets to the store it
+  names. A section ikigai-secret refuses stops start with its own sentence.
+- **No section, an install from before** (Keychain items under `ikigai-secret` on a Mac, a file
+  store in `~/.ikigai/secrets` with secrets in it, or `IKIGAI_SECRETS` set): that store, as
+  before, and one start-up line from ikigai-secret saying how to move to an age-file store.
+- **No section, a new install**: an age-file store in `~/.ikigai/secrets`, each secret encrypted
+  at rest to the X25519 age key file `secret.key` (`$CREDENTIALS_DIRECTORY/secret.key` when
+  systemd passes it as a credential, else `<config home>/secret.key`). gonk makes the file
+  `0600` on the first write and never remakes it: a missing key file stops start, naming it.
+  **Keep a copy of `secret.key`**: the store has no recovery recipient yet (ledger #4495), so
+  without the file no secret in it can be opened. Start says so on one line.
+
+A release before this one reads an age-file store as plain files, so a new install cannot go
+back past this release once it has written a secret.
+
 ## Onboarding a node (ledger #2009)
 
 A node enrolls itself: it makes its own certificate, posts one request on the layer host's
 lobby with a pairing code's proof, and waits. gonk on plasma is the CONTROLLER: it mints the
-invite, checks each request, signs the entitlement under the controller key (in the Keychain,
-never anywhere else) and applies gonk's own half of it. The layer host applies its half.
+invite, checks each request, signs the entitlement under the controller key (in gonk's keystore,
+never anywhere else: see [Where gonk keeps its secrets](#where-gonk-keeps-its-secrets-ledger-4506)) and applies gonk's own half of it. The layer host applies its half.
 
 **`ikigai-gonk onboard init` sets all of it up** (ledger #2123): run it once, answer its
 questions (each has a default), and nothing is copied or edited by hand. It
