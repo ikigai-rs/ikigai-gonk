@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Moved to ikigai-inquiry 0.4.0 (ledger #4909). The pending view lists the inquiries the holding
+  stage has not judged under "Not yet judged", each with **Not spam** (`held-not-spam`: to your
+  inquiries, trained as ham) and **Spam** (`held-spam`: to spam marked confirmed, kept as an
+  example, trained as spam). A spam row shows its full message in a disclosure, and the spam
+  view links to the previous and next day. Those links now name the view's own path
+  (`/inquiry/view/name/spam?day=…`), so they also work on the page an action's POST answers
+  with. Not spam on a held inquiry needs `urn:cap:inquiry:triage:{owner}` and
+  `urn:cap:inquiry:curate:{owner}`, like Not spam; Spam on a held inquiry needs
+  `urn:cap:inquiry:curate:{owner}`, like Confirm as spam. An inquiry action or view this gonk
+  does not know (the crate's `Action` and `View` are now `#[non_exhaustive]`) is refused for
+  every caller, whatever its grant. Spam on a held inquiry saves its example without a vector,
+  even with `gonk.inquiry.embed.endpoint` set: only Confirm as spam sends text to Ollama.
+  - **Upgrade: add grants.** The identity the `gonk.layers.view` line names (the inquiry
+    client's door identity) needs `read` and `take` on the holding layer at the layer host.
+    Add `"read", "take"` to its line under the holding layer's mount (`inquiry-hold-{owner}`,
+    or the layer `gonk.inquiry.layers` names `holding`) in the collaboration's manifest,
+    for example `plasma-gonk = ["read", "take"]`. Each person who presses the two new buttons
+    needs the tokens in their passkey's grant in `grants.json`: `urn:cap:inquiry:triage:{owner}`
+    and `urn:cap:inquiry:curate:{owner}` for Not spam, and `urn:cap:inquiry:curate:{owner}`
+    for Spam. A grant that already holds both for Not spam on spam needs nothing new.
+  - **Without them:** without `read` on the holding layer, the whole pending view is an error,
+    not a page without the held list: grant it before you upgrade. With `read` and no `take`,
+    the held list is shown and both buttons are refused with the host's message naming the
+    missing grant (`urn:cap:layer:take:inquiry-hold-{owner}`). The inquiry stays held, but
+    ikigai-inquiry 0.4.0 writes the copy before the take is refused. Each refused Not spam
+    leaves a copy in your inquiries, and each refused Spam leaves a copy in spam and an example.
+    Add `take` before anyone uses the buttons. A passkey without the tokens is refused by gonk
+    before anything reaches the host, and the refusal names the missing token.
+  - Before downgrading, nothing needs undoing. Earlier gonk releases do not show the held list.
+    They leave the new grants unused.
+
 - Gonk keeps its secrets where the config home's `[secret]` section says (ledger #4506, epic ledger #4485). The onboarding controller's key (`ikigai-gonk.onboard.controller`) and each open invite's pairing code (`ikigai-gonk.onboard.invite.*`) go through one ikigai-secret routing backend, built once at start, so a `[[secret.route]]` with `match = "ikigai-gonk.*"` moves all of them to the store it names. The section is read at start and by `onboard init`. A section ikigai-secret refuses stops both with ikigai-secret's own sentence, which lists every problem; nothing in it is half-applied. The start-up summary has a new `secrets` line that says where the secrets are kept; with a section, it also says that `urn:secret:store` and `urn:secret:route` are reserved names. With no section, gonk follows ikigai-secret 0.6.0's host order (`found_install`, `SecretConfig::for_host`, `build_with_keys`), as ikigai-cli does (ledger #4548): a **new install** gets an age-file store in `~/.ikigai/secrets`, each secret encrypted at rest to an X25519 age key file, `secret.key` (in `$CREDENTIALS_DIRECTORY` when systemd passes it, else the config home). Gonk makes that file `0600` on the store's first write and never remakes it; a missing key file stops start, naming the file. While a store is sealed to that one file, start says so on one line, in ikigai-cli PR 779's words: ``the age-file secret store `age-file` has no recovery recipient yet: its secrets are sealed only to the key file …, so losing that file loses those secrets. Keep a copy of it somewhere safe; real identities and a recovery recipient come next (ledger #4495).`` (several such stores are named together in the same one line). An `age-file` store a section names may use `identity = "default"` (the same file, never made for it); any other identity stops start. Requires ikigai-secret 0.6.0.
   - **Upgrade:** an existing install keeps its current store unchanged; only new installs get the age-file store. With no `[secret]` section, an install from before (Keychain items under `ikigai-secret` on a Mac, a file store with secrets in it, or `IKIGAI_SECRETS` set) keeps that store, under the same names, gets no key file, and the summary prints ikigai-secret's notice once as a second `secrets` line. No secret is moved, copied or re-encrypted. Adding a section moves where gonk reads and writes, but copies nothing. **Downgrade:** an older release reads the age ciphertext as raw bytes (it builds a plaintext file store over the same `~/.ikigai/secrets`), so a new install cannot downgrade past this release once it has written a secret; an install from before can.
 - Confirm as spam can now embed the example through a local Ollama (ledger #4862). Configure
