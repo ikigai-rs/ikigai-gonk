@@ -3836,12 +3836,33 @@ without vectors remain valid, but the holding stage skips them. They are not re-
 - **Nothing is stored.** Inquiry text is a stranger's text: the crate escapes it onto the page,
   and gonk keeps no copy (no cache, no file, no log line with text, no ledger write).
 
+## Where gonk keeps its secrets (ledger #4506)
+
+gonk keeps two kinds of secret: the onboarding controller's key and each open invite's pairing
+code. Both go through one ikigai-secret store, chosen once at start (and by `onboard init`):
+
+- **A `[secret]` section in `config.toml`** names the stores and routes, in ikigai-secret's
+  format; `[[secret.route]]` with `match = "ikigai-gonk.*"` moves gonk's secrets to the store it
+  names. A section ikigai-secret refuses stops start with its own sentence.
+- **No section, an install from before** (Keychain items under `ikigai-secret` on a Mac, a file
+  store in `~/.ikigai/secrets` with secrets in it, or `IKIGAI_SECRETS` set): that store, as
+  before, and one start-up line from ikigai-secret saying how to move to an age-file store.
+- **No section, a new install**: an age-file store in `~/.ikigai/secrets`, each secret encrypted
+  at rest to the X25519 age key file `secret.key` (`$CREDENTIALS_DIRECTORY/secret.key` when
+  systemd passes it as a credential, else `<config home>/secret.key`). gonk makes the file
+  `0600` on the first write and never remakes it: a missing key file stops start, naming it.
+  **Keep a copy of `secret.key`**: the store has no recovery recipient yet (ledger #4495), so
+  without the file no secret in it can be opened. Start says so on one line.
+
+A release before this one reads an age-file store as plain files, so a new install cannot go
+back past this release once it has written a secret.
+
 ## Onboarding a node (ledger #2009)
 
 A node enrolls itself: it makes its own certificate, posts one request on the layer host's
 lobby with a pairing code's proof, and waits. gonk on plasma is the CONTROLLER: it mints the
-invite, checks each request, signs the entitlement under the controller key (in the Keychain,
-never anywhere else) and applies gonk's own half of it. The layer host applies its half.
+invite, checks each request, signs the entitlement under the controller key (in gonk's keystore,
+never anywhere else: see [Where gonk keeps its secrets](#where-gonk-keeps-its-secrets-ledger-4506)) and applies gonk's own half of it. The layer host applies its half.
 
 **`ikigai-gonk onboard init` sets all of it up** (ledger #2123): run it once, answer its
 questions (each has a default), and nothing is copied or edited by hand. It
