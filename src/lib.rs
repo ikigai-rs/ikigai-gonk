@@ -105,6 +105,7 @@ pub mod rows;
 pub mod rules;
 pub mod schedule;
 pub mod script;
+pub mod secret;
 pub mod sensor;
 pub mod sparql;
 pub mod stack;
