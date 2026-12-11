@@ -53,7 +53,8 @@ impl EmbedConfig {
             })
             .ok_or_else(|| {
                 format!(
-                    "{EMBED_ENDPOINT_KEY} needs an HTTP(S) base URL without credentials,                      a query or a fragment"
+                    "{EMBED_ENDPOINT_KEY} needs an HTTP(S) base URL without credentials, \
+                     a query or a fragment"
                 )
             })?;
         let model = match models {
@@ -288,9 +289,12 @@ mod tests {
             "http://localhost?query",
             "http://localhost#fragment",
         ] {
+            let Err(error) = EmbedConfig::parse(&[bad.into()], &[], true) else {
+                panic!("invalid endpoint must be rejected: {bad}");
+            };
             assert!(
-                EmbedConfig::parse(&[bad.into()], &[], true).is_err(),
-                "{bad}"
+                error.contains("credentials, a query or a fragment"),
+                "{bad}: {error}"
             );
         }
     }
