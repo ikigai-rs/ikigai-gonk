@@ -151,7 +151,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 80] = [
+const KEYS: [&str; 82] = [
     CACHE_POLICY_KEY,
     CACHE_ENTRIES_KEY,
     CACHE_BYTES_KEY,
@@ -179,6 +179,8 @@ const KEYS: [&str; 80] = [
     "gonk.layers.local",
     crate::inquiry::KEY,
     crate::inquiry::LAYERS_KEY,
+    crate::inquiry::EMBED_ENDPOINT_KEY,
+    crate::inquiry::EMBED_MODEL_KEY,
     "gonk.feeds.door",
     "gonk.queue.serious",
     "gonk.bind",
@@ -958,6 +960,8 @@ pub struct Settings {
     /// ([`crate::inquiry::parse_layers`], ledger #3980), or `None`: the client names them
     /// after the owner ([`ikigai_inquiry::Layers::for_owner`]).
     pub inquiry_layers: Option<ikigai_inquiry::Layers>,
+    /// The optional local Ollama endpoint and model for the inquiry examples channel.
+    pub inquiry_embedding: Option<crate::inquiry::EmbedConfig>,
     /// The host whose public feeds this server may join (`gonk.feeds.door`, ledger #3291).
     pub feeds_door: String,
     /// The per-kind providers and spend ceilings the explanation families derive under.
@@ -2604,6 +2608,11 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         &values_for(text, crate::inquiry::LAYERS_KEY),
         inquiry.is_some(),
     )?;
+    let inquiry_embedding = crate::inquiry::EmbedConfig::parse(
+        &values_for(text, crate::inquiry::EMBED_ENDPOINT_KEY),
+        &values_for(text, crate::inquiry::EMBED_MODEL_KEY),
+        inquiry.is_some(),
+    )?;
     let feeds_door = match values_for(text, crate::feeds_join::DOOR_KEY).as_slice() {
         [] => crate::feeds_join::DEFAULT_DOOR.to_string(),
         [line] => crate::feeds_join::parse_door(line)?,
@@ -2695,6 +2704,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         layers_view,
         inquiry,
         inquiry_layers,
+        inquiry_embedding,
         feeds_door,
         explain,
         backup,

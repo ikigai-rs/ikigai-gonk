@@ -892,14 +892,27 @@ fn serve(flags: &config::Flags) -> ! {
     // ★ The inquiry client (ledger #3695): the Layers page's door and identity, on a door of its
     // own, in a kernel mounted into nothing, and dialled by nothing until a view is first opened.
     let inquiry = match (&settings.inquiry, &settings.layers_view) {
-        (Some(owner), Some(view)) => Some(
-            ikigai_gonk::inquiry::Inquiry::new(
-                owner,
-                settings.inquiry_layers.clone(),
-                ikigai_gonk::layers_view::dial(view),
+        (Some(owner), Some(view)) => {
+            let embedding = settings
+                .inquiry_embedding
+                .as_ref()
+                .map(|config| config.ollama());
+            if embedding.is_none() {
+                eprintln!(
+                    "gonk inquiry: no {} configured; confirmed spam examples are saved without vectors",
+                    ikigai_gonk::inquiry::EMBED_ENDPOINT_KEY
+                );
+            }
+            Some(
+                ikigai_gonk::inquiry::Inquiry::new_with_embedder(
+                    owner,
+                    settings.inquiry_layers.clone(),
+                    ikigai_gonk::layers_view::dial(view),
+                    embedding,
+                )
+                .unwrap_or_else(|e| fail(&e)),
             )
-            .unwrap_or_else(|e| fail(&e)),
-        ),
+        }
         _ => None,
     };
     let inquiry_line = match &inquiry {
