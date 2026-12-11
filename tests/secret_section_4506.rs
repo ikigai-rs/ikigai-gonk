@@ -80,8 +80,8 @@ fn no_section_is_the_store_gonk_always_used() {
     // And ikigai-secret's notice, word for word, as the one extra start-up line.
     assert_eq!(keystore.notice(), none.notice().as_deref());
     assert!(keystore.notice().unwrap().contains("age-file"));
-    // It keeps its old store, so it is never told about a single key file, and none is made.
-    assert_eq!(keystore.single_key_warning(), None);
+    // It keeps its old store, so it is never told it has no recovery, and no key is made.
+    assert_eq!(keystore.no_recovery(), None);
     assert!(!key.exists());
 }
 
@@ -99,14 +99,27 @@ fn a_new_install_gets_the_age_file_store_sealed_to_a_new_key_file() {
         StoreKind::AgeFile { identity, recipients, .. }
             if identity == ikigai_secret::HOST_DEFAULT_IDENTITY && recipients.is_empty()
     ));
-    // No notice: that is for an install from before. The single-key line instead, naming the
-    // file and ledger #4495.
+    // No notice: that is for an install from before. The no-recovery line instead, ikigai-cli
+    // PR 779's sentence: its opening words, the key file, and ledger #4495.
     assert_eq!(keystore.notice(), None);
-    let warning = keystore.single_key_warning().unwrap();
-    assert!(warning.contains(&key.display().to_string()), "{warning}");
-    assert!(warning.contains("no recovery recipient"), "{warning}");
-    assert!(warning.contains("ledger #4495"), "{warning}");
-    assert!(!warning.contains('\n'), "one line: {warning}");
+    let line = keystore.no_recovery().unwrap();
+    assert!(
+        line.starts_with(
+            "the age-file secret store `age-file` has no recovery recipient yet: its secrets are \
+             sealed only to the key file "
+        ),
+        "{line}"
+    );
+    assert!(line.contains(&key.display().to_string()), "{line}");
+    assert!(
+        line.contains("losing that file loses those secrets"),
+        "{line}"
+    );
+    assert!(line.contains("ledger #4495"), "{line}");
+    assert!(
+        !line.contains('\n') && !line.contains('\u{1b}'),
+        "one plain line: {line}"
+    );
     assert!(keystore.describe().contains("age-file"));
     assert!(!key.exists(), "nothing is made before the first write");
 
@@ -126,7 +139,7 @@ fn a_new_install_gets_the_age_file_store_sealed_to_a_new_key_file() {
     let made = std::fs::read(&key).unwrap();
     let again = Keystore::for_host(None, Some(home.path()), Found::AgeFile, &key).unwrap();
     assert!(again.backend().get(DEFAULT_KEY).unwrap().is_some());
-    assert!(again.single_key_warning().is_some());
+    assert_eq!(again.no_recovery(), keystore.no_recovery());
     assert_eq!(std::fs::read(&key).unwrap(), made, "never remade");
 }
 
@@ -165,7 +178,7 @@ fn a_key_others_can_read_refuses_without_echoing_it() {
 }
 
 #[test]
-fn the_single_key_line_is_only_for_an_age_file_store_with_no_recipient() {
+fn only_a_store_sealed_to_the_key_file_alone_says_it_has_no_recovery() {
     let home = tempfile::tempdir().unwrap();
     let key = home.path().join(SECRET_KEY_FILE);
     // A section's age-file store with `identity = "default"` reads the same key file, which it
@@ -184,11 +197,16 @@ fn the_single_key_line_is_only_for_an_age_file_store_with_no_recipient() {
         )
     };
     let alone = Keystore::from_config_text(&text(""), Some(home.path()), &key).unwrap();
-    assert!(alone.single_key_warning().is_some());
+    let line = alone.no_recovery().expect("said");
+    assert!(
+        line.starts_with("the age-file secret store `enc` has no recovery recipient yet"),
+        "{line}"
+    );
+    assert!(line.contains(&key.display().to_string()), "{line}");
     let with =
         Keystore::from_config_text(&text(&format!("\"{recovery}\"")), Some(home.path()), &key)
             .unwrap();
-    assert_eq!(with.single_key_warning(), None);
+    assert_eq!(with.no_recovery(), None);
     // A file store: no line.
     let other = tempfile::tempdir().unwrap();
     let file = Keystore::from_config_text(
@@ -197,7 +215,46 @@ fn the_single_key_line_is_only_for_an_age_file_store_with_no_recipient() {
         &key,
     )
     .unwrap();
-    assert_eq!(file.single_key_warning(), None);
+    assert_eq!(file.no_recovery(), None);
+}
+
+#[test]
+fn two_stores_sealed_to_the_key_file_alone_are_named_in_one_line() {
+    let home = tempfile::tempdir().unwrap();
+    let key = home.path().join(SECRET_KEY_FILE);
+    let made = Keystore::for_host(None, Some(home.path()), Found::Nothing, &key).unwrap();
+    made.backend().set("x", b"y").unwrap();
+    let recovery = {
+        use ikigai_encrypt::age::Identity;
+        Identity::generate().to_public().to_string()
+    };
+    // Two stores sealed to the key file alone, and a third with a recovery recipient, which is
+    // not named.
+    let store = |name: &str, recipients: &str| {
+        format!(
+            "[secret.store.{name}]\nkind = \"age-file\"\npath = \"{}\"\n\
+             identity = \"default\"\nrecipients = [{recipients}]\n",
+            home.path().join(name).display()
+        )
+    };
+    let text = format!(
+        "[secret]\ndefault = \"one\"\n{}{}{}",
+        store("one", ""),
+        store("two", ""),
+        store("kept", &format!("\"{recovery}\""))
+    );
+    let keystore = Keystore::from_config_text(&text, Some(home.path()), &key).unwrap();
+    let line = keystore.no_recovery().expect("said");
+    assert_eq!(
+        line,
+        format!(
+            "the age-file secret stores `one`, `two` have no recovery recipient yet: their \
+             secrets are sealed only to the key file {}, so losing that file loses those \
+             secrets. Keep a copy of it somewhere safe; real identities and a recovery recipient \
+             come next (ledger #4495).",
+            key.display()
+        )
+    );
 }
 
 #[test]

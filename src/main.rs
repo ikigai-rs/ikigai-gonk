@@ -1356,7 +1356,7 @@ fn serve(flags: &config::Flags) -> ! {
         if let Some(notice) = keystore.notice() {
             eprintln!("  secrets {notice}");
         }
-        if let Some(warning) = keystore.single_key_warning() {
+        if let Some(warning) = keystore.no_recovery() {
             eprintln!("  secrets {warning}");
         }
         eprintln!("  sensors {sensor_line}");
@@ -2225,7 +2225,7 @@ fn onboard_command(args: &ikigai_gonk::onboard::Args) {
             &ikigai_gonk::secret::key_place(&homes.config),
         )
         .unwrap_or_else(|e| fail(&format!("{e}\n  (config read from {})", config.display())));
-        if let Some(warning) = keystore.single_key_warning() {
+        if let Some(warning) = keystore.no_recovery() {
             eprintln!("ikigai-gonk: secrets: {warning}");
         }
         let env = ikigai_gonk::onboard_init::Env {

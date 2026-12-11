@@ -1,7 +1,7 @@
 //! Ledger #4506: gonk started on a data and config home as an older release left it, with no
 //! `[secret]` section, on ikigai-secret 0.6.0's host order and option (a) (as ikigai-cli PR 779).
 //!
-//! The older shapes. gonk has no release tags, and no gonk before this change wrote a `[secret]`
+//! The older shapes. No gonk release tag (`ledger-v*`) before this change wrote a `[secret]`
 //! section, so the shapes an older gonk leaves are: no store at all, and the store
 //! `default_backend()` keeps (the file store in `~/.ikigai/secrets`, or the one
 //! `IKIGAI_SECRETS` names) holding the controller key that `onboard init` minted (since ledger
@@ -11,7 +11,7 @@
 //!   config home (`0600`) and seals to it; the start-up summary says once that the store is
 //!   sealed to that file alone.
 //! - **Today's store**: kept, unchanged, read as before, with ikigai-secret's notice and no
-//!   key file and no single-key line.
+//!   key file and no no-recovery line.
 //! - **An age-file store whose key file is gone**: refused at start, naming the file; no new
 //!   key is made.
 //!
@@ -184,7 +184,8 @@ fn lines_with(text: &str, needle: &str) -> usize {
     text.lines().filter(|l| l.contains(needle)).count()
 }
 
-const SINGLE_KEY: &str = "has no recovery recipient yet";
+/// The no-recovery line's opening words, ikigai-cli PR 779's sentence after gonk's prefix.
+const SINGLE_KEY: &str = "the age-file secret store `age-file` has no recovery recipient yet";
 const NOTICE: &str = "ikigai-secret: secrets stay in the";
 
 #[test]
@@ -194,7 +195,11 @@ fn no_store_gets_an_age_file_store_sealed_to_a_new_0600_key() {
     let (said, code) = homes.serve_plain();
     assert_eq!(code, None, "serve started:\n{said}");
     assert_eq!(lines_with(&said, SINGLE_KEY), 1, "{said}");
-    assert!(said.contains(&homes.key().display().to_string()), "{said}");
+    assert_eq!(
+        lines_with(&said, &format!("  secrets {SINGLE_KEY}: its secrets are sealed only to the key file {}, so losing that file loses those secrets.", homes.key().display())),
+        1,
+        "{said}"
+    );
     assert!(said.contains("ledger #4495"), "{said}");
     assert_eq!(
         lines_with(&said, NOTICE),
@@ -214,7 +219,11 @@ fn no_store_gets_an_age_file_store_sealed_to_a_new_0600_key() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stdout.contains("minted"), "{stdout}\n{stderr}");
-    assert_eq!(lines_with(&stderr, SINGLE_KEY), 1, "{stderr}");
+    assert_eq!(
+        lines_with(&stderr, &format!("ikigai-gonk: secrets: {SINGLE_KEY}: its secrets are sealed only to the key file {}", homes.key().display())),
+        1,
+        "{stderr}"
+    );
     let mode = std::fs::metadata(homes.key()).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     let item = std::fs::read(homes.store().join(DEFAULT_KEY)).unwrap();

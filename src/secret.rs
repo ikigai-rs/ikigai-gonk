@@ -48,7 +48,7 @@
 //! already, and a missing key refuses to start, naming the file, because a new key would open
 //! none of the secrets already sealed. Any other `identity` is refused at start: identity
 //! sources and a recovery recipient are ledger #4495. Until then such a store is sealed to this
-//! one file only, and the start-up summary says so once ([`Keystore::single_key_warning`]).
+//! one file only, and the start-up summary says so once ([`Keystore::no_recovery`]).
 //!
 //! This is the same resolution, and the same sentences, as ikigai-cli's host (ikigai-cli PR 779,
 //! ledger #4548). ikigai-secret 0.6.0 ships [`X25519Keys`] but no key-file helper, so the
@@ -110,7 +110,8 @@ pub struct Keystore {
     configured: bool,
     notice: Option<String>,
     key: PathBuf,
-    single_key: bool,
+    /// The `age-file` stores sealed to the host's key file and to nothing else, quoted.
+    no_recovery: Vec<String>,
 }
 
 impl Keystore {
@@ -164,7 +165,7 @@ impl Keystore {
         let may_make = section.is_none() && found == Found::Nothing;
         let mut keys: BTreeMap<String, Arc<dyn AgeKeys>> = BTreeMap::new();
         let mut refused = Vec::new();
-        let mut single_key = false;
+        let mut no_recovery = Vec::new();
         for store in config.stores() {
             let StoreKind::AgeFile {
                 identity,
@@ -180,7 +181,9 @@ impl Keystore {
                 if key.exists() || !may_make {
                     host.keys(false).map_err(|e| e.to_string())?;
                 }
-                single_key |= recipients.is_empty();
+                if recipients.is_empty() {
+                    no_recovery.push(format!("`{}`", store.name()));
+                }
                 keys.insert(store.name().to_string(), Arc::new(host));
             } else {
                 refused.push(format!(
@@ -208,7 +211,7 @@ impl Keystore {
             configured,
             notice,
             key: key.to_path_buf(),
-            single_key,
+            no_recovery,
         })
     }
 
@@ -218,18 +221,29 @@ impl Keystore {
         self.notice.as_deref()
     }
 
-    /// The one start-up line for an `age-file` store sealed to the host's key file alone: it has
-    /// no recovery recipient, so losing the file loses the secrets. `None` for every other
-    /// store, and so never for an install from before that keeps its old store.
-    pub fn single_key_warning(&self) -> Option<String> {
-        self.single_key.then(|| {
-            format!(
-                "the age-file store has no recovery recipient yet: its secrets are sealed only to \
-                 the key file {}, and losing that file loses them (real identities and a \
-                 recovery recipient come next, ledger #4495)",
-                self.key.display()
-            )
-        })
+    /// The one start-up line for the `age-file` stores sealed to the host's key file and to
+    /// nothing else: they have no recovery recipient yet, it names the key file, and it says
+    /// that losing that file loses those secrets. One line however many such stores there are;
+    /// a store with a `recipients` entry has a way back and is not named. `None` when no store
+    /// is sealed that way, and so never for an install from before that keeps its old store.
+    ///
+    /// The sentence is ikigai-cli's (`no_recovery_for`, ikigai-cli PR 779 at cd58c5c) word for
+    /// word, after the host's own prefix.
+    pub fn no_recovery(&self) -> Option<String> {
+        let (stores, them) = match self.no_recovery.as_slice() {
+            [] => return None,
+            [one] => (format!("the age-file secret store {one} has"), "its"),
+            many => (
+                format!("the age-file secret stores {} have", many.join(", ")),
+                "their",
+            ),
+        };
+        Some(format!(
+            "{stores} no recovery recipient yet: {them} secrets are sealed only to the key file \
+             {}, so losing that file loses those secrets. Keep a copy of it somewhere safe; real \
+             identities and a recovery recipient come next (ledger #4495).",
+            self.key.display()
+        ))
     }
 
     /// The backend, for the places that read and write a secret directly (the signer, the
