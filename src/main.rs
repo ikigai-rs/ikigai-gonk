@@ -310,13 +310,17 @@ fn serve(flags: &config::Flags) -> ! {
     // ★ Where gonk keeps its secrets (ledger #4506): the `[secret]` section, read once into the
     // one keystore every secret goes through. A section ikigai-secret refuses stops the server
     // here with its own sentence, before anything is opened; nothing in it is half-applied.
-    let keystore = ikigai_gonk::secret::Keystore::from_config_text(&text, Some(&homes.home))
-        .unwrap_or_else(|e| {
-            fail(&format!(
-                "{e}\n  (config read from {})",
-                config_path.display()
-            ))
-        });
+    let keystore = ikigai_gonk::secret::Keystore::from_config_text(
+        &text,
+        Some(&homes.home),
+        &ikigai_gonk::secret::key_place(&homes.config),
+    )
+    .unwrap_or_else(|e| {
+        fail(&format!(
+            "{e}\n  (config read from {})",
+            config_path.display()
+        ))
+    });
     // Ledger #3811: how long every page and framed face keeps trying through a restart, before
     // anything can render one.
     ikigai_gonk::ui_retry::install(settings.ui_retry);
@@ -1347,9 +1351,13 @@ fn serve(flags: &config::Flags) -> ! {
         eprintln!("  inquiry {inquiry_line}");
         eprintln!("  onboard {onboard_line}");
         eprintln!("  secrets {}", keystore.describe());
-        // ikigai-secret 0.5.4's notice for an install from before with no section (ledger #4506).
+        // ikigai-secret's notice for an install from before with no section, and the line for
+        // an age-file store sealed to the key file alone (ledger #4506): each once per start.
         if let Some(notice) = keystore.notice() {
             eprintln!("  secrets {notice}");
+        }
+        if let Some(warning) = keystore.single_key_warning() {
+            eprintln!("  secrets {warning}");
         }
         eprintln!("  sensors {sensor_line}");
         eprintln!("  lapses  {lapse_line}");
@@ -2211,8 +2219,15 @@ fn onboard_command(args: &ikigai_gonk::onboard::Args) {
         let (config, text) = config::read_config(&args.flags, &homes).unwrap_or_else(|e| fail(&e));
         // ★ The keystore the `[secret]` section names (ledger #4506): a refused section stops
         // init before anything is minted.
-        let keystore = ikigai_gonk::secret::Keystore::from_config_text(&text, Some(&homes.home))
-            .unwrap_or_else(|e| fail(&format!("{e}\n  (config read from {})", config.display())));
+        let keystore = ikigai_gonk::secret::Keystore::from_config_text(
+            &text,
+            Some(&homes.home),
+            &ikigai_gonk::secret::key_place(&homes.config),
+        )
+        .unwrap_or_else(|e| fail(&format!("{e}\n  (config read from {})", config.display())));
+        if let Some(warning) = keystore.single_key_warning() {
+            eprintln!("ikigai-gonk: secrets: {warning}");
+        }
         let env = ikigai_gonk::onboard_init::Env {
             homes: homes.clone(),
             config,

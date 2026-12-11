@@ -1570,6 +1570,10 @@ ikigai-sign = "0.7.0"
 # ★ 0.6.0 (ledger #4506): the `[secret]` section, `found_install`, `SecretConfig::for_host` and
 # `build_with_keys` (the age-file store a new install gets), on ikigai-core 0.5.
 ikigai-secret = "0.6.0"
+# A new install's host key for its age-file secret store (ledger #4506, `secret::make_key`): an
+# X25519 age identity, generated once. The version ikigai-secret 0.6.0 itself links, without its
+# endpoints, so this adds an edge, not a package. `"0.6.0"` is `<0.7.0`.
+ikigai-encrypt = { version = "0.6.0", default-features = false }
 # The pairing code's proof: HMAC-SHA256 (RFC 2104) over the fingerprint, checked in constant time
 # (`Mac::verify_slice`), over the `sha2` above. Already in this graph (through the QUIC stack), so
 # this adds an edge, not a package. `"0.12.1"` is `<0.13.0`.

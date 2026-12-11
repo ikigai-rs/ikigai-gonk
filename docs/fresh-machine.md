@@ -507,8 +507,11 @@ Reported from a worker setup on a GUI-less macOS account, and not checked again 
 - **Nothing can answer a TCC prompt.** Keep browse roots out of the folders macOS guards, such
   as `~/Desktop`, `~/Documents` and `~/Downloads`.
 - **There is no unlocked keychain.** gonk itself uses the Keychain only for the
-  [onboarding](../README.md#onboarding-a-node-ledger-2009) controller key, on macOS only. A `git` or
-  `gh` credential kept there is out of reach too, so give that account one that lives elsewhere.
+  [onboarding](../README.md#onboarding-a-node-ledger-2009) controller key, on macOS only, and only
+  on an install from before ledger #4506: a new install keeps it in an age-file store instead
+  ([Where gonk keeps its secrets](../README.md#where-gonk-keeps-its-secrets-ledger-4506)). A `git`
+  or `gh` credential kept there is out of reach too, so give that account one that lives
+  elsewhere.
 
 ## Trying it beside an existing gonk
 

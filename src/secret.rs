@@ -23,24 +23,39 @@
 //! store = "gonk"
 //! ```
 //!
-//! With no section, gonk follows ikigai-secret 0.5.4's host order ([`ikigai_secret::found_install`]
-//! then [`SecretConfig::for_host`]), with one hold:
+//! With no section, gonk follows ikigai-secret's host order ([`ikigai_secret::found_install`]
+//! then [`SecretConfig::for_host`]), as ikigai-cli does (ledger #4548):
 //!
 //! - **An install from before** ([`Found::Existing`]: Keychain items under `ikigai-secret`, a
 //!   file store with secrets in it, or `IKIGAI_SECRETS` set) keeps exactly the store
 //!   `default_backend()` built before, and the start-up summary prints ikigai-secret's
-//!   [`SecretConfig::notice`] as one line.
-//! - **A new install** ([`Found::Nothing`]) would get ikigai-secret's `age-file` store, whose
-//!   identity is [`ikigai_secret::HOST_DEFAULT_IDENTITY`]. ikigai-secret resolves no identity
-//!   itself: the host builds the age keys and passes them to
-//!   [`SecretConfig::build_with_keys`]. Gonk resolves none yet (ledger #4495), so a new install
-//!   keeps today's store, `default_backend()`'s, and says so at start.
-//! - **An `age-file` marker** ([`Found::AgeFile`], left by another ikigai host that made the
-//!   store) stays `age-file`. Gonk has no keys for it, so it refuses to start with
-//!   ikigai-secret's sentence. It never writes plaintext beside the encrypted items.
+//!   [`SecretConfig::notice`] as one line. No secret moves.
+//! - **A new install** ([`Found::Nothing`]) gets ikigai-secret's `age-file` store in the data
+//!   home's `secrets` directory, each secret encrypted at rest to the host's key (below).
+//! - **An `age-file` marker** ([`Found::AgeFile`], left by the first write of a new install's
+//!   store) stays that store.
 //!
-//! No secret moves between stores. A section ikigai-secret refuses stops the server (and
-//! `onboard init`) with ikigai-secret's own sentence; nothing in it is half-applied.
+//! A host whose home is not absolute has no data home to make an `age-file` store in, and keeps
+//! today's store ([`chosen`]).
+//!
+//! ## The host's key
+//!
+//! An `age-file` store whose `identity` is `default` ([`HOST_DEFAULT_IDENTITY`], what a new
+//! install's store names) is sealed to the host's key: an X25519 age identity file named
+//! [`SECRET_KEY_FILE`], in `$CREDENTIALS_DIRECTORY` when systemd passes it as a credential, else
+//! in the config home ([`key_place`]). For a new install's store gonk makes that file (`0600`) on
+//! the store's first write, and never remakes it: every other store needs it to be there
+//! already, and a missing key refuses to start, naming the file, because a new key would open
+//! none of the secrets already sealed. Any other `identity` is refused at start: identity
+//! sources and a recovery recipient are ledger #4495. Until then such a store is sealed to this
+//! one file only, and the start-up summary says so once ([`Keystore::single_key_warning`]).
+//!
+//! This is the same resolution, and the same sentences, as ikigai-cli's host (ikigai-cli PR 779,
+//! ledger #4548). ikigai-secret 0.6.0 ships [`X25519Keys`] but no key-file helper, so the
+//! file's finding, making and checking are kept here.
+//!
+//! A section ikigai-secret refuses stops the server (and `onboard init`) with ikigai-secret's
+//! own sentence; nothing in it is half-applied.
 //!
 //! The rest of `config.toml` is gonk's `key = value` line grammar, which a whole-document TOML
 //! parse refuses (repeated keys, bare values), so only the `[secret]` tables are parsed as TOML:
@@ -50,49 +65,84 @@
 //! [`ikigai_secret::CONFIG_THREAD`]; a changed section takes effect at the next start.
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use ikigai_core::EndpointSpace;
-use ikigai_secret::{Backend, Found, PresenceGate, RoutingBackend, SecretConfig, SecretSection};
+use ikigai_secret::{
+    AgeError, AgeKeys, Backend, Found, PresenceGate, RoutingBackend, SecretConfig, SecretSection,
+    StoreKind, X25519Keys, HOST_DEFAULT_IDENTITY,
+};
 
-/// What gonk adds after ikigai-secret's refusal of an `age-file` store gonk has no keys for.
-pub const NO_AGE_IDENTITY: &str = "ikigai-gonk does not resolve age identities yet (ledger \
-                                   #4495), so it cannot open an age-file store; nothing was \
-                                   read or written.";
+/// The host key's file name, in `$CREDENTIALS_DIRECTORY` and in the config home.
+pub const SECRET_KEY_FILE: &str = "secret.key";
+
+/// Where the host key is, or would be made: `$CREDENTIALS_DIRECTORY/secret.key` when that file
+/// exists, else `<config_home>/secret.key`.
+pub fn key_place(config_home: &Path) -> PathBuf {
+    key_place_in(std::env::var_os("CREDENTIALS_DIRECTORY"), config_home)
+}
+
+/// [`key_place`] with `$CREDENTIALS_DIRECTORY`'s value passed in.
+pub fn key_place_in(credentials: Option<std::ffi::OsString>, config_home: &Path) -> PathBuf {
+    credentials
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(dir).join(SECRET_KEY_FILE))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| config_home.join(SECRET_KEY_FILE))
+}
+
+/// What to build for: `found`, except that with no section and no absolute `home` (so no data
+/// home to make an `age-file` store in) the host keeps today's store rather than refusing to
+/// start.
+pub fn chosen(section: bool, home: Option<&Path>, found: Found) -> Found {
+    if section || found == Found::Existing || home.is_some_and(Path::is_absolute) {
+        found
+    } else {
+        Found::Existing
+    }
+}
 
 /// The secrets every part of gonk reads and writes: one routing backend, built once at start.
 #[derive(Clone)]
 pub struct Keystore {
     routing: Arc<RoutingBackend>,
     configured: bool,
-    found: Found,
     notice: Option<String>,
+    key: PathBuf,
+    single_key: bool,
 }
 
 impl Keystore {
     /// The keystore `config.toml`'s text names, `home` being the home directory a store path
     /// beginning with `~/` is read under, and the one whose data home ikigai-secret looks in for
     /// an install from before ([`ikigai_secret::found_install`], asked only with no section).
+    /// `key` is the host key's file ([`key_place`]).
     ///
     /// # Errors
     ///
     /// A `[secret]` section that does not read as TOML, or that ikigai-secret refuses: the
-    /// sentence ikigai-secret wrote (every problem, each naming its line), unchanged. The same
-    /// for an `age-file` store, which gonk has no keys for yet.
-    pub fn from_config_text(text: &str, home: Option<&Path>) -> Result<Keystore, String> {
+    /// sentence ikigai-secret wrote (every problem, each naming its line), unchanged. An
+    /// `age-file` store whose identity gonk cannot read, or whose key file is missing or unusable.
+    pub fn from_config_text(
+        text: &str,
+        home: Option<&Path>,
+        key: &Path,
+    ) -> Result<Keystore, String> {
         let section = section(text)?;
         let found = match section {
             // A section is all there is to it: what is on the machine is not consulted.
             Some(_) => Found::Existing,
             None => ikigai_secret::found_install(home).map_err(|e| {
-                format!("ikigai-secret could not tell whether secrets are kept here yet: {e}")
+                format!("the secret store could not be chosen, because looking for one failed: {e}")
             })?,
         };
-        Keystore::for_host(section.as_ref(), home, found)
+        let found = chosen(section.is_some(), home, found);
+        Keystore::for_host(section.as_ref(), home, found, key)
     }
 
-    /// The keystore for `section` (or none) on a machine where ikigai-secret found `found`.
+    /// The keystore for `section` (or none) on a machine where ikigai-secret found `found`, with
+    /// the host key at `key`.
     ///
     /// # Errors
     ///
@@ -101,29 +151,64 @@ impl Keystore {
         section: Option<&SecretSection>,
         home: Option<&Path>,
         found: Found,
+        key: &Path,
     ) -> Result<Keystore, String> {
-        let config = match (section, found) {
-            // The hold (ledger #4495): a new install's age-file store needs an identity gonk
-            // does not resolve yet, so it keeps the store `default_backend()` builds.
-            (None, Found::Nothing) => SecretConfig::from_section(None, home),
-            _ => SecretConfig::for_host(section, home, found),
-        }
-        .map_err(|e| e.to_string())?;
-        // ikigai-secret's notice is for an install from before; a new install kept on today's
-        // store by the hold would be told something untrue ("new installs now get age-file").
+        let config = SecretConfig::for_host(section, home, found).map_err(|e| e.to_string())?;
+        // ikigai-secret's notice is for an install from before with no section only.
         let notice = match (section, found) {
             (None, Found::Existing) => config.notice(),
             _ => None,
         };
+        // Only the store a new install gets may make the key: any other store with no key file
+        // would get a key that opens none of the secrets already in it.
+        let may_make = section.is_none() && found == Found::Nothing;
+        let mut keys: BTreeMap<String, Arc<dyn AgeKeys>> = BTreeMap::new();
+        let mut refused = Vec::new();
+        let mut single_key = false;
+        for store in config.stores() {
+            let StoreKind::AgeFile {
+                identity,
+                recipients,
+                ..
+            } = store.kind()
+            else {
+                continue;
+            };
+            if identity == HOST_DEFAULT_IDENTITY {
+                let host = HostKey::new(key.to_path_buf(), recipients.clone(), may_make);
+                // A missing or unusable key refuses to start, rather than at the first use.
+                if key.exists() || !may_make {
+                    host.keys(false).map_err(|e| e.to_string())?;
+                }
+                single_key |= recipients.is_empty();
+                keys.insert(store.name().to_string(), Arc::new(host));
+            } else {
+                refused.push(format!(
+                    "- `identity = {identity:?}` in [secret.store.{}] is not an identity this \
+                     host can read: it reads only `identity = \"default\"`, its own key file \
+                     ({SECRET_KEY_FILE} in the config home, or in $CREDENTIALS_DIRECTORY)",
+                    store.name()
+                ));
+            }
+        }
+        if !refused.is_empty() {
+            return Err(format!(
+                "The [secret] section was refused and nothing in it was applied ({}):\n{}",
+                match refused.len() {
+                    1 => "1 problem".to_string(),
+                    n => format!("{n} problems"),
+                },
+                refused.join("\n")
+            ));
+        }
         let configured = config.is_configured();
-        let routing = config
-            .build_with_keys(BTreeMap::new())
-            .map_err(|e| format!("{e}\n{NO_AGE_IDENTITY}"))?;
+        let routing = config.build_with_keys(keys).map_err(|e| e.to_string())?;
         Ok(Keystore {
             routing: Arc::new(routing),
             configured,
-            found,
             notice,
+            key: key.to_path_buf(),
+            single_key,
         })
     }
 
@@ -131,6 +216,20 @@ impl Keystore {
     /// has one.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// The one start-up line for an `age-file` store sealed to the host's key file alone: it has
+    /// no recovery recipient, so losing the file loses the secrets. `None` for every other
+    /// store, and so never for an install from before that keeps its old store.
+    pub fn single_key_warning(&self) -> Option<String> {
+        self.single_key.then(|| {
+            format!(
+                "the age-file store has no recovery recipient yet: its secrets are sealed only to \
+                 the key file {}, and losing that file loses them (real identities and a \
+                 recovery recipient come next, ledger #4495)",
+                self.key.display()
+            )
+        })
     }
 
     /// The backend, for the places that read and write a secret directly (the signer, the
@@ -144,8 +243,7 @@ impl Keystore {
         &self.routing
     }
 
-    /// Whether a `[secret]` section configured this keystore (`false`: the platform store, as
-    /// before).
+    /// Whether a `[secret]` section configured this keystore (`false`: no section).
     pub fn is_configured(&self) -> bool {
         self.configured
     }
@@ -173,12 +271,14 @@ impl Keystore {
         let config = self.routing.config();
         if !self.configured {
             let store = config.default_store();
-            if self.found == Found::Nothing {
+            if let Some(StoreKind::AgeFile { dir, .. }) = config.stores().first().map(|s| s.kind())
+            {
                 return format!(
-                    "the {store} store (no [secret] section in config.toml, and no secrets kept \
-                     here yet); gonk's keys and invite codes are kept there. A new install keeps \
-                     this store, not ikigai-secret's age-file store, until gonk resolves age \
-                     identities (ledger #4495)"
+                    "the {store} store in {} (no [secret] section in config.toml), each secret \
+                     encrypted at rest to the key file {}; gonk's keys and invite codes are kept \
+                     there",
+                    dir.display(),
+                    self.key.display()
                 );
             }
             return format!(
@@ -204,6 +304,135 @@ impl Keystore {
             default = config.default_store(),
             routes_word = if routes == 1 { "route" } else { "routes" },
         )
+    }
+}
+
+/// The host's age key for an `age-file` store whose identity is `default`: the age identity file
+/// at its place ([`key_place`]), read once, and made there on the store's first write when the
+/// host may make it (the store a new install gets). Every item is sealed to the key's own
+/// recipient and to the store's configured `recipients`. Nothing here ever names a key or a
+/// value.
+struct HostKey {
+    path: PathBuf,
+    recipients: Vec<String>,
+    may_make: bool,
+    keys: Mutex<Option<Arc<X25519Keys>>>,
+}
+
+impl HostKey {
+    fn new(path: PathBuf, recipients: Vec<String>, may_make: bool) -> Self {
+        HostKey {
+            path,
+            recipients,
+            may_make,
+            keys: Mutex::new(None),
+        }
+    }
+
+    /// The keys, read once from the file; made first when `make` and the file is not there.
+    fn keys(&self, make: bool) -> Result<Arc<X25519Keys>, AgeError> {
+        let mut held = self.keys.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(keys) = held.as_ref() {
+            return Ok(Arc::clone(keys));
+        }
+        let path = self.path.as_path();
+        let text = match read_key(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && make && self.may_make => {
+                make_key(path)?
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(AgeError::Failed(format!(
+                    "the host's secret key {} is not there, so this store can neither read nor \
+                     write a secret; put the age identity it was made with back in that file",
+                    path.display()
+                )))
+            }
+            Err(e) => {
+                return Err(AgeError::Failed(format!(
+                    "the host's secret key {} cannot be used: {e}",
+                    path.display()
+                )))
+            }
+        };
+        let keys = X25519Keys::new(&text, &self.recipients).map_err(|e| {
+            AgeError::Failed(format!(
+                "the host's secret key {} cannot be used: {e}",
+                path.display()
+            ))
+        })?;
+        let keys = Arc::new(keys);
+        *held = Some(Arc::clone(&keys));
+        Ok(keys)
+    }
+}
+
+impl AgeKeys for HostKey {
+    fn seal(&self, plaintext: &[u8]) -> Result<Vec<u8>, AgeError> {
+        self.keys(true)?.seal(plaintext)
+    }
+
+    fn open(&self, ciphertext: &[u8]) -> Result<Vec<u8>, AgeError> {
+        self.keys(false)?.open(ciphertext)
+    }
+}
+
+/// The key file's text. Refused, never echoing a line of it, when group or others can reach it
+/// (a root-owned file may be group-readable, as systemd's credential store writes it).
+fn read_key(path: &Path) -> std::io::Result<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path)?;
+        let mode = meta.mode() & 0o777;
+        let allowed = if meta.uid() == 0 { 0o740 } else { 0o700 };
+        if mode & !allowed != 0 {
+            return Err(std::io::Error::other(format!(
+                "it is mode {mode:o}, so others can reach it (fix: chmod 600 {})",
+                path.display()
+            )));
+        }
+    }
+    std::fs::read_to_string(path)
+}
+
+/// Make a new age identity in a new owner-only file at `path`, and answer its text. Another
+/// process that made it first wins: its file is read instead.
+fn make_key(path: &Path) -> Result<String, AgeError> {
+    use ikigai_encrypt::age::{ExposeSecret, Identity};
+    use std::io::Write;
+    let failed = |e: std::io::Error| {
+        AgeError::Failed(format!(
+            "the host's secret key {} could not be made: {e}",
+            path.display()
+        ))
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let identity = Identity::generate();
+    let text = format!(
+        "# The age identity ikigai seals its age-file secret store to. Keep a copy somewhere \
+         safe: without it no secret in the store can be opened.\n# public key: {}\n{}\n",
+        identity.to_public(),
+        identity.to_string().expose_secret()
+    );
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(path) {
+        Ok(mut out) => {
+            out.write_all(text.as_bytes())
+                .and_then(|()| out.sync_all())
+                .map_err(failed)?;
+            Ok(text)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => read_key(path).map_err(failed),
+        Err(e) => Err(failed(e)),
     }
 }
 
