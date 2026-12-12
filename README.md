@@ -3800,9 +3800,9 @@ without vectors remain valid, but the holding stage skips them. They are not re-
 
 | path | what |
 |---|---|
-| `/inquiry/view/name/pending` | the pending inquiries, by site, newest first, each with a reply link and its buttons |
-| `/inquiry/view/name/spam` | one day's spam (`?day=YYYY-MM-DD`, today in UTC by default) |
-| `/inquiry/view/name/{view}/action/name/{action}` | a view's button (`POST`, `inquiry=<id>`): remove, not-spam, confirm-spam, flag-spam, block, unblock or respond, then the same view with the action's sentence (or its Conflict, naming who took the inquiry first) in the status region (a spam view's buttons carry its `day`, so the answer is that day's page) |
+| `/inquiry/view/name/pending` | the pending inquiries, by site, newest first, each with a reply link and its buttons; above them, the held inquiries the holding stage has not judged ("Not yet judged"), each with Not spam and Spam |
+| `/inquiry/view/name/spam` | one day's spam (`?day=YYYY-MM-DD`, today in UTC by default), each row's full message in a disclosure, with links to the previous and next day at this path |
+| `/inquiry/view/name/{view}/action/name/{action}` | a view's button (`POST`, `inquiry=<id>`): remove, not-spam, confirm-spam, flag-spam, block, unblock, respond, held-not-spam or held-spam, then the same view with the action's sentence (or its Conflict, naming who took the inquiry first) in the status region (a spam view's buttons carry its `day`, so the answer is that day's page) |
 
 - **Its layer and model access stays private.** The client's `urn:layer:` sub-requests use the
   Layers page's confined door (names under `urn:layer:`, `urn:layers:` and `urn:collab:` only)
@@ -3821,14 +3821,20 @@ without vectors remain valid, but the holding stage skips them. They are not re-
   | remove | `urn:cap:inquiry:triage:{owner}` |
   | not-spam and flag-spam | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
   | confirm-spam | `urn:cap:inquiry:curate:{owner}` |
+  | held-not-spam (Not spam on a held inquiry) | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
+  | held-spam (Spam on a held inquiry) | `urn:cap:inquiry:curate:{owner}` |
   | block and unblock | `urn:cap:inquiry:block:{owner}` |
   | respond | `urn:cap:inquiry:respond:{owner}` |
 
   A caller without the token is answered the door's Denied page, and nothing reaches the layer
-  host. The header shows **Inquiries** to a caller holding the read token. An action is a `POST`
+  host. An action this gonk does not know (a later ikigai-inquiry may add one) is refused for
+  every caller. The header shows **Inquiries** to a caller holding the read token. An action is a `POST`
   held to the door's same-origin rule, and another page's navigations keep none of the tokens.
   What the identity may then do at the host is its own grant there: `read`, `out` and `take` on
-  the inquiry and spam layers, `say` on the examples channel, `out` on the intents layer.
+  the inquiry and spam layers, `read` and `take` on the holding layer, `say` on the examples
+  channel, `out` on the intents layer. Without `read` on the holding layer the pending view
+  fails as a whole; without `take` there, Not spam and Spam on a held inquiry are refused by the
+  host, naming `urn:cap:layer:take:{holding layer}`.
 - **Nothing is stored.** Inquiry text is a stranger's text: the crate escapes it onto the page,
   and gonk keeps no copy (no cache, no file, no log line with text, no ledger write).
 

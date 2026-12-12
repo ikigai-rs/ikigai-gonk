@@ -1544,7 +1544,12 @@ ikigai-layers = { version = "0.14.1", default-features = false }
 # `"0.1.2"` is `<0.2.0`.
 # ★ 0.2.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.2.0"` is `<0.3.0`.
-ikigai-inquiry = "0.3.0"
+# ★ 0.4.0 (ledger #4909, BREAKING): the held list (Not spam and Spam on an inquiry the holding
+# stage has not judged), a spam row's full text, and day links at `Mount::spam_view_path`.
+# `Action` gained `HeldNotSpam` and `HeldSpam`; it and `View` are `#[non_exhaustive]`, and
+# `crate::inquiry` REFUSES what its wildcard arms catch. The identity's host grant needs `read`
+# and `take` on the holding layer. The lock holds ONE ikigai-inquiry. `"0.4.0"` is `<0.5.0`.
+ikigai-inquiry = "0.4.0"
 # ★ Narrow HTTP clients, not a general net mount: public feeds' descriptor and certificate
 # on Join (ledger #3291), and the configured local Ollama's tags and embedding on Confirm as
 # spam (ledger #4862). For TLS, rustls over ring with the compiled-in Mozilla roots. No gzip,

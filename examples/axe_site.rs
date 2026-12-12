@@ -991,6 +991,15 @@ fn main() {
             "You have won a prize",
             "2026-11-14T08:00:00.000Z",
         ),
+        // Ledger #4909: one inquiry the holding stage has not judged, so `inquiry-pending.html`
+        // carries ikigai-inquiry 0.4.0's "Not yet judged" section and its two buttons.
+        (
+            inquiry_host::HOLD,
+            "h1",
+            "c.example",
+            "Is this a real question?\nIt arrived from a new sender.",
+            "2026-11-14T11:00:00.000Z",
+        ),
     ] {
         inquiry_host.arrive(layer, id, site, text, received);
     }

@@ -59,8 +59,13 @@
 //! | remove | `urn:cap:inquiry:triage:{owner}` |
 //! | not-spam and flag-spam | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
 //! | confirm-spam | `urn:cap:inquiry:curate:{owner}` |
+//! | held-not-spam (Not spam on a held inquiry) | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
+//! | held-spam (Spam on a held inquiry) | `urn:cap:inquiry:curate:{owner}` |
 //! | block and unblock | `urn:cap:inquiry:block:{owner}` |
 //! | respond | `urn:cap:inquiry:respond:{owner}` |
+//!
+//! An action this server does not know (the crate's [`Action`] is `#[non_exhaustive]`, so a later
+//! minor version may add one) needs no token: it is refused, whatever the grant ([`needs`]).
 //!
 //! This server mints them for NO anonymous caller and no role: a passkey's grant carries them
 //! (`grants.json`), the way `urn:cap:annotate` carries the Queue. A caller without one is
@@ -158,41 +163,65 @@ impl Token {
     }
 }
 
-/// The tokens `action` needs, every one of them.
+/// The tokens `action` needs, every one of them, or `None` for an action this server does not
+/// know, which is refused whatever the caller holds (ledger #4909).
+///
+/// [`Action`] is `#[non_exhaustive]`: a later ikigai-inquiry minor version may add one, and gonk
+/// must not let it through on no token, nor on tokens chosen for some other action. `None` is
+/// the requirement no grant satisfies, not even the root authority, which holds every token.
 ///
 /// ```
 /// use ikigai_gonk::inquiry::{needs, Token};
 /// use ikigai_inquiry::Action;
-/// assert_eq!(needs(Action::NotSpam), [Token::Triage, Token::Curate]);
-/// assert_eq!(needs(Action::Unblock), [Token::Block]);
+/// assert_eq!(needs(Action::NotSpam), Some(&[Token::Triage, Token::Curate][..]));
+/// assert_eq!(needs(Action::HeldNotSpam), Some(&[Token::Triage, Token::Curate][..]));
+/// assert_eq!(needs(Action::HeldSpam), Some(&[Token::Curate][..]));
+/// assert_eq!(needs(Action::Unblock), Some(&[Token::Block][..]));
 /// ```
-pub fn needs(action: Action) -> &'static [Token] {
-    match action {
+pub fn needs(action: Action) -> Option<&'static [Token]> {
+    Some(match action {
         Action::Remove => &[Token::Triage],
-        Action::NotSpam | Action::FlagSpam => &[Token::Triage, Token::Curate],
-        Action::ConfirmSpam => &[Token::Curate],
+        // Not spam, from spam or from holding: a move that trains the filter as ham.
+        Action::NotSpam | Action::FlagSpam | Action::HeldNotSpam => &[Token::Triage, Token::Curate],
+        // Spam on a held inquiry IS a confirmation: it keeps an example and trains as spam.
+        Action::ConfirmSpam | Action::HeldSpam => &[Token::Curate],
         Action::Block | Action::Unblock => &[Token::Block],
         Action::Respond => &[Token::Respond],
+        // An action this server does not know: refused, never an empty list.
+        _ => return None,
+    })
+}
+
+/// A view's name in the paths: the last segment of `urn:iki:inquiry:view:name:{name}`. `None`
+/// for a view this server does not know ([`View`] is `#[non_exhaustive]`): it has no path, so
+/// [`view_of`] never yields it and it is never served.
+fn view_name(view: View) -> Option<&'static str> {
+    match view {
+        View::Pending => Some("pending"),
+        View::Spam => Some("spam"),
+        _ => None,
     }
 }
 
-/// A view's name in the paths: the last segment of `urn:iki:inquiry:view:name:{name}`.
-fn view_name(view: View) -> &'static str {
+/// The crate's IRI for `view`; a view this server does not know is refused, like [`view_name`].
+fn view_iri(view: View) -> Result<&'static str> {
     match view {
-        View::Pending => "pending",
-        View::Spam => "spam",
+        View::Pending => Ok(ikigai_inquiry::PENDING_VIEW),
+        View::Spam => Ok(ikigai_inquiry::SPAM_VIEW),
+        _ => Err(unknown_view(view)),
     }
 }
 
-fn view_iri(view: View) -> &'static str {
-    match view {
-        View::Pending => ikigai_inquiry::PENDING_VIEW,
-        View::Spam => ikigai_inquiry::SPAM_VIEW,
-    }
+fn unknown_view(view: View) -> Error {
+    Error::NotFound(format!(
+        "this server does not serve the inquiry view {view:?}: the views are pending and spam"
+    ))
 }
 
 fn view_of(name: &str) -> Option<View> {
-    View::ALL.into_iter().find(|v| view_name(*v) == name)
+    View::ALL
+        .into_iter()
+        .find(|v| view_name(*v).is_some_and(|n| n == name))
 }
 
 fn action_of(name: &str) -> Option<Action> {
@@ -200,8 +229,9 @@ fn action_of(name: &str) -> Option<Action> {
 }
 
 /// Where `view`'s buttons post: its page's path, then `action/name/`.
-fn action_base(view: View) -> String {
-    format!("{PATH}/view/name/{}/action/name/", view_name(view))
+fn action_base(view: View) -> Result<String> {
+    let name = view_name(view).ok_or_else(|| unknown_view(view))?;
+    Ok(format!("{PATH}/view/name/{name}/action/name/"))
 }
 
 // ------------------------------------------------------------------------------ config
@@ -506,13 +536,16 @@ impl Inquiry {
             }
             Kernel::new(Arc::new(Fallback::new(spaces))).with_clock(Arc::new(SystemClock))
         };
-        let view_kernel = |view| {
-            kernel(
+        let view_kernel = |view| -> std::result::Result<Kernel, String> {
+            Ok(kernel(
                 Mount::new(layers.clone())
                     .views([view])
-                    .action_base(action_base(view)),
+                    .action_base(action_base(view).map_err(|e| e.to_string())?)
+                    // The spam view's day links name the view's own path, so they work from the
+                    // page an action's POST answers with, under the action path (ledger #4909).
+                    .spam_view_path(SPAM_PATH),
                 None,
-            )
+            ))
         };
         let confirm_with_embedding = embedding.map(|(model, source)| {
             kernel(
@@ -533,8 +566,8 @@ impl Inquiry {
         Ok(Arc::new(Inquiry {
             owner: owner.to_string(),
             layers: names,
-            pending: view_kernel(View::Pending),
-            spam: view_kernel(View::Spam),
+            pending: view_kernel(View::Pending)?,
+            spam: view_kernel(View::Spam)?,
             confirm_with_embedding,
         }))
     }
@@ -544,46 +577,29 @@ impl Inquiry {
         &self.owner
     }
 
-    fn kernel(&self, view: View) -> &Kernel {
+    fn kernel(&self, view: View) -> Result<&Kernel> {
         match view {
-            View::Pending => &self.pending,
-            View::Spam => &self.spam,
+            View::Pending => Ok(&self.pending),
+            View::Spam => Ok(&self.spam),
+            _ => Err(unknown_view(view)),
         }
     }
 
-    /// Refuse `capability` unless it holds every one of `tokens`, naming the missing ones.
-    fn require(&self, capability: &Capability, tokens: &[Token], what: &str) -> Result<()> {
-        let missing: Vec<Token> = tokens
-            .iter()
-            .copied()
-            .filter(|t| !capability.allows(&t.iri(&self.owner)))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let lacking = web::Lacking {
-            signed_out: format!("Sign in to {what}."),
-            signed_in: format!("Your passkey's grant doesn't let you {what}."),
-            needs: missing
-                .iter()
-                .map(|t| (t.iri(&self.owner), t.purpose().to_string()))
-                .collect(),
-        };
-        Err(Error::Denied(
-            lacking.plain(capability.principal().is_some()).into(),
-        ))
+    /// [`require`] under this client's owner.
+    fn require(&self, capability: &Capability, tokens: Option<&[Token]>, what: &str) -> Result<()> {
+        require(&self.owner, capability, tokens, what)
     }
 
     /// The crate's view page, as the caller's authority reads it.
     async fn view(&self, view: View, day: Option<&str>, capability: &Capability) -> Result<String> {
         let mut request = Request::new(
             Verb::Source,
-            Iri::parse(view_iri(view)).expect("a fixed IRI"),
+            Iri::parse(view_iri(view)?).expect("a fixed IRI"),
         );
         if let Some(day) = day {
             request = request.with_arg("day", ArgRef::Inline(day.as_bytes().to_vec()));
         }
-        let answer = self.kernel(view).issue(request, capability).await?;
+        let answer = self.kernel(view)?.issue(request, capability).await?;
         String::from_utf8(answer.bytes)
             .map_err(|_| Error::Endpoint("the inquiry view did not answer UTF-8".to_string()))
     }
@@ -601,7 +617,7 @@ impl Inquiry {
             Iri::parse(action.iri()).expect("the crate's own IRI"),
         )
         .with_arg("inquiry", ArgRef::Inline(id.as_bytes().to_vec()));
-        let plain = self.kernel(view);
+        let plain = self.kernel(view)?;
         let answer = match (action, &self.confirm_with_embedding) {
             (Action::ConfirmSpam, Some(embedded)) => {
                 match embedded.issue(request.clone(), capability).await {
@@ -615,6 +631,41 @@ impl Inquiry {
         }?;
         Ok(String::from_utf8_lossy(&answer.bytes).trim().to_string())
     }
+}
+
+/// Refuse `capability` unless it holds every one of `tokens` under `owner`, naming the missing
+/// ones. `None` ([`needs`] for an action this server does not know) refuses every caller, the
+/// root authority too.
+fn require(
+    owner: &str,
+    capability: &Capability,
+    tokens: Option<&[Token]>,
+    what: &str,
+) -> Result<()> {
+    let Some(tokens) = tokens else {
+        return Err(Error::Denied(
+            format!("This server does not know how to {what}, so nobody may.").into(),
+        ));
+    };
+    let missing: Vec<Token> = tokens
+        .iter()
+        .copied()
+        .filter(|t| !capability.allows(&t.iri(owner)))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let lacking = web::Lacking {
+        signed_out: format!("Sign in to {what}."),
+        signed_in: format!("Your passkey's grant doesn't let you {what}."),
+        needs: missing
+            .iter()
+            .map(|t| (t.iri(owner), t.purpose().to_string()))
+            .collect(),
+    };
+    Err(Error::Denied(
+        lacking.plain(capability.principal().is_some()).into(),
+    ))
 }
 
 // ------------------------------------------------------------------------------ the pages
@@ -672,7 +723,9 @@ fn with_day(body: String, day: &str) -> String {
     if !is_day(day) {
         return body;
     }
-    let base = action_base(View::Spam);
+    let Ok(base) = action_base(View::Spam) else {
+        return body;
+    };
     Action::ALL.into_iter().fold(body, |body, action| {
         let target = format!("action=\"{base}{}\"", action.name());
         body.replace(
@@ -703,7 +756,7 @@ fn page(
     // The header's link goes to the pending view, so it is the current page only there.
     let mut children = match view {
         View::Pending => web::nav_on_inquiry(web, inv.capability, &ledgers),
-        View::Spam => web::nav(web, inv.capability, &ledgers, None),
+        _ => web::nav(web, inv.capability, &ledgers, None),
     };
     if body.is_some() {
         children.push_str(&render::slot(BODY_SLOT));
@@ -717,7 +770,12 @@ fn page(
             crate::page_assets::flag(crate::page_assets::safe_of(inv)).to_string(),
         ),
         ("title", title.to_string()),
-        ("inquiry-view", view_name(view).to_string()),
+        (
+            "inquiry-view",
+            view_name(view)
+                .ok_or_else(|| unknown_view(view))?
+                .to_string(),
+        ),
         ("pending-href", PENDING_PATH.to_string()),
         ("spam-href", SPAM_PATH.to_string()),
     ];
@@ -825,7 +883,7 @@ impl Endpoint for ViewPage {
         let Some(inquiry) = &self.inquiry else {
             return not_configured(&self.web, inv, view);
         };
-        inquiry.require(inv.capability, &[Token::Read], "read the inquiries")?;
+        inquiry.require(inv.capability, Some(&[Token::Read]), "read the inquiries")?;
         let day = spam_day(inv, view)?;
         let html = inquiry.view(view, day.as_deref(), inv.capability).await?;
         let (title, body) = parts(&html)?;
@@ -1028,15 +1086,102 @@ mod tests {
     #[test]
     fn every_action_needs_a_token_and_every_view_has_a_base() {
         for action in Action::ALL {
-            assert!(!needs(action).is_empty(), "{action:?}");
+            let tokens = needs(action).unwrap_or_else(|| panic!("{action:?} is unknown here"));
+            assert!(!tokens.is_empty(), "{action:?}");
             assert!(action_of(action.name()) == Some(action));
         }
         assert_eq!(
-            action_base(View::Spam),
+            action_base(View::Spam).unwrap(),
             "/inquiry/view/name/spam/action/name/"
         );
         for view in View::ALL {
-            assert_eq!(view_of(view_name(view)), Some(view));
+            let name = view_name(view).unwrap_or_else(|| panic!("{view:?} has no path"));
+            assert_eq!(view_of(name), Some(view));
+            assert!(view_iri(view).is_ok(), "{view:?}");
         }
+    }
+
+    /// Ledger #4909: the held actions' tokens are Not spam's and Confirm as spam's.
+    #[test]
+    fn the_held_actions_need_what_their_spam_layer_twins_need() {
+        assert_eq!(needs(Action::HeldNotSpam), needs(Action::NotSpam));
+        assert_eq!(
+            needs(Action::HeldNotSpam),
+            Some(&[Token::Triage, Token::Curate][..])
+        );
+        assert_eq!(needs(Action::HeldSpam), needs(Action::ConfirmSpam));
+        assert_eq!(needs(Action::HeldSpam), Some(&[Token::Curate][..]));
+    }
+
+    /// Ledger #4909: what `needs`' wildcard arm answers (an action this server does not know)
+    /// is refused for every caller, the root authority and a holder of every token included,
+    /// and is never the empty list that would let it through on no token.
+    #[test]
+    fn an_unknown_action_is_refused_whatever_the_grant() {
+        let every: Vec<String> = [
+            Token::Read,
+            Token::Triage,
+            Token::Curate,
+            Token::Block,
+            Token::Respond,
+        ]
+        .iter()
+        .map(|t| t.iri("brian"))
+        .collect();
+        for capability in [
+            Capability::root(),
+            Capability::scoped(every.clone()),
+            Capability::scoped(Vec::<String>::new()),
+        ] {
+            let refused = require("brian", &capability, None, "do-something-new an inquiry");
+            assert!(
+                matches!(&refused, Err(Error::Denied(_))),
+                "{capability:?}: {refused:?}"
+            );
+        }
+        // An empty list, by contrast, lets anyone through: the wildcard must never answer it.
+        assert!(require(
+            "brian",
+            &Capability::scoped(Vec::<String>::new()),
+            Some(&[]),
+            "x"
+        )
+        .is_ok());
+        // And a known action is refused only for a missing token, which the refusal names.
+        let curate = Token::Curate.iri("brian");
+        let refused = require(
+            "brian",
+            &Capability::scoped([Token::Triage.iri("brian")]),
+            needs(Action::HeldNotSpam),
+            "held-not-spam an inquiry",
+        )
+        .unwrap_err();
+        assert!(refused.to_string().contains(&curate), "{refused}");
+        assert!(require(
+            "brian",
+            &Capability::scoped(every),
+            needs(Action::HeldSpam),
+            "x"
+        )
+        .is_ok());
+    }
+
+    /// Ledger #4909: [`with_day`] still marks every action's button on the spam view, the held
+    /// ones too, and leaves the crate's day links (already at the view's path) alone.
+    #[test]
+    fn with_day_leaves_the_day_links_at_the_view_path() {
+        let body = "<nav aria-label=\"Days\">\n<ul>\n<li><a href=\"/inquiry/view/name/spam?day=2026-11-13\">\
+                    Previous day, 2026-11-13</a></li>\n</ul>\n</nav>\n\
+                    <form method=\"post\" action=\"/inquiry/view/name/spam/action/name/held-spam\">"
+            .to_string();
+        let got = with_day(body, "2026-11-14");
+        assert!(
+            got.contains("href=\"/inquiry/view/name/spam?day=2026-11-13\""),
+            "{got}"
+        );
+        assert!(
+            got.contains("action=\"/inquiry/view/name/spam/action/name/held-spam?day=2026-11-14\""),
+            "{got}"
+        );
     }
 }
