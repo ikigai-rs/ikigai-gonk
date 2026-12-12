@@ -80,6 +80,7 @@ fn server(backups: &Path, scripts: &Path, keep: usize) -> (Arc<Kernel>, Scripts)
                 every: None,
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: Some(scripts.to_path_buf()),
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
