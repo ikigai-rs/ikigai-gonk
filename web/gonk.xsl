@@ -542,7 +542,10 @@
         <xsl:value-of select="@heading"/>
       </h1>
       <xsl:if test="@sentence">
-        <p id="refusal-sentence"><xsl:value-of select="@sentence"/></p>
+        <p id="refusal-sentence">
+          <xsl:if test="@alert = 'true'"><xsl:attribute name="role">alert</xsl:attribute></xsl:if>
+          <xsl:value-of select="@sentence"/>
+        </p>
       </xsl:if>
       <xsl:if test="@kind = 'signin'">
         <div class="signin-notice" data-signin-notice="true">

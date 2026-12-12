@@ -482,6 +482,36 @@ const HEADER: &str = "<nav aria-label=\"gonk\"><a href=\"/\">Home</a> \
 
 /// A resource's name from the path, checked: the door decoded it once, so a `%` left is a second
 /// encoding (or a literal one), and neither names a workspace or a resource this page draws.
+/// What a person holding no write is told when the workspace is refused them, in place of the
+/// kernel's sentence naming a `urn:cap:` token (ledger #4769).
+pub const READ_ONLY_WORDS: &str = "Saving workspaces needs write access. Ask the person who invited you to give you write access.";
+
+/// Whether the caller's grant is known to hold no workspace write: no scope of the write family,
+/// proven or awaiting its proof. A caller whose scopes are not listed (the root) is no such one.
+fn known_read_only(capability: &Capability) -> bool {
+    let Some(scopes) = capability.scopes() else {
+        return false;
+    };
+    let unproven = format!(
+        "{}{}",
+        crate::admit::UNPROVEN_PREFIX,
+        crate::workspace_store::WRITE
+    );
+    !scopes
+        .iter()
+        .any(|s| s.starts_with(crate::workspace_store::WRITE) || s.starts_with(unproven.as_str()))
+}
+
+/// `result`, with a refusal of a session known to be read-only said in [`READ_ONLY_WORDS`].
+fn plainly<T>(capability: &Capability, result: Result<T, Error>) -> Result<T, Error> {
+    match result {
+        Err(Error::Denied(_)) if known_read_only(capability) => {
+            Err(Error::Denied(READ_ONLY_WORDS.into()))
+        }
+        other => other,
+    }
+}
+
 fn workspace_iri<'a>(inv: &'a Invocation<'_>, binding: &str) -> Result<&'a str, Error> {
     let iri = inv.bindings.get(binding).unwrap_or_default();
     if iri.contains('%') {
@@ -530,7 +560,7 @@ fn page() -> AsyncFnEndpoint {
                         .map_err(|e| Error::Endpoint(format!("`{name}`: {e}")))?,
                 );
                 request.args = inv.request.args.clone();
-                inv.issue(request).await
+                plainly(inv.capability, inv.issue(request).await)
             })
         },
     )
@@ -561,33 +591,40 @@ fn region() -> AsyncFnEndpoint {
         "gonk-workspace-region",
         |inv: &Invocation<'_>| -> InvokeFuture<'_> {
             Box::pin(async move {
-                served_lens_argument(inv)?;
-                let iri = workspace_iri(inv, "iri")?;
-                let face = ikigai_ui::workspace::page_screen(inv, iri)?;
-                let get = |name: String| {
-                    Iri::parse(name.as_str())
-                        .map(|at| Request::new(Verb::Source, at))
-                        .map_err(|e| Error::Endpoint(format!("`{name}`: {e}")))
-                };
-                let screen = inv
-                    .issue(get(format!("urn:iki:ui:html:screen:{face}"))?)
-                    .await?;
-                // The page's title, as the whole page's `<title>` says it: the atom's label,
-                // which `web/workspace.js` sets as the document's title when the region arrives.
-                let title = inv
-                    .issue(get(format!(
-                        "{}{}",
-                        ikigai_ui::workspace::TITLE,
-                        face.strip_prefix("workspace:").unwrap_or(&face)
-                    ))?)
-                    .await?;
-                let mut html = format!(
-                    "<template id=\"workspace-title\">{}</template>",
-                    ikigai_fn::html::html_text(&String::from_utf8_lossy(&title.bytes))
+                let capability = inv.capability;
+                plainly(
+                    capability,
+                    async {
+                        served_lens_argument(inv)?;
+                        let iri = workspace_iri(inv, "iri")?;
+                        let face = ikigai_ui::workspace::page_screen(inv, iri)?;
+                        let get = |name: String| {
+                            Iri::parse(name.as_str())
+                                .map(|at| Request::new(Verb::Source, at))
+                                .map_err(|e| Error::Endpoint(format!("`{name}`: {e}")))
+                        };
+                        let screen = inv
+                            .issue(get(format!("urn:iki:ui:html:screen:{face}"))?)
+                            .await?;
+                        // The page's title, as the whole page's `<title>` says it: the atom's label,
+                        // which `web/workspace.js` sets as the document's title when the region arrives.
+                        let title = inv
+                            .issue(get(format!(
+                                "{}{}",
+                                ikigai_ui::workspace::TITLE,
+                                face.strip_prefix("workspace:").unwrap_or(&face)
+                            ))?)
+                            .await?;
+                        let mut html = format!(
+                            "<template id=\"workspace-title\">{}</template>",
+                            ikigai_fn::html::html_text(&String::from_utf8_lossy(&title.bytes))
+                        )
+                        .into_bytes();
+                        html.extend_from_slice(&screen.bytes);
+                        Ok(Representation::new(ReprType::new("text/html"), html))
+                    }
+                    .await,
                 )
-                .into_bytes();
-                html.extend_from_slice(&screen.bytes);
-                Ok(Representation::new(ReprType::new("text/html"), html))
             })
         },
     )
@@ -670,7 +707,7 @@ fn sink() -> AsyncFnEndpoint {
                     crate::workspace_store::SERVED_LENSES.into(),
                     ikigai_core::ArgRef::Inline(LENSES.join(" ").into_bytes()),
                 );
-                inv.issue(request).await
+                plainly(inv.capability, inv.issue(request).await)
             })
         },
     )

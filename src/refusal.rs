@@ -174,6 +174,10 @@ pub fn page(
     if !sentence.is_empty() {
         attributes.push(("sentence", sentence.as_str()));
     }
+    // The plain read-only sentence is announced as an alert (ledger #4769).
+    if sentence == crate::workspace_page::READ_ONLY_WORDS {
+        attributes.push(("alert", "true"));
+    }
     if let Some(grant) = grant.as_deref() {
         attributes.push(("grant", grant));
     }
