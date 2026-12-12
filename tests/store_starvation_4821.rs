@@ -1,0 +1,168 @@
+//! Reproduction for ledger #4821 (design note `docs/design/working-reserve.md`): at
+//! `gonk.store.max_overdue = 6`, `gonk.store.reserve = 1` and `gonk.store.caller_share = 3`,
+//! two reader principals hold every pooled evaluation slot, and a third principal's read (an
+//! agent's queue `next`) waits behind them, while the host's own class is admitted at once.
+//!
+//! The budget is the one gonk builds from `config.toml` (`config::settings`, the same
+//! `store_time_budget` that `main` hands `DurableStore::with_time_budget`), and admission is
+//! the store's own: `EvaluationBudget::run` goes through the same slot accounting as a SPARQL
+//! read at a door (`ikigai-store` 0.7.2, `on_its_own_thread`). A "slow read" is an evaluation
+//! that blocks until the test releases it, so the timings do not depend on the machine.
+//!
+//! This test pins TODAY's behavior. It adds no token, key or default: it is the measurement
+//! the design note cites.
+
+use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ikigai_core::{Capability, Error};
+use ikigai_gonk::budget::STORE_RESERVE;
+use ikigai_gonk::config;
+use ikigai_store::budget::{EvaluationBudget, TimeBudget};
+
+const REPORTED: &str =
+    "gonk.store.max_overdue = 6\ngonk.store.reserve = 1\ngonk.store.caller_share = 3\n";
+
+fn homes(home: &Path) -> config::Homes {
+    config::Homes {
+        home: home.to_path_buf(),
+        config: home.join(".config/ikigai"),
+        data: home.join(".ikigai"),
+    }
+}
+
+/// The store budget a gonk started with the reported `config.toml` lines runs under.
+fn reported_budget() -> TimeBudget {
+    let home = tempfile::tempdir().unwrap();
+    let budget = config::settings(&config::Flags::default(), REPORTED, &homes(home.path()))
+        .unwrap()
+        .store_time_budget;
+    assert_eq!(
+        (
+            budget.max_overdue(),
+            budget.reserve(),
+            budget.caller_share()
+        ),
+        (6, 1, 3)
+    );
+    budget
+}
+
+fn principal(name: &str) -> Capability {
+    Capability::scoped(["urn:cap:store:read"])
+        .with_principal(&format!("urn:iki:gonk:client:{name}"))
+        .unwrap()
+}
+
+/// A slow read: holds its slot until `release` is dropped or sent on. Signals `started` once
+/// it holds a slot. Its caller is willing to wait 30 s, so it is never overdue in this test.
+fn slow_read(
+    budget: &EvaluationBudget,
+    caller: Capability,
+    started: mpsc::Sender<()>,
+) -> (mpsc::Sender<()>, thread::JoinHandle<()>) {
+    let (release, held) = mpsc::channel::<()>();
+    let budget = budget.clone();
+    let handle = thread::spawn(move || {
+        let _ = budget.run("SELECT * {}", &caller, Some("30000"), move |_| {
+            let _ = started.send(());
+            let _ = held.recv();
+            Ok(())
+        });
+    });
+    (release, handle)
+}
+
+/// One quick read (an agent's `next`): how long it took to be answered, and the answer.
+fn quick_read(budget: &EvaluationBudget, caller: &Capability, ms: u64) -> (Duration, Result<()>) {
+    let asked = Instant::now();
+    let answer = budget.run("SELECT * {}", caller, Some(&ms.to_string()), |_| {
+        Ok::<_, Error>(())
+    });
+    (asked.elapsed(), answer)
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+/// Two readers fill the pool: reader A its whole share of 3, reader B the 2 pooled slots
+/// left (cap 6 less the host's 1). Returns the releases, in start order.
+fn fill_the_pool(budget: &EvaluationBudget) -> Vec<(mpsc::Sender<()>, thread::JoinHandle<()>)> {
+    let (started, starts) = mpsc::channel();
+    let mut held = Vec::new();
+    for name in ["reader-a", "reader-a", "reader-a", "reader-b", "reader-b"] {
+        held.push(slow_read(budget, principal(name), started.clone()));
+        starts
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a reader within its share and the pool starts at once");
+    }
+    held
+}
+
+/// ★ The claim, reproduced: with the pool full of two readers' reads, an agent's read is
+/// refused after waiting its WHOLE budget, though it is within its own share (0 of 3 used)
+/// and a slot (the host's) is free. The host's own class is admitted at once on that slot.
+#[test]
+fn two_readers_hold_every_pooled_slot_and_an_agent_waits_its_whole_budget() {
+    let budget = EvaluationBudget::new(reported_budget());
+    let held = fill_the_pool(&budget);
+
+    let agent = principal("agent");
+    let (waited, answer) = quick_read(&budget, &agent, 800);
+    let Err(Error::Unavailable(refusal)) = &answer else {
+        panic!("the agent's read was not refused for want of a slot: {answer:?} after {waited:?}");
+    };
+    assert!(
+        waited >= Duration::from_millis(800),
+        "the agent waited {waited:?}, less than its budget"
+    );
+    eprintln!("agent refused after {waited:?}: {refusal}");
+
+    // The host class (root, or a job holding the ungrantable reserve) is not starved: the one
+    // reserved slot is free and it is admitted at once.
+    let host = Capability::scoped(["urn:cap:store:read", STORE_RESERVE]);
+    let (host_waited, host_answer) = quick_read(&budget, &host, 800);
+    assert!(host_answer.is_ok(), "{host_answer:?}");
+    assert!(
+        host_waited < Duration::from_millis(400),
+        "the host waited {host_waited:?}"
+    );
+
+    for (release, handle) in held {
+        drop(release);
+        handle.join().unwrap();
+    }
+}
+
+/// ★ How long the agent waits when its budget is long enough: exactly until some reader's
+/// read ends. Here a reader ends after 500 ms, so the agent waits at least that long for a
+/// read whose own work is instant. With readers' reads of up to their budget (5 s base, 120 s
+/// ceiling for a granted budget), that is how long a `next` can stand behind page reads.
+#[test]
+fn an_agents_read_waits_until_a_readers_read_ends() {
+    let budget = EvaluationBudget::new(reported_budget());
+    let held = fill_the_pool(&budget);
+
+    let release = held[0].0.clone();
+    let started = Instant::now();
+    let releaser = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        let _ = release.send(());
+    });
+
+    let (_, answer) = quick_read(&budget, &principal("agent"), 5_000);
+    let waited = started.elapsed();
+    assert!(answer.is_ok(), "{answer:?}");
+    assert!(
+        waited >= Duration::from_millis(500),
+        "the agent was admitted after {waited:?}, before any reader's read ended"
+    );
+    eprintln!("agent admitted after {waited:?}, when reader A's first read ended");
+
+    releaser.join().unwrap();
+    for (release, handle) in held {
+        drop(release);
+        handle.join().unwrap();
+    }
+}
