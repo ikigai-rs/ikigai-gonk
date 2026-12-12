@@ -40,13 +40,20 @@
 //! # A pack
 //!
 //! A harness graph that names itself: `<urn:iki:harness:pack:name:{pack}> a harness:Pack`, with
-//! `rdfs:label`, `owl:versionInfo` and, usually, `harness:appliesTo <shape>`, a SHACL node shape
+//! `rdfs:label`, `owl:versionInfo` and, usually, `harness:rootShape <shape>`, a SHACL node shape
 //! over root descriptions in the pack's own file. `gonk.harness.pack = "<pack> <root>:<path>"`
 //! binds the name to a file read through `urn:repo:{root}:file:{path}` under the caller's
 //! capability, so an edit to it shows on the next read. A pack applies to a root whose
 //! description conforms to its shape (checked with `ikigai_shacl::core_shacl`, never served), or
 //! whose own harness writes `<> harness:adopts <urn:iki:harness:pack:name:{pack}>`. A guide,
-//! control or incident in a pack may narrow further with its own `harness:appliesTo`.
+//! control or incident in a pack may narrow further with its own `harness:rootShape`.
+//!
+//! **For this release only**, the old form is still read: `harness:appliesTo` whose object is an
+//! IRI, on the pack or on a member, stands for `harness:rootShape`. A pack that uses it gets one
+//! line on stderr, once per pack for the life of the process (see [`deprecation_line`]); on a
+//! subject that carries both, `rootShape` wins and the line says so. A string `appliesTo` is the
+//! harness vocabulary's tool word (what a hook rule applies to, read in [`crate::harness`]) and is
+//! never read as a shape here. The next gonk release after this one drops the old form.
 //!
 //! # Firings from outside the tree
 //!
@@ -297,6 +304,114 @@ fn object_iri(term: &Term) -> Option<&str> {
     match term {
         Term::NamedNode(n) => Some(n.as_str()),
         _ => None,
+    }
+}
+
+// ------------------------------------------------------------------------------ shapes
+
+/// How a pack names its shapes, as far as the old form goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Legacy {
+    /// Some subject names its shape only through the old shape-valued `harness:appliesTo`.
+    Old,
+    /// Some subject carries both; `harness:rootShape` wins.
+    Both,
+}
+
+/// A pack's own shape and each member's narrowing shape, read from one pack graph.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PackShapes {
+    /// The pack's shape, if it names one.
+    pub shape: Option<String>,
+    /// `(member, shape)` for each member that narrows, in the graph's order, one per member.
+    pub rules: Vec<(String, String)>,
+    /// Whether the old form was read anywhere in the pack (`Both` over `Old`).
+    pub legacy: Option<Legacy>,
+}
+
+/// The shape a subject names: `harness:rootShape`, else (this release only) the first
+/// `harness:appliesTo` whose object is an IRI. A literal `appliesTo` is a tool word, never a shape.
+fn subject_shape(graph: &[Triple], subject: &str) -> (Option<String>, Option<Legacy>) {
+    let root_shape = objects(graph, subject, &format!("{H}rootShape"))
+        .find_map(object_iri)
+        .map(str::to_string);
+    let old = objects(graph, subject, &format!("{H}appliesTo"))
+        .find_map(object_iri)
+        .map(str::to_string);
+    match (root_shape, old) {
+        (Some(s), Some(_)) => (Some(s), Some(Legacy::Both)),
+        (Some(s), None) => (Some(s), None),
+        (None, Some(s)) => (Some(s), Some(Legacy::Old)),
+        (None, None) => (None, None),
+    }
+}
+
+/// Read the pack's shape and its members' narrowing shapes from `graph`.
+pub fn pack_shapes(graph: &[Triple], pack: &str) -> PackShapes {
+    let root_shape = format!("{H}rootShape");
+    let applies_to = format!("{H}appliesTo");
+    let mut legacy: Option<Legacy> = None;
+    let mut note = |l: Option<Legacy>| {
+        legacy = match (legacy, l) {
+            (Some(Legacy::Both), _) | (_, Some(Legacy::Both)) => Some(Legacy::Both),
+            (Some(Legacy::Old), _) | (_, Some(Legacy::Old)) => Some(Legacy::Old),
+            _ => None,
+        };
+    };
+    let (shape, l) = subject_shape(graph, pack);
+    note(l);
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut rules = Vec::new();
+    for t in graph {
+        let Some(rule) = iri_of(&t.subject) else {
+            continue;
+        };
+        let p = t.predicate.as_str();
+        if (p != root_shape && p != applies_to) || object_iri(&t.object).is_none() {
+            continue;
+        }
+        if rule == pack || !seen.insert(rule) {
+            continue;
+        }
+        let (rule_shape, l) = subject_shape(graph, rule);
+        note(l);
+        if let Some(rule_shape) = rule_shape {
+            rules.push((rule.to_string(), rule_shape));
+        }
+    }
+    PackShapes {
+        shape,
+        rules,
+        legacy,
+    }
+}
+
+/// The one stderr line a pack that uses the old form gets, or `None` for a pack that does not.
+pub fn deprecation_line(pack: &str, legacy: Option<Legacy>) -> Option<String> {
+    let base = format!(
+        "pack <{pack}>: harness:appliesTo for a shape is deprecated; use harness:rootShape"
+    );
+    match legacy? {
+        Legacy::Old => Some(base),
+        Legacy::Both => Some(format!(
+            "{base} (a subject carries both; harness:rootShape wins)"
+        )),
+    }
+}
+
+/// Whether `pack` is warned about for the first time in this process: packs are read on every
+/// request, and the line is said once per pack.
+fn first_warning(warned: &std::sync::Mutex<BTreeSet<String>>, pack: &str) -> bool {
+    warned
+        .lock()
+        .map(|mut w| w.insert(pack.to_string()))
+        .unwrap_or(false)
+}
+
+fn warn_once(pack: &str, line: &str) {
+    static WARNED: std::sync::Mutex<BTreeSet<String>> = std::sync::Mutex::new(BTreeSet::new());
+    if first_warning(&WARNED, pack) {
+        eprintln!("{line}");
     }
 }
 
@@ -909,9 +1024,11 @@ pub async fn assemble(
         }
         let label = first_literal(&graph, &pack, RDFS_LABEL).unwrap_or_else(|| source.name.clone());
         let version = first_literal(&graph, &pack, &format!("{OWL}versionInfo"));
-        let shape = objects(&graph, &pack, &format!("{H}appliesTo"))
-            .find_map(object_iri)
-            .map(str::to_string);
+        let shapes = pack_shapes(&graph, &pack);
+        if let Some(line) = deprecation_line(&pack, shapes.legacy) {
+            warn_once(&pack, &line);
+        }
+        let shape = shapes.shape;
         let how = if let (Some(shape), Some(d)) = (&shape, &description) {
             match conforms(&graph, shape, d) {
                 Ok(true) => Some(How::Shape(shape_words(&graph, shape))),
@@ -935,16 +1052,8 @@ pub async fn assemble(
         // Narrow: a rule with its own shape stays only if the root matches that shape too.
         let mut dropped: BTreeSet<String> = BTreeSet::new();
         let mut narrowed = BTreeMap::new();
-        for t in &graph {
-            let Some(rule) = iri_of(&t.subject) else {
-                continue;
-            };
-            if t.predicate.as_str() != format!("{H}appliesTo") || rule == pack {
-                continue;
-            }
-            let Some(rule_shape) = object_iri(&t.object) else {
-                continue;
-            };
+        for (rule, rule_shape) in &shapes.rules {
+            let (rule, rule_shape) = (rule.as_str(), rule_shape.as_str());
             let keep = match &description {
                 Some(d) => match conforms(&graph, rule_shape, d) {
                     Ok(keep) => keep,
@@ -1204,4 +1313,107 @@ pub fn description_json(d: &RootDescription) -> serde_json::Value {
         "under": under,
         "notes": d.notes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PACK: &str = "urn:iki:harness:pack:name:p";
+
+    fn graph(body: &str) -> Vec<Triple> {
+        let ttl = format!(
+            "@prefix harness: <{H}> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n{body}"
+        );
+        turtle_triples(ttl.as_bytes(), "urn:test:").unwrap()
+    }
+
+    /// Ledger #4918: the pack's shape and a member's narrowing shape come from `rootShape`, with
+    /// no deprecation line.
+    #[test]
+    fn root_shape_is_read_for_the_pack_and_its_members() {
+        let g = graph(&format!(
+            "<{PACK}> a harness:Pack ; harness:rootShape <urn:shape:a> .\n\
+             <urn:ctl:x> a harness:Control ; harness:rootShape <urn:shape:b> .\n\
+             <urn:ctl:y> a harness:Control ; rdfs:label \"no shape\" ."
+        ));
+        let s = pack_shapes(&g, PACK);
+        assert_eq!(s.shape.as_deref(), Some("urn:shape:a"));
+        assert_eq!(s.rules, vec![("urn:ctl:x".into(), "urn:shape:b".into())]);
+        assert_eq!(s.legacy, None);
+        assert_eq!(deprecation_line(PACK, s.legacy), None);
+    }
+
+    /// The old IRI-valued `appliesTo` still loads, on the pack and on a member, and the pack gets
+    /// its deprecation line once per process.
+    #[test]
+    fn the_old_iri_applies_to_still_loads_and_warns_once() {
+        let g = graph(&format!(
+            "<{PACK}> a harness:Pack ; harness:appliesTo <urn:shape:a> .\n\
+             <urn:ctl:x> a harness:Control ; harness:appliesTo <urn:shape:b> ."
+        ));
+        let s = pack_shapes(&g, PACK);
+        assert_eq!(s.shape.as_deref(), Some("urn:shape:a"));
+        assert_eq!(s.rules, vec![("urn:ctl:x".into(), "urn:shape:b".into())]);
+        assert_eq!(s.legacy, Some(Legacy::Old));
+        assert_eq!(
+            deprecation_line(PACK, s.legacy).as_deref(),
+            Some(
+                "pack <urn:iki:harness:pack:name:p>: harness:appliesTo for a shape is \
+                 deprecated; use harness:rootShape"
+            )
+        );
+        // A member alone using the old form is enough for the line.
+        let g = graph(&format!(
+            "<{PACK}> a harness:Pack ; harness:rootShape <urn:shape:a> .\n\
+             <urn:ctl:x> a harness:Control ; harness:appliesTo <urn:shape:b> ."
+        ));
+        assert_eq!(pack_shapes(&g, PACK).legacy, Some(Legacy::Old));
+        // Once per pack: packs are read on every request.
+        let warned = std::sync::Mutex::new(BTreeSet::new());
+        assert!(first_warning(&warned, PACK));
+        assert!(!first_warning(&warned, PACK));
+        assert!(first_warning(&warned, "urn:iki:harness:pack:name:other"));
+    }
+
+    /// A subject that carries both: `rootShape` wins, and the line says so.
+    #[test]
+    fn root_shape_wins_over_applies_to_and_the_line_says_so() {
+        let g = graph(&format!(
+            "<{PACK}> a harness:Pack ; harness:appliesTo <urn:shape:old> ; \
+                 harness:rootShape <urn:shape:new> .\n\
+             <urn:ctl:x> a harness:Control ; harness:rootShape <urn:shape:b2> ; \
+                 harness:appliesTo <urn:shape:b1> ."
+        ));
+        let s = pack_shapes(&g, PACK);
+        assert_eq!(s.shape.as_deref(), Some("urn:shape:new"));
+        assert_eq!(s.rules, vec![("urn:ctl:x".into(), "urn:shape:b2".into())]);
+        assert_eq!(s.legacy, Some(Legacy::Both));
+        let line = deprecation_line(PACK, s.legacy).unwrap();
+        assert!(
+            line.starts_with(
+                "pack <urn:iki:harness:pack:name:p>: harness:appliesTo for a shape is \
+                 deprecated; use harness:rootShape"
+            ),
+            "{line}"
+        );
+        assert!(line.contains("harness:rootShape wins"), "{line}");
+    }
+
+    /// A string `appliesTo` is the tool word, never a shape: not on the pack, not on a member,
+    /// and no deprecation line for it.
+    #[test]
+    fn a_string_applies_to_is_not_read_as_a_shape() {
+        let g = graph(&format!(
+            "<{PACK}> a harness:Pack ; harness:appliesTo \"Bash\" .\n\
+             <urn:ctl:x> a harness:Control ; harness:appliesTo \"Edit\" .\n\
+             <urn:ctl:y> a harness:Control ; harness:appliesTo \"Write\" ; \
+                 harness:rootShape <urn:shape:c> ."
+        ));
+        let s = pack_shapes(&g, PACK);
+        assert_eq!(s.shape, None);
+        assert_eq!(s.rules, vec![("urn:ctl:y".into(), "urn:shape:c".into())]);
+        assert_eq!(s.legacy, None);
+        assert_eq!(deprecation_line(PACK, s.legacy), None);
+    }
 }
