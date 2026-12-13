@@ -1543,13 +1543,15 @@ browse:targetCustomer browse:valuesFrom <urn:iki:scheme:customer> .
 
 **A pack names itself** with `<urn:iki:harness:pack:name:{pack}> a harness:Pack`, an
 `rdfs:label` and an `owl:versionInfo`; its guides, controls and incidents keep their own IRIs. It
-**applies by shape**: `<pack> harness:appliesTo <shape>`, a SHACL node shape in the pack's own
+**applies by shape**: `<pack> harness:rootShape <shape>`, a SHACL node shape in the pack's own
 file, over root descriptions. It applies to every root whose description conforms, checked with
 ikigai-shacl's subset validator (`ikigai_shacl::core_shacl`, which gonk never serves). The shape's
 own targets are ignored; it is aimed at one description at a time. A shape the subset validator
 refuses (`sh:or`, a property path) is stated on the page in words, and the pack is not loaded
-there. **A rule can narrow further** with its own `harness:appliesTo <shape>`: it stays only on
-the roots that match that shape too. The motivating pack, and two narrower rules:
+there. **A rule can narrow further** with its own `harness:rootShape <shape>`: it stays only on
+the roots that match that shape too. An IRI-valued `harness:appliesTo` is still accepted for this
+release with a deprecation line on stderr, and the next release drops it; a string `appliesTo`
+remains the hook rule's tool word. The motivating pack, and two narrower rules:
 
 ```turtle
 @prefix harness: <https://ikigai-rs.dev/ns/harness#> .
@@ -1559,7 +1561,7 @@ the roots that match that shape too. The motivating pack, and two narrower rules
 @prefix rdfs:    <http://www.w3.org/2000/01/rdf-schema#> .
 
 <urn:iki:harness:pack:name:iki> a harness:Pack ; rdfs:label "iki rules" ; owl:versionInfo "1.4" ;
-    harness:appliesTo <urn:iki:harness:shape:ikigai-rs> .
+    harness:rootShape <urn:iki:harness:shape:ikigai-rs> .
 
 <urn:iki:harness:shape:ikigai-rs> a sh:NodeShape ; rdfs:label "are owned by ikigai-rs on GitHub" ;
     sh:property [ sh:path browse:githubOwner ; sh:hasValue "ikigai-rs" ] .
@@ -1573,9 +1575,9 @@ the roots that match that shape too. The motivating pack, and two narrower rules
     sh:property [ sh:path browse:topLevelFile ; sh:hasValue "Cargo.toml" ] .
 
 <urn:iki:harness:control:rust-ci> a harness:Control ; rdfs:label "gate: Rust CI is green" ;
-    harness:appliesTo <urn:iki:harness:shape:rust> .
+    harness:rootShape <urn:iki:harness:shape:rust> .
 <urn:iki:harness:control:axe-in-ci> a harness:Control ; rdfs:label "gate: axe runs in CI" ;
-    harness:appliesTo <urn:iki:harness:shape:public-library> .
+    harness:rootShape <urn:iki:harness:shape:public-library> .
 ```
 
 **Explicit adoption still works**: a root's own `.gonk/harness/harness.ttl` may write

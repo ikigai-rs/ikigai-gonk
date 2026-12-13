@@ -225,7 +225,7 @@ const PACK: &str = r#"@prefix harness: <https://ikigai-rs.dev/ns/harness#> .
 @prefix sh:      <http://www.w3.org/ns/shacl#> .
 @prefix browse:  <https://ikigai-rs.dev/ns/browse#> .
 <urn:iki:harness:pack:name:ops> a harness:Pack ; rdfs:label "operator rules" ;
-    owl:versionInfo "1.0" ; harness:appliesTo <urn:iki:harness:shape:fixture> .
+    owl:versionInfo "1.0" ; harness:rootShape <urn:iki:harness:shape:fixture> .
 <urn:iki:harness:shape:fixture> a sh:NodeShape ; rdfs:label "are the fixture" ;
     sh:property [ sh:path browse:rootName ; sh:hasValue "fixture" ] .
 <urn:iki:harness:ops:control:one-gate> a harness:Control ; rdfs:label "hook: one gate per command" ;

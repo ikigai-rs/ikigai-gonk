@@ -877,3 +877,33 @@ fn a_page_over_3500_firings_in_15_segments_is_measured() {
     eprintln!("a harness page over {n} firing lines in 15 segments: {each:?} a read");
     assert!(each.as_secs() < 30, "{each:?}");
 }
+
+/// Ledger #4918: a pack written with `harness:rootShape` (the pack's own property since the
+/// harness vocabulary keeps `appliesTo` for tools) applies and narrows exactly as the old form.
+#[test]
+fn a_pack_written_with_root_shape_applies_and_narrows() {
+    let scene = scene();
+    write(
+        &scene.roots[0].1,
+        "claude/harness/harness.ttl",
+        &PACK.replace("harness:appliesTo", "harness:rootShape"),
+    );
+    let s = served(&scene, scene.config(&[IKI]).unwrap());
+    let alpha = s.page("alpha", &everyone());
+    for needle in [
+        "<li>\u{201c}iki rules\u{201d} 1.4<p class=\"harness-facts\">applies to roots that are owned by ikigai-rs on GitHub",
+        "gate: Rust CI is green",
+        "From the pack \u{201c}iki rules\u{201d} 1.4, which applies to roots that hold a Cargo.toml",
+        "which applies to roots that target a Unix",
+    ] {
+        assert!(alpha.contains(needle), "`{needle}` is not on alpha's page:\n{alpha}");
+    }
+    let beta = s.page("beta", &everyone());
+    assert!(beta.contains("hook: a newline is not a gate"), "{beta}");
+    for absent in ["gate: Rust CI is green", "gate: Unix paths only"] {
+        assert!(
+            !beta.contains(absent),
+            "`{absent}` is on beta's page:\n{beta}"
+        );
+    }
+}
