@@ -4,6 +4,14 @@
 #
 # An older tag gets its release by hand: run this workflow with `tag` set (Actions → release →
 # Run workflow, or `gh workflow run release.yml -R ikigai-rs/ikigai-gonk -f tag=ledger-v0.27.0`).
+#
+# The binary is signed with the Developer ID Application certificate under the hardened runtime
+# and notarized (ledger #4983). It needs no entitlements: it links no JIT (no wasmtime or
+# cranelift) and reads no calendars, contacts, camera, microphone or location, and the Keychain
+# needs none for a Developer ID binary. A DRY RUN builds, signs and notarizes the branch it is
+# run on and keeps the archive as a run artifact, touching no release:
+#
+#   gh workflow run release.yml -R ikigai-rs/ikigai-gonk --ref <branch> -f tag=<label> -f publish=false
 name: release
 
 on:
@@ -12,9 +20,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The existing tag to build and release (e.g. ledger-v0.27.0)
+        description: The existing tag to build and release (e.g. ledger-v0.27.0); with publish false, only a label for the archive name
         type: string
         required: true
+      publish:
+        description: Attach to the tag's release; false is a dry run that keeps the signed archive as a run artifact
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -31,3 +43,14 @@ jobs:
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       bins: ikigai-gonk
+      # A tag push has no inputs, so it publishes.
+      publish: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+      sign: true
+    # Passed one by one, never `inherit`: the signing job is the only one that reads them.
+    secrets:
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+      NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
