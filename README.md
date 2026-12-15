@@ -48,7 +48,7 @@ shasum -a 256 -c "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz.sha256"
 gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk \
   --signer-workflow ikigai-rs/.github/.github/workflows/release-binaries.yml
 tar -xzf "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz"
-codesign -dv --verbose=2 ikigai-gonk       # a signed release: Authority=Developer ID Application, flags=0x10000(runtime)
+codesign -dv --verbose=2 ikigai-gonk       # a signed release: Authority=Developer ID Application: Brian Sletten (7SC84AEFBR), flags=0x10000(runtime)
 spctl -a -vvv -t install ikigai-gonk       # a signed release: accepted, source=Notarized Developer ID (asks Apple online)
 install -m 755 ikigai-gonk ~/.cargo/bin/   # or any directory on your PATH
 ```
