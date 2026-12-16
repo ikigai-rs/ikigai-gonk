@@ -5,7 +5,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -28,6 +28,8 @@ struct Gonk {
     kernel: Arc<Kernel>,
     /// The HTTP door, served for real on this address (the same kernel and capability).
     addr: std::net::SocketAddr,
+    /// The door's access lines, as the host's access log would write them (ledger #3830).
+    access: Arc<Mutex<Vec<String>>>,
 }
 
 fn gonk() -> Gonk {
@@ -68,7 +70,17 @@ fn gonk() -> Gonk {
         // The same store the pages bind, as the host does (ledger #4768).
         workspaces: face.workspaces.clone(),
     };
-    let kernel = Arc::new(doors::http_kernel(hub, web::space(face)));
+    let access = Arc::new(Mutex::new(Vec::new()));
+    let lines = Arc::clone(&access);
+    let log = ikigai_gonk::access::AccessLog::to(
+        ikigai_gonk::access::Door::Http,
+        Arc::new(move |line: &str| {
+            if line.contains(" log:Access ") {
+                lines.lock().unwrap().push(line.to_string())
+            }
+        }),
+    );
+    let kernel = Arc::new(doors::http_kernel_with(hub, web::space(face), Some(log)));
     {
         let (kernel, door) = (Arc::clone(&kernel), door.clone());
         std::thread::spawn(move || {
@@ -88,6 +100,7 @@ fn gonk() -> Gonk {
         layout,
         rp,
         door,
+        access,
     }
 }
 
@@ -1423,5 +1436,198 @@ fn a_stored_pane_naming_an_unserved_lens_says_so_and_the_page_still_opens() {
             assert_eq!(status, 403, "cookie-only region: {body}");
             assert!(!drew_operations(&body), "{body}");
         }
+    }
+}
+
+// ── Ledger #4769: a read-only session is told in plain words, and offered no Save ─────────────
+
+/// A person invited to READ the `default` ledger, and nothing more: no workspace grant at all
+/// (writers only, ledger #3960). Their live session's cookie.
+fn reader(g: &Gonk, name: &str) -> (String, String) {
+    let auth = Authenticator::named(name);
+    let scopes = grants_for("default", Authority::Read).unwrap();
+    let now = identity::now_seconds();
+    let code = identity::invite(&g.layout, name, &scopes, false, 30, now).unwrap();
+    let challenge = g.rp.challenge(Purpose::Register, now).unwrap();
+    let enrolled =
+        g.rp.register(
+            auth.register_body_labeled(&challenge, &code, g.rp.origin(), &auth.label())
+                .as_bytes(),
+            now,
+        )
+        .expect("enrolls");
+    let challenge = g.rp.challenge(Purpose::Login, now).unwrap();
+    let token =
+        g.rp.login(
+            ProofKey::new()
+                .bind(&auth.login_body(&challenge, g.rp.origin(), 1))
+                .as_bytes(),
+            now,
+        )
+        .expect("signs in")
+        .0;
+    (enrolled.person, token)
+}
+
+/// `name`, invited as a writer, moved to a read-only grant as the owner does at the command
+/// line (the new grant first, since a person's last grant cannot be removed).
+fn downgrade(g: &Gonk, name: &str) {
+    ikigai_gonk::quic::put_grant(
+        &g.layout,
+        "read-only",
+        &grants_for("default", Authority::Read).unwrap(),
+        true,
+    )
+    .unwrap();
+    let label = Authenticator::named(name).label();
+    identity::add_grant(&g.layout, identity::Which::Label(&label), "read-only", 0)
+        .expect("grant added");
+    identity::remove_grant(&g.layout, identity::Which::Label(&label), name, 0)
+        .expect("grant removed");
+}
+
+/// Whether `html` offers any control that saves a workspace: a form posting to the page's Sink
+/// route, or a button or submit named Save.
+fn offers_save(html: &str) -> bool {
+    html.contains("/workspace-sink/")
+        || forms(html)
+            .iter()
+            .any(|f| f.action.contains("workspace-sink"))
+        || html.contains(">Save")
+        || html.contains("value=\"Save")
+}
+
+/// The plain sentence, as the page or the refusal carries it (raw, or HTML-escaped).
+fn says_plainly(body: &str) -> bool {
+    let words = ikigai_gonk::workspace_page::READ_ONLY_WORDS;
+    body.contains(words) || body.contains(&words.replace('\'', "&#39;"))
+}
+
+/// ★ A read-only session (a read-only invite, nothing saved) that opens a workspace page gets
+/// the plain sentence, in a region the shell announces, and no Save control; its save posted
+/// through the page's Sink route is refused in the same words, never the kernel's `urn:cap:`
+/// sentence, and writes nothing.
+#[test]
+fn a_read_only_session_is_told_in_plain_words_and_offered_no_save() {
+    let g = gonk();
+    let (carol, at_carol) = reader(&g, "carol");
+    let ws = workspace(&carol);
+    for signed in [false, true] {
+        let (status, body) = get(&g, &path_of(&ws), Some(&at_carol), signed);
+        assert!(says_plainly(&body), "signed {signed}, {status}: {body}");
+        assert!(body.contains("data-workspace-read-only"), "{body}");
+        assert!(!body.contains("urn:cap:"), "no capability token: {body}");
+        assert!(!offers_save(&body), "no Save control: {body}");
+    }
+    // The region, as a script would ask: refused, in the same words.
+    let (status, body) = get(
+        &g,
+        &format!("/workspace-region/resource/{ws}"),
+        Some(&at_carol),
+        true,
+    );
+    assert_eq!(status, 403, "{body}");
+    assert!(says_plainly(&body), "{body}");
+    assert!(!body.contains("urn:cap:"), "{body}");
+    // A save, signed, through the page's Sink route: refused plainly, nothing written.
+    let whole = String::from_utf8(atom("Carol's desk")).unwrap();
+    for (path, media, body) in [
+        (
+            format!("/workspace-sink/resource/{ws}"),
+            JSON,
+            whole.as_str(),
+        ),
+        (
+            sink_path(&ws, "edit"),
+            FORM,
+            "op=collapse&pane=a&if-version=1",
+        ),
+        (sink_path(&ws, "copy"), FORM, "label=Mine"),
+    ] {
+        let (status, answer) = post(&g, &path, &at_carol, true, media, body);
+        assert_eq!(status, 403, "{path}: {answer}");
+        assert!(says_plainly(&answer), "{path}: {answer}");
+        assert!(!answer.contains("urn:cap:"), "{path}: {answer}");
+    }
+    assert!(!g
+        .door
+        .workspaces
+        .as_ref()
+        .unwrap()
+        .has_saved(&carol)
+        .unwrap());
+}
+
+/// ★ Ledger #4769, rework: the read-only refusal carries the scope the person lacks, so the
+/// access log's line for it names that scope in `needs=` (ledger #3830), while the person still
+/// reads the plain sentence alone, no `urn:cap:` token.
+#[test]
+fn a_read_only_refusal_names_its_scope_in_the_access_log_not_to_the_person() {
+    let g = gonk();
+    let (carol, at_carol) = reader(&g, "carol");
+    let ws = workspace(&carol);
+    let needs = format!(" needs=urn:cap:ui:workspace:write:person:{carol}");
+    let whole = String::from_utf8(atom("Carol's desk")).unwrap();
+    for (path, verb) in [
+        (format!("/workspace-region/resource/{ws}"), "source"),
+        (format!("/workspace-sink/resource/{ws}"), "sink"),
+    ] {
+        g.access.lock().unwrap().clear();
+        let (status, body) = if verb == "sink" {
+            post(&g, &path, &at_carol, true, JSON, &whole)
+        } else {
+            get(&g, &path, Some(&at_carol), true)
+        };
+        assert_eq!(status, 403, "{path}: {body}");
+        assert!(says_plainly(&body), "{path}: {body}");
+        assert!(
+            !body.contains("urn:cap:"),
+            "{path}: no capability token: {body}"
+        );
+        let lines = g.access.lock().unwrap().clone();
+        let line = lines
+            .iter()
+            .find(|line| {
+                line.contains(&format!(" verb={verb} outcome=denied ")) && line.contains(&ws)
+            })
+            .unwrap_or_else(|| panic!("{path}: no denied line in {lines:#?}"));
+        assert!(line.contains(&needs), "{path}: {line}");
+    }
+}
+
+/// ★ A writer downgraded to read-only keeps reading what they saved (ledger #4768): the page
+/// draws the workspace with the plain sentence and no Save control. A writer still sees Save.
+#[test]
+fn a_downgraded_writer_reads_their_workspace_with_no_save_and_a_writer_sees_save() {
+    let g = gonk();
+    let (alice, at_alice) = person(&g, "alice");
+    let (bob, at_bob) = person(&g, "bob");
+    let alices = save(&g, &alice, &at_alice, "Alice's desk");
+    let bobs = save(&g, &bob, &at_bob, "Bob's desk");
+    downgrade(&g, "alice");
+    let region = |ws: &str| format!("/workspace-region/resource/{ws}");
+    // The navigation: the shell and the note, which the page's signed fetch fills in.
+    let (status, nav) = get(&g, &path_of(&alices), Some(&at_alice), false);
+    assert_eq!(status, 200, "{nav}");
+    assert!(nav.contains("data-workspace-pending"), "{nav}");
+    for path in [region(&alices), path_of(&alices)] {
+        let (status, body) = get(&g, &path, Some(&at_alice), true);
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(body.contains("First pane"), "{path}: still reads: {body}");
+        assert!(says_plainly(&body), "{path}: {body}");
+        assert!(body.contains("data-workspace-read-only"), "{path}: {body}");
+        assert!(!offers_save(&body), "{path}: no Save control: {body}");
+    }
+    // The writer: the workspace and its Save, and no read-only sentence.
+    for path in [region(&bobs), path_of(&bobs)] {
+        let (status, body) = get(&g, &path, Some(&at_bob), true);
+        assert_eq!(status, 200, "{path}: {body}");
+        assert!(
+            body.contains("Save layout"),
+            "{path}: the writer's Save: {body}"
+        );
+        assert!(offers_save(&body), "{path}: {body}");
+        assert!(!says_plainly(&body), "{path}: {body}");
+        assert!(!body.contains("data-workspace-read-only"), "{path}: {body}");
     }
 }
