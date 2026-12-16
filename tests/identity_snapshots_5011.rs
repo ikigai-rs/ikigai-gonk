@@ -18,6 +18,9 @@
 //! To write the expected files after an INTENDED change: `GONK_SNAPSHOTS=update cargo test
 //! --test identity_snapshots_5011`. A diff in them in the extraction's pull requests is a
 //! change of behavior.
+//!
+//! Unix only: the snapshots hold each file's and directory's mode.
+#![cfg(unix)]
 
 mod common;
 
