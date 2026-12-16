@@ -30,22 +30,21 @@ that holds its slot until the test releases it, so the timings do not depend on 
 
 - **The pool:** 6 − 1 = 5 slots are shared by every caller except the host. One principal may
   hold up to 3 of them.
-- **Only named principals can fill it.** Anonymous readers count together as one caller
-  (`Caller::Unnamed`), so only named principals (passkey sessions or QUIC clients) can fill the
-  pool.
+- **Only named principals (passkey sessions or QUIC clients) can fill it:** anonymous readers
+  count together as one caller (`Caller::Unnamed`).
 - **Two readers fill it.** `urn:iki:gonk:client:reader-a` starts 3 reads and
   `urn:iki:gonk:client:reader-b` starts 2. Every one is admitted at once. A third read from B
   would be within B's share of 3, but it would wait because the pool is full.
 - **The agent waits its whole budget and is refused.** `urn:iki:gonk:client:agent` asks for
   one instant read with a budget of 800 ms. It holds 0 of its share of 3, yet it is refused
-  with `Error::Unavailable` after about 930 ms (measured locally; the figure depends on the
+  with `Error::Unavailable` after 800 to 930 ms across local runs (the figure depends on the
   machine, and the hub saw about 810 ms): "5 SPARQL evaluations by
   this store's callers are running, and the most its callers may run together is 5 … none
   ended within this request's time budget of 800 ms."
 - **The host is not starved.** At the same moment, a capability holding
   `urn:cap:store:reserve` is admitted at once on the reserved slot.
 - **How long the agent waits:** until a reader's read ends. In the second test, one reader's
-  read ends after 500 ms, and the agent, with a 5 s budget, is admitted after about 514 ms. A
+  read ends after 500 ms, and the agent, with a 5 s budget, is admitted after 500 to 514 ms across local runs. A
   reader's read may run for as long as its budget: the 5 s base, or up to the 120 s ceiling
   for a grant of `urn:cap:store:budget:<ms>`. A `next` can therefore wait up to a full page
   read's budget, and it is refused if its own budget is shorter.
@@ -85,13 +84,15 @@ whatever the new class does.
 | **A. A second, grantable class** | A new token, `urn:cap:store:lane:agent`, and a size, `gonk.store.agent_lane`. Holders may use that many slots carved out of the pool, plus the pool itself. | Granting it to every client recreates one pool, so it needs the controls in §4. It also needs a store release, because admission lives in `ikigai-store`. |
 | **B. A per-class share** | Replace the single caller share with a cap per class, for example "readers together hold at most half the pool". | The store sees capabilities, not "readers". Something has to mark the class, which means a token, which is option A in reverse. Marking the *readers* is weaker, because an unmarked principal would be privileged by default. The anonymous share already works this way (`Caller::Unnamed`), but passkey readers are named principals. |
 | **C. Priority by request kind** | Admit a queue read ahead of a page read when both are waiting. No new token. | It reorders waiters but cannot free a slot. Oxigraph cannot stop a read in flight, so with the pool full the agent still waits for the first read to end. The second test measures exactly that wait. The store also sees SPARQL text, not "`next`", so gonk would have to tag the kind, and a tag a caller can influence is a priority the caller can claim. |
-| **D. Separate pools per door** | One pool for QUIC (agents) and one for HTTP (pages). | It halves each side's ceiling. People also use the QUIC door (`gonk` CLI on a laptop), and agents can reach HTTP. The store has no notion of a door, so gonk would need a door marker in the capability, which is option A with the token minted by the door instead of granted. |
+| **D. Separate pools per door** | One pool for QUIC (agents) and one for HTTP (pages). | It halves each side's ceiling. People also use the QUIC door (`gonk` CLI on a laptop), and an agent can reach the HTTP door too. The store has no notion of a door, so gonk would need a door marker in the capability, which is option A with the token minted by the door instead of granted. |
 
 ### The token's name
 
-`urn:cap:store:lane:agent` follows the singular, type-first naming rule
-(`docs/grants/roles-and-assignments.md`): the type `lane`, then its key `agent`. It cannot be
-confused with the host's reserve:
+`urn:cap:store:lane:agent` is singular and type-first (`docs/grants/roles-and-assignments.md`):
+the type `lane` comes first, in the singular. `agent` is a bare value, not a named key, so this
+spelling does not follow the rule that every partition is by a named key. Whether the partition
+takes one (`urn:cap:store:lane:name:agent`) is decision 2. Either spelling cannot be confused
+with the host's reserve:
 
 - **It is not in the reserve's family.** `store_reserve_scopes` refuses
   `urn:cap:store:reserve` and `urn:cap:store:reserve:…`. A token spelled there would be
@@ -103,6 +104,14 @@ confused with the host's reserve:
   check, and no lane holder becomes `Caller::Host`.
 - **No wildcard reaches it either,** for the same reason. A grant of `urn:cap:store:*` is not a
   grant of the lane.
+
+**It joins the cache key.** The lane token is a scope in the capability, and the kernel's cache
+key hashes every scope (`capability_key`), so a lane holder never shares cached answers with a
+peer on the same grant without the lane. The ledger #4820 design (ikigai-rs/ikigai-gonk PR 492,
+`docs/design/shared-answers-by-scope.md`) shares answers by the scope set minus the principal,
+which still includes the lane token: lane holders would share among themselves, and not with
+non-holders on otherwise equal scopes. Whether the shared key should also leave the lane token
+out (it changes priority, not what a read may see) is a question for the build.
 
 ## 4. Recommendation: option A, the agent lane
 
@@ -132,7 +141,7 @@ operator writes grants. Two ways:
 
 | Mechanism | Holds how | Cost |
 | --- | --- | --- |
-| **Strip at the HTTP door.** `http_scopes_for` removes `urn:cap:store:lane:agent` from the scopes it computes, on every request, after it merges the session's granted scopes (and after the foreign-page filter). | Whatever `grants.json` says, a request that arrived on the HTTP door never carries the token. One place, one filter, no new persisted shape. | A passkey session, even one an agent drives, never gets the lane. Agents use the QUIC door, as the claim says. |
+| **Strip at the HTTP door.** `http_scopes_for` removes `urn:cap:store:lane:agent` from the scopes it computes, on every request, after it merges the session's granted scopes (and after the foreign-page filter). | Whatever `grants.json` says, a request that arrived on the HTTP door never carries the token. One place, one filter, no new persisted shape. | A passkey session, even one an agent drives, never gets the lane. An agent that wants the lane must use the QUIC door with a client certificate whose grant names the token; an agent on the HTTP door is served from the pool, as today. |
 | **A QUIC-only grant field.** The lane is not a scope at all: `grants.json` gains a field the QUIC door alone reads and turns into the lane. | The HTTP door never reads the field. | A new `grants.json` shape: older gonks ignore or reject it, the two writers and the CLI need it, and the token loses the capability spelling the rest of the system matches on. |
 
 **Chosen: strip at the HTTP door.** It is a deny filter at the door, like the door markers
@@ -222,6 +231,22 @@ store would clamp stops the start with a sentence that names the key.
   key, the grant check and the dashboard row in one change, with tests. Until then, accepting
   the key would be a setting that does nothing.
 
+## What this note did not verify
+
+- **Script and plan runs.** In gonk every script or plan run is the runner's capability
+  intersected with what the publisher held and gonk's script `CEILING` (the module doc and
+  `CEILING` in `src/script.rs`), and the ceiling holds the ledgers' reads only
+  (`urn:cap:ledger:read:*` and the ledger graphs' store reads). So the lane token is dropped
+  on an agent's script and plan runs, and the lane as designed covers an agent's **direct
+  reads only** (`ikigai-ledger` passes the capability on unchanged for direct reads). See
+  decision 9.
+- **No live door, no real hub.** Nothing here was run at a live HTTP or QUIC door or on a real
+  hub. The reproduction drives `EvaluationBudget::run` in a test. The measurement is one
+  machine: a laptop-class 8-core Intel Core i7-11800H, Linux, `cargo test` (the debug
+  profile). The hub's ~810 ms came from its own runs of this test, not from a live door.
+- **The operator's numbers.** The report's access-log figures were not reproduced; only the
+  slot arithmetic was.
+
 ## Decisions for Brian
 
 1. Adopt option A (a grantable agent lane) over B, C and D? (Recommended: A.)
@@ -232,6 +257,7 @@ store would clamp stops the start with a sentence that names the key.
 6. Cap how many grants may hold the token (refuse at startup above N), or rely on the dashboard listing alone?
 7. Is it acceptable that an older gonk ignores the token in `grants.json`, so agents lose priority after a downgrade but nothing widens?
 8. Should a lane holder whose lane is full fall back to the pool (recommended), or wait only for the lane?
+9. Should the script `CEILING` admit the lane token so an agent's script and plan runs keep the lane, or is direct reads only acceptable for the first build? (Recommended: direct reads only first; a queue `next` an agent sends to the ledger itself is a direct read, and widening `CEILING` changes what every published script carries, so it wants its own item.)
 
 ## Build items (after the decisions)
 
