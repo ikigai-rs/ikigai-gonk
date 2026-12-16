@@ -48,13 +48,24 @@ shasum -a 256 -c "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz.sha256"
 gh attestation verify "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz" --repo ikigai-rs/ikigai-gonk \
   --signer-workflow ikigai-rs/.github/.github/workflows/release-binaries.yml
 tar -xzf "ikigai-gonk-$T-aarch64-apple-darwin.tar.gz"
+codesign -dv --verbose=2 ikigai-gonk       # a signed release: Authority=Developer ID Application: Brian Sletten (7SC84AEFBR), flags=0x10000(runtime)
+spctl -a -vvv -t install ikigai-gonk       # a signed release: accepted, source=Notarized Developer ID (asks Apple online)
 install -m 755 ikigai-gonk ~/.cargo/bin/   # or any directory on your PATH
 ```
 
-The binary is not yet signed with an Apple Developer ID. `gh release download` and `curl` do not
-mark a file as quarantined, so it runs as is; a copy saved by a browser is quarantined, and
-`xattr -d com.apple.quarantine ikigai-gonk` clears that once you have checked it. A tag with no release
-builds from source:
+Releases after `ledger-v0.27.7` carry a binary signed with a Developer ID and notarized by
+Apple (ledger #4983), so a copy saved by a browser passes Gatekeeper. A bare binary cannot have its
+notarization ticket stapled to it, so Gatekeeper checks the ticket online the first time a
+quarantined copy runs; without a network connection that check cannot run, and Gatekeeper may
+refuse the copy until you clear the flag with
+`xattr -d com.apple.quarantine ikigai-gonk`. `gh release download` and `curl` set no quarantine
+flag. Earlier releases are not signed: `codesign -dv` reports `Signature=adhoc`, and a browser
+copy needs the same `xattr` command once you have checked it.
+
+Moving from an unsigned or self-built binary to a signed one, macOS asks once more for any
+Keychain item the old binary was allowed to use: a different signer is a different applicant.
+
+A tag with no release builds from source:
 
 From a clone:
 
