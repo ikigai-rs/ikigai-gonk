@@ -3089,7 +3089,7 @@ pub(crate) fn write_and_verify_scripts(json: &[u8], into: &Path) -> Result<Scrip
     // ★ The verification reads through the library, not through what this function wrote:
     // a head the library cannot parse, a version whose bytes do not match its digest, a
     // head naming a version the archive does not hold all fail here, by name.
-    let backend = ikigai_script::DirBackend::open(&into)
+    let backend = ikigai_script::DirBackend::open(into)
         .map_err(|e| Error::Endpoint(format!("opening {}: {e}", into.display())))?;
     let mut expected: BTreeMap<String, Vec<ScriptFile>> = BTreeMap::new();
     for path in files.keys() {
