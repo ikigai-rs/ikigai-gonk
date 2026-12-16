@@ -17,9 +17,9 @@
 //! record beside the archive.
 //!
 //! **It never touches the live store.** The single-file archive is loaded into a NEW store under
-//! [`DIR_NAME`] through the restore's own staging, loader and verifier ([`load_and_verify`]); a
-//! chunked snapshot goes through [`chunked::restore`], and a scripts archive through
-//! [`write_and_verify_scripts`]: the three restores an operator runs, minus the door.
+//! [`DIR_NAME`] through the restore's own staging, loader and verifier (`load_and_verify`); a
+//! chunked snapshot goes through `chunked::restore`, and a scripts archive through
+//! `write_and_verify_scripts`: the three restores an operator runs, minus the door.
 //!
 //! **Its directory is its own and fresh**, or it does not run: a target that is a symbolic link,
 //! that cannot be created new, or that is the live store, the live scripts directory or inside
@@ -34,7 +34,7 @@
 //!
 //! The timer thread runs the backup and then its rehearsal, one after the other, so a rehearsal
 //! still running when the next backup is due **delays that backup until it finishes**; the backup
-//! then fires at once. The rotation lock ([`lock_rotation`]) is held for the whole rehearsal, so a
+//! then fires at once. The rotation lock (`lock_rotation`) is held for the whole rehearsal, so a
 //! backup taken by hand over the socket meanwhile also waits to publish, and the archive being
 //! rehearsed cannot be pruned under it.
 //!
@@ -52,7 +52,7 @@ use serde::{Deserialize, Serialize};
 pub const KEY: &str = "gonk.backup.rehearse";
 
 /// The rehearsal's own directory, inside the rotation directory. A dot name, so no listing of
-/// archives ([`archives`], [`chunked::snapshots`]) ever counts it.
+/// archives (`archives`, `chunked::snapshots`) ever counts it.
 pub const DIR_NAME: &str = ".rehearsal";
 
 /// A chunked snapshot's rehearsal record, beside its manifest.
@@ -298,7 +298,7 @@ pub struct Rehearsal {
     free: FreeSpace,
 }
 
-/// Free bytes on the volume holding a path: [`crate::system::volume`], or a test's stand-in.
+/// Free bytes on the volume holding a path: `crate::system::volume`, or a test's stand-in.
 pub type FreeSpace = Arc<dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync>;
 
 impl Rehearsal {
@@ -620,7 +620,7 @@ impl Rehearsal {
     }
 }
 
-/// A chunked snapshot: [`chunked::restore`] into the place, then its scripts archive.
+/// A chunked snapshot: `chunked::restore` into the place, then its scripts archive.
 fn chunked_rehearsal(place: &Place, path: &Path) -> Result<String> {
     let report = chunked::restore(path, &place.store())?;
     let mut detail = report
