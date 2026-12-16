@@ -11,8 +11,8 @@ versions `Cargo.lock` pins), by reading their sources in the cargo registry and 
 
 Not checked:
 
-- **The collaborator's numbers.** "About half of the hub's evaluation time over 41 hours" is
-  a measurement on a hub I cannot see, from a layer entry I did not read, on
+- **The reporting operator's numbers.** "About half of the hub's evaluation time over 41 hours" is
+  a measurement on a hub I cannot see, from an operator's report I did not read, on
   `ledger-v0.27.2`. Section 3 measures the mechanism on a scratch hub. It shows that the cost
   is real and linear in readers. It does not show what share of any production hub it is.
 - **Item ledger #566.** Not in this repository and not read. Core's spike for ledger #4733 was read
@@ -155,7 +155,8 @@ workspace scopes, and their unproven markers, away on a hub read whose target is
 
 The cost: a workspace read nested inside a non-workspace hub read would lose its scope. None
 exists today (the workspace store is bound in the page space, not the hub); the test in section
-5 should hold that.
+5 should hold that. This was checked at `20db016`; `main` has since added
+`src/workspace_page.rs`, so the build should recheck it.
 
 I did not find a "mine" filter in `src/` (a search for `mine` and `"me"` finds none that
 reads a capability). If the hub has one, it is not in this tree.
@@ -177,7 +178,7 @@ reader warms; the table is the mean of 10 write rounds. Run:
 cargo test --test shared_listing_4820 -- --nocapture --test-threads=1
 ```
 
-Debug build (`cargo test`, unoptimized; an optimized run did not finish inside this
+Debug build (`cargo test`, unoptimized, on an Apple-silicon (arm64) macOS laptop-class machine; an optimized run did not finish inside this
 spike's time limit, so **read the milliseconds as relative, not absolute**; the counts are
 build-independent):
 
@@ -204,7 +205,7 @@ Reading it:
   queries per write whatever N is. The wall time still rises with N because the **door's
   page render never caches** (`NoCache`): each reader's page is composed again from the
   shared hub answers. That floor is not what this note moves.
-- **This is one page.** It does not reproduce the collaborator's 41-hour share, which comes
+- **This is one page.** It does not reproduce the reporting operator's 41-hour share, which comes
   from their traffic (page mix, poll rates, write rate). It does show the shape they
   report: a second reader on the same grant costs the first reader's recompute again.
 
@@ -301,7 +302,8 @@ Claim: **no caller receives bytes computed under a grant wider than their own.**
    workspace scopes on non-workspace hub reads, which `Forward` removes from the capability
    itself, not only from the key). Two callers get the same key only if their remaining scopes
    are **equal sets**. `capability_key` hashes every scope, length-prefixed, BLAKE3, so a
-   narrower grant never collides with a wider one.
+   collision between a narrower grant and a wider one is negligible (the key is a 64-bit
+   truncation of the BLAKE3 hash), not impossible.
 2. An entry is stored only under the capability it was computed under. Under A that is
    (scopes, principal P). Another caller Q with the same scopes is served the bytes computed for
    P. They are a function of (request, scopes) **only if nothing that produced them read the
@@ -389,7 +391,7 @@ lands: "…except for answers a ledger declares independent of who asks".
 ## Decisions for Brian
 
 1. Is the premise worth acting on without the hub's own numbers? Section 3 shows the mechanism
-   (linear in readers); it cannot show the 41-hour share. Ask the collaborator for the access-log
+   (linear in readers); it cannot show the 41-hour share. Ask the reporting operator for the access-log
    extract, or proceed on the mechanism alone?
 2. Recommended: option A (opt-in declaration, default off). Accept, or prefer D (opt-out)?
 3. Option B (drop the principal from every read): reject? I recommend rejecting it.
