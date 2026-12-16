@@ -74,14 +74,38 @@ pub(super) fn newest(dir: &Path) -> Option<Latest> {
         let quads = total(&manifest.graphs).ok()?;
         let name = path.file_name()?.to_str()?.to_string();
         let sha256 = digest(&bytes);
-        let text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len());
+        // The rehearsal's record (ledger #4837) lives beside the manifest, never in it: the
+        // manifest is digested, and a snapshot without the file was never rehearsed.
+        let rehearsal = rehearse::chunked_record(&path);
+        let text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n{}", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len(), rehearse::status_line(rehearsal.as_ref()));
         let json = serde_json::json!({
             "format": FORMAT, "archive": name, "taken_at": stamp_iso(manifest.taken_at_ms),
             "taken_at_ms": manifest.taken_at_ms, "quads": quads,
             "graphs": manifest.graphs, "pieces": manifest.pieces.len(), "manifest_sha256": sha256,
+            "rehearsal": rehearsal,
         });
         Some(Latest { name, taken_at_ms: manifest.taken_at_ms, text, json })
     })
+}
+
+/// What a rehearsal of the snapshot at `path` needs to know before it starts (ledger #4837):
+/// its recorded time, the N-Quads bytes its pieces expand to, and whether it holds a scripts
+/// archive. `None` for a snapshot whose manifest does not read.
+pub(super) fn rehearsal_facts(path: &Path) -> Option<(u64, u64, bool)> {
+    let bytes = read_archive_bytes(&path.join("manifest.json"), MANIFEST_BYTES).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
+    if manifest.format != FORMAT {
+        return None;
+    }
+    let nquads = manifest
+        .pieces
+        .iter()
+        .fold(0_u64, |sum, piece| sum.saturating_add(piece.bytes));
+    Some((
+        manifest.taken_at_ms,
+        nquads,
+        manifest.scripts_sha256.is_some(),
+    ))
 }
 
 /// A headroom read needs only scalar metadata from the latest published manifest.
@@ -308,7 +332,12 @@ fn private_staging(into: &Path) -> Result<Staging> {
     Ok(staging)
 }
 
-fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Result<String> {
+pub(super) fn take(
+    dataset: &Dataset,
+    settings: &Settings,
+    bounds: Bounds,
+    now: u64,
+) -> Result<String> {
     create_private_dir(&settings.dir).map_err(|e| Error::Endpoint(e.to_string()))?;
     let name = format!("{PREFIX}{}-{:03}", stamp_compact(now), now % 1000);
     let into = settings.dir.join(&name);
@@ -359,7 +388,7 @@ fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Res
     ))
 }
 
-fn snapshots(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn snapshots(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -481,7 +510,7 @@ fn finish_piece(
     Ok(())
 }
 
-fn restore(from: &Path, into: &Path) -> Result<String> {
+pub(super) fn restore(from: &Path, into: &Path) -> Result<String> {
     if std::fs::symlink_metadata(from)
         .map_err(|e| Error::Endpoint(e.to_string()))?
         .file_type()
