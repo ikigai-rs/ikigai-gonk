@@ -504,6 +504,19 @@ impl Gonk {
     }
 
     fn raw(&self, method: &str, path: &str, headers: &[(&str, String)], body: &str) -> Response {
+        self.raw_signed(method, path, headers, body, true)
+    }
+
+    /// [`Gonk::raw`], with the page script's `Gonk-Proof` on a signed-in write only when `sign`:
+    /// `false` is a copied cookie, sent by something that is not the page.
+    fn raw_signed(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, String)],
+        body: &str,
+        sign: bool,
+    ) -> Response {
         let mut stream = TcpStream::connect(self.addr).expect("connect");
         let mut head = format!(
             "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\n",
@@ -512,7 +525,7 @@ impl Gonk {
         for (k, v) in headers {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
-        if let Some(proof) = common::proof_line(self.addr, method, path, headers) {
+        if let Some(proof) = common::proof_line(self.addr, method, path, headers).filter(|_| sign) {
             head.push_str(&proof);
         }
         head.push_str(&format!(
@@ -551,6 +564,33 @@ impl Gonk {
                 ("HX-Request", "true".to_string()),
             ],
             "",
+        )
+    }
+
+    /// A same-origin form post from gonk's own page, signed in with `session`: signed with the
+    /// page's proof key when `sign`, as `web/gonk.js` signs every htmx write.
+    fn post_as(&self, path: &str, fields: &[(&str, &str)], session: &str, sign: bool) -> Response {
+        let body = fields
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        self.raw_signed(
+            "POST",
+            path,
+            &[
+                ("Accept", "*/*".to_string()),
+                ("Origin", self.origin()),
+                ("Sec-Fetch-Site", "same-origin".to_string()),
+                ("HX-Request", "true".to_string()),
+                (
+                    "Content-Type",
+                    "application/x-www-form-urlencoded".to_string(),
+                ),
+                ("Cookie", format!("{}={session}", identity::SESSION_COOKIE)),
+            ],
+            &body,
+            sign,
         )
     }
 
@@ -1831,11 +1871,10 @@ fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
     let with = gonk.sign_in("layers-poster", &poster);
     assert!(
         eventually(Duration::from_secs(10), || {
-            gonk.page_as("/layers/talk", &with)
-                .body
-                .contains("id='say'")
+            let body = gonk.page_as("/layers/talk", &with).body;
+            body.contains("id='say'") && body.contains(">Reply<")
         }),
-        "a holder of say is offered the form on a page load with no proof"
+        "a holder of say is offered the form, and Reply links, on a page load with no proof"
     );
     // The sentence is HTML-escaped (`doesn&apos;t`), so the needle starts after the apostrophe.
     let page = gonk.page_as("/layers/talk", &with);
@@ -1846,6 +1885,25 @@ fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
         "{}",
         page.body
     );
+    // The offered form works (ledger #4736): its post, signed as `web/gonk.js` signs every htmx
+    // write, holds the scope and lands.
+    let posted = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "signed and posted")],
+        &with,
+        true,
+    );
+    assert_eq!(posted.status, 200, "{posted:?}");
+    assert!(host.entries("talk").contains("signed and posted"));
+    // The cookie alone, with no proof, is refused and posts nothing.
+    let copied = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "copied cookie")],
+        &with,
+        false,
+    );
+    assert_eq!(copied.status, 403, "{copied:?}");
+    assert!(!host.entries("talk").contains("copied cookie"));
 
     // A grant that reads but cannot say: no form, and the sentence names the missing scope.
     let mut reader = ledger_only;
@@ -1860,4 +1918,14 @@ fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
         "{}",
         page.body
     );
+    assert!(!page.body.contains(">Reply<"), "{}", page.body);
+    // Its signed post is refused: the submission still requires the say scope itself.
+    let refused = gonk.post_as(
+        "/layers/talk/say",
+        &[("kind", "message"), ("body", "not granted")],
+        &without,
+        true,
+    );
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(!host.entries("talk").contains("not granted"));
 }
