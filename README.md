@@ -5321,13 +5321,27 @@ restore's verifier. A chunked snapshot goes through `urn:iki:gonk:restore:chunks
   the backup then fires at once. The rehearsal's time is taken out of the wait, so the
   cadence does not drift. The rotation lock is held throughout, so a backup taken by hand over
   the socket waits to publish, and the archive cannot be pruned mid-rehearsal.
-- **Room.** Before it starts, a rehearsal asks for 3 times the archive's N-Quads bytes free
+- **Room.** Before it starts, a rehearsal asks for 16 times the archive's N-Quads bytes free
   on the backup volume (plus the scripts). With less, or if the disk fills during it, it is
   recorded as **not run** with the reason, and the backup stands: the job's answer is the
   backup's.
 
 **What it costs**, measured (`cargo test --lib a_rehearsal_measures_its_cost -- --ignored
---nocapture`, `REHEARSAL_QUADS=<n>`): REHEARSAL_COST
+--nocapture`, `REHEARSAL_QUADS=<n>`). Measured 2026-12-16 on the worker machine (Linux, a debug build, so the
+times are an upper bound):
+
+| Quads | N-Quads | Archive | Time | Disk while it runs | Peak memory of the test process |
+|---|---|---|---|---|---|
+| 30,000 | 2.3 MB | 0.18 MB | 3.9 s | 32.9 MB (14.3 × the N-Quads) | 146 MB |
+| 300,000 | 23.6 MB | 1.8 MB | 42.2 s | 327 MB (13.9 × the N-Quads) | 952 MB |
+
+Disk is the restored store, oxigraph's indexes on RocksDB before compaction: about 14 times the
+N-Quads bytes (the sidecar's `nquads_bytes`), and it is all removed when the rehearsal ends. The
+memory figure is the whole test process, which also holds the source dataset in memory and its
+generated text, so a rehearsal alone holds less. A rehearsal holds the archive, its expanded
+N-Quads and the loader's batch, as a restore by name does. For a store of the live dataset's
+2026-10 size (361,607 quads, about 80 MB of N-Quads), expect about 1.1 GB of free disk for the
+duration and time of the order of the 300,000-quad row.
 
 **What the status says.** `urn:iki:gonk:backup:status` says it for the newest archive, and for
 each archive in the rotation:

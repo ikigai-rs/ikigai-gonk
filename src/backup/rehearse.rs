@@ -58,9 +58,11 @@ pub const DIR_NAME: &str = ".rehearsal";
 /// A chunked snapshot's rehearsal record, beside its manifest.
 pub(super) const CHUNKED_RECORD: &str = "rehearsal.json";
 
-/// The disk a rehearsal asks for, as a multiple of the N-Quads it restores: the restored store
-/// and the expanded document. Measured by `a_rehearsal_measures_its_cost` (README, "Rehearsal").
-pub const DISK_FACTOR: u64 = 3;
+/// The disk a rehearsal asks for, as a multiple of the N-Quads bytes it restores. Measured
+/// 2026-12-16 by `a_rehearsal_measures_its_cost`: the restored store (oxigraph's indexes on
+/// RocksDB, before compaction) was 14.30 times the N-Quads at 30,000 quads and 13.87 times at
+/// 300,000, so 16 leaves about an eighth of headroom.
+pub const DISK_FACTOR: u64 = 16;
 
 /// How often a scheduled backup is rehearsed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
