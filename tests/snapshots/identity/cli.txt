@@ -1,0 +1,2964 @@
+$ ikigai-gonk passkey list
+exit 0
+stdout:
+no passkeys enrolled in <root>/cfg/gonk/clients.json — `ikigai-gonk passkey invite <name> …` makes one
+stderr:
+files:
+
+$ ikigai-gonk grant set viewer --ledger default=read
+exit 0
+stdout:
+grant `viewer` (3 scopes) added in <root>/cfg/gonk/grants.json
+  no certificate, bundle, enrollment or invite was made; a running gonk holds the new list from the next request (HTTP) or connection (QUIC), with no restart
+stderr:
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+
+$ ikigai-gonk grant set viewer --ledger default=write
+exit 1
+stdout:
+stderr:
+ikigai-gonk: grant `viewer` already exists in <root>/cfg/gonk/grants.json with different scopes — nothing was written. Replacing it would widen it:
+    adds     urn:cap:ledger:write:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    adds     urn:cap:store:read:graph:urn:collab:participants
+Use --force to replace it, which changes every identity enrolled under it
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+
+$ ikigai-gonk grant set viewer --ledger default=write --force
+exit 0
+stdout:
+grant `viewer` (7 scopes) written in <root>/cfg/gonk/grants.json
+  REPLACED     grant `viewer` (--force) — every identity enrolled under it holds the new list from its next request or connection:
+    adds     urn:cap:ledger:write:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    adds     urn:cap:store:read:graph:urn:collab:participants
+  backup       <root>/cfg/gonk/grants.json.bak-<stamp>-grant-set
+  no certificate, bundle, enrollment or invite was made; a running gonk holds the new list from the next request (HTTP) or connection (QUIC), with no restart
+stderr:
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+
+$ ikigai-gonk grant set
+exit 1
+stdout:
+stderr:
+ikigai-gonk: grant set: expected <name>
+
+ikigai-gonk — a standalone ikigai work-ledger server
+
+usage:
+  ikigai-gonk [serve] [flags]      hold the durable store and serve the ledgers
+  ikigai-gonk client add <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--cert <client.crt>] [--force] [--rotate] [--print]
+                     [--port N] [--quic-bind IP:PORT] [--config PATH]
+                                   trust a QUIC client: mint its identity (or import the
+                                   certificate it generated with --cert) into a bundle, and
+                                   with --ledger, --browse-graph, --browse or --script enroll its
+                                   fingerprint under a grant. An existing client KEEPS its
+                                   identity: --force replaces its grant, --rotate replaces its
+                                   key pair (or, with --cert, its certificate) and unenrolls the
+                                   old fingerprint. --port / --quic-bind name the server's, so
+                                   the printed --connect line names the right port.
+                                   --scope adds a scope no other flag names, in the same write,
+                                   as passkey invite's does. --print prints the scopes the flags
+                                   resolve to and, for an existing grant, what they would remove
+                                   and add; it mints no bundle and writes nothing
+  ikigai-gonk feeds join|leave [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   join the public feeds of gonk.feeds.door (https://ikigai-rs.dev
+                                   by default) with a certificate of this server's own, in
+                                   <data home>/feeds/identity, or delete that identity. A
+                                   running server notices. The same as the buttons on /feed
+  ikigai-gonk client list [--config PATH]
+                                   every QUIC client: each bundle and each enrolled
+                                   fingerprint, its grant, and whether a connection from it is
+                                   admitted
+  ikigai-gonk client remove <name> | --fingerprint <fp> [--config PATH]
+                                   remove a client's bundle and its enrollment (or one enrolled
+                                   fingerprint with no bundle). grants.json is left alone: a
+                                   grant name may be shared. Effective at its next call;
+                                   its certificate stays TLS-trusted until a restart
+  ikigai-gonk client refresh [--write] [--config PATH]
+                                   add to every grant in grants.json what its ledger roles mint
+                                   NOW, after a library upgrade widened a role: per ledger, the
+                                   roles are read back from the grant's own ledger tokens (purge,
+                                   delete, write, worker, audit, read) and grants_for's tokens it
+                                   lacks are added. Nothing is ever removed; hand-added scopes
+                                   stay; a ledger whose tokens match no role is listed and left
+                                   alone. A dry run unless --write, which backs grants.json up
+                                   beside itself (grants.json.bak-<UTC stamp>-refresh) and
+                                   writes it atomically. Effective at the next request (HTTP)
+                                   or connection (QUIC), with no restart
+  ikigai-gonk grant set <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--force] [--print] [--config PATH]
+                                   write grant <name>'s scopes into grants.json and nothing
+                                   else: no certificate, bundle, enrollment or invite link;
+                                   clients.json is untouched. The flags resolve to scopes as
+                                   client add's and passkey invite's do. A new grant is written
+                                   without --force; an existing one is refused or replaced as
+                                   below. The write backs grants.json up beside itself
+                                   (grants.json.bak-<UTC stamp>-grant-set) and is atomic.
+                                   --print prints the scopes and, for an existing grant, what
+                                   it would remove and add, and writes nothing. Effective at
+                                   the next request (HTTP) or connection (QUIC), with no restart
+  ikigai-gonk passkey list [--config PATH]
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
+                                   and each grant an invite added to it (or that was
+                                   removed), with the invite's hash
+  ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
+                                   add one grant grants.json defines to one passkey, leaving
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantAdded line (by=owner) to gonk/passkeys.log.
+                                   A grant it already holds is refused. Effective at its next
+                                   request; its sessions stay signed in
+  ikigai-gonk passkey grant remove <label> | --credential <id> <grant> [--config PATH]
+                                   take one grant off one passkey, leaving its other grants,
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantRemoved line to gonk/passkeys.log. Its
+                                   last grant is refused (revoke the passkey instead).
+                                   `passkey remove-grant <label> --grant <name>` is the same
+  ikigai-gonk passkey revoke <label> | --credential <id> [--config PATH]
+                                   remove one passkey from clients.json and append a
+                                   gonk:PasskeyRevoked line to gonk/passkeys.log. A label two
+                                   passkeys share is refused (name the --credential); a
+                                   malformed clients.json is refused, never rewritten.
+                                   grants.json is left alone. Effective at its next request;
+                                   its live sessions are deleted, so neither enrolling it
+                                   again nor restoring the file revives one
+  ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
+                                   end every session of one passkey and leave it enrolled:
+                                   appends a gonk:PasskeySessionsEnded line to
+                                   gonk/passkeys.log, which the running server reads at its
+                                   next signed-in request or sign-in
+  ikigai-gonk passkey invite <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--minutes N] [--port N] [--config PATH] [--force]
+                                   write grant <name> and print a one-time
+                                   http://localhost:<port>/#invite=… link; the browser that
+                                   opens it enrolls a passkey under that grant. Refused on a
+                                   bind localhost cannot reach (127.0.0.2); warned on [::1].
+                                   --scope adds a scope no other flag names (urn:cap:exec:read:git),
+                                   in the same write; a repeat, or one a flag already grants, is
+                                   stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
+
+  Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
+  remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
+  from the flags, narrowing included, by design: a scope no flag names stays only if a --scope
+  names it. A grant name is shared by every
+  certificate and passkey enrolled under it, so the change reaches all of them.
+
+  --browse is the repositories as a ROLE (each role holds the one before it):
+    read     urn:cap:browse:read:*            files, trees, git state, annotations (every
+                                              root; --root <root> names one, repeatable)
+             urn:cap:store:read:graph:urn:iki:browse:graph:default
+                                              the browse graph's quads, through
+                                              urn:iki:store:graph-*
+    derive   urn:cap:annotate                 mint annotations, publish findings
+             urn:cap:net:<mount host>         EXPLAIN and REVIEW: spends the mounted peer's
+                                              inference. The host is this server's own
+                                              gonk.mount target's (127.0.0.1 for
+                                              quic://127.0.0.1:4433, localhost for a
+                                              socket); with no gonk.mount, derive is refused
+  It reads config.toml (or --config) for the roots and the mount. Not covered: the PR
+  layers' `gh` (urn:cap:exec:read:gh) and the browse graph's WRITE door (--browse-graph write)
+
+  --ledger <ledger>=<authority>, repeatable; each authority holds the one before, except audit
+  and worker:
+    read     items, an item, next, the ledger list, and the session summaries (their own graph,
+             urn:iki:ledger:graph:<ledger>:session)
+    audit    read, plus READ the ledger's graveyard (urn:iki:ledger:graph:<ledger>:deleted, through
+             urn:sparql:* graph=…): see what was deleted without writing, deleting or purging
+             anything. Purge holds it too; with delete (two --ledger lines) it is delete that can
+             see the graveyard and cannot purge
+    worker   read, plus claim (take, renew, release), comment (a hand-back too) and recording
+             its session's summary on that hand-back: NOT close or
+             reopen, filing, labeling, linking, deferring or editing. For a remote worker whose
+             dispatcher closes; `--worker <ledger>` is the same. A claim it takes is its own
+             (the ledger records this client's principal), so another worker cannot release it
+    write    every ledger write: file, comment, claim, close, reopen, label, link, defer, edit
+    delete   write, plus Delete an item (into the ledger's graveyard)
+    purge    delete, plus purge an item's content from the ledger, graveyard and session graphs
+
+  --script names ONE script (urn:script:<name>) or a NAMESPACE of them (<namespace>-*: every
+  name beginning <namespace>-, e.g. team-* covers team-report, not teammate), repeatable; each
+  authority holds the one before:
+    read     urn:cap:script:read:<name>       its source and head record, without running it
+    run      urn:cap:script:run:<name>        run it; what it reads is the caller's own --ledger
+                                              grant, held to the scripts' ceiling
+    publish  urn:cap:script:write:<name>      publish, replace or draft it, and retire it. On a
+             urn:cap:script:delete:<name>     certificate it saves DRAFTS only: the QUIC door
+                                              refuses a machine's publish and retire
+    `public=run` runs and reads every script its publisher marked public (anonymous HTTP has it)
+
+  --nl draft   urn:cap:net:<mount host>       draft a query from a sentence with urn:nl:sparql:
+                                              spends the mounted peer's inference (the same host
+                                              grant --browse derive carries; it also reaches
+                                              urn:llm:* directly). A draft reads only what the
+                                              --ledger / --browse-graph grant reads, and is saved
+                                              only under a --script publish name or namespace
+                                              (nl-sparql-*=publish covers its default names);
+                                              with no gonk.mount, refused
+  ikigai-gonk layer take <offer IRI> [--socket PATH] [--config PATH]
+                                   take ONE offer from a task layer this server binds in the
+                                   take role (`gonk.layer`), through the running gonk, and file
+                                   it into that binding's ledger, keyed: run twice, files once
+  ikigai-gonk browse add <name>=<path> | remove <name> | list [--socket PATH] [--config PATH]
+                                   mount or unmount a browse root on the RUNNING gonk, with no
+                                   restart: add writes its gonk.browse.root line to config.toml
+                                   (a backup beside it), remove comments its lines out; both are
+                                   idempotent. Over the owner-only socket; with no gonk running,
+                                   add and remove only write the file. list prints the roots in
+                                   force and each refused line with its reason
+  ikigai-gonk review request <repo> <path> [--config PATH]
+                                   drop ONE review request into the queue `gonk.review.space`
+                                   names. Writes one file and exits: no store, no door, no
+                                   network — so a git hook can call it per changed file and a
+                                   commit never waits. Identical requests collapse to one
+                                   tuple (the drop is content-addressed)
+  ikigai-gonk onboard init | invite <name> --kind <k[,k]> [--out DIR] | pending | check <entry>
+                    | approve <entry> | revoke <fingerprint|name> | apply | status
+                                   the onboarding controller (`gonk.onboard`, ledger #2009):
+                                   every subcommand but init talks to the RUNNING gonk over its
+                                   owner-only socket; approve signs under the controller key.
+                                   init (once, and safe to rerun) mints the key, writes the
+                                   kinds file and the missing gonk.onboard lines, and prints
+                                   the layer host's [onboard] table (`onboard` for its flags)
+  ikigai-gonk roborev file --ledger <ledger> --root <browse root>
+                     --findings <markdown|-> [--job N] [--sha SHA] [--agent NAME]
+                     [--repo-path PATH] [--min-severity critical|high|medium|low] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file each finding of ONE roborev review as a ledger item in a
+                                   RUNNING gonk — what a roborev `[[hooks]]` entry on
+                                   `review.completed` runs (README, "Filing roborev findings").
+                                   --quic files at the QUIC door as the client whose
+                                   certificate directory is --cert-dir (`client add <name>
+                                   --ledger <ledger>=write` wrote it), authored by that client;
+                                   without it, over the owner-only socket. --quic wins when both
+                                   are configured.
+                                   Each finding is ONE keyed append, so a finding already filed
+                                   (or filed by a concurrent hook) is not filed again; low ones
+                                   are skipped unless --min-severity low
+  ikigai-gonk checkout [<name>=]<git-url>... [--dir DIR] [--write-config] [--config PATH]
+                     [--config-home DIR] [--data-home DIR]
+                                   clone each repository into ~/.ikigai/checkouts/<name> (or
+                                   --dir, or <--data-home>/checkouts), or fetch and FAST-FORWARD the clone already there;
+                                   a checkout with local changes, on another branch, or
+                                   diverged is refused and left alone. Prints each
+                                   `gonk.browse.root` line; --write-config appends the missing
+                                   ones to config.toml (a backup beside it). No store, no door.
+                                   A running gonk mounts a written root with no restart
+  ikigai-gonk checkout --all [--dir DIR] [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   fetch and fast-forward EVERY checkout already under the
+                                   managed directory, each from its own `origin`, with the same
+                                   refusals; then say which checkouts no gonk.browse.root uses
+                                   and which roots there have no checkout. Clones nothing,
+                                   writes no config: the command a timer runs
+  ikigai-gonk kata import <export.jsonl> [--ledger default] [--project NAME] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file a `kata export` file's issues as ledger items in a
+                                   RUNNING gonk: labels, priority, comments, closes, then links.
+                                   --quic files at the QUIC door as the enrolled client in
+                                   --cert-dir, authored by that client; without it, over the
+                                   owner-only socket. --quic wins when both are configured.
+                                   Lossy (kata's ids and times survive as text) and idempotent:
+                                   each item is filed `key=urn:kata:issue:<uid>` (one atomic
+                                   append), and a re-run adds only what is missing. --dry-run
+                                   reads the ledger and writes nothing (README, "Importing
+                                   from kata")
+  ikigai-gonk findings file <root> [--ledger default] [--severity serious|all] [--reproduced]
+                     [--dry-run] [--socket PATH] [--config PATH]
+                                   file each PUBLISHED review finding of one browse root as a
+                                   ledger item, over a RUNNING gonk's owner-only socket. Never a
+                                   pending one; by default only the gonk.queue.serious set (and
+                                   unrated ones), --severity all for every published one,
+                                   --reproduced for those marked reproduced. Each is ONE keyed
+                                   append (key urn:iki:finding:<id>), so a re-run files nothing
+                                   new; --dry-run reads and files nothing (README, "Filing
+                                   gonk's own findings")
+  ikigai-gonk ledger enroll <client name or principal IRI> (--acts-for <iri> | --importer) [--socket PATH] [--config PATH]
+                                   as the owner, over the socket: let a principal claim an
+                                   author. --acts-for makes it that principal's delegate (a
+                                   worker machine's author on a hand-back); --importer lets it
+                                   name any foreign actor and claim authored dates. It needs a
+                                   writing --ledger grant, which reads the participants graph.
+                                   `ledger unenroll` takes the same arguments
+  ikigai-gonk ledger backfill-keys [--ledger default] [--socket PATH] [--config PATH] [--dry-run]
+  ikigai-gonk ledger canonical-file-iris [--ledger default] [--socket PATH] [--config PATH] [--apply]
+                                   give the items roborev and kata filed BEFORE keyed appends,
+                                   and published findings filed by hand without a key,
+                                   their `ledger:key` (from their bridge `about` IRI), and list
+                                   the duplicates the old race made, over a RUNNING gonk's
+                                   owner-only socket. Idempotent; --dry-run writes nothing
+                                   (README, "Upgrading the bridges: backfill the keys")
+  ikigai-gonk grants <ledger> [read|audit|worker|write|delete|purge]
+                                   print the capability tokens for one ledger (JSON)
+  ikigai-gonk grants --browse-graph [read|write]
+                                   print the tokens for the BROWSE graph — SPARQL access to
+                                   annotations, archived explanations and review findings as
+                                   quads, through urn:iki:store:graph-*. Not the browse
+                                   endpoints: no file contents, no gh, and no deriving
+  ikigai-gonk grants --ledger-graph <ledger>
+                                   print the tokens for one ledger's graph as a STORE grant:
+                                   raw SPARQL UPDATE of its triples through
+                                   urn:iki:store:graph-update at a network door. A --ledger
+                                   grant cannot: it writes through the ledger's endpoints only
+                                   (README, "Raw store writes"). Not the graveyard
+  ikigai-gonk grants --browse <read|derive> [--root <root>]... [--config PATH]
+                                   print the tokens a --browse role mints on THIS server
+                                   (its roots, its mount's host) — what `client add` and
+                                   `passkey invite` would write, before they write it
+
+serve flags (each overrides its config key wholesale):
+  --bind IP:PORT        the HTTP door (config `gonk.bind`); loopback only — default 127.0.0.1:1062
+  --port N              shorthand for --bind 127.0.0.1:N (config `gonk.port`)
+  --socket PATH         the owner-only socket (config `gonk.socket`); default ~/.ikigai/gonk.sock
+  --quic-bind IP:PORT   the QUIC door (config `gonk.quic.bind`); default 0.0.0.0 on the HTTP
+                        door's port (UDP) — 1062, or whatever --port / gonk.port says.
+                        Unset, the door opens once a client certificate is enrolled; set,
+                        it must open, and gonk refuses to start when no client can be admitted
+  --no-quic             do not open the QUIC door this run
+  --http-ledger NAME    a ledger the HTTP door's anonymous caller may read (repeatable; config
+                        `gonk.http.ledger`); default `default`
+  --browse-root N=PATH  serve urn:repo:N:* over PATH (repeatable; config `gonk.browse.root`).
+                        Unset, the browse family and ikigai-repo's git/gh facades are not
+                        bound at all; the socket door's root capability reaches both
+  --mount SPEC          `prefer <prefix>=<target> [cert-dir]` (repeatable; config
+                        `gonk.mount`) — a peer serving any prefix but gonk's own. The one
+                        for urn:llm: binds the explain and review families over the browse
+                        roots. Unset, they
+                        are not bound at all: an action no kernel can satisfy is an
+                        over-offer. Deriving one requires a net grant naming this
+                        mount's host, which only `--browse derive` mints — see `grants`
+  --no-backup           take no SCHEDULED backup this run (config `gonk.backup.every =
+                        "off"`). urn:iki:gonk:backup and urn:iki:gonk:restore stay bound:
+                        this server is the only thing that can export the dataset
+  --config PATH         read this file instead of <config home>/config.toml
+  --config-home DIR     the config home (config.toml, store.toml, gonk/) instead of
+                        $XDG_CONFIG_HOME/ikigai or ~/.config/ikigai. Also taken by
+                        all commands that read server configuration; `grants` accepts them too
+                        (ledger and graph tokens are independent of the homes)
+  --data-home DIR       the data home (the socket, the store, backups, the review queue)
+                        instead of ~/.ikigai; same commands
+  --store DIR           the dataset's directory, outright (default: store.toml's, else
+                        <data home>/store)
+
+files (in the config home, ~/.config/ikigai unless XDG_CONFIG_HOME or --config-home says
+otherwise):
+  config.toml               the gonk.* keys above, and a [secret] section naming where
+                            gonk keeps its secrets (ikigai-secret's stores and routes)
+  store.toml, gonk.store.toml   where the dataset lives (default ~/.ikigai/store)
+  gonk/clients.json         identity -> grant name: certificates under `clients` (the QUIC door
+                            opens when one is enrolled), passkeys under `passkeys` (HTTP only)
+  gonk/grants.json          grant name -> capability scopes
+  gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
+
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+
+$ ikigai-gonk passkey invite brian --ledger default=write
+exit 0
+stdout:
+passkey invite for `brian` — grant `brian` (7 scopes) in <root>/cfg/gonk/grants.json
+  valid for 30 minutes, once
+  open  http://localhost:1062/#invite=<code-1>
+  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey invite brian --ledger default=read
+exit 1
+stdout:
+stderr:
+ikigai-gonk: that grant adds nothing: an anonymous loopback caller already holds all of it, so signing in with it would change nothing. Such a caller writes nothing, but it reads default (`gonk.http.ledger`) and reads and runs public scripts. Invite with more: `--ledger default=write`, or a ledger outside `gonk.http.ledger`
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey invite --person nobody
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no person is labeled `nobody` — `ikigai-gonk passkey list` shows who there is
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey invite
+exit 1
+stdout:
+stderr:
+ikigai-gonk: passkey invite: expected <name>, or --person <person IRI | label>
+
+ikigai-gonk — a standalone ikigai work-ledger server
+
+usage:
+  ikigai-gonk [serve] [flags]      hold the durable store and serve the ledgers
+  ikigai-gonk client add <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--cert <client.crt>] [--force] [--rotate] [--print]
+                     [--port N] [--quic-bind IP:PORT] [--config PATH]
+                                   trust a QUIC client: mint its identity (or import the
+                                   certificate it generated with --cert) into a bundle, and
+                                   with --ledger, --browse-graph, --browse or --script enroll its
+                                   fingerprint under a grant. An existing client KEEPS its
+                                   identity: --force replaces its grant, --rotate replaces its
+                                   key pair (or, with --cert, its certificate) and unenrolls the
+                                   old fingerprint. --port / --quic-bind name the server's, so
+                                   the printed --connect line names the right port.
+                                   --scope adds a scope no other flag names, in the same write,
+                                   as passkey invite's does. --print prints the scopes the flags
+                                   resolve to and, for an existing grant, what they would remove
+                                   and add; it mints no bundle and writes nothing
+  ikigai-gonk feeds join|leave [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   join the public feeds of gonk.feeds.door (https://ikigai-rs.dev
+                                   by default) with a certificate of this server's own, in
+                                   <data home>/feeds/identity, or delete that identity. A
+                                   running server notices. The same as the buttons on /feed
+  ikigai-gonk client list [--config PATH]
+                                   every QUIC client: each bundle and each enrolled
+                                   fingerprint, its grant, and whether a connection from it is
+                                   admitted
+  ikigai-gonk client remove <name> | --fingerprint <fp> [--config PATH]
+                                   remove a client's bundle and its enrollment (or one enrolled
+                                   fingerprint with no bundle). grants.json is left alone: a
+                                   grant name may be shared. Effective at its next call;
+                                   its certificate stays TLS-trusted until a restart
+  ikigai-gonk client refresh [--write] [--config PATH]
+                                   add to every grant in grants.json what its ledger roles mint
+                                   NOW, after a library upgrade widened a role: per ledger, the
+                                   roles are read back from the grant's own ledger tokens (purge,
+                                   delete, write, worker, audit, read) and grants_for's tokens it
+                                   lacks are added. Nothing is ever removed; hand-added scopes
+                                   stay; a ledger whose tokens match no role is listed and left
+                                   alone. A dry run unless --write, which backs grants.json up
+                                   beside itself (grants.json.bak-<UTC stamp>-refresh) and
+                                   writes it atomically. Effective at the next request (HTTP)
+                                   or connection (QUIC), with no restart
+  ikigai-gonk grant set <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--force] [--print] [--config PATH]
+                                   write grant <name>'s scopes into grants.json and nothing
+                                   else: no certificate, bundle, enrollment or invite link;
+                                   clients.json is untouched. The flags resolve to scopes as
+                                   client add's and passkey invite's do. A new grant is written
+                                   without --force; an existing one is refused or replaced as
+                                   below. The write backs grants.json up beside itself
+                                   (grants.json.bak-<UTC stamp>-grant-set) and is atomic.
+                                   --print prints the scopes and, for an existing grant, what
+                                   it would remove and add, and writes nothing. Effective at
+                                   the next request (HTTP) or connection (QUIC), with no restart
+  ikigai-gonk passkey list [--config PATH]
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
+                                   and each grant an invite added to it (or that was
+                                   removed), with the invite's hash
+  ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
+                                   add one grant grants.json defines to one passkey, leaving
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantAdded line (by=owner) to gonk/passkeys.log.
+                                   A grant it already holds is refused. Effective at its next
+                                   request; its sessions stay signed in
+  ikigai-gonk passkey grant remove <label> | --credential <id> <grant> [--config PATH]
+                                   take one grant off one passkey, leaving its other grants,
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantRemoved line to gonk/passkeys.log. Its
+                                   last grant is refused (revoke the passkey instead).
+                                   `passkey remove-grant <label> --grant <name>` is the same
+  ikigai-gonk passkey revoke <label> | --credential <id> [--config PATH]
+                                   remove one passkey from clients.json and append a
+                                   gonk:PasskeyRevoked line to gonk/passkeys.log. A label two
+                                   passkeys share is refused (name the --credential); a
+                                   malformed clients.json is refused, never rewritten.
+                                   grants.json is left alone. Effective at its next request;
+                                   its live sessions are deleted, so neither enrolling it
+                                   again nor restoring the file revives one
+  ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
+                                   end every session of one passkey and leave it enrolled:
+                                   appends a gonk:PasskeySessionsEnded line to
+                                   gonk/passkeys.log, which the running server reads at its
+                                   next signed-in request or sign-in
+  ikigai-gonk passkey invite <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--minutes N] [--port N] [--config PATH] [--force]
+                                   write grant <name> and print a one-time
+                                   http://localhost:<port>/#invite=… link; the browser that
+                                   opens it enrolls a passkey under that grant. Refused on a
+                                   bind localhost cannot reach (127.0.0.2); warned on [::1].
+                                   --scope adds a scope no other flag names (urn:cap:exec:read:git),
+                                   in the same write; a repeat, or one a flag already grants, is
+                                   stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
+
+  Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
+  remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
+  from the flags, narrowing included, by design: a scope no flag names stays only if a --scope
+  names it. A grant name is shared by every
+  certificate and passkey enrolled under it, so the change reaches all of them.
+
+  --browse is the repositories as a ROLE (each role holds the one before it):
+    read     urn:cap:browse:read:*            files, trees, git state, annotations (every
+                                              root; --root <root> names one, repeatable)
+             urn:cap:store:read:graph:urn:iki:browse:graph:default
+                                              the browse graph's quads, through
+                                              urn:iki:store:graph-*
+    derive   urn:cap:annotate                 mint annotations, publish findings
+             urn:cap:net:<mount host>         EXPLAIN and REVIEW: spends the mounted peer's
+                                              inference. The host is this server's own
+                                              gonk.mount target's (127.0.0.1 for
+                                              quic://127.0.0.1:4433, localhost for a
+                                              socket); with no gonk.mount, derive is refused
+  It reads config.toml (or --config) for the roots and the mount. Not covered: the PR
+  layers' `gh` (urn:cap:exec:read:gh) and the browse graph's WRITE door (--browse-graph write)
+
+  --ledger <ledger>=<authority>, repeatable; each authority holds the one before, except audit
+  and worker:
+    read     items, an item, next, the ledger list, and the session summaries (their own graph,
+             urn:iki:ledger:graph:<ledger>:session)
+    audit    read, plus READ the ledger's graveyard (urn:iki:ledger:graph:<ledger>:deleted, through
+             urn:sparql:* graph=…): see what was deleted without writing, deleting or purging
+             anything. Purge holds it too; with delete (two --ledger lines) it is delete that can
+             see the graveyard and cannot purge
+    worker   read, plus claim (take, renew, release), comment (a hand-back too) and recording
+             its session's summary on that hand-back: NOT close or
+             reopen, filing, labeling, linking, deferring or editing. For a remote worker whose
+             dispatcher closes; `--worker <ledger>` is the same. A claim it takes is its own
+             (the ledger records this client's principal), so another worker cannot release it
+    write    every ledger write: file, comment, claim, close, reopen, label, link, defer, edit
+    delete   write, plus Delete an item (into the ledger's graveyard)
+    purge    delete, plus purge an item's content from the ledger, graveyard and session graphs
+
+  --script names ONE script (urn:script:<name>) or a NAMESPACE of them (<namespace>-*: every
+  name beginning <namespace>-, e.g. team-* covers team-report, not teammate), repeatable; each
+  authority holds the one before:
+    read     urn:cap:script:read:<name>       its source and head record, without running it
+    run      urn:cap:script:run:<name>        run it; what it reads is the caller's own --ledger
+                                              grant, held to the scripts' ceiling
+    publish  urn:cap:script:write:<name>      publish, replace or draft it, and retire it. On a
+             urn:cap:script:delete:<name>     certificate it saves DRAFTS only: the QUIC door
+                                              refuses a machine's publish and retire
+    `public=run` runs and reads every script its publisher marked public (anonymous HTTP has it)
+
+  --nl draft   urn:cap:net:<mount host>       draft a query from a sentence with urn:nl:sparql:
+                                              spends the mounted peer's inference (the same host
+                                              grant --browse derive carries; it also reaches
+                                              urn:llm:* directly). A draft reads only what the
+                                              --ledger / --browse-graph grant reads, and is saved
+                                              only under a --script publish name or namespace
+                                              (nl-sparql-*=publish covers its default names);
+                                              with no gonk.mount, refused
+  ikigai-gonk layer take <offer IRI> [--socket PATH] [--config PATH]
+                                   take ONE offer from a task layer this server binds in the
+                                   take role (`gonk.layer`), through the running gonk, and file
+                                   it into that binding's ledger, keyed: run twice, files once
+  ikigai-gonk browse add <name>=<path> | remove <name> | list [--socket PATH] [--config PATH]
+                                   mount or unmount a browse root on the RUNNING gonk, with no
+                                   restart: add writes its gonk.browse.root line to config.toml
+                                   (a backup beside it), remove comments its lines out; both are
+                                   idempotent. Over the owner-only socket; with no gonk running,
+                                   add and remove only write the file. list prints the roots in
+                                   force and each refused line with its reason
+  ikigai-gonk review request <repo> <path> [--config PATH]
+                                   drop ONE review request into the queue `gonk.review.space`
+                                   names. Writes one file and exits: no store, no door, no
+                                   network — so a git hook can call it per changed file and a
+                                   commit never waits. Identical requests collapse to one
+                                   tuple (the drop is content-addressed)
+  ikigai-gonk onboard init | invite <name> --kind <k[,k]> [--out DIR] | pending | check <entry>
+                    | approve <entry> | revoke <fingerprint|name> | apply | status
+                                   the onboarding controller (`gonk.onboard`, ledger #2009):
+                                   every subcommand but init talks to the RUNNING gonk over its
+                                   owner-only socket; approve signs under the controller key.
+                                   init (once, and safe to rerun) mints the key, writes the
+                                   kinds file and the missing gonk.onboard lines, and prints
+                                   the layer host's [onboard] table (`onboard` for its flags)
+  ikigai-gonk roborev file --ledger <ledger> --root <browse root>
+                     --findings <markdown|-> [--job N] [--sha SHA] [--agent NAME]
+                     [--repo-path PATH] [--min-severity critical|high|medium|low] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file each finding of ONE roborev review as a ledger item in a
+                                   RUNNING gonk — what a roborev `[[hooks]]` entry on
+                                   `review.completed` runs (README, "Filing roborev findings").
+                                   --quic files at the QUIC door as the client whose
+                                   certificate directory is --cert-dir (`client add <name>
+                                   --ledger <ledger>=write` wrote it), authored by that client;
+                                   without it, over the owner-only socket. --quic wins when both
+                                   are configured.
+                                   Each finding is ONE keyed append, so a finding already filed
+                                   (or filed by a concurrent hook) is not filed again; low ones
+                                   are skipped unless --min-severity low
+  ikigai-gonk checkout [<name>=]<git-url>... [--dir DIR] [--write-config] [--config PATH]
+                     [--config-home DIR] [--data-home DIR]
+                                   clone each repository into ~/.ikigai/checkouts/<name> (or
+                                   --dir, or <--data-home>/checkouts), or fetch and FAST-FORWARD the clone already there;
+                                   a checkout with local changes, on another branch, or
+                                   diverged is refused and left alone. Prints each
+                                   `gonk.browse.root` line; --write-config appends the missing
+                                   ones to config.toml (a backup beside it). No store, no door.
+                                   A running gonk mounts a written root with no restart
+  ikigai-gonk checkout --all [--dir DIR] [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   fetch and fast-forward EVERY checkout already under the
+                                   managed directory, each from its own `origin`, with the same
+                                   refusals; then say which checkouts no gonk.browse.root uses
+                                   and which roots there have no checkout. Clones nothing,
+                                   writes no config: the command a timer runs
+  ikigai-gonk kata import <export.jsonl> [--ledger default] [--project NAME] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file a `kata export` file's issues as ledger items in a
+                                   RUNNING gonk: labels, priority, comments, closes, then links.
+                                   --quic files at the QUIC door as the enrolled client in
+                                   --cert-dir, authored by that client; without it, over the
+                                   owner-only socket. --quic wins when both are configured.
+                                   Lossy (kata's ids and times survive as text) and idempotent:
+                                   each item is filed `key=urn:kata:issue:<uid>` (one atomic
+                                   append), and a re-run adds only what is missing. --dry-run
+                                   reads the ledger and writes nothing (README, "Importing
+                                   from kata")
+  ikigai-gonk findings file <root> [--ledger default] [--severity serious|all] [--reproduced]
+                     [--dry-run] [--socket PATH] [--config PATH]
+                                   file each PUBLISHED review finding of one browse root as a
+                                   ledger item, over a RUNNING gonk's owner-only socket. Never a
+                                   pending one; by default only the gonk.queue.serious set (and
+                                   unrated ones), --severity all for every published one,
+                                   --reproduced for those marked reproduced. Each is ONE keyed
+                                   append (key urn:iki:finding:<id>), so a re-run files nothing
+                                   new; --dry-run reads and files nothing (README, "Filing
+                                   gonk's own findings")
+  ikigai-gonk ledger enroll <client name or principal IRI> (--acts-for <iri> | --importer) [--socket PATH] [--config PATH]
+                                   as the owner, over the socket: let a principal claim an
+                                   author. --acts-for makes it that principal's delegate (a
+                                   worker machine's author on a hand-back); --importer lets it
+                                   name any foreign actor and claim authored dates. It needs a
+                                   writing --ledger grant, which reads the participants graph.
+                                   `ledger unenroll` takes the same arguments
+  ikigai-gonk ledger backfill-keys [--ledger default] [--socket PATH] [--config PATH] [--dry-run]
+  ikigai-gonk ledger canonical-file-iris [--ledger default] [--socket PATH] [--config PATH] [--apply]
+                                   give the items roborev and kata filed BEFORE keyed appends,
+                                   and published findings filed by hand without a key,
+                                   their `ledger:key` (from their bridge `about` IRI), and list
+                                   the duplicates the old race made, over a RUNNING gonk's
+                                   owner-only socket. Idempotent; --dry-run writes nothing
+                                   (README, "Upgrading the bridges: backfill the keys")
+  ikigai-gonk grants <ledger> [read|audit|worker|write|delete|purge]
+                                   print the capability tokens for one ledger (JSON)
+  ikigai-gonk grants --browse-graph [read|write]
+                                   print the tokens for the BROWSE graph — SPARQL access to
+                                   annotations, archived explanations and review findings as
+                                   quads, through urn:iki:store:graph-*. Not the browse
+                                   endpoints: no file contents, no gh, and no deriving
+  ikigai-gonk grants --ledger-graph <ledger>
+                                   print the tokens for one ledger's graph as a STORE grant:
+                                   raw SPARQL UPDATE of its triples through
+                                   urn:iki:store:graph-update at a network door. A --ledger
+                                   grant cannot: it writes through the ledger's endpoints only
+                                   (README, "Raw store writes"). Not the graveyard
+  ikigai-gonk grants --browse <read|derive> [--root <root>]... [--config PATH]
+                                   print the tokens a --browse role mints on THIS server
+                                   (its roots, its mount's host) — what `client add` and
+                                   `passkey invite` would write, before they write it
+
+serve flags (each overrides its config key wholesale):
+  --bind IP:PORT        the HTTP door (config `gonk.bind`); loopback only — default 127.0.0.1:1062
+  --port N              shorthand for --bind 127.0.0.1:N (config `gonk.port`)
+  --socket PATH         the owner-only socket (config `gonk.socket`); default ~/.ikigai/gonk.sock
+  --quic-bind IP:PORT   the QUIC door (config `gonk.quic.bind`); default 0.0.0.0 on the HTTP
+                        door's port (UDP) — 1062, or whatever --port / gonk.port says.
+                        Unset, the door opens once a client certificate is enrolled; set,
+                        it must open, and gonk refuses to start when no client can be admitted
+  --no-quic             do not open the QUIC door this run
+  --http-ledger NAME    a ledger the HTTP door's anonymous caller may read (repeatable; config
+                        `gonk.http.ledger`); default `default`
+  --browse-root N=PATH  serve urn:repo:N:* over PATH (repeatable; config `gonk.browse.root`).
+                        Unset, the browse family and ikigai-repo's git/gh facades are not
+                        bound at all; the socket door's root capability reaches both
+  --mount SPEC          `prefer <prefix>=<target> [cert-dir]` (repeatable; config
+                        `gonk.mount`) — a peer serving any prefix but gonk's own. The one
+                        for urn:llm: binds the explain and review families over the browse
+                        roots. Unset, they
+                        are not bound at all: an action no kernel can satisfy is an
+                        over-offer. Deriving one requires a net grant naming this
+                        mount's host, which only `--browse derive` mints — see `grants`
+  --no-backup           take no SCHEDULED backup this run (config `gonk.backup.every =
+                        "off"`). urn:iki:gonk:backup and urn:iki:gonk:restore stay bound:
+                        this server is the only thing that can export the dataset
+  --config PATH         read this file instead of <config home>/config.toml
+  --config-home DIR     the config home (config.toml, store.toml, gonk/) instead of
+                        $XDG_CONFIG_HOME/ikigai or ~/.config/ikigai. Also taken by
+                        all commands that read server configuration; `grants` accepts them too
+                        (ledger and graph tokens are independent of the homes)
+  --data-home DIR       the data home (the socket, the store, backups, the review queue)
+                        instead of ~/.ikigai; same commands
+  --store DIR           the dataset's directory, outright (default: store.toml's, else
+                        <data home>/store)
+
+files (in the config home, ~/.config/ikigai unless XDG_CONFIG_HOME or --config-home says
+otherwise):
+  config.toml               the gonk.* keys above, and a [secret] section naming where
+                            gonk keeps its secrets (ikigai-secret's stores and routes)
+  store.toml, gonk.store.toml   where the dataset lives (default ~/.ikigai/store)
+  gonk/clients.json         identity -> grant name: certificates under `clients` (the QUIC door
+                            opens when one is enrolled), passkeys under `passkeys` (HTTP only)
+  gonk/grants.json          grant name -> capability scopes
+  gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
+
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey list
+exit 0
+stdout:
+no passkeys enrolled in <root>/cfg/gonk/clients.json — `ikigai-gonk passkey invite <name> …` makes one
+stderr:
+files:
+== gonk/ 700
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey revoke nobody
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey logout nobody
+exit 1
+stdout:
+stderr:
+ikigai-gonk: passkey logout: expected --all (every session of the passkey; a single session is signed out from its own page)
+
+ikigai-gonk — a standalone ikigai work-ledger server
+
+usage:
+  ikigai-gonk [serve] [flags]      hold the durable store and serve the ledgers
+  ikigai-gonk client add <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--cert <client.crt>] [--force] [--rotate] [--print]
+                     [--port N] [--quic-bind IP:PORT] [--config PATH]
+                                   trust a QUIC client: mint its identity (or import the
+                                   certificate it generated with --cert) into a bundle, and
+                                   with --ledger, --browse-graph, --browse or --script enroll its
+                                   fingerprint under a grant. An existing client KEEPS its
+                                   identity: --force replaces its grant, --rotate replaces its
+                                   key pair (or, with --cert, its certificate) and unenrolls the
+                                   old fingerprint. --port / --quic-bind name the server's, so
+                                   the printed --connect line names the right port.
+                                   --scope adds a scope no other flag names, in the same write,
+                                   as passkey invite's does. --print prints the scopes the flags
+                                   resolve to and, for an existing grant, what they would remove
+                                   and add; it mints no bundle and writes nothing
+  ikigai-gonk feeds join|leave [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   join the public feeds of gonk.feeds.door (https://ikigai-rs.dev
+                                   by default) with a certificate of this server's own, in
+                                   <data home>/feeds/identity, or delete that identity. A
+                                   running server notices. The same as the buttons on /feed
+  ikigai-gonk client list [--config PATH]
+                                   every QUIC client: each bundle and each enrolled
+                                   fingerprint, its grant, and whether a connection from it is
+                                   admitted
+  ikigai-gonk client remove <name> | --fingerprint <fp> [--config PATH]
+                                   remove a client's bundle and its enrollment (or one enrolled
+                                   fingerprint with no bundle). grants.json is left alone: a
+                                   grant name may be shared. Effective at its next call;
+                                   its certificate stays TLS-trusted until a restart
+  ikigai-gonk client refresh [--write] [--config PATH]
+                                   add to every grant in grants.json what its ledger roles mint
+                                   NOW, after a library upgrade widened a role: per ledger, the
+                                   roles are read back from the grant's own ledger tokens (purge,
+                                   delete, write, worker, audit, read) and grants_for's tokens it
+                                   lacks are added. Nothing is ever removed; hand-added scopes
+                                   stay; a ledger whose tokens match no role is listed and left
+                                   alone. A dry run unless --write, which backs grants.json up
+                                   beside itself (grants.json.bak-<UTC stamp>-refresh) and
+                                   writes it atomically. Effective at the next request (HTTP)
+                                   or connection (QUIC), with no restart
+  ikigai-gonk grant set <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--force] [--print] [--config PATH]
+                                   write grant <name>'s scopes into grants.json and nothing
+                                   else: no certificate, bundle, enrollment or invite link;
+                                   clients.json is untouched. The flags resolve to scopes as
+                                   client add's and passkey invite's do. A new grant is written
+                                   without --force; an existing one is refused or replaced as
+                                   below. The write backs grants.json up beside itself
+                                   (grants.json.bak-<UTC stamp>-grant-set) and is atomic.
+                                   --print prints the scopes and, for an existing grant, what
+                                   it would remove and add, and writes nothing. Effective at
+                                   the next request (HTTP) or connection (QUIC), with no restart
+  ikigai-gonk passkey list [--config PATH]
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
+                                   and each grant an invite added to it (or that was
+                                   removed), with the invite's hash
+  ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
+                                   add one grant grants.json defines to one passkey, leaving
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantAdded line (by=owner) to gonk/passkeys.log.
+                                   A grant it already holds is refused. Effective at its next
+                                   request; its sessions stay signed in
+  ikigai-gonk passkey grant remove <label> | --credential <id> <grant> [--config PATH]
+                                   take one grant off one passkey, leaving its other grants,
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantRemoved line to gonk/passkeys.log. Its
+                                   last grant is refused (revoke the passkey instead).
+                                   `passkey remove-grant <label> --grant <name>` is the same
+  ikigai-gonk passkey revoke <label> | --credential <id> [--config PATH]
+                                   remove one passkey from clients.json and append a
+                                   gonk:PasskeyRevoked line to gonk/passkeys.log. A label two
+                                   passkeys share is refused (name the --credential); a
+                                   malformed clients.json is refused, never rewritten.
+                                   grants.json is left alone. Effective at its next request;
+                                   its live sessions are deleted, so neither enrolling it
+                                   again nor restoring the file revives one
+  ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
+                                   end every session of one passkey and leave it enrolled:
+                                   appends a gonk:PasskeySessionsEnded line to
+                                   gonk/passkeys.log, which the running server reads at its
+                                   next signed-in request or sign-in
+  ikigai-gonk passkey invite <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--minutes N] [--port N] [--config PATH] [--force]
+                                   write grant <name> and print a one-time
+                                   http://localhost:<port>/#invite=… link; the browser that
+                                   opens it enrolls a passkey under that grant. Refused on a
+                                   bind localhost cannot reach (127.0.0.2); warned on [::1].
+                                   --scope adds a scope no other flag names (urn:cap:exec:read:git),
+                                   in the same write; a repeat, or one a flag already grants, is
+                                   stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
+
+  Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
+  remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
+  from the flags, narrowing included, by design: a scope no flag names stays only if a --scope
+  names it. A grant name is shared by every
+  certificate and passkey enrolled under it, so the change reaches all of them.
+
+  --browse is the repositories as a ROLE (each role holds the one before it):
+    read     urn:cap:browse:read:*            files, trees, git state, annotations (every
+                                              root; --root <root> names one, repeatable)
+             urn:cap:store:read:graph:urn:iki:browse:graph:default
+                                              the browse graph's quads, through
+                                              urn:iki:store:graph-*
+    derive   urn:cap:annotate                 mint annotations, publish findings
+             urn:cap:net:<mount host>         EXPLAIN and REVIEW: spends the mounted peer's
+                                              inference. The host is this server's own
+                                              gonk.mount target's (127.0.0.1 for
+                                              quic://127.0.0.1:4433, localhost for a
+                                              socket); with no gonk.mount, derive is refused
+  It reads config.toml (or --config) for the roots and the mount. Not covered: the PR
+  layers' `gh` (urn:cap:exec:read:gh) and the browse graph's WRITE door (--browse-graph write)
+
+  --ledger <ledger>=<authority>, repeatable; each authority holds the one before, except audit
+  and worker:
+    read     items, an item, next, the ledger list, and the session summaries (their own graph,
+             urn:iki:ledger:graph:<ledger>:session)
+    audit    read, plus READ the ledger's graveyard (urn:iki:ledger:graph:<ledger>:deleted, through
+             urn:sparql:* graph=…): see what was deleted without writing, deleting or purging
+             anything. Purge holds it too; with delete (two --ledger lines) it is delete that can
+             see the graveyard and cannot purge
+    worker   read, plus claim (take, renew, release), comment (a hand-back too) and recording
+             its session's summary on that hand-back: NOT close or
+             reopen, filing, labeling, linking, deferring or editing. For a remote worker whose
+             dispatcher closes; `--worker <ledger>` is the same. A claim it takes is its own
+             (the ledger records this client's principal), so another worker cannot release it
+    write    every ledger write: file, comment, claim, close, reopen, label, link, defer, edit
+    delete   write, plus Delete an item (into the ledger's graveyard)
+    purge    delete, plus purge an item's content from the ledger, graveyard and session graphs
+
+  --script names ONE script (urn:script:<name>) or a NAMESPACE of them (<namespace>-*: every
+  name beginning <namespace>-, e.g. team-* covers team-report, not teammate), repeatable; each
+  authority holds the one before:
+    read     urn:cap:script:read:<name>       its source and head record, without running it
+    run      urn:cap:script:run:<name>        run it; what it reads is the caller's own --ledger
+                                              grant, held to the scripts' ceiling
+    publish  urn:cap:script:write:<name>      publish, replace or draft it, and retire it. On a
+             urn:cap:script:delete:<name>     certificate it saves DRAFTS only: the QUIC door
+                                              refuses a machine's publish and retire
+    `public=run` runs and reads every script its publisher marked public (anonymous HTTP has it)
+
+  --nl draft   urn:cap:net:<mount host>       draft a query from a sentence with urn:nl:sparql:
+                                              spends the mounted peer's inference (the same host
+                                              grant --browse derive carries; it also reaches
+                                              urn:llm:* directly). A draft reads only what the
+                                              --ledger / --browse-graph grant reads, and is saved
+                                              only under a --script publish name or namespace
+                                              (nl-sparql-*=publish covers its default names);
+                                              with no gonk.mount, refused
+  ikigai-gonk layer take <offer IRI> [--socket PATH] [--config PATH]
+                                   take ONE offer from a task layer this server binds in the
+                                   take role (`gonk.layer`), through the running gonk, and file
+                                   it into that binding's ledger, keyed: run twice, files once
+  ikigai-gonk browse add <name>=<path> | remove <name> | list [--socket PATH] [--config PATH]
+                                   mount or unmount a browse root on the RUNNING gonk, with no
+                                   restart: add writes its gonk.browse.root line to config.toml
+                                   (a backup beside it), remove comments its lines out; both are
+                                   idempotent. Over the owner-only socket; with no gonk running,
+                                   add and remove only write the file. list prints the roots in
+                                   force and each refused line with its reason
+  ikigai-gonk review request <repo> <path> [--config PATH]
+                                   drop ONE review request into the queue `gonk.review.space`
+                                   names. Writes one file and exits: no store, no door, no
+                                   network — so a git hook can call it per changed file and a
+                                   commit never waits. Identical requests collapse to one
+                                   tuple (the drop is content-addressed)
+  ikigai-gonk onboard init | invite <name> --kind <k[,k]> [--out DIR] | pending | check <entry>
+                    | approve <entry> | revoke <fingerprint|name> | apply | status
+                                   the onboarding controller (`gonk.onboard`, ledger #2009):
+                                   every subcommand but init talks to the RUNNING gonk over its
+                                   owner-only socket; approve signs under the controller key.
+                                   init (once, and safe to rerun) mints the key, writes the
+                                   kinds file and the missing gonk.onboard lines, and prints
+                                   the layer host's [onboard] table (`onboard` for its flags)
+  ikigai-gonk roborev file --ledger <ledger> --root <browse root>
+                     --findings <markdown|-> [--job N] [--sha SHA] [--agent NAME]
+                     [--repo-path PATH] [--min-severity critical|high|medium|low] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file each finding of ONE roborev review as a ledger item in a
+                                   RUNNING gonk — what a roborev `[[hooks]]` entry on
+                                   `review.completed` runs (README, "Filing roborev findings").
+                                   --quic files at the QUIC door as the client whose
+                                   certificate directory is --cert-dir (`client add <name>
+                                   --ledger <ledger>=write` wrote it), authored by that client;
+                                   without it, over the owner-only socket. --quic wins when both
+                                   are configured.
+                                   Each finding is ONE keyed append, so a finding already filed
+                                   (or filed by a concurrent hook) is not filed again; low ones
+                                   are skipped unless --min-severity low
+  ikigai-gonk checkout [<name>=]<git-url>... [--dir DIR] [--write-config] [--config PATH]
+                     [--config-home DIR] [--data-home DIR]
+                                   clone each repository into ~/.ikigai/checkouts/<name> (or
+                                   --dir, or <--data-home>/checkouts), or fetch and FAST-FORWARD the clone already there;
+                                   a checkout with local changes, on another branch, or
+                                   diverged is refused and left alone. Prints each
+                                   `gonk.browse.root` line; --write-config appends the missing
+                                   ones to config.toml (a backup beside it). No store, no door.
+                                   A running gonk mounts a written root with no restart
+  ikigai-gonk checkout --all [--dir DIR] [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   fetch and fast-forward EVERY checkout already under the
+                                   managed directory, each from its own `origin`, with the same
+                                   refusals; then say which checkouts no gonk.browse.root uses
+                                   and which roots there have no checkout. Clones nothing,
+                                   writes no config: the command a timer runs
+  ikigai-gonk kata import <export.jsonl> [--ledger default] [--project NAME] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file a `kata export` file's issues as ledger items in a
+                                   RUNNING gonk: labels, priority, comments, closes, then links.
+                                   --quic files at the QUIC door as the enrolled client in
+                                   --cert-dir, authored by that client; without it, over the
+                                   owner-only socket. --quic wins when both are configured.
+                                   Lossy (kata's ids and times survive as text) and idempotent:
+                                   each item is filed `key=urn:kata:issue:<uid>` (one atomic
+                                   append), and a re-run adds only what is missing. --dry-run
+                                   reads the ledger and writes nothing (README, "Importing
+                                   from kata")
+  ikigai-gonk findings file <root> [--ledger default] [--severity serious|all] [--reproduced]
+                     [--dry-run] [--socket PATH] [--config PATH]
+                                   file each PUBLISHED review finding of one browse root as a
+                                   ledger item, over a RUNNING gonk's owner-only socket. Never a
+                                   pending one; by default only the gonk.queue.serious set (and
+                                   unrated ones), --severity all for every published one,
+                                   --reproduced for those marked reproduced. Each is ONE keyed
+                                   append (key urn:iki:finding:<id>), so a re-run files nothing
+                                   new; --dry-run reads and files nothing (README, "Filing
+                                   gonk's own findings")
+  ikigai-gonk ledger enroll <client name or principal IRI> (--acts-for <iri> | --importer) [--socket PATH] [--config PATH]
+                                   as the owner, over the socket: let a principal claim an
+                                   author. --acts-for makes it that principal's delegate (a
+                                   worker machine's author on a hand-back); --importer lets it
+                                   name any foreign actor and claim authored dates. It needs a
+                                   writing --ledger grant, which reads the participants graph.
+                                   `ledger unenroll` takes the same arguments
+  ikigai-gonk ledger backfill-keys [--ledger default] [--socket PATH] [--config PATH] [--dry-run]
+  ikigai-gonk ledger canonical-file-iris [--ledger default] [--socket PATH] [--config PATH] [--apply]
+                                   give the items roborev and kata filed BEFORE keyed appends,
+                                   and published findings filed by hand without a key,
+                                   their `ledger:key` (from their bridge `about` IRI), and list
+                                   the duplicates the old race made, over a RUNNING gonk's
+                                   owner-only socket. Idempotent; --dry-run writes nothing
+                                   (README, "Upgrading the bridges: backfill the keys")
+  ikigai-gonk grants <ledger> [read|audit|worker|write|delete|purge]
+                                   print the capability tokens for one ledger (JSON)
+  ikigai-gonk grants --browse-graph [read|write]
+                                   print the tokens for the BROWSE graph — SPARQL access to
+                                   annotations, archived explanations and review findings as
+                                   quads, through urn:iki:store:graph-*. Not the browse
+                                   endpoints: no file contents, no gh, and no deriving
+  ikigai-gonk grants --ledger-graph <ledger>
+                                   print the tokens for one ledger's graph as a STORE grant:
+                                   raw SPARQL UPDATE of its triples through
+                                   urn:iki:store:graph-update at a network door. A --ledger
+                                   grant cannot: it writes through the ledger's endpoints only
+                                   (README, "Raw store writes"). Not the graveyard
+  ikigai-gonk grants --browse <read|derive> [--root <root>]... [--config PATH]
+                                   print the tokens a --browse role mints on THIS server
+                                   (its roots, its mount's host) — what `client add` and
+                                   `passkey invite` would write, before they write it
+
+serve flags (each overrides its config key wholesale):
+  --bind IP:PORT        the HTTP door (config `gonk.bind`); loopback only — default 127.0.0.1:1062
+  --port N              shorthand for --bind 127.0.0.1:N (config `gonk.port`)
+  --socket PATH         the owner-only socket (config `gonk.socket`); default ~/.ikigai/gonk.sock
+  --quic-bind IP:PORT   the QUIC door (config `gonk.quic.bind`); default 0.0.0.0 on the HTTP
+                        door's port (UDP) — 1062, or whatever --port / gonk.port says.
+                        Unset, the door opens once a client certificate is enrolled; set,
+                        it must open, and gonk refuses to start when no client can be admitted
+  --no-quic             do not open the QUIC door this run
+  --http-ledger NAME    a ledger the HTTP door's anonymous caller may read (repeatable; config
+                        `gonk.http.ledger`); default `default`
+  --browse-root N=PATH  serve urn:repo:N:* over PATH (repeatable; config `gonk.browse.root`).
+                        Unset, the browse family and ikigai-repo's git/gh facades are not
+                        bound at all; the socket door's root capability reaches both
+  --mount SPEC          `prefer <prefix>=<target> [cert-dir]` (repeatable; config
+                        `gonk.mount`) — a peer serving any prefix but gonk's own. The one
+                        for urn:llm: binds the explain and review families over the browse
+                        roots. Unset, they
+                        are not bound at all: an action no kernel can satisfy is an
+                        over-offer. Deriving one requires a net grant naming this
+                        mount's host, which only `--browse derive` mints — see `grants`
+  --no-backup           take no SCHEDULED backup this run (config `gonk.backup.every =
+                        "off"`). urn:iki:gonk:backup and urn:iki:gonk:restore stay bound:
+                        this server is the only thing that can export the dataset
+  --config PATH         read this file instead of <config home>/config.toml
+  --config-home DIR     the config home (config.toml, store.toml, gonk/) instead of
+                        $XDG_CONFIG_HOME/ikigai or ~/.config/ikigai. Also taken by
+                        all commands that read server configuration; `grants` accepts them too
+                        (ledger and graph tokens are independent of the homes)
+  --data-home DIR       the data home (the socket, the store, backups, the review queue)
+                        instead of ~/.ikigai; same commands
+  --store DIR           the dataset's directory, outright (default: store.toml's, else
+                        <data home>/store)
+
+files (in the config home, ~/.config/ikigai unless XDG_CONFIG_HOME or --config-home says
+otherwise):
+  config.toml               the gonk.* keys above, and a [secret] section naming where
+                            gonk keeps its secrets (ikigai-secret's stores and routes)
+  store.toml, gonk.store.toml   where the dataset lives (default ~/.ikigai/store)
+  gonk/clients.json         identity -> grant name: certificates under `clients` (the QUIC door
+                            opens when one is enrolled), passkeys under `passkeys` (HTTP only)
+  gonk/grants.json          grant name -> capability scopes
+  gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey remove-grant nobody viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: passkey remove-grant: unexpected argument `viewer`
+
+ikigai-gonk — a standalone ikigai work-ledger server
+
+usage:
+  ikigai-gonk [serve] [flags]      hold the durable store and serve the ledgers
+  ikigai-gonk client add <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--cert <client.crt>] [--force] [--rotate] [--print]
+                     [--port N] [--quic-bind IP:PORT] [--config PATH]
+                                   trust a QUIC client: mint its identity (or import the
+                                   certificate it generated with --cert) into a bundle, and
+                                   with --ledger, --browse-graph, --browse or --script enroll its
+                                   fingerprint under a grant. An existing client KEEPS its
+                                   identity: --force replaces its grant, --rotate replaces its
+                                   key pair (or, with --cert, its certificate) and unenrolls the
+                                   old fingerprint. --port / --quic-bind name the server's, so
+                                   the printed --connect line names the right port.
+                                   --scope adds a scope no other flag names, in the same write,
+                                   as passkey invite's does. --print prints the scopes the flags
+                                   resolve to and, for an existing grant, what they would remove
+                                   and add; it mints no bundle and writes nothing
+  ikigai-gonk feeds join|leave [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   join the public feeds of gonk.feeds.door (https://ikigai-rs.dev
+                                   by default) with a certificate of this server's own, in
+                                   <data home>/feeds/identity, or delete that identity. A
+                                   running server notices. The same as the buttons on /feed
+  ikigai-gonk client list [--config PATH]
+                                   every QUIC client: each bundle and each enrolled
+                                   fingerprint, its grant, and whether a connection from it is
+                                   admitted
+  ikigai-gonk client remove <name> | --fingerprint <fp> [--config PATH]
+                                   remove a client's bundle and its enrollment (or one enrolled
+                                   fingerprint with no bundle). grants.json is left alone: a
+                                   grant name may be shared. Effective at its next call;
+                                   its certificate stays TLS-trusted until a restart
+  ikigai-gonk client refresh [--write] [--config PATH]
+                                   add to every grant in grants.json what its ledger roles mint
+                                   NOW, after a library upgrade widened a role: per ledger, the
+                                   roles are read back from the grant's own ledger tokens (purge,
+                                   delete, write, worker, audit, read) and grants_for's tokens it
+                                   lacks are added. Nothing is ever removed; hand-added scopes
+                                   stay; a ledger whose tokens match no role is listed and left
+                                   alone. A dry run unless --write, which backs grants.json up
+                                   beside itself (grants.json.bak-<UTC stamp>-refresh) and
+                                   writes it atomically. Effective at the next request (HTTP)
+                                   or connection (QUIC), with no restart
+  ikigai-gonk grant set <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--force] [--print] [--config PATH]
+                                   write grant <name>'s scopes into grants.json and nothing
+                                   else: no certificate, bundle, enrollment or invite link;
+                                   clients.json is untouched. The flags resolve to scopes as
+                                   client add's and passkey invite's do. A new grant is written
+                                   without --force; an existing one is refused or replaced as
+                                   below. The write backs grants.json up beside itself
+                                   (grants.json.bak-<UTC stamp>-grant-set) and is atomic.
+                                   --print prints the scopes and, for an existing grant, what
+                                   it would remove and add, and writes nothing. Effective at
+                                   the next request (HTTP) or connection (QUIC), with no restart
+  ikigai-gonk passkey list [--config PATH]
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
+                                   and each grant an invite added to it (or that was
+                                   removed), with the invite's hash
+  ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
+                                   add one grant grants.json defines to one passkey, leaving
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantAdded line (by=owner) to gonk/passkeys.log.
+                                   A grant it already holds is refused. Effective at its next
+                                   request; its sessions stay signed in
+  ikigai-gonk passkey grant remove <label> | --credential <id> <grant> [--config PATH]
+                                   take one grant off one passkey, leaving its other grants,
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantRemoved line to gonk/passkeys.log. Its
+                                   last grant is refused (revoke the passkey instead).
+                                   `passkey remove-grant <label> --grant <name>` is the same
+  ikigai-gonk passkey revoke <label> | --credential <id> [--config PATH]
+                                   remove one passkey from clients.json and append a
+                                   gonk:PasskeyRevoked line to gonk/passkeys.log. A label two
+                                   passkeys share is refused (name the --credential); a
+                                   malformed clients.json is refused, never rewritten.
+                                   grants.json is left alone. Effective at its next request;
+                                   its live sessions are deleted, so neither enrolling it
+                                   again nor restoring the file revives one
+  ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
+                                   end every session of one passkey and leave it enrolled:
+                                   appends a gonk:PasskeySessionsEnded line to
+                                   gonk/passkeys.log, which the running server reads at its
+                                   next signed-in request or sign-in
+  ikigai-gonk passkey invite <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--minutes N] [--port N] [--config PATH] [--force]
+                                   write grant <name> and print a one-time
+                                   http://localhost:<port>/#invite=… link; the browser that
+                                   opens it enrolls a passkey under that grant. Refused on a
+                                   bind localhost cannot reach (127.0.0.2); warned on [::1].
+                                   --scope adds a scope no other flag names (urn:cap:exec:read:git),
+                                   in the same write; a repeat, or one a flag already grants, is
+                                   stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
+
+  Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
+  remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
+  from the flags, narrowing included, by design: a scope no flag names stays only if a --scope
+  names it. A grant name is shared by every
+  certificate and passkey enrolled under it, so the change reaches all of them.
+
+  --browse is the repositories as a ROLE (each role holds the one before it):
+    read     urn:cap:browse:read:*            files, trees, git state, annotations (every
+                                              root; --root <root> names one, repeatable)
+             urn:cap:store:read:graph:urn:iki:browse:graph:default
+                                              the browse graph's quads, through
+                                              urn:iki:store:graph-*
+    derive   urn:cap:annotate                 mint annotations, publish findings
+             urn:cap:net:<mount host>         EXPLAIN and REVIEW: spends the mounted peer's
+                                              inference. The host is this server's own
+                                              gonk.mount target's (127.0.0.1 for
+                                              quic://127.0.0.1:4433, localhost for a
+                                              socket); with no gonk.mount, derive is refused
+  It reads config.toml (or --config) for the roots and the mount. Not covered: the PR
+  layers' `gh` (urn:cap:exec:read:gh) and the browse graph's WRITE door (--browse-graph write)
+
+  --ledger <ledger>=<authority>, repeatable; each authority holds the one before, except audit
+  and worker:
+    read     items, an item, next, the ledger list, and the session summaries (their own graph,
+             urn:iki:ledger:graph:<ledger>:session)
+    audit    read, plus READ the ledger's graveyard (urn:iki:ledger:graph:<ledger>:deleted, through
+             urn:sparql:* graph=…): see what was deleted without writing, deleting or purging
+             anything. Purge holds it too; with delete (two --ledger lines) it is delete that can
+             see the graveyard and cannot purge
+    worker   read, plus claim (take, renew, release), comment (a hand-back too) and recording
+             its session's summary on that hand-back: NOT close or
+             reopen, filing, labeling, linking, deferring or editing. For a remote worker whose
+             dispatcher closes; `--worker <ledger>` is the same. A claim it takes is its own
+             (the ledger records this client's principal), so another worker cannot release it
+    write    every ledger write: file, comment, claim, close, reopen, label, link, defer, edit
+    delete   write, plus Delete an item (into the ledger's graveyard)
+    purge    delete, plus purge an item's content from the ledger, graveyard and session graphs
+
+  --script names ONE script (urn:script:<name>) or a NAMESPACE of them (<namespace>-*: every
+  name beginning <namespace>-, e.g. team-* covers team-report, not teammate), repeatable; each
+  authority holds the one before:
+    read     urn:cap:script:read:<name>       its source and head record, without running it
+    run      urn:cap:script:run:<name>        run it; what it reads is the caller's own --ledger
+                                              grant, held to the scripts' ceiling
+    publish  urn:cap:script:write:<name>      publish, replace or draft it, and retire it. On a
+             urn:cap:script:delete:<name>     certificate it saves DRAFTS only: the QUIC door
+                                              refuses a machine's publish and retire
+    `public=run` runs and reads every script its publisher marked public (anonymous HTTP has it)
+
+  --nl draft   urn:cap:net:<mount host>       draft a query from a sentence with urn:nl:sparql:
+                                              spends the mounted peer's inference (the same host
+                                              grant --browse derive carries; it also reaches
+                                              urn:llm:* directly). A draft reads only what the
+                                              --ledger / --browse-graph grant reads, and is saved
+                                              only under a --script publish name or namespace
+                                              (nl-sparql-*=publish covers its default names);
+                                              with no gonk.mount, refused
+  ikigai-gonk layer take <offer IRI> [--socket PATH] [--config PATH]
+                                   take ONE offer from a task layer this server binds in the
+                                   take role (`gonk.layer`), through the running gonk, and file
+                                   it into that binding's ledger, keyed: run twice, files once
+  ikigai-gonk browse add <name>=<path> | remove <name> | list [--socket PATH] [--config PATH]
+                                   mount or unmount a browse root on the RUNNING gonk, with no
+                                   restart: add writes its gonk.browse.root line to config.toml
+                                   (a backup beside it), remove comments its lines out; both are
+                                   idempotent. Over the owner-only socket; with no gonk running,
+                                   add and remove only write the file. list prints the roots in
+                                   force and each refused line with its reason
+  ikigai-gonk review request <repo> <path> [--config PATH]
+                                   drop ONE review request into the queue `gonk.review.space`
+                                   names. Writes one file and exits: no store, no door, no
+                                   network — so a git hook can call it per changed file and a
+                                   commit never waits. Identical requests collapse to one
+                                   tuple (the drop is content-addressed)
+  ikigai-gonk onboard init | invite <name> --kind <k[,k]> [--out DIR] | pending | check <entry>
+                    | approve <entry> | revoke <fingerprint|name> | apply | status
+                                   the onboarding controller (`gonk.onboard`, ledger #2009):
+                                   every subcommand but init talks to the RUNNING gonk over its
+                                   owner-only socket; approve signs under the controller key.
+                                   init (once, and safe to rerun) mints the key, writes the
+                                   kinds file and the missing gonk.onboard lines, and prints
+                                   the layer host's [onboard] table (`onboard` for its flags)
+  ikigai-gonk roborev file --ledger <ledger> --root <browse root>
+                     --findings <markdown|-> [--job N] [--sha SHA] [--agent NAME]
+                     [--repo-path PATH] [--min-severity critical|high|medium|low] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file each finding of ONE roborev review as a ledger item in a
+                                   RUNNING gonk — what a roborev `[[hooks]]` entry on
+                                   `review.completed` runs (README, "Filing roborev findings").
+                                   --quic files at the QUIC door as the client whose
+                                   certificate directory is --cert-dir (`client add <name>
+                                   --ledger <ledger>=write` wrote it), authored by that client;
+                                   without it, over the owner-only socket. --quic wins when both
+                                   are configured.
+                                   Each finding is ONE keyed append, so a finding already filed
+                                   (or filed by a concurrent hook) is not filed again; low ones
+                                   are skipped unless --min-severity low
+  ikigai-gonk checkout [<name>=]<git-url>... [--dir DIR] [--write-config] [--config PATH]
+                     [--config-home DIR] [--data-home DIR]
+                                   clone each repository into ~/.ikigai/checkouts/<name> (or
+                                   --dir, or <--data-home>/checkouts), or fetch and FAST-FORWARD the clone already there;
+                                   a checkout with local changes, on another branch, or
+                                   diverged is refused and left alone. Prints each
+                                   `gonk.browse.root` line; --write-config appends the missing
+                                   ones to config.toml (a backup beside it). No store, no door.
+                                   A running gonk mounts a written root with no restart
+  ikigai-gonk checkout --all [--dir DIR] [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   fetch and fast-forward EVERY checkout already under the
+                                   managed directory, each from its own `origin`, with the same
+                                   refusals; then say which checkouts no gonk.browse.root uses
+                                   and which roots there have no checkout. Clones nothing,
+                                   writes no config: the command a timer runs
+  ikigai-gonk kata import <export.jsonl> [--ledger default] [--project NAME] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file a `kata export` file's issues as ledger items in a
+                                   RUNNING gonk: labels, priority, comments, closes, then links.
+                                   --quic files at the QUIC door as the enrolled client in
+                                   --cert-dir, authored by that client; without it, over the
+                                   owner-only socket. --quic wins when both are configured.
+                                   Lossy (kata's ids and times survive as text) and idempotent:
+                                   each item is filed `key=urn:kata:issue:<uid>` (one atomic
+                                   append), and a re-run adds only what is missing. --dry-run
+                                   reads the ledger and writes nothing (README, "Importing
+                                   from kata")
+  ikigai-gonk findings file <root> [--ledger default] [--severity serious|all] [--reproduced]
+                     [--dry-run] [--socket PATH] [--config PATH]
+                                   file each PUBLISHED review finding of one browse root as a
+                                   ledger item, over a RUNNING gonk's owner-only socket. Never a
+                                   pending one; by default only the gonk.queue.serious set (and
+                                   unrated ones), --severity all for every published one,
+                                   --reproduced for those marked reproduced. Each is ONE keyed
+                                   append (key urn:iki:finding:<id>), so a re-run files nothing
+                                   new; --dry-run reads and files nothing (README, "Filing
+                                   gonk's own findings")
+  ikigai-gonk ledger enroll <client name or principal IRI> (--acts-for <iri> | --importer) [--socket PATH] [--config PATH]
+                                   as the owner, over the socket: let a principal claim an
+                                   author. --acts-for makes it that principal's delegate (a
+                                   worker machine's author on a hand-back); --importer lets it
+                                   name any foreign actor and claim authored dates. It needs a
+                                   writing --ledger grant, which reads the participants graph.
+                                   `ledger unenroll` takes the same arguments
+  ikigai-gonk ledger backfill-keys [--ledger default] [--socket PATH] [--config PATH] [--dry-run]
+  ikigai-gonk ledger canonical-file-iris [--ledger default] [--socket PATH] [--config PATH] [--apply]
+                                   give the items roborev and kata filed BEFORE keyed appends,
+                                   and published findings filed by hand without a key,
+                                   their `ledger:key` (from their bridge `about` IRI), and list
+                                   the duplicates the old race made, over a RUNNING gonk's
+                                   owner-only socket. Idempotent; --dry-run writes nothing
+                                   (README, "Upgrading the bridges: backfill the keys")
+  ikigai-gonk grants <ledger> [read|audit|worker|write|delete|purge]
+                                   print the capability tokens for one ledger (JSON)
+  ikigai-gonk grants --browse-graph [read|write]
+                                   print the tokens for the BROWSE graph — SPARQL access to
+                                   annotations, archived explanations and review findings as
+                                   quads, through urn:iki:store:graph-*. Not the browse
+                                   endpoints: no file contents, no gh, and no deriving
+  ikigai-gonk grants --ledger-graph <ledger>
+                                   print the tokens for one ledger's graph as a STORE grant:
+                                   raw SPARQL UPDATE of its triples through
+                                   urn:iki:store:graph-update at a network door. A --ledger
+                                   grant cannot: it writes through the ledger's endpoints only
+                                   (README, "Raw store writes"). Not the graveyard
+  ikigai-gonk grants --browse <read|derive> [--root <root>]... [--config PATH]
+                                   print the tokens a --browse role mints on THIS server
+                                   (its roots, its mount's host) — what `client add` and
+                                   `passkey invite` would write, before they write it
+
+serve flags (each overrides its config key wholesale):
+  --bind IP:PORT        the HTTP door (config `gonk.bind`); loopback only — default 127.0.0.1:1062
+  --port N              shorthand for --bind 127.0.0.1:N (config `gonk.port`)
+  --socket PATH         the owner-only socket (config `gonk.socket`); default ~/.ikigai/gonk.sock
+  --quic-bind IP:PORT   the QUIC door (config `gonk.quic.bind`); default 0.0.0.0 on the HTTP
+                        door's port (UDP) — 1062, or whatever --port / gonk.port says.
+                        Unset, the door opens once a client certificate is enrolled; set,
+                        it must open, and gonk refuses to start when no client can be admitted
+  --no-quic             do not open the QUIC door this run
+  --http-ledger NAME    a ledger the HTTP door's anonymous caller may read (repeatable; config
+                        `gonk.http.ledger`); default `default`
+  --browse-root N=PATH  serve urn:repo:N:* over PATH (repeatable; config `gonk.browse.root`).
+                        Unset, the browse family and ikigai-repo's git/gh facades are not
+                        bound at all; the socket door's root capability reaches both
+  --mount SPEC          `prefer <prefix>=<target> [cert-dir]` (repeatable; config
+                        `gonk.mount`) — a peer serving any prefix but gonk's own. The one
+                        for urn:llm: binds the explain and review families over the browse
+                        roots. Unset, they
+                        are not bound at all: an action no kernel can satisfy is an
+                        over-offer. Deriving one requires a net grant naming this
+                        mount's host, which only `--browse derive` mints — see `grants`
+  --no-backup           take no SCHEDULED backup this run (config `gonk.backup.every =
+                        "off"`). urn:iki:gonk:backup and urn:iki:gonk:restore stay bound:
+                        this server is the only thing that can export the dataset
+  --config PATH         read this file instead of <config home>/config.toml
+  --config-home DIR     the config home (config.toml, store.toml, gonk/) instead of
+                        $XDG_CONFIG_HOME/ikigai or ~/.config/ikigai. Also taken by
+                        all commands that read server configuration; `grants` accepts them too
+                        (ledger and graph tokens are independent of the homes)
+  --data-home DIR       the data home (the socket, the store, backups, the review queue)
+                        instead of ~/.ikigai; same commands
+  --store DIR           the dataset's directory, outright (default: store.toml's, else
+                        <data home>/store)
+
+files (in the config home, ~/.config/ikigai unless XDG_CONFIG_HOME or --config-home says
+otherwise):
+  config.toml               the gonk.* keys above, and a [secret] section naming where
+                            gonk keeps its secrets (ikigai-secret's stores and routes)
+  store.toml, gonk.store.toml   where the dataset lives (default ~/.ikigai/store)
+  gonk/clients.json         identity -> grant name: certificates under `clients` (the QUIC door
+                            opens when one is enrolled), passkeys under `passkeys` (HTTP only)
+  gonk/grants.json          grant name -> capability scopes
+  gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey attach nobody viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: passkey attach: unexpected argument `viewer`
+
+ikigai-gonk — a standalone ikigai work-ledger server
+
+usage:
+  ikigai-gonk [serve] [flags]      hold the durable store and serve the ledgers
+  ikigai-gonk client add <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--cert <client.crt>] [--force] [--rotate] [--print]
+                     [--port N] [--quic-bind IP:PORT] [--config PATH]
+                                   trust a QUIC client: mint its identity (or import the
+                                   certificate it generated with --cert) into a bundle, and
+                                   with --ledger, --browse-graph, --browse or --script enroll its
+                                   fingerprint under a grant. An existing client KEEPS its
+                                   identity: --force replaces its grant, --rotate replaces its
+                                   key pair (or, with --cert, its certificate) and unenrolls the
+                                   old fingerprint. --port / --quic-bind name the server's, so
+                                   the printed --connect line names the right port.
+                                   --scope adds a scope no other flag names, in the same write,
+                                   as passkey invite's does. --print prints the scopes the flags
+                                   resolve to and, for an existing grant, what they would remove
+                                   and add; it mints no bundle and writes nothing
+  ikigai-gonk feeds join|leave [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   join the public feeds of gonk.feeds.door (https://ikigai-rs.dev
+                                   by default) with a certificate of this server's own, in
+                                   <data home>/feeds/identity, or delete that identity. A
+                                   running server notices. The same as the buttons on /feed
+  ikigai-gonk client list [--config PATH]
+                                   every QUIC client: each bundle and each enrolled
+                                   fingerprint, its grant, and whether a connection from it is
+                                   admitted
+  ikigai-gonk client remove <name> | --fingerprint <fp> [--config PATH]
+                                   remove a client's bundle and its enrollment (or one enrolled
+                                   fingerprint with no bundle). grants.json is left alone: a
+                                   grant name may be shared. Effective at its next call;
+                                   its certificate stays TLS-trusted until a restart
+  ikigai-gonk client refresh [--write] [--config PATH]
+                                   add to every grant in grants.json what its ledger roles mint
+                                   NOW, after a library upgrade widened a role: per ledger, the
+                                   roles are read back from the grant's own ledger tokens (purge,
+                                   delete, write, worker, audit, read) and grants_for's tokens it
+                                   lacks are added. Nothing is ever removed; hand-added scopes
+                                   stay; a ledger whose tokens match no role is listed and left
+                                   alone. A dry run unless --write, which backs grants.json up
+                                   beside itself (grants.json.bak-<UTC stamp>-refresh) and
+                                   writes it atomically. Effective at the next request (HTTP)
+                                   or connection (QUIC), with no restart
+  ikigai-gonk grant set <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--force] [--print] [--config PATH]
+                                   write grant <name>'s scopes into grants.json and nothing
+                                   else: no certificate, bundle, enrollment or invite link;
+                                   clients.json is untouched. The flags resolve to scopes as
+                                   client add's and passkey invite's do. A new grant is written
+                                   without --force; an existing one is refused or replaced as
+                                   below. The write backs grants.json up beside itself
+                                   (grants.json.bak-<UTC stamp>-grant-set) and is atomic.
+                                   --print prints the scopes and, for an existing grant, what
+                                   it would remove and add, and writes nothing. Effective at
+                                   the next request (HTTP) or connection (QUIC), with no restart
+  ikigai-gonk passkey list [--config PATH]
+                                   every enrolled passkey: its label, its person (IRI and
+                                   label), grants, credential id and IRI, each grant's scopes as grants.json stores them,
+                                   and each grant an invite added to it (or that was
+                                   removed), with the invite's hash
+  ikigai-gonk passkey grant add <label> | --credential <id> <grant> [--config PATH]
+                                   add one grant grants.json defines to one passkey, leaving
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantAdded line (by=owner) to gonk/passkeys.log.
+                                   A grant it already holds is refused. Effective at its next
+                                   request; its sessions stay signed in
+  ikigai-gonk passkey grant remove <label> | --credential <id> <grant> [--config PATH]
+                                   take one grant off one passkey, leaving its other grants,
+                                   every other passkey and grants.json alone, and append a
+                                   gonk:PasskeyGrantRemoved line to gonk/passkeys.log. Its
+                                   last grant is refused (revoke the passkey instead).
+                                   `passkey remove-grant <label> --grant <name>` is the same
+  ikigai-gonk passkey revoke <label> | --credential <id> [--config PATH]
+                                   remove one passkey from clients.json and append a
+                                   gonk:PasskeyRevoked line to gonk/passkeys.log. A label two
+                                   passkeys share is refused (name the --credential); a
+                                   malformed clients.json is refused, never rewritten.
+                                   grants.json is left alone. Effective at its next request;
+                                   its live sessions are deleted, so neither enrolling it
+                                   again nor restoring the file revives one
+  ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
+                                   end every session of one passkey and leave it enrolled:
+                                   appends a gonk:PasskeySessionsEnded line to
+                                   gonk/passkeys.log, which the running server reads at its
+                                   next signed-in request or sign-in
+  ikigai-gonk passkey invite <name> [--ledger <ledger>=<read|audit|worker|write|delete|purge>]... [--worker <ledger>]...
+                     [--browse-graph <read|write>] [--ledger-graph <ledger>]... [--script <name>=<read|run|publish>]...
+                     [--alias <ledger>=<scheme>]... [--link-in <ledger>]... [--mirror-to <ledger>]...
+                     [--browse <read|derive> [--root <root>]...] [--nl draft] [--scope <urn:cap:…>]...
+                     [--minutes N] [--port N] [--config PATH] [--force]
+                                   write grant <name> and print a one-time
+                                   http://localhost:<port>/#invite=… link; the browser that
+                                   opens it enrolls a passkey under that grant. Refused on a
+                                   bind localhost cannot reach (127.0.0.2); warned on [::1].
+                                   --scope adds a scope no other flag names (urn:cap:exec:read:git),
+                                   in the same write; a repeat, or one a flag already grants, is
+                                   stored once
+  ikigai-gonk passkey invite --person <person IRI | label> [--minutes N] [--port N] [--config PATH]
+                                   print a one-time link that enrolls a NEW passkey of an
+                                   existing person (a second device), instead of a person of
+                                   its own: it holds that person's grants from its first
+                                   request, and its writes are that person's. No grant is
+                                   written
+  ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
+                                   make an enrolled passkey name another person: it then
+                                   holds that person's grants and writes as that person.
+                                   This is how two passkeys enrolled as two people become
+                                   one. The person it named before is kept (the record still
+                                   names it), and so is what that person holds (a claim
+                                   taken as it stays its own); appends a gonk:PasskeyAttached
+                                   line to gonk/passkeys.log
+
+  Rewriting an EXISTING grant with different scopes is refused, naming every scope it would
+  remove and add; --force writes it and prints the same list. --force writes the grant WHOLE
+  from the flags, narrowing included, by design: a scope no flag names stays only if a --scope
+  names it. A grant name is shared by every
+  certificate and passkey enrolled under it, so the change reaches all of them.
+
+  --browse is the repositories as a ROLE (each role holds the one before it):
+    read     urn:cap:browse:read:*            files, trees, git state, annotations (every
+                                              root; --root <root> names one, repeatable)
+             urn:cap:store:read:graph:urn:iki:browse:graph:default
+                                              the browse graph's quads, through
+                                              urn:iki:store:graph-*
+    derive   urn:cap:annotate                 mint annotations, publish findings
+             urn:cap:net:<mount host>         EXPLAIN and REVIEW: spends the mounted peer's
+                                              inference. The host is this server's own
+                                              gonk.mount target's (127.0.0.1 for
+                                              quic://127.0.0.1:4433, localhost for a
+                                              socket); with no gonk.mount, derive is refused
+  It reads config.toml (or --config) for the roots and the mount. Not covered: the PR
+  layers' `gh` (urn:cap:exec:read:gh) and the browse graph's WRITE door (--browse-graph write)
+
+  --ledger <ledger>=<authority>, repeatable; each authority holds the one before, except audit
+  and worker:
+    read     items, an item, next, the ledger list, and the session summaries (their own graph,
+             urn:iki:ledger:graph:<ledger>:session)
+    audit    read, plus READ the ledger's graveyard (urn:iki:ledger:graph:<ledger>:deleted, through
+             urn:sparql:* graph=…): see what was deleted without writing, deleting or purging
+             anything. Purge holds it too; with delete (two --ledger lines) it is delete that can
+             see the graveyard and cannot purge
+    worker   read, plus claim (take, renew, release), comment (a hand-back too) and recording
+             its session's summary on that hand-back: NOT close or
+             reopen, filing, labeling, linking, deferring or editing. For a remote worker whose
+             dispatcher closes; `--worker <ledger>` is the same. A claim it takes is its own
+             (the ledger records this client's principal), so another worker cannot release it
+    write    every ledger write: file, comment, claim, close, reopen, label, link, defer, edit
+    delete   write, plus Delete an item (into the ledger's graveyard)
+    purge    delete, plus purge an item's content from the ledger, graveyard and session graphs
+
+  --script names ONE script (urn:script:<name>) or a NAMESPACE of them (<namespace>-*: every
+  name beginning <namespace>-, e.g. team-* covers team-report, not teammate), repeatable; each
+  authority holds the one before:
+    read     urn:cap:script:read:<name>       its source and head record, without running it
+    run      urn:cap:script:run:<name>        run it; what it reads is the caller's own --ledger
+                                              grant, held to the scripts' ceiling
+    publish  urn:cap:script:write:<name>      publish, replace or draft it, and retire it. On a
+             urn:cap:script:delete:<name>     certificate it saves DRAFTS only: the QUIC door
+                                              refuses a machine's publish and retire
+    `public=run` runs and reads every script its publisher marked public (anonymous HTTP has it)
+
+  --nl draft   urn:cap:net:<mount host>       draft a query from a sentence with urn:nl:sparql:
+                                              spends the mounted peer's inference (the same host
+                                              grant --browse derive carries; it also reaches
+                                              urn:llm:* directly). A draft reads only what the
+                                              --ledger / --browse-graph grant reads, and is saved
+                                              only under a --script publish name or namespace
+                                              (nl-sparql-*=publish covers its default names);
+                                              with no gonk.mount, refused
+  ikigai-gonk layer take <offer IRI> [--socket PATH] [--config PATH]
+                                   take ONE offer from a task layer this server binds in the
+                                   take role (`gonk.layer`), through the running gonk, and file
+                                   it into that binding's ledger, keyed: run twice, files once
+  ikigai-gonk browse add <name>=<path> | remove <name> | list [--socket PATH] [--config PATH]
+                                   mount or unmount a browse root on the RUNNING gonk, with no
+                                   restart: add writes its gonk.browse.root line to config.toml
+                                   (a backup beside it), remove comments its lines out; both are
+                                   idempotent. Over the owner-only socket; with no gonk running,
+                                   add and remove only write the file. list prints the roots in
+                                   force and each refused line with its reason
+  ikigai-gonk review request <repo> <path> [--config PATH]
+                                   drop ONE review request into the queue `gonk.review.space`
+                                   names. Writes one file and exits: no store, no door, no
+                                   network — so a git hook can call it per changed file and a
+                                   commit never waits. Identical requests collapse to one
+                                   tuple (the drop is content-addressed)
+  ikigai-gonk onboard init | invite <name> --kind <k[,k]> [--out DIR] | pending | check <entry>
+                    | approve <entry> | revoke <fingerprint|name> | apply | status
+                                   the onboarding controller (`gonk.onboard`, ledger #2009):
+                                   every subcommand but init talks to the RUNNING gonk over its
+                                   owner-only socket; approve signs under the controller key.
+                                   init (once, and safe to rerun) mints the key, writes the
+                                   kinds file and the missing gonk.onboard lines, and prints
+                                   the layer host's [onboard] table (`onboard` for its flags)
+  ikigai-gonk roborev file --ledger <ledger> --root <browse root>
+                     --findings <markdown|-> [--job N] [--sha SHA] [--agent NAME]
+                     [--repo-path PATH] [--min-severity critical|high|medium|low] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file each finding of ONE roborev review as a ledger item in a
+                                   RUNNING gonk — what a roborev `[[hooks]]` entry on
+                                   `review.completed` runs (README, "Filing roborev findings").
+                                   --quic files at the QUIC door as the client whose
+                                   certificate directory is --cert-dir (`client add <name>
+                                   --ledger <ledger>=write` wrote it), authored by that client;
+                                   without it, over the owner-only socket. --quic wins when both
+                                   are configured.
+                                   Each finding is ONE keyed append, so a finding already filed
+                                   (or filed by a concurrent hook) is not filed again; low ones
+                                   are skipped unless --min-severity low
+  ikigai-gonk checkout [<name>=]<git-url>... [--dir DIR] [--write-config] [--config PATH]
+                     [--config-home DIR] [--data-home DIR]
+                                   clone each repository into ~/.ikigai/checkouts/<name> (or
+                                   --dir, or <--data-home>/checkouts), or fetch and FAST-FORWARD the clone already there;
+                                   a checkout with local changes, on another branch, or
+                                   diverged is refused and left alone. Prints each
+                                   `gonk.browse.root` line; --write-config appends the missing
+                                   ones to config.toml (a backup beside it). No store, no door.
+                                   A running gonk mounts a written root with no restart
+  ikigai-gonk checkout --all [--dir DIR] [--config PATH] [--config-home DIR] [--data-home DIR]
+                                   fetch and fast-forward EVERY checkout already under the
+                                   managed directory, each from its own `origin`, with the same
+                                   refusals; then say which checkouts no gonk.browse.root uses
+                                   and which roots there have no checkout. Clones nothing,
+                                   writes no config: the command a timer runs
+  ikigai-gonk kata import <export.jsonl> [--ledger default] [--project NAME] [--dry-run]
+                     [--quic HOST:PORT --cert-dir DIR | --socket PATH | --config PATH]
+                                   file a `kata export` file's issues as ledger items in a
+                                   RUNNING gonk: labels, priority, comments, closes, then links.
+                                   --quic files at the QUIC door as the enrolled client in
+                                   --cert-dir, authored by that client; without it, over the
+                                   owner-only socket. --quic wins when both are configured.
+                                   Lossy (kata's ids and times survive as text) and idempotent:
+                                   each item is filed `key=urn:kata:issue:<uid>` (one atomic
+                                   append), and a re-run adds only what is missing. --dry-run
+                                   reads the ledger and writes nothing (README, "Importing
+                                   from kata")
+  ikigai-gonk findings file <root> [--ledger default] [--severity serious|all] [--reproduced]
+                     [--dry-run] [--socket PATH] [--config PATH]
+                                   file each PUBLISHED review finding of one browse root as a
+                                   ledger item, over a RUNNING gonk's owner-only socket. Never a
+                                   pending one; by default only the gonk.queue.serious set (and
+                                   unrated ones), --severity all for every published one,
+                                   --reproduced for those marked reproduced. Each is ONE keyed
+                                   append (key urn:iki:finding:<id>), so a re-run files nothing
+                                   new; --dry-run reads and files nothing (README, "Filing
+                                   gonk's own findings")
+  ikigai-gonk ledger enroll <client name or principal IRI> (--acts-for <iri> | --importer) [--socket PATH] [--config PATH]
+                                   as the owner, over the socket: let a principal claim an
+                                   author. --acts-for makes it that principal's delegate (a
+                                   worker machine's author on a hand-back); --importer lets it
+                                   name any foreign actor and claim authored dates. It needs a
+                                   writing --ledger grant, which reads the participants graph.
+                                   `ledger unenroll` takes the same arguments
+  ikigai-gonk ledger backfill-keys [--ledger default] [--socket PATH] [--config PATH] [--dry-run]
+  ikigai-gonk ledger canonical-file-iris [--ledger default] [--socket PATH] [--config PATH] [--apply]
+                                   give the items roborev and kata filed BEFORE keyed appends,
+                                   and published findings filed by hand without a key,
+                                   their `ledger:key` (from their bridge `about` IRI), and list
+                                   the duplicates the old race made, over a RUNNING gonk's
+                                   owner-only socket. Idempotent; --dry-run writes nothing
+                                   (README, "Upgrading the bridges: backfill the keys")
+  ikigai-gonk grants <ledger> [read|audit|worker|write|delete|purge]
+                                   print the capability tokens for one ledger (JSON)
+  ikigai-gonk grants --browse-graph [read|write]
+                                   print the tokens for the BROWSE graph — SPARQL access to
+                                   annotations, archived explanations and review findings as
+                                   quads, through urn:iki:store:graph-*. Not the browse
+                                   endpoints: no file contents, no gh, and no deriving
+  ikigai-gonk grants --ledger-graph <ledger>
+                                   print the tokens for one ledger's graph as a STORE grant:
+                                   raw SPARQL UPDATE of its triples through
+                                   urn:iki:store:graph-update at a network door. A --ledger
+                                   grant cannot: it writes through the ledger's endpoints only
+                                   (README, "Raw store writes"). Not the graveyard
+  ikigai-gonk grants --browse <read|derive> [--root <root>]... [--config PATH]
+                                   print the tokens a --browse role mints on THIS server
+                                   (its roots, its mount's host) — what `client add` and
+                                   `passkey invite` would write, before they write it
+
+serve flags (each overrides its config key wholesale):
+  --bind IP:PORT        the HTTP door (config `gonk.bind`); loopback only — default 127.0.0.1:1062
+  --port N              shorthand for --bind 127.0.0.1:N (config `gonk.port`)
+  --socket PATH         the owner-only socket (config `gonk.socket`); default ~/.ikigai/gonk.sock
+  --quic-bind IP:PORT   the QUIC door (config `gonk.quic.bind`); default 0.0.0.0 on the HTTP
+                        door's port (UDP) — 1062, or whatever --port / gonk.port says.
+                        Unset, the door opens once a client certificate is enrolled; set,
+                        it must open, and gonk refuses to start when no client can be admitted
+  --no-quic             do not open the QUIC door this run
+  --http-ledger NAME    a ledger the HTTP door's anonymous caller may read (repeatable; config
+                        `gonk.http.ledger`); default `default`
+  --browse-root N=PATH  serve urn:repo:N:* over PATH (repeatable; config `gonk.browse.root`).
+                        Unset, the browse family and ikigai-repo's git/gh facades are not
+                        bound at all; the socket door's root capability reaches both
+  --mount SPEC          `prefer <prefix>=<target> [cert-dir]` (repeatable; config
+                        `gonk.mount`) — a peer serving any prefix but gonk's own. The one
+                        for urn:llm: binds the explain and review families over the browse
+                        roots. Unset, they
+                        are not bound at all: an action no kernel can satisfy is an
+                        over-offer. Deriving one requires a net grant naming this
+                        mount's host, which only `--browse derive` mints — see `grants`
+  --no-backup           take no SCHEDULED backup this run (config `gonk.backup.every =
+                        "off"`). urn:iki:gonk:backup and urn:iki:gonk:restore stay bound:
+                        this server is the only thing that can export the dataset
+  --config PATH         read this file instead of <config home>/config.toml
+  --config-home DIR     the config home (config.toml, store.toml, gonk/) instead of
+                        $XDG_CONFIG_HOME/ikigai or ~/.config/ikigai. Also taken by
+                        all commands that read server configuration; `grants` accepts them too
+                        (ledger and graph tokens are independent of the homes)
+  --data-home DIR       the data home (the socket, the store, backups, the review queue)
+                        instead of ~/.ikigai; same commands
+  --store DIR           the dataset's directory, outright (default: store.toml's, else
+                        <data home>/store)
+
+files (in the config home, ~/.config/ikigai unless XDG_CONFIG_HOME or --config-home says
+otherwise):
+  config.toml               the gonk.* keys above, and a [secret] section naming where
+                            gonk keeps its secrets (ikigai-secret's stores and routes)
+  store.toml, gonk.store.toml   where the dataset lives (default ~/.ikigai/store)
+  gonk/clients.json         identity -> grant name: certificates under `clients` (the QUIC door
+                            opens when one is enrolled), passkeys under `passkeys` (HTTP only)
+  gonk/grants.json          grant name -> capability scopes
+  gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey grant add nobody viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey grant remove nobody viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk client list
+exit 0
+stdout:
+no QUIC clients: nothing under <root>/cfg/gonk/quic/clients and no certificate enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk client add laptop --ledger default=read
+exit 0
+stdout:
+client `laptop`  <root>/cfg/gonk/quic/clients/laptop
+  fingerprint  <fingerprint-3>
+  principal    urn:iki:host:gonk:client:<fingerprint-3>
+  enrolled     grant `laptop` (3 scopes) in <root>/cfg/gonk/grants.json
+  restart ikigai-gonk: trusted certificates are read at startup
+  this bundle holds the client's PRIVATE key and the server never reads it — move the directory to the client, then from the client:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <the moved directory>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "laptop",
+      "label": "laptop"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/laptop/ 700
+== gonk/quic/clients/laptop/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add laptop --ledger default=read
+exit 0
+stdout:
+client `laptop`  <root>/cfg/gonk/quic/clients/laptop
+  fingerprint  <fingerprint-3>
+  principal    urn:iki:host:gonk:client:<fingerprint-3>
+  enrolled     grant `laptop` (3 scopes) in <root>/cfg/gonk/grants.json
+  restart ikigai-gonk: trusted certificates are read at startup
+  the client's identity is unchanged — a client already holding this bundle needs nothing new; it connects as before:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <its bundle>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "laptop",
+      "label": "laptop"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/laptop/ 700
+== gonk/quic/clients/laptop/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client list
+exit 0
+stdout:
+laptop           <fingerprint-3>  grant laptop       trusted and enrolled
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "laptop",
+      "label": "laptop"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/laptop/ 700
+== gonk/quic/clients/laptop/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client refresh
+exit 0
+stdout:
+grants: <root>/cfg/gonk/grants.json
+
+grant `brian`: nothing to add
+  ledger default  write
+
+grant `laptop`: nothing to add
+  ledger default  read
+
+grant `viewer`: nothing to add
+  ledger default  write
+
+total: 3 grant(s), nothing to add; nothing written
+
+then, once per ledger, the owner moves the session summaries ikigai-ledger 0.22 wrote into the ledger graph (`plan` lists them and writes nothing; `move` moves them), through the owner's socket:
+  printf plan | ikigai -c 'sink urn:iki:ledger:default:sessions'
+  printf move | ikigai -c 'sink urn:iki:ledger:default:sessions'
+
+a running gonk needs no restart: the HTTP door (passkeys) re-reads grants.json on every request, and the QUIC door on every new connection. A QUIC connection already open keeps the authority it was minted with until it reconnects (at most 10 minutes, when the door closes it); an armed review queue's grant (gonk.review.arm) is read at startup and needs one
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "laptop",
+      "label": "laptop"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/laptop/ 700
+== gonk/quic/clients/laptop/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client refresh --write
+exit 0
+stdout:
+grants: <root>/cfg/gonk/grants.json
+
+grant `brian`: nothing to add
+  ledger default  write
+
+grant `laptop`: nothing to add
+  ledger default  read
+
+grant `viewer`: nothing to add
+  ledger default  write
+
+total: 3 grant(s), nothing to add; nothing written
+
+then, once per ledger, the owner moves the session summaries ikigai-ledger 0.22 wrote into the ledger graph (`plan` lists them and writes nothing; `move` moves them), through the owner's socket:
+  printf plan | ikigai -c 'sink urn:iki:ledger:default:sessions'
+  printf move | ikigai -c 'sink urn:iki:ledger:default:sessions'
+
+a running gonk needs no restart: the HTTP door (passkeys) re-reads grants.json on every request, and the QUIC door on every new connection. A QUIC connection already open keeps the authority it was minted with until it reconnects (at most 10 minutes, when the door closes it); an armed review queue's grant (gonk.review.arm) is read at startup and needs one
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "laptop",
+      "label": "laptop"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/laptop/ 700
+== gonk/quic/clients/laptop/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/laptop/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client remove laptop
+exit 0
+stdout:
+removed  <root>/cfg/gonk/quic/clients/laptop
+unenrolled <fingerprint-3> from <root>/cfg/gonk/clients.json — refused from its next call
+  grants.json is unchanged: a grant name may be shared by other certificates and passkeys. Restart ikigai-gonk to stop trusting the certificate at the TLS handshake
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {}
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client remove laptop
+exit 1
+stdout:
+stderr:
+ikigai-gonk: there is no client `laptop` (no <root>/cfg/gonk/quic/clients/laptop/client.crt) — `ikigai-gonk client list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {}
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client list
+exit 0
+stdout:
+no QUIC clients: nothing under <root>/cfg/gonk/quic/clients and no certificate enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {}
+}
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "laptop": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
