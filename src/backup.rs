@@ -991,14 +991,16 @@ impl ikigai_time::TimerBackend for BackupTimer {
                 // #4837): a rehearsal still running when the next backup is due delays that
                 // backup, which then fires at once; the two never overlap. Its time is taken
                 // out of the wait, so the cadence does not drift by it.
-                let rehearsing = Instant::now();
+                let mut spent = Duration::ZERO;
                 if let Some(rehearsal) = &rehearsal {
+                    let rehearsing = Instant::now();
                     rehearsal.after_backup(before.flatten());
+                    spent = rehearsing.elapsed();
                 }
                 if !recurring {
                     break;
                 }
-                wait = interval.saturating_sub(rehearsing.elapsed());
+                wait = interval.saturating_sub(spent);
                 next.arm(wait);
             }
         });

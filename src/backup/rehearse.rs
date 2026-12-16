@@ -98,9 +98,14 @@ impl Cadence {
                 _ => Err(refused()),
             },
             ["once", "per", period] => {
-                let interval = ikigai_time::parse_schedule(period)
-                    .map_err(|_| refused())?
-                    .interval();
+                // Days are the natural unit here, and `ikigai-time` stops at hours.
+                let interval = match period.strip_suffix('d').map(str::parse::<u64>) {
+                    Some(Ok(days)) => Duration::from_secs(days.saturating_mul(86_400)),
+                    Some(Err(_)) => return Err(refused()),
+                    None => ikigai_time::parse_schedule(period)
+                        .map_err(|_| refused())?
+                        .interval(),
+                };
                 if interval < Duration::from_secs(60) {
                     return Err(refused());
                 }
@@ -469,7 +474,11 @@ impl Rehearsal {
         match restored {
             Ok(detail) => Outcome::Passed(detail),
             Err(error) => {
-                let text = one_line(&error.to_string());
+                // The refusal's own words, without the class prefix a log line wants.
+                let text = one_line(&match error {
+                    Error::Endpoint(detail) => detail,
+                    other => other.to_string(),
+                });
                 if out_of_room(&text) {
                     Outcome::NotRun(format!("the disk filled during the rehearsal ({text})"))
                 } else {
@@ -553,14 +562,18 @@ impl Rehearsal {
                      {took} ({detail} match what the backup recorded); the directory was removed"
                 ),
             ),
-            Outcome::Failed(what) => (
-                FAILED,
+            Outcome::Failed(what) => (FAILED, {
+                let mut chars = what.chars();
+                let what: String = chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default();
                 format!(
                     "FAILED {at}: {name} did not restore. {what}. Do not count on this \
                      archive: take a new backup now (Source {BACKUP} over the owner's socket) \
                      and read {STATUS} to see that its rehearsal passes"
-                ),
-            ),
+                )
+            }),
             Outcome::NotRun(reason) => (
                 NOT_RUN,
                 format!(
@@ -911,7 +924,7 @@ mod tests {
         assert_eq!(record.result, FAILED);
         assert!(
             record.sentence.starts_with(&format!(
-                "FAILED 2026-12-16T13:00:00Z: {name} did not restore. the archive's bytes \
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore. The archive's bytes \
                  changed after it was written: its sidecar recorded sha256 "
             )),
             "{}",
@@ -956,7 +969,7 @@ mod tests {
             .unwrap();
         assert_eq!(record.result, FAILED, "{}", record.sentence);
         assert!(
-            record.sentence.contains("expanding the archive"),
+            record.sentence.contains("Expanding the archive"),
             "{}",
             record.sentence
         );
