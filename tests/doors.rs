@@ -525,6 +525,7 @@ fn the_public_http_door_cannot_reach_the_backup_family() {
                 every: Some(Duration::from_secs(86_400)),
                 store_path: backups.path().join("nonexistent-store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
