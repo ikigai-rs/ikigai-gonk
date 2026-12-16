@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The workspace page tells a read-only session in plain words that saving workspaces needs write access (ledger #4769): "Saving workspaces needs write access. Ask the person who invited you to give you write access." The sentence is announced through the page's status region, and the page offers that session no Save control: a person invited only to read, or a writer whose grant became read-only (who still reads what they saved, ledger #4768), sees no Save. A read-only session's workspace saves through `/workspace-sink/…` (and a workspace region it cannot read) are refused (403) in those words, not with the capability sentence naming a `urn:cap:` token. The access log's line for such a refusal still names the scope the person lacked in `needs=` (`urn:cap:ui:workspace:write:person:{person}`). Writers are unchanged and still see Save.
+  - **Upgrade:** nothing persisted changes.
+
 - The release binary is signed and notarized (ledger #4983). From this release on, the `ikigai-gonk` binary attached to a `ledger-v*` release is signed with a Developer ID Application certificate under the hardened runtime, with a secure timestamp, and notarized by Apple, so a copy saved by a browser passes Gatekeeper (online, since a bare binary cannot carry a stapled ticket). `codesign -dv --verbose=2 ikigai-gonk` shows the Developer ID authority. The release workflow also takes `publish=false` on a manual run: a dry run that keeps the signed archive as a run artifact and touches no release.
   - **Upgrade:** nothing persisted changes. macOS asks once more for any Keychain item an unsigned or self-built `ikigai-gonk` was allowed to use, because a different signer is a different applicant; allow it again.
 

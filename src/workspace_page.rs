@@ -60,9 +60,10 @@
 use std::sync::Arc;
 
 use ikigai_core::{
-    ArgSpec, AsyncFnEndpoint, Capability, Description, EndpointSpace, Error, Exact, Fallback,
-    FnEndpoint, Invocation, InvokeFuture, Iri, Kernel, Level, Mount, ReprType, Representation,
-    Request, Resolution, Scope, Space, SpaceEntry, SpaceKind, Topology, UriTemplate, Verb,
+    ArgSpec, AsyncFnEndpoint, Capability, Denial, Description, EndpointSpace, Error, Exact,
+    Fallback, FnEndpoint, Invocation, InvokeFuture, Iri, Kernel, Level, Mount, ReprType,
+    Representation, Request, Resolution, Scope, Space, SpaceEntry, SpaceKind, Topology,
+    UriTemplate, Verb,
 };
 
 /// The family's name, as the shell's template names it.
@@ -549,9 +550,16 @@ fn refused_read_only(capability: &Capability, iri: &str) -> bool {
 }
 
 /// The refusal a read-only session gets for a save or a workspace it cannot read, as a fetch
-/// reads it: [`READ_ONLY_WORDS`] alone.
-fn read_only_refusal() -> Error {
-    Error::Denied(READ_ONLY_WORDS.to_string().into())
+/// reads it: [`READ_ONLY_WORDS`] alone. It carries the scope the person lacks, their own
+/// workspace write (`urn:cap:ui:workspace:write:person:{person}`), as `Error::lacking`, so the
+/// access log's `needs=` column names it (ledger #3830); a denial displays its message only,
+/// so the person never reads the `urn:cap:` token.
+fn read_only_refusal(capability: &Capability) -> Error {
+    let lacking = capability
+        .principal()
+        .map(|person| vec![format!("{}{person}", crate::workspace_store::WRITE)])
+        .unwrap_or_default();
+    Error::Denied(Denial::lacking(READ_ONLY_WORDS, lacking))
 }
 
 /// `html` with every form that posts to [`SINK_PATH`] taken out: what a reader is offered of a
@@ -659,7 +667,7 @@ fn region() -> AsyncFnEndpoint {
                 served_lens_argument(inv)?;
                 let iri = workspace_iri(inv, "iri")?;
                 if refused_read_only(inv.capability, iri) {
-                    return Err(read_only_refusal());
+                    return Err(read_only_refusal(inv.capability));
                 }
                 let face = ikigai_ui::workspace::page_screen(inv, iri)?;
                 let get = |name: String| {
@@ -768,7 +776,7 @@ fn sink() -> AsyncFnEndpoint {
                 // so a read-only session is refused here, in plain words, before the kernel's
                 // floor would refuse it naming the `urn:cap:` token (ledger #4769).
                 if read_only_session(inv.capability) {
-                    return Err(read_only_refusal());
+                    return Err(read_only_refusal(inv.capability));
                 }
                 let mut request = Request::new(
                     Verb::Sink,

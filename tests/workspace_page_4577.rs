@@ -5,7 +5,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -28,6 +28,8 @@ struct Gonk {
     kernel: Arc<Kernel>,
     /// The HTTP door, served for real on this address (the same kernel and capability).
     addr: std::net::SocketAddr,
+    /// The door's access lines, as the host's access log would write them (ledger #3830).
+    access: Arc<Mutex<Vec<String>>>,
 }
 
 fn gonk() -> Gonk {
@@ -68,7 +70,17 @@ fn gonk() -> Gonk {
         // The same store the pages bind, as the host does (ledger #4768).
         workspaces: face.workspaces.clone(),
     };
-    let kernel = Arc::new(doors::http_kernel(hub, web::space(face)));
+    let access = Arc::new(Mutex::new(Vec::new()));
+    let lines = Arc::clone(&access);
+    let log = ikigai_gonk::access::AccessLog::to(
+        ikigai_gonk::access::Door::Http,
+        Arc::new(move |line: &str| {
+            if line.contains(" log:Access ") {
+                lines.lock().unwrap().push(line.to_string())
+            }
+        }),
+    );
+    let kernel = Arc::new(doors::http_kernel_with(hub, web::space(face), Some(log)));
     {
         let (kernel, door) = (Arc::clone(&kernel), door.clone());
         std::thread::spawn(move || {
@@ -88,6 +100,7 @@ fn gonk() -> Gonk {
         layout,
         rp,
         door,
+        access,
     }
 }
 
@@ -1543,6 +1556,43 @@ fn a_read_only_session_is_told_in_plain_words_and_offered_no_save() {
         .unwrap()
         .has_saved(&carol)
         .unwrap());
+}
+
+/// ★ Ledger #4769, rework: the read-only refusal carries the scope the person lacks, so the
+/// access log's line for it names that scope in `needs=` (ledger #3830), while the person still
+/// reads the plain sentence alone, no `urn:cap:` token.
+#[test]
+fn a_read_only_refusal_names_its_scope_in_the_access_log_not_to_the_person() {
+    let g = gonk();
+    let (carol, at_carol) = reader(&g, "carol");
+    let ws = workspace(&carol);
+    let needs = format!(" needs=urn:cap:ui:workspace:write:person:{carol}");
+    let whole = String::from_utf8(atom("Carol's desk")).unwrap();
+    for (path, verb) in [
+        (format!("/workspace-region/resource/{ws}"), "source"),
+        (format!("/workspace-sink/resource/{ws}"), "sink"),
+    ] {
+        g.access.lock().unwrap().clear();
+        let (status, body) = if verb == "sink" {
+            post(&g, &path, &at_carol, true, JSON, &whole)
+        } else {
+            get(&g, &path, Some(&at_carol), true)
+        };
+        assert_eq!(status, 403, "{path}: {body}");
+        assert!(says_plainly(&body), "{path}: {body}");
+        assert!(
+            !body.contains("urn:cap:"),
+            "{path}: no capability token: {body}"
+        );
+        let lines = g.access.lock().unwrap().clone();
+        let line = lines
+            .iter()
+            .find(|line| {
+                line.contains(&format!(" verb={verb} outcome=denied ")) && line.contains(&ws)
+            })
+            .unwrap_or_else(|| panic!("{path}: no denied line in {lines:#?}"));
+        assert!(line.contains(&needs), "{path}: {line}");
+    }
 }
 
 /// ★ A writer downgraded to read-only keeps reading what they saved (ledger #4768): the page
