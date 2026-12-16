@@ -1,6 +1,6 @@
 # Feed faces from one graph, and publishing and reading on the Atmosphere
 
-Ledger item `default#5007`. A design spike: this note, with decisions for the owner. It builds
+Ledger #5007. A design spike: this note, with decisions for the owner. It builds
 nothing, publishes nothing and posts nothing, on atproto or anywhere else. Every public presence
 described below is a proposal that waits for a decision.
 
@@ -34,8 +34,12 @@ Atmosphere" beside RSS, and a reader that resolves a bare handle URI to a DID an
 | `ikigai-layers` 0.14.1 README, `src/feeds/{graph.rq,atom.xsl}` (crates.io) | 2026-12-16 | the feed layer, its `graph` and Atom faces |
 | `ikigai-name` 0.10.0 and `ikigai-secret` 0.6.0 READMEs (crates.io) | 2026-12-16 | where resolution and keys belong |
 
-Not read, so not relied on: the atproto rate-limit page (it redirected and returned an empty body),
-`plc.directory`'s limits and the did:plc specification, the `com.atproto.repo.*` XRPC reference
+| `https://docs.bsky.app/docs/rate-limits` (redirects to `https://bsky.network/docs/rate-limits`) | 2026-12-16 | write points, per-IP limits, blob size (section 7) |
+| `ikigai-secret` 0.6.0 source, `src/lib.rs`, `src/store.rs`, `README.md` (the registry copy) | 2026-12-16 | what the keystore can generate (section 4.4) |
+
+Not read, so not relied on: `https://docs.bsky.app/docs/advanced-guides/rate-limits` (a redirect that
+returned an empty body; the page above is the one that answered), the PDS project's own rate-limit
+settings, `plc.directory`'s limits and the did:plc specification, the `com.atproto.repo.*` XRPC reference
 (the write calls in section 4 are named from memory and must be checked before a build),
 granular OAuth scope syntax, and `theme.basic`/`authFull` sources.
 
@@ -67,11 +71,13 @@ entry (stored, host-stamped)
         └─ document    application/json (site.standard.document), one per entry
 ```
 
-Names, singular and type first, with the partition key last: a face is
-`urn:gonk:feed:{feed}:graph` with `as=` for the syntax (the layer's own shape, so no new verb),
-and the per-entry record is `urn:gonk:feed:{feed}:entry:{key}:document`, where `{key}` is the
-entry's key as ikigai-feed defines it (its IRI, else its link). The prefix `gonk` versus
-`layer` is Decision 1.
+Names are singular, type first, and every partition is a named key. A face is
+`urn:iki:gonk:feed:name:{feed}:graph` with `as=` for the syntax (the layer's own shape, so no new
+verb), and the per-entry record is `urn:iki:gonk:feed:name:{feed}:entry:key:{key}:document`,
+where `{key}` is the entry's key as ikigai-feed defines it (its IRI, else its link). gonk's prefix
+on main is `urn:iki:gonk:` (for example `urn:iki:gonk:feeds:join`, `urn:iki:gonk:page:feed`). The
+layer host's existing names (`urn:layer:{layer}:graph`, `{layer}:entry:...`) are its own and stay as
+they are; whether the new faces take gonk's names or the host's is Decision 1.
 
 Round trip is the test that proves "never three copies": `lift(rss(G))` and `lift(atom(G))`
 equal `G` on the preserved fields, with ikigai-feed itself as the checker. A mapping that
@@ -90,8 +96,8 @@ Graph to syntax (outbound):
 | `dc:identifier` / item IRI | `guid` | `id` | none; the record's own AT-URI is the id |
 | `dcterms:issued` | `pubDate` | `published` | `publishedAt` (**required**) |
 | `dcterms:modified` | `atom:updated` | `updated` | `updatedAt` |
-| `dc:subject` | `category` | `category` | `tags` |
-| `dc:creator` | `author`/`dc:creator` | `author` | `contributors` only when a DID is known (see 2.4) |
+| `dcterms:subject` | `category` | `category` | `tags` |
+| `dc:creator` (the host's attribution stamp) | `author`/`dc:creator` | `author` | `contributors` only when a DID is known (see 2.4) |
 | `dc:rights`, `iana:license` | `copyright` (channel), `atom:link rel=license` | `rights`, `link rel=license` | **no field** |
 | `enc:enclosure` | `enclosure` | `link rel=enclosure` | `coverImage` only for an `image/*` blob under 1 MB |
 | `dcterms:source`, `dcterms:relation` | `source` | `source`, `link` | `links` (open union, no members defined) |
@@ -106,6 +112,26 @@ What no direction can carry: reader counts (a feed layer deliberately has none),
 SKOS scheme beyond the term (RSS and `tags` flatten `skos:broader`; Atom keeps only the term
 and optional scheme IRI), and the host's sequence number (`ik:seq`), which is a cursor and
 not an identity.
+
+#### What the layer graph can fill today
+
+`graph.rq` (`ikigai-layers` 0.14.1) emits, per entry: `rdf:type rss:item`, `rss:title`,
+`content:encoded`, `dcterms:issued`, `dc:creator`, `dcterms:subject`, `dcterms:isPartOf` and
+`ik:seq`. It emits **no** `rss:link`, `rss:description`, `dcterms:modified`, enclosure,
+`dc:rights` or `iana:license`. So today:
+
+| Face field | Filled today? | How the required field is met |
+| --- | --- | --- |
+| RSS `title`, `category`, `pubDate`, `content:encoded` | yes | direct |
+| RSS `link` | no | the canonical page URL is computed from the feed's public base and the entry key; adding `rss:link` to the graph is build item 1's first step |
+| RSS `description` / Atom `summary` / document `description` | no | omitted (all optional); a prefix of the stripped body is a later, explicit choice |
+| Atom `id` (required) | yes, from the entry IRI | the entry IRI itself (`urn:layer:{layer}:entry:...`), which is stable and unique |
+| Atom `updated` (required) | no `dcterms:modified` | `dcterms:issued` until entries are editable; once an edit exists the graph must carry `dcterms:modified` (build item 1) |
+| Atom `author` (required unless the feed has one) | `dc:creator` is a principal | the publisher, per 2.4; the feed-level author is set once on the channel |
+| Document `title`, `publishedAt` (required) | yes | `rss:title`, `dcterms:issued`; an entry without a title is not published as a record |
+| Document `site` (required) | n/a | the publication's AT-URI, known after Decision 2 |
+| Document `path` (optional) | no `rss:link` | the link minus the publication `url`; omitted until `rss:link` exists |
+| License | no | channel-level `dc:rights` and `iana:license`, build item 3 |
 
 ### 2.4 Attribution and license
 
@@ -164,7 +190,7 @@ needs a web change on the public host as well as a repo write.
 | `path` | no | `rss:link` minus the base | |
 | `description` | no | `rss:description` | |
 | `textContent` | no | stripped `content:encoded` | no length limit stated |
-| `tags` | no | `dc:subject` | no `#`; 128 graphemes each |
+| `tags` | no | `dcterms:subject` | no `#`; 128 graphemes each |
 | `updatedAt` | no | `dcterms:modified` | |
 | `coverImage` | no | `enc:enclosure` image | blob upload |
 | `contributors` | no | `dcterms:creator` as a DID | **needs a vocabulary term** or an existing DC one (below) |
@@ -241,14 +267,37 @@ The scope: the narrowest that creates, updates and deletes our two collections. 
 publisher does not need. Granular repo scopes exist in the OAuth profile but I did not read
 their syntax; the build item verifies it.
 
-### 4.4 Keys and the keystore (a gap)
+### 4.4 Keys and the keystore
 
-`ikigai-secret` 0.6.0 stores any named bytes through its `Backend` trait, but
-`urn:secret:generate` mints only `ed25519` and `age`. atproto rotation keys are secp256k1
-or P-256, and the OAuth client key is ES256 (P-256). So storing is supported and generating is
-not: the build needs either P-256 and K-256 key types in ikigai-secret, or a one-off key made
-elsewhere and imported. Recommendation: add the key types to ikigai-secret (a bounded item),
-because an imported key leaves a copy.
+What `ikigai-secret` 0.6.0 does (source read 2026-12-16):
+
+- `urn:secret:generate` mints only `ed25519` and `age`; it cannot mint a P-256 or K-256 key
+  into a software store. Any named bytes can be **stored** through the `Backend` trait.
+- The `secure-enclave` store kind (macOS only; `STORE_KINDS` in `src/store.rs`) has a backend,
+  `SecureEnclaveBackend`, whose `generate_signing_key` mints a **non-extractable ES256 (P-256)**
+  key and returns its SPKI public key. The private half never leaves the chip; the store signs
+  on the caller's behalf (`sign`, ES256 in the 64-byte r||s form). It cannot be set from bytes.
+  (I read the published 0.6.0 source; I did not read an unreleased main.)
+
+What atproto needs, and where each key fits:
+
+| Key | Algorithm | Where it can live |
+| --- | --- | --- |
+| OAuth client key (`private_key_jwt`) | ES256 (P-256) | **Secure Enclave** on a macOS host: signing goes through the store, so the key cannot be copied off the host |
+| DPoP key for the session | ES256 (P-256) | **Secure Enclave** likewise; a DPoP proof is one ES256 signature per request, and the key binds the session to that machine |
+| Rotation key for `did:plc` | secp256k1 (K-256) or P-256 | **not** the Enclave: a recovery key must survive the host. K-256 in a software store (`age-file`), made once, backed up offline |
+| Any key on a non-macOS host | P-256 | software P-256 in `age-file` or `keychain` |
+
+Weighing an Enclave-held P-256 key. For: it is the strongest holder-binding available to us
+(no bytes to leak, which is what a DPoP-bound credential promises); sign-through already exists
+in the keystore, so no key bytes enter gonk's process. Against: the key dies with the machine,
+so a lost host means a new client key and a new one-time consent (acceptable: the account owner
+re-consents, and the rotation key, which is elsewhere, is unaffected); it does not exist on
+Linux hosts; Enclave signing is a call per request, which the DPoP rate (one per API request)
+tolerates. Recommendation: Enclave for the OAuth client and DPoP keys on macOS hosts; software P-256
+elsewhere; K-256 rotation key in software, offline backup. The gap in `ikigai-secret` is therefore
+narrower than "add P-256 and K-256": it is **K-256 generation and a software P-256 generation**,
+plus an exposed sign-through call for DPoP (build item 7).
 
 ### 4.5 Keeping records in step
 
@@ -262,7 +311,9 @@ The graph is the truth, the repo is a projection of it.
   Decision 4.
 - **Create and update** are one operation: write the record at its derived key. A change to the
   entry produces a different record body; an unchanged one produces the same body and is
-  skipped by comparing a hash of the body we last wrote, kept in the ledger beside the entry.
+  skipped by comparing a hash of the body we last wrote. That hash lives in the publisher state
+resource (`urn:iki:gonk:publisher:feed:name:{feed}:state`, section 8), not beside the entry: the
+entries belong to the layer host, and the state is what the publisher alone wrote.
 - **Delete.** An entry withdrawn from the feed deletes its record. Say plainly to the owner
   that deletion removes it from our repo, not from relays, archives, or anyone's copy.
 - **Reconcile.** A periodic and a startup diff: list our collection, compare with the
@@ -363,30 +414,73 @@ of N entries makes more than one write.
 | Jetstream, `collections=site.standard.document` and `dids=` the subscribed set | live; no per-publication requests | an unauthenticated live tail run by one operator; JSON events are not signed records; limits: 100 collections, 10,000 DIDs per subscription; at-least-once delivery |
 
 Recommendation: poll first (fewest moving parts, nothing is lost when a stream drops). Move to
-Jetstream when the subscribed set passes a threshold we measure. Treat each Jetstream event as
+Jetstream at the number given in section 10. Treat each Jetstream event as
 a hint and fetch the record by its AT-URI before lifting, since the event is not the signed
 record. Dedupe by AT-URI: delivery is at-least-once.
 
-Rate limits: **unknown to me**; the page returned nothing. A self-hosted PDS has its own
-(`PDS_RATE_LIMITS_ENABLED`), and relays throttle hosts whose account counts grow abnormally
-(not relevant to one account). Fix numbers only after reading the documented limits.
+### Rate limits (read 2026-12-16)
+
+Source: `https://docs.bsky.app/docs/rate-limits`, which redirects to
+`https://bsky.network/docs/rate-limits` ("Rate Limits | Bluesky Protocol Services"). The page
+says the limits "are likely to evolve over time", so a build reads response headers and does not
+hard-code these. It links no PDS settings page; the PDS project's own settings are unread.
+
+| Limit | Stated value | Applies to |
+| --- | --- | --- |
+| Content writes, per account (by DID) | 5,000 points per hour and 35,000 points per day | a hosted PDS |
+| Point cost | create 3, update 2, delete 1 | per record; `applyWrites` sums its record writes |
+| Page's own figure for creates | at most 1,666 records per hour, 11,666 per day | same |
+| All API requests | 3,000 per 5 minutes, per IP | a hosted PDS |
+| `createSession` | 30 per 5 minutes, 300 per day, per account | not used by OAuth sessions |
+| Blob upload | 52,428,800 bytes (50 MB) | page says this is separate from any application limit |
+| Relay, new PDS defaults | 50 events per second, 2,600 per hour, 21,000 per day; 100 accounts at most | self-hosted PDS, not relevant to one account |
+
+The page gives no maximum batch size for `applyWrites`, and states no separate limit for
+`listRecords` and `describeRepo` (only the 3,000 per 5 minutes per IP). One thing differs from
+what I expected: the daily budget (35,000 points) is seven times the hourly one, so an hourly
+ceiling is the binding limit for a backfill.
+
+What these numbers bound:
+
+- **Steady state.** One say changes one entry: one update (2 points), or a create (3). Even
+  100 entries changed in an hour cost 300 points, 6% of the hourly budget. The reconcile (4.5)
+  lists the collection (reads, not points) and writes only differences.
+- **Backfill of a whole archive.** N entries are N creates at 3 points: 5,000 / 3 = 1,666 per
+  hour, 11,666 per day. A 500-entry archive fits one hour; a 10,000-entry archive takes about
+  six hours. The publisher must pace itself to a **budget of, say, 60% of the hourly points**
+  (3,000 points, 1,000 creates per hour), so that routine edits and deletes never meet a 429, and
+  must stop and resume on a 429 or on the rate-limit headers, never retry in a loop.
+- **Reconcile reads.** One `listRecords` page per 100 records (a page size I have not
+  verified); for a 10,000-entry archive that is 100 requests, against 3,000 per 5 minutes per IP:
+  no concern, but the reconcile runs on startup and daily, not per say.
+- **Deletes** cost 1 point: withdrawing an entry is cheap; deleting a whole publication
+  (10,000 records) is 10,000 points, two hours of hourly budget.
+- **Blobs.** 50 MB per upload is far above the document face's 1 MB cover image rule (2.3); no
+  concern. We upload no blob in the first build.
+- **Inbound.** Reading is unauthenticated reads against each publication's own PDS, under that
+  server's limits, which I did not read; per-IP counts on our side are under 3,000 per
+  5 minutes only if the poll interval times the publication count stays below that (the poll
+  budget in section 10's Jetstream trigger).
 
 ## 8. Resource map
 
 | Resource | Kind | Reads | Cached on |
 | --- | --- | --- | --- |
-| `urn:gonk:feed:{feed}` | set (a feed's channel) | stored entries | the say thread |
-| `urn:gonk:feed:{feed}:entry:{key}` | atom (one entry) | the stored entry | the say thread |
-| `urn:gonk:feed:{feed}:graph` | composition (the graph form) | the set | the say thread |
+| `urn:iki:gonk:feed:name:{feed}` | set (a feed's channel) | stored entries | the say thread |
+| `urn:iki:gonk:feed:name:{feed}:entry:key:{key}` | atom (one entry) | the stored entry | the say thread |
+| `urn:iki:gonk:feed:name:{feed}:graph` | composition (the graph form) | the set | the say thread |
 | `...:graph as=application/rss+xml` / `application/atom+xml` | views | the graph | the graph |
-| `urn:gonk:feed:{feed}:entry:{key}:document` | view (a record body) | the graph's entry subgraph | the graph |
-| `urn:atproto:publication:{did}:{rkey}` | set (a followed publication) | handle resolution, repo read | a TTL, then re-resolved |
-| `urn:atproto:document:{did}:{rkey}` | atom (a followed document) | the data server | its CID |
-| `urn:atproto:reader:subscription:{reader}:{publication}` | atom, private | the reader's own store | none |
-| `urn:atproto:publisher:state:{feed}` | atom (what we last wrote, by hash) | the graph and the repo listing | the say thread |
+| `urn:iki:gonk:feed:name:{feed}:entry:key:{key}:document` | view (a record body) | the graph's entry subgraph | the graph |
+| `urn:atproto:publication:did:{did}:rkey:{rkey}` | set (a followed publication) | handle resolution, repo read | a TTL, then re-resolved |
+| `urn:atproto:document:did:{did}:rkey:{rkey}` | atom (a followed document) | the data server | its CID |
+| `urn:iki:gonk:subscription:reader:{reader}:publication:{publication}` | atom, private | the reader's own store | none |
+| `urn:iki:gonk:publisher:feed:name:{feed}:state` | atom (what we last wrote, by hash) | the graph and the repo listing | the say thread |
 
-The first four exist in some form in `ikigai-layers`; the rest are new. `gonk` versus `layer` and
-`atproto` versus a `urn:iki:` form are Decision 1.
+The first five exist in some form in `ikigai-layers` under its own `urn:layer:{layer}:` names; the
+rest are new. In every row a partition is a named key (`name`, `key`, `did`, `rkey`, `reader`,
+`publication`) and the type comes first. gonk's names use `urn:iki:gonk:`; the layer host's are
+its own. Whether the new faces take gonk's or the host's, and `urn:atproto:` versus a
+`urn:iki:` form for the protocol's own resources, is Decision 1.
 
 ## 9. Build items (each boundable)
 
@@ -406,31 +500,44 @@ Each lands as its own pull request with its own test.
    network in CI. Bound: reads only.
 6. **Local reader subscription** in the river, no atproto write. Test: subscribing causes no
    outbound request but the fetch of the publication.
-7. **P-256 and K-256 key types in `ikigai-secret`.** Test: a generated key signs and
-   verifies; the keystore holds only the private bytes.
+7. **K-256 and software P-256 in `ikigai-secret`**, and sign-through for DPoP. The Secure
+   Enclave already mints and signs ES256 on macOS (4.4), so this item is only K-256 generation
+   (rotation keys), P-256 generation for non-macOS hosts, and a way for the publisher to ask the
+   store to sign. Test: a generated key signs and verifies; the keystore holds only the private
+   bytes; on macOS an Enclave key signs without its bytes being readable.
 8. **Bench: one say to a feed of N entries**: counts recomputes and would-be writes. It fails
    above one write.
 9. **Publisher** (OAuth confidential client, DPoP, reconcile). Blocked on Decisions 2 and 3.
-   Test against a local PDS in a container, never a public one.
+   Prerequisites, checked before the build starts: (a) read the granular OAuth scope syntax and
+   confirm a scope that creates, updates and deletes only `site.standard.publication` and
+   `site.standard.document` (not `authFull`); (b) read the `com.atproto.repo.*` reference for
+   `putRecord`, `deleteRecord`, `applyWrites` and `listRecords`, and its batch limit; (c) item 7.
+   Paces to the point budget in section 7. Test against a local PDS in a container, never a
+   public one.
 10. **Opt-in public subscription writer** under the reader's own session. Blocked on Decision 5.
 
 ## 10. Deferrals, with triggers
 
-| Deferred | Trigger |
-| --- | --- |
-| Self-hosted PDS | a second publication, or the hosted operator's terms change |
-| Jetstream for reading | a measured subscribed set where polling cost passes what Decision 6 allows |
-| `content` (rich text) in documents | a published, stable content type that carries our entries' markup |
-| `coverImage` and `icon` blobs | a feed that carries images |
-| Recommend records | a reader asks, with the same opt-in as subscriptions |
-| A vocabulary term for a DID author | a second author who wants a public DID credit |
-| Granular OAuth scopes | when the exact syntax is read and confirmed |
+Each trigger is a check anyone can run; each has a date by which to look again, whether or not it
+has fired. Dates are 2027.
+
+| Deferred | Trigger (checkable) | Check by |
+| --- | --- | --- |
+| Self-hosted PDS | a second publication exists, or the hosted operator's published terms change (diff of the terms page) | 2027-06-30 |
+| Jetstream for reading | the poll count exceeds **2,000 requests per hour** (publications times polls per hour), (about 6% of the 36,000 per hour that 3,000 per 5 minutes allows, leaving room for the publisher's own calls), or the median fetch delay the readers see exceeds 15 minutes | 2027-03-31 |
+| `content` (rich text) in documents | a published, stable content type in the `site.standard` repository that carries markup | 2027-06-30 |
+| `coverImage` and `icon` blobs | a feed has at least one entry with an `image/*` enclosure | 2027-06-30 |
+| Recommend records | a reader asks, with the same opt-in as subscriptions | 2027-06-30 |
+| A vocabulary term for a DID author | a second author asks, in writing, for a public DID credit | 2027-06-30 |
+
+(Granular OAuth scopes were a deferral in an earlier draft; they are now a prerequisite of build
+item 9.)
 
 ## 11. Decisions for Brian
 
-1. **Names.** `urn:gonk:feed:...` or the layer host's own `urn:layer:{layer}:...` for the faces?
+1. **Names.** `urn:iki:gonk:feed:name:...` or the layer host's own `urn:layer:{layer}:...` for the faces?
    The faces belong in the layer host (it serves the public feeds); gonk is a client of them.
-   Recommendation: do 1 to 4 in `ikigai-layers` under its names, and use `urn:gonk:` only for
+   Recommendation: do 1 to 4 in `ikigai-layers` under its names, and use `urn:iki:gonk:` only for
    what gonk itself publishes.
 2. **Publish at all?** Create a public atproto presence for the release and feature feeds, or
    only build the faces and the reader? Recommendation: build 1 to 6 now; decide publishing
@@ -446,5 +553,8 @@ Each lands as its own pull request with its own test.
    per author.
 8. **Home of the read side.** A new `ikigai-atproto` (recommended) over ikigai-feed or
    ikigai-name.
-9. **Keys.** Add P-256 and K-256 to ikigai-secret (recommended) or import.
+9. **Keys.** Hold the OAuth client and DPoP keys (P-256) in the Secure Enclave on macOS hosts, with
+   software P-256 elsewhere and a software K-256 rotation key backed up offline (recommended), or
+   import all keys from elsewhere (leaves a copy). Accept that an Enclave key dies with its host,
+   costing a re-consent.
 10. **`showInDiscover`.** Publish the publication as discoverable or not.
