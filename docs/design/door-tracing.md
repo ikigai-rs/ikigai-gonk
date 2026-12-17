@@ -14,7 +14,10 @@ for totals either way.
 
 Checked on `main` at `0b760b5`, with the crate versions `Cargo.lock` pins, by reading their
 sources in the cargo registry: `ikigai-core` 0.5.8, `ikigai-log` 0.15.1, `ikigai-wire` 0.7.0,
-`ikigai-ipc` 0.7.0, `ikigai-quic` 0.7.0, `ikigai-web` 0.7.0 and `ikigai-store` 0.7.2.
+`ikigai-ipc` 0.7.0, `ikigai-quic` 0.7.0, `ikigai-web` 0.7.0 and `ikigai-store` 0.7.2. The
+OpenTelemetry crates were read the same way, at the versions in the registry: `opentelemetry`
+0.33.1, `opentelemetry_sdk` 0.33.1 and `opentelemetry-semantic-conventions` 0.33.1. None of them
+is a dependency of gonk today, and this document adds none.
 
 | Premise in the item | What main and the pinned crates say |
 |---|---|
@@ -43,9 +46,14 @@ Four more facts shape the design:
 
 Not checked:
 
-- **The cli's handling of `TRACEPARENT`.** The item says the 2026-09-17 filing is not built.
+- **The cli's handling of `TRACEPARENT`.** The item says ledger #385 is not built.
   `ikigai-cli` is not in this checkout, and the cargo registry holds only its `ikigai-wire`
-  crate, which has no W3C type.
+  crate, which has no W3C type. This design settles #385's 128-bit question as option B
+  (section 1).
+- **`opentelemetry-otlp`.** It is not in the local registry, so its retry policy, its feature
+  names and how its explicit settings rank against `OTEL_EXPORTER_OTLP_*` variables were not
+  read. Build step 3 confirms each one, and its tests pin the parts this design relies on
+  (section 5).
 - **Whether `ikigai-web` runs the kernel issue on the task that ran `CapFn`.** The HTTP plan
   (section 3) needs a seam from the edge to the access line. Which seam is cheapest depends on
   this, and the `ikigai-web` item settles it.
@@ -54,11 +62,12 @@ Not checked:
 
 ## 1. The id question
 
-Three options were named when the cli and core filing was made:
+Three options were named in ledger #385, the cli and core item for honoring `TRACEPARENT`. This
+design settles #385's 128-bit question as **option B**:
 
 | Option | What it means | Cost | Verdict |
 |---|---|---|---|
-| A. Widen `trace_id` to 128 bits | `TraceContext.trace_id: u128`, and parent ids to match | An incompatible change to wire v3/v9 layouts for every peer (Rust, ikigai-python, ikigai-deno). The internal tracer's ids would also have to become random to be W3C ids. | Rejected: a breaking wire change for something only the door's edge needs. |
+| A. Widen `trace_id` to 128 bits | `TraceContext.trace_id: u128`, and parent ids to match | An incompatible change to wire v3/v9 layouts for every peer (Rust, ikigai-python, ikigai-ts, ikigai-dotnet, ikigai-clojure). The internal tracer's ids would also have to become random to be W3C ids. | Rejected: a breaking wire change for something only the door's edge needs. |
 | **B. Carry the W3C ids alongside the internal ones** | A separate `W3cContext { trace_id: [u8; 16], parent_id: [u8; 8], sampled: bool }` travels beside, never inside, the internal `TraceContext`. The internal `u64` ids keep their meaning. | One new, optional value. On the wire it is an addition, negotiated by version (see below). No existing field changes. | **Recommended.** |
 | C. Keep `u64`, never join, record the W3C id as an attribute | The door writes the caller's trace id in its line, and an analyst joins later | No span appears in the operator's trace, which is the whole request. | Rejected as the end state. It is what option B gives a host with export off, and it is useful there. |
 
@@ -67,7 +76,10 @@ silently merge distinct traces.
 
 **What option B means in gonk.** The door parses an incoming context into a `W3cContext`
 (section 6). The door span gets a fresh **W3C span id**: 8 bytes from the OS random source,
-redrawn if all zero. It is not core's span counter. The door span's parent is the caller's
+redrawn if all zero. It is not core's span counter. It is drawn when the line is written, not by
+the OpenTelemetry SDK's `IdGenerator`, because the line carries `span=` even when export is off
+and in builds without the `otlp` feature (section 5), and the exported span must carry the same
+id as the line. The door span's parent is the caller's
 `parent_id`, and its trace id is the caller's `trace_id`, copied byte for byte. Core's internal
 `TraceEvent` spans are not exported by this design, and their `u64` ids never appear in OTLP.
 If they are exported later, each gets its own random W3C span id, kept in a map that lives for
@@ -76,7 +88,7 @@ one request. Core's counter is never reused as a W3C id.
 **What the cli and core do to match:**
 
 - **The cli** reads the `TRACEPARENT` environment variable, as the OpenTelemetry
-  environment-carrier convention and the 2026-09-17 filing say. It parses the value with the
+  environment-carrier convention and ledger #385 say. It parses the value with the
   same strict parser (section 6) and sends the `W3cContext` with the call. This is a carrier
   for a caller's context, not configuration, so it does not break the no-environment-variables
   rule for configuration (section 5). The cli's own internal trace, `--trace` with its `u64`
@@ -91,6 +103,24 @@ one request. Core's counter is never reused as a W3C id.
 - **ikigai-core** needs nothing for gonk's door span. Core's `u64` `TraceContext` stays what it
   is. (If core later wants its own spans in OTLP, that is its own item, under the rule above.)
 
+**Our parser, or OpenTelemetry's?** The standard has a Rust implementation:
+`opentelemetry_sdk`'s `TraceContextPropagator`, with `opentelemetry`'s `TraceId::from_hex` and
+`SpanId::from_hex`. Our rule is not to reimplement a standard, so this was weighed. It loses for
+this one job, for three reasons:
+
+| | `TraceContextPropagator` (0.33.1) | A parser in `ikigai-wire` |
+|---|---|---|
+| Where it must run | Every face that parses or sends a context: the cli, gonk, and the wire mirrors in ikigai-python, ikigai-ts, ikigai-dotnet and ikigai-clojure. A Rust crate serves only the first two. | The same type and rules in each face, pinned by shared vectors (below) |
+| Dependencies | `opentelemetry` and `opentelemetry_sdk` in `ikigai-wire`, which every Rust peer and the wasm builds depend on, for a 55-byte parse | None. `ikigai-wire` stays wasm-clean and dependency-light. |
+| Strictness | Lenient where section 6 must refuse. It trims whitespace. The ids go through `u128::from_str_radix` and `u64::from_str_radix` with no length check (`opentelemetry` `src/trace_context.rs:122` and `:183`), so a short id such as `00-1-1-01`, or one with a leading `+`, parses. For a version above `00`, it does not check the 55-character shape. It reads `tracestate`, which this design drops. Its `Extractor::get` returns one value, so a repeated header cannot be seen. (Read from `src/propagation/trace_context.rs:63–121`, not run.) | Exactly section 6, and nothing else |
+
+So the parser stays ours, in `ikigai-wire`, and is held to the standard by its test vectors, not
+by its code. The W3C vectors (valid, uppercase, short ids, `+` prefix, all-zero ids, version
+`ff`, a future version with a suffix, oversize, duplicates) are a **shared fixture file** in
+`ikigai-wire`'s `tests/vectors/`. Every face copies the file and pins it under
+`just vector-drift`, as faces already do for `ikigai-vocab`'s vectors. Where a value becomes an
+OpenTelemetry id (the exporter, section 5), it is converted from the parsed bytes with
+`TraceId::from_bytes` and `SpanId::from_bytes`, never parsed a second time.
 The hub's lean was "no wire format changes". Option B changes no existing wire format. It adds
 one negotiated variant, needed only for the socket and QUIC doors. The HTTP door needs no wire
 change at all, which is why the build plan does HTTP first. The other way to avoid the addition
@@ -110,8 +140,9 @@ transreption is a rendering of it into RDF. With export off, the line still carr
 so an operator can join at analysis time with nothing exported. That is option C of section 1,
 for free.
 
-**How the exporter reads.** It is in-process: `ikigai_log::AccessLog::record` hands the same
-`Entry` it just appended to a bounded export queue (section 5). The exporter does not tail or
+**How the exporter reads.** It is in-process: `ikigai_log::AccessLog::record` renders the same
+`Entry` it just appended into one span and hands it to the OpenTelemetry SDK's bounded batch
+processor (section 5). The exporter does not tail or
 re-parse the segment file, so a sealed or rotated segment never delays it. Because it lives in
 `ikigai-log`, any host writing door lines (the cli's door, a second host using gonk's identity
 library) gets the same spans from the same columns.
@@ -178,11 +209,18 @@ its answer, so the network part of the caller's client span is what is left outs
 server span is not an error. A token added to core later maps to `ERROR` until it is
 classified, so nothing is hidden by default.
 
-**Attributes**, each the rendering of one line column:
+**Attributes**, each the rendering of one line column. The mapping follows **OpenTelemetry
+semantic conventions 1.42.0**, the release `opentelemetry-semantic-conventions` 0.33.1 generates
+(its `SCHEMA_URL` is `https://opentelemetry.io/schemas/1.42.0`). The exporter sets that schema
+URL on its instrumentation scope and takes every name from the crate's constants, never from a
+string typed in ikigai code, so a rename shows up as a compile error on the crate upgrade. In
+1.42.0, `rpc.system.name`, `rpc.method`, `http.response.body.size` and `enduser.id` are still
+experimental (behind the crate's `semconv_experimental` feature). `error.type`,
+`network.protocol.name` and `service.*` are stable.
 
-| Attribute | From the line | Semantic convention |
+| Attribute | From the line | Semantic convention (1.42.0) |
 |---|---|---|
-| `rpc.system` = `ikigai` | constant | `rpc.system` (no registered value; a custom value is allowed) |
+| `rpc.system.name` = `ikigai` | constant | `rpc.system.name` (no registered value; a custom value is allowed). Not `rpc.system`, which 1.42.0 deprecates in its favor. |
 | `rpc.method` | `verb` | `rpc.method` |
 | `ikigai.door` | `door` (`http`, `socket`, `quic`) | none; for HTTP, `network.protocol.name` = `http` is also set |
 | `ikigai.resource` | subject, **folded** (below) | none. Not `url.full` or `url.path`: the subject is an IRI the route resolved to, not the URL that was sent. |
@@ -252,25 +290,62 @@ gonk key uses. No environment variables configure it. `OTEL_EXPORTER_OTLP_ENDPOI
 - **Joining in the line is not configured.** When the access log is on, a valid context from an
   authenticated caller is always written as `trace=`/`parent=` (with gonk's `span=`), whether or
   not anything is exported. It costs a few dozen bytes, and it is what makes the log joinable.
-- **Sampling is parent-based.** An incoming context with `sampled` = 0 is written on the line and
-  not exported. One with `sampled` = 1 is exported. A new root is exported at `gonk.trace.roots`.
-  The ratio decision is a hash of the new trace id, as OpenTelemetry's `TraceIdRatioBased` does,
-  so it is reproducible.
+  This changes the default record, so it is choice 14.
+- **Sampling is parent-based**, and the SDK decides it: `opentelemetry_sdk`'s
+  `Sampler::ParentBased` wrapping `Sampler::TraceIdRatioBased(gonk.trace.roots)`. An incoming
+  context with `sampled` = 0 is written on the line and not exported. One with `sampled` = 1 is
+  exported. A new root is exported as `TraceIdRatioBased` decides: it compares bits of the trace
+  id against a threshold set by the ratio (in 0.33.1, the low 63 bits of the id's last 8 bytes
+  against `ratio × 2^63`, `src/trace/sampler.rs:400`), so the same trace id always gets the same
+  decision.
 - **`protocol = "http/protobuf"` by default**, because it needs no gRPC stack and a collector's
   4318 port accepts it. `grpc` is listed because operators ask for it. The build may ship only
   `http/protobuf` at first and refuse `grpc` with a message, per the unknown-value rule.
 
+**Export uses the standard crates; only the rendering is ours.** Build step 3 does not write an
+exporter, a queue, a batcher or a retry loop. It uses:
+
+- **`opentelemetry_sdk`**: `BatchSpanProcessor` for the bounded queue and batching, and the
+  `ParentBased` and `TraceIdRatioBased` samplers above.
+- **`opentelemetry-otlp`**: its `http/protobuf` span exporter, with the timeout and retry it
+  provides.
+- **`opentelemetry-semantic-conventions`**: every attribute name in section 4.
+
+The ikigai code is two pieces. One is the **entry-to-span rendering**: it builds the SDK's
+`SpanData` from an `Entry`, with the trace id, parent id and span id from the line's columns, and
+explicit start and end times from `started` and `started + dur`. The other is the **resource
+fold** of section 4. The rendering hands the finished `SpanData` to
+`BatchSpanProcessor::on_end`. It does not start the span through an SDK `Tracer`, for two
+reasons. In 0.33.1, `SpanBuilder` has no field for a span id, so the SDK would draw an id that
+differs from the line's `span=`. And a span is built from a record that already exists, so
+nothing is timed twice. The sampler is called directly through `ShouldSample::should_sample`
+before the rendering, so a span that is not sampled is never built.
+
+**The `OTEL_*` variables cannot leak in.** In 0.33.1, `BatchConfigBuilder::default()` reads the
+`OTEL_BSP_*` variables (`src/trace/span_processor.rs:1088`). So the build sets every field
+explicitly from gonk's keys or from fixed values. Step 3's tests set each `OTEL_BSP_*` and
+`OTEL_EXPORTER_OTLP_*` variable and check that nothing changes.
+
 **When the collector is down, a request never fails or slows:**
 
-- Export runs on its own task. The door's only work is a non-blocking `try_send` of the finished
-  entry into a bounded queue of `gonk.trace.queue` spans. When the queue is full, the **new**
-  span is dropped (the older spans are closer to export) and a counter goes up.
-- The exporter sends batches (512 spans, or every 5 s). Each export has a 10 s timeout, followed
-  by exponential backoff capped at 60 s. A batch that fails is dropped after its retry, and
-  counted. Spans are never written to disk: the line is the durable record, and a span can be
-  rebuilt from it.
-- **Drops are counted and shown, not logged per drop.** The Dashboard's System tab
-  (`src/operator.rs`) shows `trace export: sent N, dropped M (queue full), failed K (collector unreachable since …)`.
+- The door's only work is the processor's `on_end`, which is a non-blocking `try_send` into a
+  bounded queue of `gonk.trace.queue` spans (`src/trace/span_processor.rs:818`). The processor
+  exports on its own thread. When the queue is full, the **new** span is dropped.
+- The other settings are the SDK's documented defaults, set explicitly: batches of 512, a
+  scheduled delay of 5 s, and an export timeout of 30 s (0.33.1's
+  `OTEL_BSP_*_DEFAULT` constants). Retry and backoff are `opentelemetry-otlp`'s. A batch that
+  still fails is dropped and counted. Spans are never written to disk: the line is the durable
+  record, and a span can be rebuilt from it.
+- **Drops are counted and shown, not logged per drop.** In 0.33.1 the processor's own drop count
+  is private (`dropped_spans_count`, `src/trace/span_processor.rs:494`). It is reported only
+  through the SDK's internal log, on the first drop and at shutdown. So `ikigai-log` counts at
+  its two edges. It counts the spans it hands to `on_end`, and it wraps the OTLP exporter in a
+  counting `SpanExporter` that sees each batch and whether the batch succeeded. Queue drops are
+  the spans handed over that never reached the exporter, less the ones still queued, at most
+  `gonk.trace.queue`. Step 3 also offers upstream a public drop counter. If one is accepted, it
+  replaces the subtraction.
+- The Dashboard's System tab (`src/operator.rs`) shows
+  `trace export: sent N, dropped M (queue full), failed K (collector unreachable since …)`.
   The first failure after a success writes one line to stderr, and recovery writes one more.
   The access log never gets a line about the exporter, which is not a door request.
 
@@ -285,7 +360,8 @@ An incoming `traceparent` is data the caller supplied. It can be wrong, hostile 
 - The version is 2 lowercase hex digits. `ff` is invalid. For `00` the value is exactly 55
   characters: `00-{32 hex}-{16 hex}-{2 hex}`. For a higher version, the first 55 characters
   must have that shape and be followed by nothing or by `-`, as the specification says.
-- Hex is **lowercase only**. An all-zero trace id or parent id is invalid. Of the flags, only
+- Hex is **lowercase only**, each field exactly its width (32, 16 and 2 digits), with no sign,
+  no surrounding whitespace and no other separator. An all-zero trace id or parent id is invalid. Of the flags, only
   bit 0 (`sampled`) is read. The other bits are ignored, never echoed.
 - More than one `traceparent` header is invalid.
 - **Any invalid value is treated as no context, never as an error.** The request is served
@@ -311,8 +387,9 @@ participant that does not propagate to discard it. The span's `trace_state` is e
 
 ## 7. Cost
 
-**Off (the default):** the same as today. With no `gonk.trace.endpoint`, there is no exporter
-task and no queue. The HTTP edge's only added work is one header lookup in a vector it already
+**Off (the default):** the same as today. With no `gonk.trace.endpoint`, there is no batch
+processor, no exporter thread and no queue. A build without `ikigai-log`'s `otlp` feature has
+none of the OpenTelemetry crates linked at all. The HTTP edge's only added work is one header lookup in a vector it already
 holds (`HttpRequest::header`), and only when the caller is authenticated. With no
 `traceparent`, that is one failed string compare per header. On the wire doors, a pre-v12 call
 carries nothing, and a v12 call with `None` costs one byte. The line gains no column when there
@@ -321,9 +398,9 @@ for the line itself (`src/access.rs`, at `struct Timed`). The item that builds t
 measurement and must show the off case inside its noise.
 
 **On, with context:** parsing a 55-byte value (under a microsecond), 8 random bytes for the span
-id, three more columns on the line (about 80 bytes), and a `try_send` of an entry the writer
-already built. Encoding to OTLP protobuf and the network happen on the exporter task, off the
-request path. The item's measurement also reports this case.
+id, three more columns on the line (about 80 bytes), the sampler's decision, and, for a sampled
+span, rendering one `SpanData` (a handful of attributes) and the processor's `try_send`. Encoding
+to OTLP protobuf and the network happen on the processor's own thread, off the request path. The item's measurement also reports this case.
 
 **What keeps the off case free:** the exporter exists only when configured, the context is parsed
 only when the header or field is present and the caller is authenticated, and no tracer is
@@ -357,12 +434,12 @@ In order. A step that needs a crate release before gonk can use it says so.
 
 | # | Repository | Item | Done means | Release first? |
 |---|---|---|---|---|
-| 1 | ikigai-wire (in ikigai-cli) | `W3cContext` and its strict parser (section 6), with no wire change yet | The type, `parse`/`format` with the W3C test vectors (valid, uppercase, all-zero ids, version `ff`, future version with suffix, oversize, duplicates), `cargo test` green | **Yes**, an ikigai-wire release |
+| 1 | ikigai-wire (in ikigai-cli) | `W3cContext` and its strict parser (section 6), with no wire change yet and no new dependency. The parser is ours, not `TraceContextPropagator`, for the reasons in section 1. | The type and `parse`/`format`. The W3C vectors (valid, uppercase, short ids, `+` prefix, whitespace, all-zero ids, version `ff`, future version with suffix, oversize, duplicates) live in a shared fixture file under `tests/vectors/`, which `just vector-drift` pins in every face. The crate still builds for wasm. `cargo test` is green. | **Yes**, an ikigai-wire release |
 | 2 | ikigai-log | Declare `trace`, `span`, `parent`, `budget`, `eval` in the vocabulary; `Access::trace(W3cContext, span)`, `Access::budget_ms`, `Access::eval_ms`; a round-trip test that the columns parse and transrept as `log:` properties | An older reader's behavior is unchanged (a test reads a new line with the old parser path); the never-written rules still hold | **Yes**, an ikigai-log release |
-| 3 | ikigai-log | An optional `otlp` feature: the bounded queue, the exporter task (`http/protobuf`), entry-to-span rendering (section 4's table), counters | Off when not configured (no task, no queue); a test with a stopped collector shows no request waits; drops counted; a span's attributes are a subset of its line's columns | **Yes**, an ikigai-log release |
+| 3 | ikigai-log | An optional `otlp` feature, **native only**: it and its dependencies sit under `cfg(not(target_family = "wasm"))`, so ikigai-log's wasm face is unchanged. It uses `opentelemetry_sdk` (`BatchSpanProcessor`; the `ParentBased` and `TraceIdRatioBased` samplers), `opentelemetry-otlp` (the `http/protobuf` exporter and its retry) and `opentelemetry-semantic-conventions` (attribute names, 1.42.0 or the release the pinned crate generates). The ikigai code is only the entry-to-span rendering (section 4's table, explicit start and end from the line), the resource fold's hook, and the counting exporter wrapper (section 5). The exporter's socket is ambient network access, so ikigai-log, an adopted connector under the ambient gate, marks it with an `// ambient: net:` exception comment. **API boundary:** gonk reads its own `gonk.trace.*` keys and passes them to ikigai-log as a struct (endpoint, protocol, roots ratio, queue size, principal flag). ikigai-log's `log.toml` and its `deny_unknown_fields` tables are untouched. | Off when not configured (no processor, no thread, no queue); a test with a stopped collector shows no request waits; drops counted; a span's attributes are a subset of its line's columns; setting every `OTEL_BSP_*` and `OTEL_EXPORTER_OTLP_*` variable changes nothing; the wasm build passes with the feature requested | **Yes**, an ikigai-log release |
 | 4 | ikigai-web | `EdgeConfig::around_fn`, or the cheapest seam that lets a host scope a per-request value from `HttpRequest` around the issue (and first confirms whether the issue runs on the edge's task) | A test where a host-scoped task-local set from a header is visible to an endpoint, and absent from the cache key | **Yes**, an ikigai-web release |
 | 5 | ikigai-gonk | HTTP door: parse `traceparent` for authenticated callers, write `trace=`/`span=`/`parent=` and `budget=`; `gonk.trace.*` keys; the resource fold with its route test; the counters on the Dashboard's System tab | Tests: valid, invalid, anonymous (ignored), cache hit rate unchanged with varying trace ids; `examples/access-cost.rs` re-measured, with off inside the noise | No (it consumes 1 to 4) |
-| 6 | ikigai-wire (in ikigai-cli) | Wire v12: the appended call variant carrying `IssueWith` plus `Option<W3cContext>`, and `for_peer` downgrade; ikigai-python and ikigai-deno mirrors | Encoding pinned by a byte test, as `IssueWith`'s is; a v11 peer is never sent it | **Yes**, an ikigai-wire release, then ikigai-ipc and ikigai-quic releases that hand the context to the host |
+| 6 | ikigai-wire (in ikigai-cli) | Wire v12: the appended call variant carrying `IssueWith` plus `Option<W3cContext>`, and `for_peer` downgrade. The mirrors in every face (ikigai-python, ikigai-ts, ikigai-dotnet, ikigai-clojure) take the `W3cContext` type and the shared vectors from step 1. Each may ship the v12 variant itself later: a face that stays below v12 is downgraded by `for_peer` and loses only the join. | Encoding pinned by a byte test, as `IssueWith`'s is; a v11 peer is never sent it | **Yes**, an ikigai-wire release, then ikigai-ipc and ikigai-quic releases that hand the context to the host |
 | 7 | ikigai-cli | Read `TRACEPARENT`, parse with 1, send with 6 | `TRACEPARENT=… iki get …` against gonk writes the caller's trace id on gonk's line | Yes, a cli release, for users |
 | 8 | ikigai-gonk | Socket and QUIC doors take the context from 6 | The same tests as 5, per door | No |
 | 9 | ikigai-store (optional) | An `eval` trace note beside `wait`; ikigai-log sums it like `WaitTally` | The `eval=` column and `ikigai.eval_ms` appear; until then they are absent, never derived | Yes, ikigai-store, then ikigai-log |
@@ -406,3 +483,12 @@ Each of these is a decision the owner should confirm or overturn:
     carrier for a caller's context, not as configuration.
 12. **`http/protobuf` is the first protocol.** `grpc` is refused until it is built.
 13. **The build order of section 9**, with HTTP (steps 1 to 5) first.
+14. **The default access line gains `trace=`, `span=` and `parent=` columns** whenever an
+    authenticated caller sends a valid context, even with export off and with no
+    `gonk.trace.*` key set (section 5). This changes the default record: it makes the log
+    joinable at analysis time for free, at a few dozen bytes per such line. The alternative is
+    to write the columns only when `gonk.trace.endpoint` is set.
+15. **Export is built on the OpenTelemetry crates** (`opentelemetry_sdk`, `opentelemetry-otlp`,
+    `opentelemetry-semantic-conventions`) in an `ikigai-log` feature that is native only, while
+    the `traceparent` parser stays our own in `ikigai-wire`, held to shared W3C vectors
+    (sections 1 and 5).
