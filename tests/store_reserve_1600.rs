@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use ikigai_core::Capability;
-use ikigai_gonk::budget::STORE_RESERVE;
+use ikigai_gonk::budget::{AGENT_LANE, STORE_RESERVE};
 use ikigai_gonk::grants::{grants_for, Authority};
 use ikigai_gonk::{identity, quic};
 
@@ -112,13 +112,36 @@ fn client_add_and_a_passkey_invite_refuse_the_reserve_and_write_nothing() {
 /// `Caller::of`), and `allows` is an EXACT match, so a grant of the store wildcard does not
 /// put its holder in the host class. If core ever makes `allows` match a held wildcard, this
 /// fails, and `grant_refusal` must then refuse the wildcards that would cover the reserve.
+///
+/// ★ The agent lane too (ledger #5072): a grant of a store wildcard is not a grant of
+/// `urn:cap:store:lane:name:agent`, nor of the lane family; and holding the lane is not
+/// holding the reserve, so no lane holder lands in the host class.
 #[test]
 fn no_store_wildcard_reaches_the_reserve() {
-    for wildcard in ["urn:cap:store:*", "urn:cap:*", "*"] {
+    for wildcard in [
+        "urn:cap:store:*",
+        "urn:cap:store:lane:*",
+        "urn:cap:store:lane:name:*",
+        "urn:cap:*",
+        "*",
+    ] {
         let held = Capability::scoped([wildcard]);
         assert!(
             !held.allows(STORE_RESERVE),
             "{wildcard} reaches the reserve"
         );
+        assert!(
+            !held.allows(AGENT_LANE),
+            "{wildcard} reaches the agent lane"
+        );
     }
+    let lane = Capability::scoped([AGENT_LANE]);
+    assert!(lane.allows(AGENT_LANE));
+    assert!(
+        !lane.allows(STORE_RESERVE),
+        "the agent lane reaches the host reserve"
+    );
+    // Not in the reserve's family, so `grant_refusal` admits it: a lane is a grant a host
+    // may write, and the reserve is not.
+    assert!(ikigai_gonk::budget::store_reserve_scopes(&[AGENT_LANE.to_string()]).is_empty());
 }

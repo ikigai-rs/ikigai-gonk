@@ -179,6 +179,48 @@ pub fn store_reserve_scopes(scopes: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// `urn:cap:store:lane:name:agent`: the grantable agent lane's token (ledger #5072, design
+/// note `docs/design/working-reserve.md`, option A). A host grants it to its working clients
+/// so their direct reads may use evaluation slots kept for them, before page reads fill the
+/// pool.
+///
+/// It is a PRIORITY, not an authority. No endpoint requires it and it reaches no resource.
+/// ⚠ **Inert on the store gonk pins** (`ikigai-store` 0.7.2): admission lives in the store,
+/// and the store has no lane class yet, so a holder is an ordinary named principal in the
+/// pool. The fence comes first, so that no grant written now can carry it on a page read
+/// later:
+///
+/// - **Stripped at the HTTP door** ([`without_agent_lane`], in `doors::http_scopes_for`) on
+///   every request, whatever `grants.json` says. Only the QUIC door and the owner's socket
+///   carry it.
+/// - **Never in the host class.** It is a sibling of [`STORE_RESERVE`], not in its family,
+///   and the store's host check is an exact match, so neither it nor a wildcard over it
+///   reaches the reserve (`tests/store_reserve_1600.rs`).
+/// - **Not on a script or plan run.** The script ceiling ([`crate::script::CEILING`]) holds
+///   the ledgers' reads only, so a run drops it: the lane is for direct reads.
+///
+/// ```
+/// assert_eq!(ikigai_gonk::budget::AGENT_LANE, "urn:cap:store:lane:name:agent");
+/// ```
+pub const AGENT_LANE: &str = "urn:cap:store:lane:name:agent";
+
+/// `scopes` without the agent lane's token ([`AGENT_LANE`]): what the HTTP door keeps of
+/// every scope list it computes. An exact match: no other scope is touched.
+///
+/// ```
+/// use ikigai_gonk::budget::{without_agent_lane, AGENT_LANE};
+/// let mut scopes = vec![
+///     "urn:cap:ledger:read:default".to_string(),
+///     AGENT_LANE.to_string(),
+///     "urn:cap:store:lane:name:agents".to_string(),
+/// ];
+/// without_agent_lane(&mut scopes);
+/// assert_eq!(scopes, ["urn:cap:ledger:read:default", "urn:cap:store:lane:name:agents"]);
+/// ```
+pub fn without_agent_lane(scopes: &mut Vec<String>) {
+    scopes.retain(|scope| scope != AGENT_LANE);
+}
+
 /// The marker an anonymous HTTP caller's capability carries.
 ///
 /// ```

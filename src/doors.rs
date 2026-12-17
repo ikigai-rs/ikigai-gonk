@@ -1337,6 +1337,11 @@ fn http_scopes_for(
     if door_page(door, request) == Page::ForeignNavigation {
         scopes = crate::admit::foreign_page_scopes(&scopes);
     }
+    // ★ Ledger #5072: the agent lane is for the clients a host grants it on the QUIC door and
+    // the owner's socket, never for a page read. A passkey grant that names it (a hand edit,
+    // an invite against an existing grant name) still reaches this door through the session's
+    // scopes, so the door drops it from every capability it computes, whatever the grant says.
+    crate::budget::without_agent_lane(&mut scopes);
     // ★ Ledger #964/#979: a caller with no live passkey session is ANONYMOUS, and its SPARQL
     // runs under the door's small time budget. Added LAST, after the foreign-page filter (an
     // allowlist that would drop it), so every anonymous capability this door computes carries
@@ -2148,6 +2153,79 @@ mod tests {
             UI_SERVED.into_iter().collect::<BTreeSet<_>>(),
         );
         assert_eq!(names.len(), UI_SERVED.len(), "one door per name: {names:?}");
+    }
+
+    /// ★ Ledger #5072: the agent lane's token never rides a request on the HTTP door. A
+    /// passkey grant that names it reaches the door through the session's scopes, and the
+    /// door's anonymous and public lists are dropped too, on our own page and on another
+    /// page's navigation alike. The same scopes off the door keep it (`Capability::scoped`).
+    #[test]
+    fn the_http_door_strips_the_agent_lane_from_every_capability() {
+        use crate::budget::AGENT_LANE;
+        use ikigai_core::Capability;
+
+        let lane = AGENT_LANE.to_string();
+        let read = "urn:cap:ledger:read:default".to_string();
+        let bind: std::net::SocketAddr = "127.0.0.1:1062".parse().unwrap();
+        let door = super::HttpDoor {
+            anonymous: vec![read.clone(), lane.clone()],
+            public: vec![lane.clone()],
+            bind,
+            passkeys: None,
+            anonymous_sparql_budget_ms: 1_000,
+            public_origin: None,
+            workspaces: None,
+        };
+        let granted = vec![read.clone(), lane.clone()];
+        assert!(Capability::scoped(granted.clone()).allows(AGENT_LANE));
+        let identity = crate::identity::Identity {
+            enrolled: crate::identity::Enrolled {
+                credential_id: "bGFwdG9w".to_string(),
+                person: "urn:iki:gonk:person:agent".to_string(),
+                rp_id: "localhost".to_string(),
+                grants: vec!["agent".to_string()],
+                label: "agent".to_string(),
+                public_key: "AAAA".to_string(),
+                sign_count: 0,
+            },
+            scopes: granted,
+            expires: u64::MAX,
+            write_expires: u64::MAX,
+            restore: Vec::new(),
+        };
+        let request = |site: &str, mode: &str| ikigai_web::HttpRequest {
+            method: "GET".to_string(),
+            headers: vec![
+                ("host".to_string(), "127.0.0.1:1062".to_string()),
+                ("sec-fetch-site".to_string(), site.to_string()),
+                ("sec-fetch-mode".to_string(), mode.to_string()),
+            ],
+            path: "/l/default".to_string(),
+            raw_target: "/l/default".to_string(),
+            query: Vec::new(),
+            body: Vec::new(),
+            peer: Some("127.0.0.1".parse().unwrap()),
+        };
+        for (site, mode) in [("same-origin", "navigate"), ("same-site", "navigate")] {
+            let request = request(site, mode);
+            for who in [Some(&identity), None] {
+                let scopes = super::http_scopes_for(&door, &request, who);
+                assert!(
+                    !scopes.iter().any(|s| s == AGENT_LANE),
+                    "{site} {} carries the lane: {scopes:?}",
+                    who.map_or("anonymous", |_| "signed in"),
+                );
+                assert!(!Capability::scoped(scopes.clone()).allows(AGENT_LANE));
+                assert!(
+                    scopes.iter().any(|s| s == super::HTTP_DOOR_MARKER),
+                    "{scopes:?}"
+                );
+            }
+        }
+        // The rest of the grant is untouched: only the lane goes.
+        let ours =
+            super::http_scopes_for(&door, &request("same-origin", "navigate"), Some(&identity));
+        assert!(ours.contains(&read), "{ours:?}");
     }
 
     /// ★ A GET of `/auth/session?content=<token>` is refused at the edge, and the access line
