@@ -2541,9 +2541,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-core"
-version = "0.5.8"
+version = "0.5.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df6b0864772c77003451ff3163009c1872eaf8530b99a97a42e06c47628457b9"
+checksum = "fe90ef1bd4653e765e1dadc3fe006acfae625df1ead0ea55ee1ab3656b491545"
 dependencies = [
  "async-trait",
  "blake3",
@@ -2552,6 +2552,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "oxiri",
  "oxrdf",
  "oxttl",
