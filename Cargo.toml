@@ -1684,3 +1684,7 @@ age = "0.13.0"
 [[bench]]
 name = "authz"
 harness = false
+
+[[bench]]
+name = "ledger_rev"
+harness = false
