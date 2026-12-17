@@ -107,6 +107,7 @@ pub mod schedule;
 pub mod script;
 pub mod secret;
 pub mod sensor;
+pub mod shadow;
 pub mod sparql;
 pub mod stack;
 pub mod system;
@@ -475,6 +476,42 @@ pub fn compose_serving_with_cache(
     lapse_labels: &std::collections::BTreeMap<String, String>,
     cache_policy: Option<Arc<dyn ikigai_core::cache::CachePolicy>>,
 ) -> (Kernel, Arc<dyn Space>) {
+    compose_serving_with_shadow(
+        store,
+        browse,
+        mounted,
+        trigger,
+        backups,
+        scripts,
+        nl,
+        views,
+        lifecycles,
+        lapse_labels,
+        cache_policy,
+        false,
+    )
+}
+
+/// [`compose_serving_with_cache`], with core's consulted-prefix shadow on in the hub when
+/// `prefix_shadow` is true (`gonk.kernel.prefix_shadow`, ledger #4986, [`crate::shadow`]): the
+/// kernel every door issues into, built with `Kernel::with_prefix_shadow(true)` before it serves
+/// anything, the verdict adoption below included. `false` builds exactly the hub
+/// [`compose_serving_with_cache`] builds. A measurement only: no lookup, store or answer changes.
+#[allow(clippy::too_many_arguments)] // `compose_serving_with_cache`'s, plus the shadow switch.
+pub fn compose_serving_with_shadow(
+    store: DurableStore,
+    browse: Option<Arc<crate::browse::CachedReads>>,
+    mounted: Vec<Arc<dyn Space>>,
+    trigger: Vec<Arc<dyn Space>>,
+    backups: Option<crate::backup::Backups>,
+    scripts: Option<&crate::script::Scripts>,
+    nl: Option<&crate::nl::Nl>,
+    views: Option<&crate::views::Views>,
+    lifecycles: ikigai_ledger::lifecycle::Lifecycles,
+    lapse_labels: &std::collections::BTreeMap<String, String>,
+    cache_policy: Option<Arc<dyn ikigai_core::cache::CachePolicy>>,
+    prefix_shadow: bool,
+) -> (Kernel, Arc<dyn Space>) {
     // ★ Bounded before anything parses caller SPARQL (ledger #915): a query nested or chained
     // deep enough overflows the parser's or the evaluator's stack, and that ABORTS the
     // process. In the hub, so it holds for every door: nesting at every depth, length for a
@@ -599,6 +636,8 @@ pub fn compose_serving_with_cache(
         Some(policy) => kernel.with_cache_policy(policy),
         None => kernel,
     });
+    // `false` leaves the kernel exactly as core builds it by default: no shadow table at all.
+    let kernel = kernel.with_prefix_shadow(prefix_shadow);
     // ★ The judge's verdict words, adopted from the browse family this hub composes (ledger
     // #702 item 1): the Queue orders, folds and hides by them, and spells none of them. An
     // error here is not swallowed so much as deferred — `main` adopts again at start and

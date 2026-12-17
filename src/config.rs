@@ -9,6 +9,8 @@
 //! ```toml
 //! # gonk.store.max_scoped_copy_quads = 1000000  # scoped updates; default 250000; see README cost
 //! # gonk.store.text_index = false       # no word index for ledger search (ON by default)
+//! # gonk.kernel.prefix_shadow = true    # count what a consulted-prefix cache key would share
+//!                                       # (OFF by default; changes no answer; src/shadow.rs)
 //! # the HTTP door (loopback only; this IS the default)
 //! gonk.bind = "127.0.0.1:1062"
 //! # gonk.port = 1062                    # shorthand for gonk.bind = "127.0.0.1:<port>"
@@ -151,8 +153,9 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 82] = [
+const KEYS: [&str; 83] = [
     CACHE_POLICY_KEY,
+    crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
     CACHE_BYTES_KEY,
     CACHE_PROTECTED_KEY,
@@ -906,6 +909,9 @@ pub struct Settings {
     /// which `items sort=relevance` needs (`gonk.store.text_index`, on unless a line says
     /// `false`) — see [`crate::text_index`].
     pub text_index: bool,
+    /// Whether the hub runs core's consulted-prefix shadow (`gonk.kernel.prefix_shadow`, off
+    /// unless a line says `true`, ledger #4986) — see [`crate::shadow`].
+    pub prefix_shadow: bool,
     /// The HTTP door's address. Always loopback — see [`refuse_non_loopback`].
     pub http: SocketAddr,
     /// The public listener behind a TLS proxy (`gonk.http.public_origin` and
@@ -2684,6 +2690,7 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
         max_scoped_copy_quads: max_scoped_copy_quads(text)?,
         store_time_budget: store_time_budget(text)?,
         text_index: text_index(text)?,
+        prefix_shadow: prefix_shadow(text)?,
         http,
         public_http,
         socket,
@@ -2879,6 +2886,26 @@ fn cache_policy(text: &str) -> Result<Option<HubCachePolicy>, String> {
                 format!("{sources}: {message}")
             }
         })
+}
+
+/// `gonk.kernel.prefix_shadow`: `false` (also no line) or `true`, once (ledger #4986). Anything
+/// else stops the start, as `gonk.store.text_index` does: a misspelled `true` that left the shadow
+/// off would read as a measurement of zero.
+fn prefix_shadow(text: &str) -> Result<bool, String> {
+    let key = crate::shadow::KEY;
+    match values_for(text, key).as_slice() {
+        [] => Ok(false),
+        [value] if value == "false" => Ok(false),
+        [value] if value == "true" => Ok(true),
+        [value] => Err(format!(
+            "{key} = `{value}` is neither `true` nor `false`; leave it out to keep the \
+             consulted-prefix shadow off."
+        )),
+        lines => Err(format!(
+            "{key} is given {} times; say once whether the hub runs the consulted-prefix shadow.",
+            lines.len()
+        )),
+    }
 }
 
 /// The key that turns the store's word index of the ledgers off (ledger #4130).
@@ -4170,6 +4197,34 @@ mod tests {
         }
         let error =
             read("gonk.store.text_index = true\ngonk.store.text_index = false\n").unwrap_err();
+        assert!(error.contains("given 2 times"), "{error}");
+    }
+
+    #[test]
+    fn prefix_shadow_is_off_by_default_and_a_malformed_line_fails_the_start() {
+        let read = |text: &str| settings(&Flags::default(), text, &homes());
+        assert!(!read("").unwrap().prefix_shadow);
+        assert!(
+            !read("gonk.kernel.prefix_shadow = false\n")
+                .unwrap()
+                .prefix_shadow
+        );
+        assert!(
+            read("gonk.kernel.prefix_shadow = true\n")
+                .unwrap()
+                .prefix_shadow
+        );
+        assert!(
+            read("gonk.kernel.prefix_shadow = \"true\"\n")
+                .unwrap()
+                .prefix_shadow
+        );
+        for value in ["yes", "1", "\"\"", "True", "on"] {
+            let error = read(&format!("gonk.kernel.prefix_shadow = {value}\n")).unwrap_err();
+            assert!(error.contains("is neither `true` nor `false`"), "{error}");
+        }
+        let error = read("gonk.kernel.prefix_shadow = true\ngonk.kernel.prefix_shadow = true\n")
+            .unwrap_err();
         assert!(error.contains("given 2 times"), "{error}");
     }
 

@@ -13,7 +13,7 @@ use ikigai_gonk::grants::{self, Authority};
 use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::watch::Watched;
 use ikigai_gonk::{
-    access, browse, compose_serving_with_cache, doors, layer, mount, queue, quic, roots, trigger,
+    access, browse, compose_serving_with_shadow, doors, layer, mount, queue, quic, roots, trigger,
     verdict, watch, web,
 };
 // ★ No `SharerWrites` here any more, and that absence is the shape of ledger #282's fix: the
@@ -718,6 +718,10 @@ fn serve(flags: &config::Flags) -> ! {
         jobs.clone(),
     );
     trigger_spaces.push(Arc::new(system.space()));
+    // ★ The hub's consulted-prefix shadow, as a resource (ledger #4986, `shadow`): bound always,
+    // so it can say the shadow is off; the switch is `gonk.kernel.prefix_shadow`.
+    let shadow = ikigai_gonk::shadow::Shadow::new();
+    trigger_spaces.push(Arc::new(shadow.space()));
     // ★ What an upgraded install still needs (ledger #4369, `upgrade`): planned read-only once
     // the hub exists, one line per plan that found something, and kept at its status.
     let upgrade = ikigai_gonk::upgrade::Upgrade::new(
@@ -762,7 +766,7 @@ fn serve(flags: &config::Flags) -> ! {
     // from the declaration graph whenever its own Sink writes it.
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(
-        compose_serving_with_cache(
+        compose_serving_with_shadow(
             store,
             browse_space,
             mounted,
@@ -782,9 +786,14 @@ fn serve(flags: &config::Flags) -> ! {
                 .cache_policy
                 .as_ref()
                 .map(|policy| Arc::clone(&policy.0)),
+            settings.prefix_shadow,
         )
         .0,
     );
+    shadow.attach(&hub);
+    if settings.prefix_shadow {
+        eprintln!("{}", ikigai_gonk::shadow::banner_line());
+    }
     scripts.attach(&hub);
     schedules
         .start(&hub)

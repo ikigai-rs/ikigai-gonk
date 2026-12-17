@@ -30,7 +30,11 @@
 //!
 //! ⚠ **The readouts are a human face, parsed here**, because core offers no other for
 //! `urn:kernel:uncached`. The tests read them from a real kernel, so a change of grammar goes red.
-//! core counts no hits and misses, and the tab says that rather than showing a zero.
+//! Hits and misses are core's counts (its `hits` and `misses` lines, since ikigai-core 0.5.10); a
+//! kernel whose readout has none, the tab says so rather than showing a zero. The other counter
+//! lines core may print (`overlapping misses`, `leaf`, `prefix shadow`) carry no names and are
+//! known, so they are not counted as unread; the prefix shadow has its own resource
+//! (`urn:iki:gonk:kernel:shadow:prefix`, [`crate::shadow`]).
 //!
 //! ★ **Ledger text is data.** A worker's line and an item's title go through `html_text` like every
 //! other title on these pages, and a line is drawn as text, with no link made from it.
@@ -275,6 +279,10 @@ pub struct CacheReadout {
     pub max_size: String,
     pub policy: String,
     pub evictions: u64,
+    /// Core's `hits` count, when the readout has one.
+    pub hits: Option<String>,
+    /// Core's `misses` line, by kind (`never 3, expired 0, …`), when the readout has one.
+    pub misses: Option<String>,
     pub rows: Vec<CacheEntry>,
     /// Lines that were not understood: counted, and never printed.
     pub unread: usize,
@@ -316,6 +324,15 @@ pub fn parse_cache(text: &str) -> CacheReadout {
             out.policy = rest.trim().to_string();
         } else if let Some(rest) = body.strip_prefix("evictions  ") {
             out.evictions = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = body.strip_prefix("hits  ") {
+            out.hits = Some(rest.trim().to_string());
+        } else if let Some(rest) = body.strip_prefix("misses  ") {
+            out.misses = Some(rest.trim().to_string());
+        } else if ["overlapping misses  ", "leaf  ", "prefix shadow  "]
+            .iter()
+            .any(|counter| body.starts_with(counter))
+        {
+            // Known counters with no names in them, not drawn on this tab.
         } else {
             let cells: Vec<&str> = body
                 .split("  ")
@@ -440,7 +457,14 @@ fn entries_html(readout: &CacheReadout) -> String {
             format!("{} of at most {}", readout.size, readout.max_size),
         ),
         ("Evictions", readout.evictions.to_string()),
-        ("Hits and misses", "not counted by this kernel".to_string()),
+        (
+            "Hits and misses",
+            match (&readout.hits, &readout.misses) {
+                (Some(hits), Some(misses)) => format!("{hits} hits. Misses: {misses}."),
+                (Some(hits), None) => format!("{hits} hits"),
+                _ => "not counted by this kernel".to_string(),
+            },
+        ),
     ]);
     out.push_str(
         "<p class=\"note\">A stale entry stays until a read replaces it, so some are normal \
@@ -1264,11 +1288,18 @@ mod tests {
     #[test]
     fn a_line_of_a_readout_that_does_not_parse_is_counted_and_not_kept() {
         let text = "cache\n  entries  1 / 9 (1 stale)\n  size     5 B / 64.0 MiB\n  \
-                    policy   lru\n  evictions  3\n  SECRET unparsable\n  urn:a?x=1  cut      \
+                    policy   lru\n  evictions  3\n  hits  12\n  misses  never 3, expired 0, cut \
+                    1, evicted 0, unusable 0\n  overlapping misses  not counted\n  prefix shadow  \
+                    kept 4, exact 0\n  SECRET unparsable\n  urn:a?x=1  cut      \
                     text/plain                    5 B  1 thread    root\nfailures (…)\n  entries  0\n";
         let out = parse_cache(text);
         assert_eq!((out.entries, out.max_entries, out.stale), (1, 9, 1));
         assert_eq!(out.evictions, 3);
+        assert_eq!(out.hits.as_deref(), Some("12"));
+        assert_eq!(
+            out.misses.as_deref(),
+            Some("never 3, expired 0, cut 1, evicted 0, unusable 0")
+        );
         assert_eq!(out.size, "5 B");
         assert_eq!(out.policy, "lru");
         assert_eq!(out.unread, 1);

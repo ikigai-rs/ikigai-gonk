@@ -4926,6 +4926,53 @@ to edit. The Dashboard's **Cache** tab, for a signed-in viewer with
 `urn:cap:kernel:inspect`, shows the policy in use and both bounds. These settings
 change only the hub's in-memory cache, not the store or any persisted data.
 
+### Measure the hub's consulted-prefix shadow
+
+Core can record, for every answer a kernel keeps, the prefix of its resolution chain the answer
+was a function of, and count how often a cache key on that prefix would have shared one entry
+between two chains (the consulted-prefix shadow, ledger #4984; the design is ikigai-core
+`docs/design/consulted-prefix-key.md`). To turn it on in the hub, put this line in the config
+home's `config.toml` and restart gonk:
+
+```toml
+gonk.kernel.prefix_shadow = true
+```
+
+- **What it does.** The hub, the one kernel every door issues into, is built with core's
+  `Kernel::with_prefix_shadow(true)`, and gonk prints one line saying so at startup. The door
+  kernels store nothing, so they have nothing to count. Off, the default, the hub is built
+  exactly as before. Any value but `true` or `false`, or the line given twice, stops startup.
+- **It changes no answer.** It is a measurement beside the real cache key: no lookup, store or
+  answer changes. `tests/prefix_shadow_4986.rs` pins that the same reads answer the same bytes
+  with it on and off.
+- **What it costs.** A table of at most 65,536 whole-chain keys, held for the life of the
+  process, plus a lock taken each time the hub keeps an answer. When the table is full, a newly
+  kept answer is counted in `untracked` and nothing more.
+- **How to read it.** `Source urn:iki:gonk:kernel:shadow:prefix` (live, never cached) needs
+  `urn:cap:gonk:system:read`, the token of the Dashboard's System tab. Its default face is
+  labeled text; `as=application/json` gives the same fields. With the switch off it says so,
+  and that is not an error. The fields are core's `PrefixShadowCounts`:
+  - `kept`: answers the hub kept and recorded since it was built;
+  - `exact`: of those, the ones that needed their whole chain (a miss on the way, a `Meta`, a
+    selection);
+  - `shared`: kept answers whose prefix key was already recorded under a different whole-chain
+    key, the answers a consulted-prefix key would have shared;
+  - `consulted_members` and `chain_members`: the members each answer was a function of (`R`)
+    and each chain's length, summed;
+  - `whole_keys` and `prefix_keys`: the distinct keys of each kind;
+  - `untracked`: what did not fit the table.
+
+  It adds shared per kept answer, the mean `R` (`consulted_members / kept`), the mean chain
+  length (`chain_members / kept`) and the time since the hub was built. The same counts appear
+  as a `prefix shadow` line on `urn:kernel:cache`.
+
+⚠ **Expect `shared` to stay 0 in gonk today.** A share needs one request issued in two
+different chains whose consulted prefix agrees. Every door forwards a request to the hub with
+the hub's own default chain (`doors::Forward` calls `issue`, `issue_traced`, `issue_body` or
+`issue_body_with`), nothing inside the hub injects a corridor, enters a level or confines, and
+the leaf key is off. So every kept answer has a chain of one member, the hub's root, and `R`
+equals the chain length. A nonzero count would mean a host has begun to issue in scopes.
+
 ### Raw store reads
 
 A store read token has the same two meanings a write token has (next section). `ikigai-ledger`
@@ -5490,6 +5537,8 @@ gonk.backup.every = "24h"
 # gonk.review.judge = "urn:llm:coder-next:ask"  # the judge; the Queue orders by its verdict
 # gonk.log.access = false             # no door lines in the log segment (ON by default)
 # gonk.store.text_index = false       # no word index for ledger search (ON by default; see below)
+# gonk.kernel.prefix_shadow = true    # count what a consulted-prefix cache key would share (OFF
+                                      # by default; changes no answer; "Measure the hub's ...")
 # gonk.http.anonymous_sparql_budget_ms = 1000  # an anonymous caller's SPARQL time budget, 1..5000
 # gonk.http.session_max_hours = 12   # a passkey session ends this long after its sign-in, 1..720;
                                       # its write lapses after 12 h whatever this says, reads go on

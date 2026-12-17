@@ -109,7 +109,10 @@ path = "src/main.rs"
 # graph links ONE core. `Error::Denied` now carries a `Denial` (built with `.into()` from a
 # string; a re-worded refusal keeps its scopes through `Denial::reworded`). `"0.4.2"` is `<0.5.0`.
 # The core 0.5 cascade: 0.5.7 = clean reuse on by default (ledger #4677).
-ikigai-core = { version = "0.5.7", features = ["declare"] }
+# 0.5.15: the consulted-prefix shadow (ledger #4984), `Kernel::with_prefix_shadow` and
+# `prefix_shadow_counts`, which `gonk.kernel.prefix_shadow` turns on (ledger #4986,
+# `crate::shadow`). The lock carries 0.5.17. `"0.5.15"` is `<0.6.0`.
+ikigai-core = { version = "0.5.15", features = ["declare"] }
 # The Meta renderer, and in a server that is not a formatting choice: a mounting client
 # reads every contract through the JSON Meta face (0.1.47+), and without it named
 # arguments are silently dropped across the mount. 0.1.69 rather than 0.1.47 because

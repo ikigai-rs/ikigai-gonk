@@ -502,7 +502,8 @@ fn the_cache_tab_reads_the_hubs_cache_and_names_entries() {
     assert!(part.contains("urn:iki:ledger:default:counts"), "{part}");
     assert!(part.contains(">live<"), "{part}");
     assert!(part.contains("Hits and misses"), "{part}");
-    assert!(part.contains("not counted by this kernel"), "{part}");
+    // Core's counts (ikigai-core 0.5.10 and later), read rather than shown as unknown.
+    assert!(part.contains(" hits. Misses: never "), "{part}");
     assert!(!part.contains("could not be read"), "{part}");
     assert!(!part.contains("Entries</dt><dd>0 of"), "{part}");
     let (entries, table) = (
