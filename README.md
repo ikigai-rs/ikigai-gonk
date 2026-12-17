@@ -5578,6 +5578,14 @@ Omitted keys keep the store's defaults, calculated against any cap or reserve
 you set. gonk refuses to start if an explicit value would be clamped. The
 Dashboard's operator-only System tab shows the effective values under Store.
 
+`urn:cap:store:lane:name:agent` is the agent lane's token (ledger #5072). A grant
+in `grants.json` may name it, but it has no effect yet: the lane's own slots,
+and the `gonk.store.agent_lane` key that sizes them, wait for an `ikigai-store`
+release. The HTTP door already removes the token from every request, so only
+clients on the QUIC door or the local socket will be able to use the lane,
+whatever their grant says. Script and plan runs never carry it. A downgrade is
+safe: an older gonk reads the token as a scope that grants nothing.
+
 `gonk.store.max_scoped_copy_quads` sets the store's scoped-update copy bound at boot,
 before its spaces are composed. Omit it to keep the store default of 250,000 quads;
 set it once to a positive whole number of quads, then restart:
