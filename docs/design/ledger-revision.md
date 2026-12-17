@@ -55,7 +55,7 @@ run once on 2026-12-09 while nothing else was building.
 
 The 4,500-row is a separate run (`GONK_REV_SIZES=100 GONK_REV_INDEX_ITEMS=4500`, 90,000 items,
 `benches/results/ledger_rev-4822-index4500.csv`). It confirms the per-ledger formula: one
-ledger's miss (182 ms, a little above the 140 ms interpolated for `/l/{L}/rev` alone) plus 19
+ledger's miss (182 ms, about 30 percent above the 140 ms interpolated for `/l/{L}/rev` alone) plus 19
 warm ledgers, with 8 store requests.
 
 Warm rows: 50 samples, with 0 store requests in every one. Cold rows: 7 samples. A 4,500-item
@@ -114,7 +114,8 @@ store-wide `update`/`load` threads (a store-wide cut moves every counter).
   this option is wrong.
 - **What it misses:** a cut gonk's listener does not hear, if the listener falls behind or is
   dropped. The listener must move every counter if it drops events (a lag is "everything
-  changed").
+  changed"). This note did not verify whether `Kernel::listen` can lag or drop events; the
+  build item covers it, and if it can, a lag moves every counter.
 
 ### B. A counter stored in the ledger's graph, moved inside every write's own update
 
@@ -190,13 +191,20 @@ The door relays hub cuts as server-sent events, and the page stops polling.
 | warm poll | ~0 (map read) | ~0 (cache hit) | miss every poll | no poll |
 | cold poll | ~0 | one 1-triple read | ≈ today's cold row | no poll |
 | cost per write | an increment | one more triple in the write | none | a relayed event |
-| moves on every write | yes (every cut) | only writes through ikigai-ledger | only `modified`-stamping writes | yes (every cut) |
-| moves only on a write | yes (and once on a store-wide load) | yes | yes | yes |
+| moves on every write | every cut of the ledger graph's thread¹ | only writes through ikigai-ledger | only `modified`-stamping writes | as A¹ |
+| moves only on a write | no² | yes | yes | no, as A² |
 | restart | reads as a change | same number (correct) | correct | reconnect |
 | restore | reads as a change | may go backward | correct | reconnect |
 | second process on the store | no | yes | yes | no |
 | persisted change | none | a new triple per ledger | none | none |
 | lands in | gonk | ikigai-ledger and gonk | ikigai-ledger and gonk | gonk, ikigai-web, ikigai-ui |
+
+¹ Except session summaries, which go to the `{name}:session` graph and do not move it. Option D
+hangs from the same cuts as option A (above), so it shares this exception.
+
+² It also moves on a refused or failed write (ledger #1105), on a no-op keyed-append race, and
+once for every ledger on a store-wide `update` or `load`. All err toward "changed". Option D
+relays the same cuts, so the same holds for it.
 
 ## 3. The token's shape, and who reads it
 
