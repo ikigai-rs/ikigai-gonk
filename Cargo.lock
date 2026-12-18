@@ -2635,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "ikigai-gonk"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "age 0.13.0",
  "async-trait",
@@ -3058,9 +3058,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-store"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db443e568eeccaf5986ba1a71221d39660e4954ba65854e083ab3596b3f7dcfc"
+checksum = "7697f2227567c5ea5e2f26ae347e07e7043d8ec20b69de8ebea94ee869eb9424"
 dependencies = [
  "async-trait",
  "futures",

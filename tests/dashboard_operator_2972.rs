@@ -590,6 +590,7 @@ fn the_system_tab_says_what_each_row_is_and_what_to_do() {
         ("Evaluation slot cap", 8),
         ("Host-only slots", 2),
         ("Slots per caller", 5),
+        ("Agent lane slots", 0),
     ] {
         assert!(
             store.contains(&format!("<dt>{label}</dt><dd>{value}</dd>")),

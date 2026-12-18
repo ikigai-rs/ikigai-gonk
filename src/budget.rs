@@ -185,10 +185,9 @@ pub fn store_reserve_scopes(scopes: &[String]) -> Vec<String> {
 /// pool.
 ///
 /// It is a PRIORITY, not an authority. No endpoint requires it and it reaches no resource.
-/// ⚠ **Inert on the store gonk pins** (`ikigai-store` 0.7.2): admission lives in the store,
-/// and the store has no lane class yet, so a holder is an ordinary named principal in the
-/// pool. The fence comes first, so that no grant written now can carry it on a page read
-/// later:
+/// Its slots are `gonk.store.agent_lane` (default 0, no lane; `ikigai-store` 0.7.3 admits a
+/// holder to a free lane slot and, with the lane full, to the pool). The fence keeps it off
+/// a page read:
 ///
 /// - **Stripped at the HTTP door** ([`without_agent_lane`], in `doors::http_scopes_for`) on
 ///   every request, whatever `grants.json` says. Only the QUIC door and the owner's socket

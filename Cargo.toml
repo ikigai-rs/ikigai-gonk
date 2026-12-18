@@ -1,6 +1,6 @@
 [package]
 name = "ikigai-gonk"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["Brian Sletten <brian.sletten@gmail.com>"]
@@ -233,7 +233,7 @@ ikigai-vocab = "0.5.7"
 # 0.26.1's own `"0.6.1"` admits it. `"0.6.4"` is `<0.7.0`.
 # 0.7.2 (ledger #4721, #4729): evaluations can be issued with a wait tally (`issue_traced`), the
 # queue time gonk's door lines carry as `wait=`. `"0.7.2"` is `<0.8.0`.
-ikigai-store = { version = "0.7.2", features = ["persistent", "text-index"] }
+ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # Named ledgers over the store's narrow per-graph doors. 0.2.1 is the floor: through
 # 0.2.0 `item:{id}` declared the BROAD `urn:cap:store:read`, so a caller holding exactly
 # the per-ledger grant list this server hands out could list a ledger and was denied

@@ -153,7 +153,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 83] = [
+const KEYS: [&str; 84] = [
     CACHE_POLICY_KEY,
     crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
@@ -172,6 +172,7 @@ const KEYS: [&str; 83] = [
     MAX_OVERDUE_KEY,
     RESERVE_KEY,
     CALLER_SHARE_KEY,
+    AGENT_LANE_KEY,
     TEXT_INDEX_KEY,
     "gonk.log.access",
     "gonk.onboard",
@@ -2952,6 +2953,8 @@ fn max_scoped_copy_quads(text: &str) -> Result<Option<usize>, String> {
 const MAX_OVERDUE_KEY: &str = "gonk.store.max_overdue";
 const RESERVE_KEY: &str = "gonk.store.reserve";
 const CALLER_SHARE_KEY: &str = "gonk.store.caller_share";
+/// The agent lane's slots (ledger #5079, `docs/design/working-reserve.md`); absent is 0, no lane.
+pub const AGENT_LANE_KEY: &str = "gonk.store.agent_lane";
 
 fn slot_count(text: &str, key: &str) -> Result<Option<usize>, String> {
     match values_for(text, key).as_slice() {
@@ -3004,6 +3007,25 @@ fn store_time_budget(text: &str) -> Result<TimeBudget, String> {
             ));
         }
     }
+    if let Some(lane) = slot_count(text, AGENT_LANE_KEY)? {
+        // Refused, never clamped: the store would make every read fail under a lane that
+        // leaves the callers' pool nothing, so say so here, naming the key.
+        let most = cap.saturating_sub(budget.reserve()).saturating_sub(1);
+        if lane > most {
+            return Err(format!(
+                "{AGENT_LANE_KEY} = `{lane}` is too large for a cap of {cap} with a reserve of {}; \
+                 the lane may be at most {most} (the cap less the reserve less 1), so callers \
+                 without the agent lane keep a slot. Lower it, or raise {MAX_OVERDUE_KEY}.",
+                budget.reserve()
+            ));
+        }
+        budget = budget
+            .with_lane(lane)
+            .map_err(|e| format!("{AGENT_LANE_KEY} = `{lane}`: {e}"))?;
+    }
+    budget
+        .validate()
+        .map_err(|e| format!("the store's evaluation limits are not usable: {e}"))?;
     Ok(budget)
 }
 

@@ -687,12 +687,29 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         ("max_overdue", "Evaluation slot cap"),
         ("reserve", "Host-only slots"),
         ("caller_share", "Slots per caller"),
+        ("agent_lane", "Agent lane slots"),
     ] {
         if let Some(slots) = store["evaluation_slots"][key].as_u64() {
             readout.push((label, slots.to_string()));
         }
     }
     out.push_str(&totals(&readout));
+    match store["agent_lane_grants"].as_array() {
+        Some(names) if !names.is_empty() => {
+            let list: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+            out.push_str(&format!(
+                "<p class=\"note\">Grants holding the agent lane's token: {}.</p>",
+                html_text(&list.join(", "))
+            ));
+        }
+        Some(_) => out.push_str(
+            "<p class=\"note\">No grant in grants.json holds the agent lane's token.</p>",
+        ),
+        None => out.push_str(
+            "<p class=\"note\">grants.json could not be read, so the grants holding the agent \
+             lane's token are not listed.</p>",
+        ),
+    }
     let hidden = store["graphs_hidden"].as_u64().unwrap_or(0);
     match store["graphs"].as_object() {
         Some(graphs) if !graphs.is_empty() => {

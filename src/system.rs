@@ -110,6 +110,9 @@ pub struct System {
     started: Instant,
     doors: Mutex<Vec<Door>>,
     hub: OnceLock<Weak<Kernel>>,
+    /// The `grants.json` the QUIC door reads, for the System tab's list of the grants holding
+    /// the agent lane's token (ledger #5079). Unset, the list is empty.
+    grants_json: OnceLock<PathBuf>,
     /// Held across a count, so tabs polling together wait for one scan instead of each starting
     /// their own.
     counted: tokio::sync::Mutex<Option<Counted>>,
@@ -151,8 +154,29 @@ impl System {
             started: Instant::now(),
             doors: Mutex::new(Vec::new()),
             hub: OnceLock::new(),
+            grants_json: OnceLock::new(),
             counted: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Tell the family where `grants.json` is (once; a second call is a no-op).
+    pub fn set_grants_json(&self, path: PathBuf) {
+        let _ = self.grants_json.set(path);
+    }
+
+    /// The names of the grants in `grants.json` that hold the agent lane's token, read the way
+    /// the QUIC door reads the file ([`crate::quic::read_grants`]). A file that cannot be read
+    /// says so as `Err`.
+    fn lane_grants(&self) -> std::result::Result<Vec<String>, String> {
+        let Some(path) = self.grants_json.get() else {
+            return Ok(Vec::new());
+        };
+        let grants = crate::quic::read_grants(path)?;
+        Ok(grants
+            .into_iter()
+            .filter(|(_, scopes)| scopes.iter().any(|s| s == crate::budget::AGENT_LANE))
+            .map(|(name, _)| name)
+            .collect())
     }
 
     /// Hand the family the hub it is bound in. Called once, after the hub is built; a second call
@@ -508,6 +532,11 @@ impl StoreEndpoint {
                 "max_overdue": system.store_time_budget.max_overdue(),
                 "reserve": system.store_time_budget.reserve(),
                 "caller_share": system.store_time_budget.caller_share(),
+                "agent_lane": system.store_time_budget.lane(),
+            },
+            "agent_lane_grants": match system.lane_grants() {
+                Ok(names) => json!(names),
+                Err(_) => Value::Null,
             },
             "graphs": graphs,
             "graphs_hidden": graphs_hidden,

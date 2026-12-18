@@ -11,8 +11,8 @@ default 0; strip at the HTTP door; no per-class readout yet; the dashboard lists
 there is no startup cap; a downgrade loses the priority and widens nothing; a full lane falls
 back to the pool; direct reads only. The gonk side that needs no store change is built: the
 token (`budget::AGENT_LANE`), the strip in `doors::http_scopes_for`, and its tests
-(`tests/agent_lane_5072.rs`). The lane's own slots, the config key and the dashboard row wait
-for build item 1, the `ikigai-store` release.
+(`tests/agent_lane_5072.rs`). The lane's own slots, the config key and the dashboard row are built
+on `ikigai-store` 0.7.3 (ledger #5079; `tests/store_starvation_4821.rs`, `tests/store_panel_4103.rs`).
 
 ## The claim
 
