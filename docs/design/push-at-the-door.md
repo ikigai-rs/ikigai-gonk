@@ -425,7 +425,8 @@ What this shows:
 - **`deliver` is quadratic in viewers, with or without sharing.** Each listener scans the
   thread's dependents for its own fingerprint, under the cache lock. The door cache bound (4096)
   caps D, so the cost is at most V × 4096 comparisons per cut. Core measured a cut over 4096
-  entries at about 205 µs for the naming work alone (`listen.rs`, `name_the_first`). At V = 200
+  dependents at about 205 µs in all before `name_the_first`, of which about 175 µs was the sort
+  it replaced (`listen.rs`, `name_the_first`), so the scan itself is the remaining cost. At V = 200
   the scan is 200 times the dependents. Build item 9 must report time spent under the lock, not
   only end-to-end time.
 - **One listener per scope set** (the edge shares a `CutListener` among streams with equal
