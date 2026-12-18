@@ -202,6 +202,7 @@ fn dashboard_kernels(configured: &[&str]) -> (Arc<Kernel>, Kernel, tempfile::Tem
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     (hub, http, config)

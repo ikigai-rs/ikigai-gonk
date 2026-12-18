@@ -58,6 +58,7 @@ fn web_face(hub: &Arc<Kernel>, config: &tempfile::TempDir, port: u16) -> Arc<web
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     })
 }
 

@@ -107,6 +107,7 @@ impl Server {
             },
             inquiry: None,
             workspaces: None,
+            revs: Default::default(),
         });
         let faces: Vec<Face> = if with_face {
             vec![

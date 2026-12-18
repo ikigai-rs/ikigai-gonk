@@ -143,6 +143,7 @@ impl Server {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revs: Default::default(),
         });
         let http = Arc::new(doors::http_kernel_with(
             Arc::clone(&hub),

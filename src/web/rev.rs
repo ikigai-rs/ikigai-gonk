@@ -7,30 +7,24 @@
 //! person is mid-decision exactly as the Queue does. When push arrives (ledger #4405) the
 //! token stays and only the transport changes.
 //!
-//! ★ **The token renders nothing.** It is two reads the ledger already serves under the
-//! CALLER's capability: the `count` of every item (`status=all`), and the one item `items`
-//! lists first in its default order (`-modified`, `limit=1`). Both are kernel-cacheable and
-//! hang from the ledger's store threads, so an idle poll is two cache hits and no list, no
-//! XSLT and no store query. Every ledger write stamps the item's `dcterms:modified`, and a
-//! filing or a delete moves the count, so either half moving is news.
+//! ★ **The token renders nothing and asks the store nothing** (ledger #5080). It is
+//! `{epoch}.{counter}` from a per-ledger counter in memory ([`Revs`]): the counter moves when
+//! the ledger's graph thread is cut and, for every ledger, on a store-wide `update` or `load`
+//! (and on a listener drop). The epoch is random per process, so a restart reads as a change.
+//! Every write moves it, a lease renewal and a refused write included; a session summary (its
+//! own graph) does not. Nothing parses the token: `web/gonk.js` compares it for equality.
 //!
-//! ⚠ What it cannot see: an import replaying a comment dated BEFORE the item's current
-//! `modified` (ledger #2928: a claimed date only moves `modified` forward). That page catches
-//! up on the next stamped write or a reload.
-//!
-//! Nothing is stored: the token is computed on each ask, so an older release's data serves it.
+//! Nothing is stored: an older release's data serves it.
 
 use async_trait::async_trait;
 use ikigai_core::{Description, Endpoint, Error, Invocation, Representation, Result, Verb};
 use ikigai_ledger::Ledger;
 use serde_json::Value;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{
-    arg, binding, fetch, html, ledger_total, readable_ledgers, request, require_read, with, Web,
-    HTML, TOTAL_FACE,
-};
+use super::{arg, binding, fetch, html, readable_ledgers, request, require_read, with, Web, HTML};
 
 /// The resource, bound in [`super::space`] and routed at [`PATH`].
 pub const TEMPLATE: &str = "urn:iki:gonk:fragment:rev:ledger:{ledger}";
@@ -43,49 +37,108 @@ pub const PATH: &str = "/l/{ledger}/rev";
 /// idle ask is two kernel cache hits, so the cadence is bounded by the network, not the store.
 pub const POLL_EVERY_SECS: u32 = 15;
 
-/// A ledger's revision token, computed from `count` and the first item's `modified`.
-pub struct LedgerRev;
+/// A ledger's revision token (ledger #5080): `{epoch}.{counter}`, read from memory.
+pub struct LedgerRev {
+    /// The page's own state: the counters and the epoch.
+    pub web: Arc<Web>,
+}
 
-/// The token: `{total}.{number}.{modified}` of the newest-modified item, or `{total}` for an
-/// empty ledger.
-pub(crate) async fn ledger_rev(inv: &Invocation<'_>, ledger: &Ledger) -> Result<String> {
-    let count = with(
-        with(
-            request(Verb::Source, &format!("{}count", ledger.prefix()))?,
-            "as",
-            TOTAL_FACE,
-        ),
-        "status",
-        "all",
-    );
-    let total = ledger_total(&fetch(inv, count).await?)?;
-    let newest = with(
-        with(
-            with(
-                request(Verb::Source, &format!("{}items", ledger.prefix()))?,
-                "as",
-                "application/json",
-            ),
-            "status",
-            "all",
-        ),
-        "limit",
-        "1",
-    );
-    let doc: Value = serde_json::from_slice(&fetch(inv, newest).await?)
-        .map_err(|e| Error::Endpoint(format!("the ledger's newest item: {e}")))?;
-    let first = doc
-        .get("items")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first());
-    Ok(match first {
-        Some(item) => format!(
-            "{total}.{}.{}",
-            item.get("number").and_then(Value::as_u64).unwrap_or(0),
-            item.get("modified").and_then(Value::as_str).unwrap_or("-")
-        ),
-        None => total.to_string(),
-    })
+/// The listener's queue, in events. A burst past this between two polls is a DROP, which
+/// [`Revs::token`] reads as "everything changed". Bigger than the kernel's default (256) so a
+/// busy hub's burst still moves only the ledgers it wrote.
+const LISTEN_CAPACITY: usize = 1024;
+
+/// The per-ledger revision counters and this process's epoch (ledger #5080, option A of
+/// `docs/design/ledger-revision.md`).
+///
+/// ★ **A poll is a map read.** The counter moves when the ledger's own graph thread is cut
+/// (`ikigai_store::graph_thread`), and EVERY counter moves on the store-wide `update` and
+/// `load` threads and on a listener drop. The listener is the hub's own `Kernel::listen`
+/// queue, filled on the WRITER's stack before its write returns, and drained by the poll
+/// itself, so a write is always visible to the next poll with no background thread to race.
+///
+/// ⚠ `Kernel::listen` is bounded (ikigai-core `listen.rs`: `ListenSpec::capacity`, and
+/// `Listeners::deliver` counts a cut that finds the queue full in `CutBatch::dropped`). A drop
+/// moves every counter.
+///
+/// The epoch is random per process, so a restart (and a downgrade, and a restore) changes every
+/// token once. Nothing is stored. It is for ONE writer process (`DurableStore::open`).
+pub struct Revs {
+    epoch: u64,
+    state: std::sync::Mutex<RevState>,
+}
+
+#[derive(Default)]
+struct RevState {
+    /// Cuts per graph thread, by thread name.
+    graphs: HashMap<String, u64>,
+    /// Store-wide cuts and drops: added to every ledger's counter.
+    all: u64,
+    listener: Option<ikigai_core::CutListener>,
+}
+
+impl Default for Revs {
+    fn default() -> Self {
+        let mut bytes = [0u8; 8];
+        getrandom::fill(&mut bytes).expect("the operating system's random source");
+        Revs::with_epoch(u64::from_le_bytes(bytes))
+    }
+}
+
+impl Revs {
+    /// Counters under a chosen epoch (a test's restart).
+    pub fn with_epoch(epoch: u64) -> Revs {
+        Revs {
+            epoch,
+            state: Default::default(),
+        }
+    }
+
+    /// This process's epoch, as the tokens spell it.
+    pub fn epoch(&self) -> String {
+        format!("{:016x}", self.epoch)
+    }
+
+    /// `{epoch}.{counter}` for `ledger`: registers the listener on first use, then takes in
+    /// every cut queued since the last ask.
+    pub(crate) fn token(&self, hub: &ikigai_core::Kernel, ledger: &Ledger) -> Result<String> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.listener.is_none() {
+            let spec = ikigai_core::ListenSpec::new()
+                .exact(ikigai_store::UPDATE_THREAD)
+                .exact(ikigai_store::LOAD_THREAD)
+                .prefix(ikigai_store::graph_thread(""))
+                .capacity(LISTEN_CAPACITY);
+            let listener = hub
+                .listen(spec, &ikigai_core::Capability::root())
+                .map_err(|e| Error::Endpoint(format!("no cut listener for a revision: {e}")))?;
+            state.listener = Some(listener);
+        }
+        let batch = state.listener.as_ref().map(|l| l.drain());
+        if let Some(batch) = batch {
+            // A cut the queue could not hold is "everything changed".
+            state.all += batch.dropped;
+            for event in batch.events {
+                let thread = event.thread.as_str();
+                if thread == ikigai_store::UPDATE_THREAD || thread == ikigai_store::LOAD_THREAD {
+                    state.all += 1;
+                } else {
+                    *state.graphs.entry(thread.to_string()).or_default() += 1;
+                }
+            }
+        }
+        let own = state
+            .graphs
+            .get(&ikigai_store::graph_thread(&ledger.graph()))
+            .copied()
+            .unwrap_or(0);
+        Ok(format!("{}.{}", self.epoch(), own + state.all))
+    }
+}
+
+/// The token: `{epoch}.{counter}`.
+pub(crate) async fn ledger_rev(web: &Web, ledger: &Ledger) -> Result<String> {
+    web.revs.token(&web.hub, ledger)
 }
 
 #[async_trait]
@@ -99,7 +152,7 @@ impl Endpoint for LedgerRev {
         }
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
-        let rev = ledger_rev(inv, &ledger).await?;
+        let rev = ledger_rev(&self.web, &ledger).await?;
         // The token is ledger-generated digits, punctuation and a date; escaped all the same.
         Ok(html(format!(
             "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",
@@ -145,7 +198,7 @@ pub const STALLED_PATH: &str = "/rev/stalled";
 async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
     let mut parts = Vec::new();
     for ledger in readable_ledgers(web, inv.capability) {
-        match ledger_rev(inv, &ledger).await {
+        match ledger_rev(web, &ledger).await {
             Ok(rev) => parts.push(format!("{}={rev}", ledger.name())),
             Err(_) => parts.push(format!("{}=?", ledger.name())),
         }

@@ -183,6 +183,7 @@ fn served(dir: &TempDir) -> Served {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     Served {
         http: Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face))),

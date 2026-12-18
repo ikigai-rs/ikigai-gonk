@@ -72,6 +72,7 @@ fn served(
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     (runtime, hub, http, config)
@@ -132,10 +133,11 @@ fn a_write_through_the_kernel_moves_the_token() {
     );
     let commented = rev(&runtime, &http);
     assert_ne!(filed, commented, "a comment is news");
-    assert!(
-        commented.starts_with("4.1."),
-        "item 1 is now the newest: {commented}"
-    );
+    // The token is `{epoch}.{counter}` (ledger #5080): one epoch for the process, a counter
+    // that moved for each write.
+    let (epoch, _) = commented.split_once('.').expect("{epoch}.{counter}");
+    assert_eq!(epoch.len(), 16, "a 64-bit epoch: {commented}");
+    assert!(commented.starts_with(&format!("{epoch}.")) && first.starts_with(&format!("{epoch}.")));
 }
 
 #[test]

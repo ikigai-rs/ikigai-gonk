@@ -331,6 +331,7 @@ fn served(scene: &Scene, packs: Config) -> Served {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     Served {
         http: Arc::new(doors::http_kernel(

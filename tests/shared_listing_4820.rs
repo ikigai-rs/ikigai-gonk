@@ -66,6 +66,7 @@ fn start(ledger: &str) -> Hub {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
     Hub {
