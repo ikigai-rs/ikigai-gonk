@@ -158,18 +158,16 @@ fn an_idle_poll_asks_the_store_nothing() {
         store.is_empty(),
         "an idle poll queried the store: {store:?}"
     );
+    // The token comes from the in-memory counter (ledger #5080): no ledger read at all,
+    // cached or not.
     let ledger: Vec<_> = events
         .iter()
-        .filter(|e| e.parent.is_none() && e.target.starts_with("urn:iki:ledger:"))
+        .filter(|e| e.target.starts_with("urn:iki:ledger:"))
         .map(|e| (e.target.clone(), e.cache_hit))
         .collect();
-    assert_eq!(
-        ledger,
-        vec![
-            ("urn:iki:ledger:default:count".to_string(), true),
-            ("urn:iki:ledger:default:items".to_string(), true),
-        ],
-        "two cached ledger reads and no list"
+    assert!(
+        ledger.is_empty(),
+        "an idle poll read the ledger: {ledger:?}"
     );
 }
 
