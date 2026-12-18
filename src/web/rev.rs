@@ -7,30 +7,28 @@
 //! person is mid-decision exactly as the Queue does. When push arrives (ledger #4405) the
 //! token stays and only the transport changes.
 //!
-//! ★ **The token renders nothing.** It is two reads the ledger already serves under the
-//! CALLER's capability: the `count` of every item (`status=all`), and the one item `items`
-//! lists first in its default order (`-modified`, `limit=1`). Both are kernel-cacheable and
-//! hang from the ledger's store threads, so an idle poll is two cache hits and no list, no
-//! XSLT and no store query. Every ledger write stamps the item's `dcterms:modified`, and a
-//! filing or a delete moves the count, so either half moving is news.
+//! ★ **The token renders nothing, and reads nothing** (ledger #5080). It is `{epoch}.{counter}`
+//! from [`Revisions`]: a counter in memory per ledger, moved by a root cut listener on the
+//! hub whenever the ledger's graph thread is cut, under a random epoch chosen when the process
+//! starts. A poll is a map read under one lock, at any size and any poll rate. It used to be
+//! the ledger's `count` and its newest-modified item, which cost a listing on the first poll
+//! after a write (`docs/design/ledger-revision.md`).
 //!
-//! ⚠ What it cannot see: an import replaying a comment dated BEFORE the item's current
-//! `modified` (ledger #2928: a claimed date only moves `modified` forward). That page catches
-//! up on the next stamped write or a reload.
-//!
-//! Nothing is stored: the token is computed on each ask, so an older release's data serves it.
+//! Nothing is stored: a restart is a new epoch, so every token reads as changed once.
 
 use async_trait::async_trait;
 use ikigai_core::{Description, Endpoint, Error, Invocation, Representation, Result, Verb};
 use ikigai_ledger::Ledger;
 use serde_json::Value;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use super::{
-    arg, binding, fetch, html, ledger_total, readable_ledgers, request, require_read, with, Web,
-    HTML, TOTAL_FACE,
-};
+use ikigai_core::{Capability, CutBatch, CutListener, Kernel, ListenSpec};
+
+use super::{arg, binding, fetch, html, readable_ledgers, request, require_read, with, Web, HTML};
 
 /// The resource, bound in [`super::space`] and routed at [`PATH`].
 pub const TEMPLATE: &str = "urn:iki:gonk:fragment:rev:ledger:{ledger}";
@@ -43,49 +41,201 @@ pub const PATH: &str = "/l/{ledger}/rev";
 /// idle ask is two kernel cache hits, so the cadence is bounded by the network, not the store.
 pub const POLL_EVERY_SECS: u32 = 15;
 
-/// A ledger's revision token, computed from `count` and the first item's `modified`.
-pub struct LedgerRev;
+/// A ledger's revision token, read from [`Revisions`].
+pub struct LedgerRev {
+    /// The face, for its [`Web::revisions`] and its hub.
+    pub web: Arc<Web>,
+}
 
-/// The token: `{total}.{number}.{modified}` of the newest-modified item, or `{total}` for an
-/// empty ledger.
-pub(crate) async fn ledger_rev(inv: &Invocation<'_>, ledger: &Ledger) -> Result<String> {
-    let count = with(
-        with(
-            request(Verb::Source, &format!("{}count", ledger.prefix()))?,
-            "as",
-            TOTAL_FACE,
-        ),
-        "status",
-        "all",
-    );
-    let total = ledger_total(&fetch(inv, count).await?)?;
-    let newest = with(
-        with(
-            with(
-                request(Verb::Source, &format!("{}items", ledger.prefix()))?,
-                "as",
-                "application/json",
-            ),
-            "status",
-            "all",
-        ),
-        "limit",
-        "1",
-    );
-    let doc: Value = serde_json::from_slice(&fetch(inv, newest).await?)
-        .map_err(|e| Error::Endpoint(format!("the ledger's newest item: {e}")))?;
-    let first = doc
-        .get("items")
-        .and_then(Value::as_array)
-        .and_then(|a| a.first());
-    Ok(match first {
-        Some(item) => format!(
-            "{total}.{}.{}",
-            item.get("number").and_then(Value::as_u64).unwrap_or(0),
-            item.get("modified").and_then(Value::as_str).unwrap_or("-")
-        ),
-        None => total.to_string(),
-    })
+/// The token: `{epoch}.{counter}` (ledger #5080, option A of `docs/design/ledger-revision.md`).
+/// A map read under one lock: no store request and no listing, at any size and poll rate.
+pub(crate) fn ledger_rev(web: &Web, ledger: &Ledger) -> String {
+    web.revisions.token(&web.hub, ledger)
+}
+
+/// Per-ledger revision counters in this process's memory, under a random process epoch
+/// (ledger #5080, option A of `docs/design/ledger-revision.md`).
+///
+/// ★ **What moves a counter.** A root cut listener on the hub ([`Kernel::listen`]) hears
+/// every cut of a graph's own thread (`urn:iki:store:graph-written:{encoded graph}`,
+/// [`ikigai_store::graph_thread`]) and moves that graph's counter; a cut of the store-wide
+/// [`ikigai_store::UPDATE_THREAD`] or [`ikigai_store::LOAD_THREAD`] moves EVERY counter.
+/// Every ledger write (a filing, a comment, a label, a claim, a lease renewal) cuts its
+/// ledger's graph thread, so each one moves the token. Session summaries go to the
+/// `{name}:session` graph and do not. A refused write still cuts, and so still moves it:
+/// every error is toward "changed".
+///
+/// ★ **A drop is "everything changed".** The kernel's listener queue is bounded
+/// (`LISTEN_CAPACITY`, 256 in ikigai-core 0.5.17) and counts a cut that finds it full in
+/// `CutBatch::dropped` instead of queueing it. A batch with `dropped > 0` moves every
+/// counter, so a lag can cost a redraw but never hide a change.
+///
+/// ★ **Deterministic after a write.** The cut is queued during the write itself, and every
+/// read drains the queue under the same lock it reads under, so a poll issued after a write
+/// returns always sees it. A background thread also drains between polls, so the queue does
+/// not fill on a busy hub that nobody polls; it drains under the same lock.
+///
+/// ★ **Across a restart** the epoch is new, so every token differs once: an equality client
+/// redraws once. Nothing is stored. A second process writing the same store would not be
+/// heard; `DurableStore::open` admits one writer process, and that is what this rests on.
+pub struct Revisions {
+    epoch: u64,
+    state: OnceLock<Option<Arc<Listening>>>,
+}
+
+struct Listening {
+    listener: CutListener,
+    counts: Mutex<Counts>,
+}
+
+#[derive(Default)]
+struct Counts {
+    /// Moves on every store-wide cut and every drop; added to every ledger's own count.
+    all: u64,
+    /// Each graph thread's own cuts, by thread.
+    graphs: HashMap<String, u64>,
+}
+
+impl Default for Revisions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Revisions {
+    /// Fresh counters under a new random epoch. The listener starts on the first read.
+    pub fn new() -> Self {
+        let mut bytes = [0u8; 8];
+        // A failing system RNG leaves a clock-derived epoch: still new on every start.
+        let epoch = match getrandom::fill(&mut bytes) {
+            Ok(()) => u64::from_le_bytes(bytes),
+            Err(_) => std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0),
+        };
+        Revisions {
+            epoch,
+            state: OnceLock::new(),
+        }
+    }
+
+    /// This process's epoch, as the tokens print it (16 hex digits).
+    pub fn epoch(&self) -> String {
+        format!("{:016x}", self.epoch)
+    }
+
+    /// Start listening on `hub` now, if not yet. [`Self::token`] does it on the first read;
+    /// `main` calls it at start so the first poll's token already counts from then.
+    pub fn start(&self, hub: &Kernel) {
+        self.listening(hub);
+    }
+
+    fn listening(&self, hub: &Kernel) -> Option<&Arc<Listening>> {
+        self.state
+            .get_or_init(|| {
+                let spec = ListenSpec::new()
+                    .prefix(GRAPH_THREAD_PREFIX)
+                    .exact(ikigai_store::UPDATE_THREAD)
+                    .exact(ikigai_store::LOAD_THREAD);
+                match hub.listen(spec, &Capability::root()) {
+                    Ok(listener) => {
+                        let shared = Arc::new(Listening {
+                            listener,
+                            counts: Mutex::default(),
+                        });
+                        spawn_drain(Arc::downgrade(&shared));
+                        Some(shared)
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "gonk: no cut listener for ledger revisions ({e}): every poll reads as a change"
+                        );
+                        None
+                    }
+                }
+            })
+            .as_ref()
+    }
+
+    /// `ledger`'s token: `{epoch}.{counter}`. Without a listener (the kernel refused one), the
+    /// counter is a fresh number on every read: every poll is news, never a missed change.
+    pub fn token(&self, hub: &Kernel, ledger: &Ledger) -> String {
+        let counter = match self.listening(hub) {
+            Some(shared) => shared.read(&ikigai_store::graph_thread(&ledger.graph())),
+            None => {
+                static UNHEARD: AtomicU64 = AtomicU64::new(0);
+                UNHEARD.fetch_add(1, Ordering::Relaxed)
+            }
+        };
+        format!("{}.{counter}", self.epoch())
+    }
+}
+
+impl Listening {
+    fn read(&self, thread: &str) -> u64 {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        counts.apply(self.listener.drain());
+        counts.all + counts.graphs.get(thread).copied().unwrap_or(0)
+    }
+}
+
+impl Counts {
+    fn apply(&mut self, batch: CutBatch) {
+        if batch.dropped > 0 {
+            // The history is a prefix: whatever came after is unknown, so all of it changed.
+            self.all += 1;
+        }
+        for event in batch.events {
+            let thread = event.thread.as_str();
+            if thread.starts_with(GRAPH_THREAD_PREFIX) {
+                *self.graphs.entry(thread.to_string()).or_insert(0) += 1;
+            } else {
+                self.all += 1;
+            }
+        }
+    }
+}
+
+/// Where each graph's own thread lives in ikigai-store (`graph_thread("")` is the prefix).
+const GRAPH_THREAD_PREFIX: &str = "urn:iki:store:graph-written:";
+
+/// Drain `shared`'s queue whenever a cut arrives, under its counts' lock, until the
+/// [`Revisions`] that owns it is dropped. Parked between cuts; it wakes on a cut and checks
+/// every minute whether its owner is gone.
+fn spawn_drain(shared: std::sync::Weak<Listening>) {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let spawned = std::thread::Builder::new()
+        .name("gonk-ledger-rev".to_string())
+        .spawn(move || {
+            let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+            let mut cx = std::task::Context::from_waker(&waker);
+            loop {
+                let Some(listening) = shared.upgrade() else {
+                    return;
+                };
+                {
+                    let mut counts = listening.counts.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut wait = std::pin::pin!(listening.listener.wait());
+                    if let std::task::Poll::Ready(batch) = wait.as_mut().poll(&mut cx) {
+                        counts.apply(batch);
+                        continue;
+                    }
+                }
+                drop(listening);
+                std::thread::park_timeout(std::time::Duration::from_secs(60));
+            }
+        });
+    if let Err(e) = spawned {
+        // Reads still drain; only a long quiet spell on a busy hub can then drop, and a drop
+        // reads as "everything changed".
+        eprintln!("gonk: no ledger revision drain thread ({e}); polls drain the cuts");
+    }
 }
 
 #[async_trait]
@@ -99,8 +249,8 @@ impl Endpoint for LedgerRev {
         }
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
-        let rev = ledger_rev(inv, &ledger).await?;
-        // The token is ledger-generated digits, punctuation and a date; escaped all the same.
+        let rev = ledger_rev(&self.web, &ledger);
+        // The token is digits and a dot; escaped all the same.
         Ok(html(format!(
             "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",
             ikigai_fn::html::attr(&rev)
@@ -145,10 +295,7 @@ pub const STALLED_PATH: &str = "/rev/stalled";
 async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
     let mut parts = Vec::new();
     for ledger in readable_ledgers(web, inv.capability) {
-        match ledger_rev(inv, &ledger).await {
-            Ok(rev) => parts.push(format!("{}={rev}", ledger.name())),
-            Err(_) => parts.push(format!("{}=?", ledger.name())),
-        }
+        parts.push(format!("{}={}", ledger.name(), ledger_rev(web, &ledger)));
     }
     parts.sort();
     parts.join(";")
@@ -520,5 +667,58 @@ impl Endpoint for BrowseRev {
                 .optional(),
             )
             .output(HTML)
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use super::*;
+
+    fn event_batch(hub: &Kernel, threads: &[&str]) -> CutBatch {
+        let listener = hub
+            .listen(
+                ListenSpec::new().prefix("urn:").capacity(1),
+                &Capability::root(),
+            )
+            .unwrap();
+        for thread in threads {
+            hub.cut(*thread);
+        }
+        listener.drain()
+    }
+
+    /// ★ Ledger #5080: a listener that dropped cuts (its bounded queue was full) moves EVERY
+    /// counter, a ledger it never heard of included: a lag is "everything changed".
+    #[test]
+    fn a_dropped_cut_moves_every_counter() {
+        let hub = Kernel::new(Arc::new(ikigai_core::EndpointSpace::new()));
+        let a = ikigai_store::graph_thread("urn:g:a");
+        let b = ikigai_store::graph_thread("urn:g:b");
+        // A queue of one, three cuts: one heard, two dropped.
+        let batch = event_batch(&hub, &[&a, &b, &b]);
+        assert_eq!(batch.events.len(), 1);
+        assert_eq!(batch.dropped, 2);
+        let mut counts = Counts::default();
+        counts.apply(batch);
+        let read = |c: &Counts, t: &str| c.all + c.graphs.get(t).copied().unwrap_or(0);
+        assert_eq!(read(&counts, &a), 2, "its own cut, and the drop");
+        assert_eq!(read(&counts, &b), 1, "the drop alone moves it");
+        assert_eq!(read(&counts, "urn:iki:store:graph-written:never"), 1);
+    }
+
+    #[test]
+    fn a_graph_cut_moves_its_own_counter_and_a_store_wide_cut_moves_all() {
+        let hub = Kernel::new(Arc::new(ikigai_core::EndpointSpace::new()));
+        let a = ikigai_store::graph_thread("urn:g:a");
+        let mut counts = Counts::default();
+        let listener = hub
+            .listen(ListenSpec::new().prefix("urn:"), &Capability::root())
+            .unwrap();
+        hub.cut(a.as_str());
+        counts.apply(listener.drain());
+        assert_eq!((counts.all, counts.graphs.get(&a).copied()), (0, Some(1)));
+        hub.cut(ikigai_store::LOAD_THREAD);
+        counts.apply(listener.drain());
+        assert_eq!(counts.all, 1);
     }
 }

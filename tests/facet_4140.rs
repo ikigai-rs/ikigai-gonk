@@ -73,6 +73,7 @@ impl Gonk {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revisions: Default::default(),
         });
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
         Gonk { runtime, hub, http }

@@ -194,6 +194,11 @@ pub struct Web {
     /// gonk's data directory (`<data home>/workspaces`). `None`: no workspace name is bound,
     /// and a read or a save of one answers `404` as before.
     pub workspaces: Option<crate::workspace_store::Versions>,
+    /// Each ledger's revision counter and this process's random epoch (ledger
+    /// [#5080](http://localhost:1062/l/default/item/5080), [`rev::Revisions`]): what
+    /// `/l/{ledger}/rev`, `/rev/ledgers`, `/rev/stalled` and `/rev/feed` answer from.
+    /// `Default::default()` is a new epoch; its listener starts on the first read.
+    pub revisions: rev::Revisions,
 }
 
 /// Bind the face.
@@ -372,7 +377,12 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
-        .bind(template(rev::TEMPLATE), rev::LedgerRev)
+        .bind(
+            template(rev::TEMPLATE),
+            rev::LedgerRev {
+                web: Arc::clone(&web),
+            },
+        )
         .bind(
             template(rev::INDEX_TEMPLATE),
             rev::AggregateRev {
@@ -6115,6 +6125,7 @@ mod tests {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revisions: Default::default(),
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);

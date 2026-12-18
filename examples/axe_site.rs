@@ -320,6 +320,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
     let http = Arc::new(doors::http_kernel_serving(
@@ -390,6 +391,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel_serving(
@@ -474,6 +476,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let down = ikigai_core::FnEndpoint::new("down", |_| {
         Err(ikigai_core::Error::Unavailable(
@@ -967,6 +970,7 @@ fn main() {
         inquiry: Some(inquiry_host::OWNER.to_string()),
         // Ledger #4577: a workspace to draw as a page (`workspace.html` below), in memory.
         workspaces: Some(ikigai_gonk::workspace_store::Versions::in_memory()),
+        revisions: Default::default(),
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [

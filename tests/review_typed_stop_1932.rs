@@ -238,6 +238,7 @@ fn gonk(fails: Fails, calls: Window) -> Gonk {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let access = Arc::new(Mutex::new(Vec::<String>::new()));
     let into = Arc::clone(&access);

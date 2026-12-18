@@ -4,7 +4,7 @@
 //! - [`a_write_through_the_kernel_moves_the_token`]: a filing and a comment made through the
 //!   hub (as the CLI, another browser or a worker would) each change what `/l/{L}/rev` answers.
 //! - [`an_idle_poll_asks_the_store_nothing`]: a poll that finds no change renders no list and
-//!   runs no store query: its two ledger reads are kernel cache hits.
+//!   runs no store query; since ledger #5080 it reads no ledger at all (a counter in memory).
 //! - [`a_reader_without_the_ledger_is_refused`].
 //! - Stage 2: [`the_ledgers_other_views_learn_of_a_close_and_a_label`] (the lifecycle, doctor
 //!   and label-group pages poll the same token) and [`measure_one_poll_on_4700_items`]
@@ -72,6 +72,7 @@ fn served(
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     (runtime, hub, http, config)
@@ -122,8 +123,7 @@ fn a_write_through_the_kernel_moves_the_token() {
     );
     let filed = rev(&runtime, &http);
     assert_ne!(first, filed, "a new item is news");
-    // A comment on an OLD item moves no count: its stamped `modified` is what moves.
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    // A comment on an OLD item moves no count, but it cuts the ledger's graph thread.
     write(
         &runtime,
         &hub,
@@ -132,9 +132,12 @@ fn a_write_through_the_kernel_moves_the_token() {
     );
     let commented = rev(&runtime, &http);
     assert_ne!(filed, commented, "a comment is news");
+    // Ledger #5080: the token is `{epoch}.{counter}` now; the epoch holds, the counter moves.
+    let epoch = |t: &str| t.split_once('.').map(|(e, _)| e.to_string());
+    assert_eq!(epoch(&first), epoch(&commented), "one process, one epoch");
     assert!(
-        commented.starts_with("4.1."),
-        "item 1 is now the newest: {commented}"
+        epoch(&commented).is_some_and(|e| e.len() == 16),
+        "{commented}"
     );
 }
 
@@ -161,14 +164,8 @@ fn an_idle_poll_asks_the_store_nothing() {
         .filter(|e| e.parent.is_none() && e.target.starts_with("urn:iki:ledger:"))
         .map(|e| (e.target.clone(), e.cache_hit))
         .collect();
-    assert_eq!(
-        ledger,
-        vec![
-            ("urn:iki:ledger:default:count".to_string(), true),
-            ("urn:iki:ledger:default:items".to_string(), true),
-        ],
-        "two cached ledger reads and no list"
-    );
+    // Ledger #5080: the token is a counter in memory, so a poll reads no ledger at all.
+    assert!(ledger.is_empty(), "a poll is a map read: {ledger:?}");
 }
 
 #[test]

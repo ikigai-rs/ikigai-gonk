@@ -135,6 +135,7 @@ fn http_door(
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
     });
     let http = Arc::new(doors::http_kernel_with(
         Arc::clone(hub),

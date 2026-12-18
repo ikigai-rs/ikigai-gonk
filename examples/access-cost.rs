@@ -75,6 +75,7 @@ fn main() {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revisions: Default::default(),
         })
     };
     let anonymous = Capability::scoped(grants_for("default", Authority::Write).unwrap());
