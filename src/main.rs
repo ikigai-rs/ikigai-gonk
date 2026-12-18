@@ -1246,7 +1246,11 @@ fn serve(flags: &config::Flags) -> ! {
             workspaces: Some(ikigai_gonk::workspace_store::Versions::at(
                 homes.data.join("workspaces"),
             )),
+            // A new random epoch for this process's ledger tokens (ledger #5080).
+            revisions: Default::default(),
         });
+        // Hear ledger writes from now, before the first poll.
+        face.revisions.start(&hub);
         let pages = web::door_space_with(
             Arc::clone(&face),
             ikigai_gonk::layers_view::Views::new(layers_view, Some(public_feeds)),

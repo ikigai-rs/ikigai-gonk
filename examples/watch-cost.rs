@@ -166,6 +166,7 @@ fn main() {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revisions: Default::default(),
         holder_aliases: Default::default(),
         display: Default::default(),
         page_assets: Default::default(),

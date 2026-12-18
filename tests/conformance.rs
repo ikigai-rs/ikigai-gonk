@@ -554,6 +554,7 @@ fn http_door_with_space(hub: Arc<Kernel>, config: &std::path::Path) -> (Kernel, 
         // Bound here so the walk checks the workspace store (ledger #3960), with one version
         // of the probe's workspace already saved for its Source to read.
         workspaces: Some(probe_workspaces()),
+        revisions: Default::default(),
     });
     doors::http_kernel_serving_with_space(hub, ikigai_gonk::web::space(face), Vec::new(), None)
 }

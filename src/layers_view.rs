@@ -3317,7 +3317,13 @@ pub fn bind(space: EndpointSpace, web: &Arc<Web>, view: impl Into<Views>) -> End
                 view: view.clone(),
             },
         )
-        .bind(Exact::new(FEEDS_REV_IRI), FeedsRev { view: view.clone() })
+        .bind(
+            Exact::new(FEEDS_REV_IRI),
+            FeedsRev {
+                web: Arc::clone(web),
+                view: view.clone(),
+            },
+        )
         .bind(
             Exact::new(SUBSCRIBE_IRI),
             Subscribe {
@@ -4779,12 +4785,15 @@ pub const FEEDS_REV_IRI: &str = "urn:iki:gonk:fragment:rev:feed";
 /// Where the HTTP door routes it.
 pub const FEEDS_REV_PATH: &str = "/rev/feed";
 
-/// `/rev/feed`: the layer's token for `/feed`. This process's copy of the layers (its epoch,
-/// [`LayersView::mark`]), which view reads for pages now (the server's own, a joined public
+/// `/rev/feed`: the layer's token for `/feed`. This process's random epoch (the one the
+/// ledger tokens carry, [`crate::web::rev::Revisions`], ledger #5080, so a restart always
+/// reads as a change; `LayersView::mark` counts from 0 in every process), this process's
+/// copy of the layers (its count, [`LayersView::mark`]), which view reads for pages now (the server's own, a joined public
 /// identity, or none), and this viewer's subscriptions, digested. Read from memory under one
 /// lock each, with no door call and nothing rendered; a caller without [`CAP_READ`] is
 /// answered `-`, which never moves.
 struct FeedsRev {
+    web: Arc<crate::web::Web>,
     view: Views,
 }
 
@@ -4803,11 +4812,15 @@ impl Endpoint for FeedsRev {
             let mut digest = std::collections::hash_map::DefaultHasher::new();
             match self.view.current() {
                 Some(view) => {
-                    (Arc::as_ptr(&view) as usize).hash(&mut digest);
                     view.subscribed_mark(&viewer(inv)).hash(&mut digest);
-                    format!("{}.{:016x}", view.mark(&[]), digest.finish())
+                    format!(
+                        "{}.{}.{:016x}",
+                        self.web.revisions.epoch(),
+                        view.mark(&[]),
+                        digest.finish()
+                    )
                 }
-                None => "none".to_string(),
+                None => format!("{}.none", self.web.revisions.epoch()),
             }
         };
         Ok(crate::web::rev::token(&rev))
