@@ -11,8 +11,9 @@
 //! `{epoch}.{counter}` from a per-ledger counter in memory ([`Revs`]): the counter moves when
 //! the ledger's graph thread is cut and, for every ledger, on a store-wide `update` or `load`
 //! (and on a listener drop). The epoch is random per process, so a restart reads as a change.
-//! Every write moves it, a lease renewal and a refused write included; a session summary (its
-//! own graph) does not. Nothing parses the token: `web/gonk.js` compares it for equality.
+//! Every write moves it, a lease renewal included, and a write the store ran and refused moves
+//! it (ledger #1105); a request the ledger refuses before writing does not, and a session
+//! summary (its own graph) does not. Nothing parses the token: `web/gonk.js` compares it for equality.
 //!
 //! Nothing is stored: an older release's data serves it.
 
@@ -34,7 +35,7 @@ pub const PATH: &str = "/l/{ledger}/rev";
 
 /// How often a ledger or item page asks, in seconds. Fifteen: a person filing or closing
 /// elsewhere sees it on this page within the time it takes to switch windows and look, and an
-/// idle ask is two kernel cache hits, so the cadence is bounded by the network, not the store.
+/// idle ask is a map read, so the cadence is bounded by the network, not the store.
 pub const POLL_EVERY_SECS: u32 = 15;
 
 /// A ledger's revision token (ledger #5080): `{epoch}.{counter}`, read from memory.
@@ -153,7 +154,7 @@ impl Endpoint for LedgerRev {
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
         let rev = ledger_rev(&self.web, &ledger).await?;
-        // The token is ledger-generated digits, punctuation and a date; escaped all the same.
+        // The token is hex digits and a dot; escaped all the same.
         Ok(html(format!(
             "<span class=\"page-rev\" data-rev=\"{}\" data-every=\"{POLL_EVERY_SECS}\" hidden=\"\"></span>",
             ikigai_fn::html::attr(&rev)
@@ -168,9 +169,10 @@ impl Endpoint for LedgerRev {
         Description::new(self.name())
             .title("A ledger's revision token")
             .summary(
-                "One token for the ledger's whole state, from its count and its newest-modified \
-                 item under the viewer's grant, and how often a page should ask. A page redraws \
-                 only when it changes.",
+                "One token for the ledger's whole state: `{epoch}.{counter}`, the ledger's \
+                 write counter in memory under this process's random epoch, so every write and \
+                 a restart move it, and how often a page should ask. A page redraws only when \
+                 it changes.",
             )
             .verb(Verb::Source)
             .requires(ikigai_ledger::CAP_READ)

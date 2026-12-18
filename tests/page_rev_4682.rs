@@ -4,7 +4,7 @@
 //! - [`a_write_through_the_kernel_moves_the_token`]: a filing and a comment made through the
 //!   hub (as the CLI, another browser or a worker would) each change what `/l/{L}/rev` answers.
 //! - [`an_idle_poll_asks_the_store_nothing`]: a poll that finds no change renders no list and
-//!   runs no store query: its two ledger reads are kernel cache hits.
+//!   issues no store or ledger read at all: the token is a counter in memory (ledger #5080).
 //! - [`a_reader_without_the_ledger_is_refused`].
 //! - Stage 2: [`the_ledgers_other_views_learn_of_a_close_and_a_label`] (the lifecycle, doctor
 //!   and label-group pages poll the same token) and [`measure_one_poll_on_4700_items`]
@@ -123,8 +123,6 @@ fn a_write_through_the_kernel_moves_the_token() {
     );
     let filed = rev(&runtime, &http);
     assert_ne!(first, filed, "a new item is news");
-    // A comment on an OLD item moves no count: its stamped `modified` is what moves.
-    std::thread::sleep(std::time::Duration::from_millis(5));
     write(
         &runtime,
         &hub,

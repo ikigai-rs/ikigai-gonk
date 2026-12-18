@@ -1149,6 +1149,10 @@ pub struct LayersView {
     /// Whether the view's own host answers `entries last=` as a host older than ikigai-layers
     /// 0.14.1 does (see [`LayersView::read_entries`]). Decided once, for the process.
     no_last: AtomicBool,
+    /// This copy's random id, chosen when it is made: `/rev/feed` folds it in ([`FeedsRev`]),
+    /// so a `feeds leave` then `feeds join`, whose fresh copy counts its epoch from 0 again,
+    /// still reads as a change (ledger #5080).
+    copy: u64,
 }
 
 /// (feed, concepts) → (the feed position they were read at, the newest entries matching).
@@ -1271,6 +1275,11 @@ impl LayersView {
             sync: Mutex::new(()),
             local: Mutex::new(BTreeSet::new()),
             no_last: AtomicBool::new(false),
+            copy: {
+                let mut bytes = [0u8; 8];
+                getrandom::fill(&mut bytes).expect("the operating system's random source");
+                u64::from_le_bytes(bytes)
+            },
         })
     }
 
@@ -4787,7 +4796,8 @@ pub const FEEDS_REV_PATH: &str = "/rev/feed";
 
 /// `/rev/feed`: the layer's token for `/feed`. This process's random epoch
 /// ([`crate::web::rev::Revs`], so a restart always reads as a change), this process's copy of
-/// the layers (its own epoch, [`LayersView::mark`]), which view reads for pages now (the
+/// the layers (its random id, so a leave and a rejoin read as a change, and its own epoch,
+/// [`LayersView::mark`]), which view reads for pages now (the
 /// server's own, a joined public identity, or none), and this viewer's subscriptions, digested. Read from memory under one
 /// lock each, with no door call and nothing rendered; a caller without [`CAP_READ`] is
 /// answered `-`, which never moves.
@@ -4813,8 +4823,9 @@ impl Endpoint for FeedsRev {
                 Some(view) => {
                     view.subscribed_mark(&viewer(inv)).hash(&mut digest);
                     format!(
-                        "{}.{}.{:016x}",
+                        "{}.{:016x}.{}.{:016x}",
                         self.web.revs.epoch(),
+                        view.copy,
                         view.mark(&[]),
                         digest.finish()
                     )

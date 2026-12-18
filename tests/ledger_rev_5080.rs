@@ -265,3 +265,50 @@ fn the_feed_token_differs_across_a_restart() {
     );
     assert!(first.starts_with("0000000000000001."), "{first}");
 }
+
+/// `/rev/feed` tells two copies of the layers apart: `feeds leave` then `feeds join` makes a
+/// fresh copy whose own epoch counts from 0 again, so under one process epoch the copy's random
+/// id is what makes the rejoined token differ.
+#[test]
+fn a_fresh_copy_of_the_layers_changes_the_feed_token() {
+    let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+    let config = tempfile::tempdir().unwrap();
+    let face = face(&hub, 1, config.path());
+    let cap = Capability::scoped([CAP_READ.to_string()]);
+    let feed = |view: &Arc<LayersView>| {
+        let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, Some(Arc::clone(view)));
+        let http = doors::http_kernel(Arc::clone(&hub), pages);
+        let html = String::from_utf8(
+            block_on(http.issue(
+                request(Verb::Source, "urn:iki:gonk:fragment:rev:feed", &[]),
+                &cap,
+            ))
+            .unwrap()
+            .bytes,
+        )
+        .unwrap();
+        let start = html.find("data-rev=\"").unwrap() + "data-rev=\"".len();
+        html[start..start + html[start..].find('"').unwrap()].to_string()
+    };
+    let copy = || {
+        LayersView::new(
+            Arc::new(Unreached),
+            "none".to_string(),
+            None,
+            Waits { feed_secs: 1 },
+        )
+    };
+    let (left, rejoined) = (copy(), copy());
+    assert_eq!(
+        left.mark(&[]),
+        rejoined.mark(&[]),
+        "both copies start alike"
+    );
+    let before = feed(&left);
+    assert_eq!(before, feed(&left), "the same copy, the same token");
+    let after = feed(&rejoined);
+    assert_ne!(
+        before, after,
+        "a rejoined copy reads as a change: {before} {after}"
+    );
+}
