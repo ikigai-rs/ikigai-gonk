@@ -78,6 +78,15 @@ fn startup_refuses_slot_values_the_store_would_clamp() {
             6,
             "the lane may be at most 5",
         ),
+        // Ledger #5079 review: the share is checked against the pool the lane leaves, so a
+        // share that fit before the lane is refused, never cut to fit.
+        (
+            "gonk.store.max_overdue = 8\ngonk.store.reserve = 1\ngonk.store.agent_lane = 3\n\
+             gonk.store.caller_share = 6\n",
+            "caller_share",
+            6,
+            "callers have 4 slots in total after the host reserve and the 3 of gonk.store.agent_lane",
+        ),
         (
             "gonk.store.caller_share = 0\n",
             "caller_share",

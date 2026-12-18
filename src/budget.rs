@@ -220,6 +220,76 @@ pub fn without_agent_lane(scopes: &mut Vec<String>) {
     scopes.retain(|scope| scope != AGENT_LANE);
 }
 
+/// How the store's sentences name a setting, and the `config.toml` key a gonk operator sets
+/// instead (ledger #5079). The longest first: the cap's sentence names where in Rust a host
+/// sets it, and gonk's operator has one place, the key.
+const STORE_SETTINGS_IN_GONK: [(&str, &str); 6] = [
+    (
+        "`TimeBudget::with_max_overdue`, on the store (`DurableStore::with_time_budget`) or on \
+         the `EvaluationBudget` the evaluation ran through; each `EvaluationBudget::new` keeps \
+         a count of its own",
+        "`gonk.store.max_overdue` in config.toml",
+    ),
+    (
+        "`TimeBudget::with_max_overdue` on the `EvaluationBudget` the work ran through; each \
+         `EvaluationBudget::new` keeps a count of its own",
+        "`gonk.store.max_overdue` in config.toml",
+    ),
+    ("`TimeBudget::with_lane`", "`gonk.store.agent_lane`"),
+    ("`TimeBudget::with_max_overdue`", "`gonk.store.max_overdue`"),
+    ("`TimeBudget::with_reserve`", "`gonk.store.reserve`"),
+    (
+        "`TimeBudget::with_caller_share`",
+        "`gonk.store.caller_share`",
+    ),
+];
+
+/// `text`, a sentence of the store's, naming gonk's `config.toml` keys where it names the Rust
+/// setters a host of the store calls (ledger #5079): the agent lane's starvation sentence says
+/// "Lower the lane (`TimeBudget::with_lane`), raise the cap (`TimeBudget::with_max_overdue`)",
+/// and a gonk operator raises `gonk.store.agent_lane` or `gonk.store.max_overdue`.
+///
+/// ```
+/// use ikigai_gonk::budget::in_gonk_keys;
+/// let said = in_gonk_keys(
+///     "1 more is the agent lane (`TimeBudget::with_lane`). A host raises it with \
+///      `TimeBudget::with_max_overdue`, on the store (`DurableStore::with_time_budget`) or on \
+///      the `EvaluationBudget` the evaluation ran through; each `EvaluationBudget::new` keeps \
+///      a count of its own",
+/// );
+/// assert_eq!(
+///     said,
+///     "1 more is the agent lane (`gonk.store.agent_lane`). A host raises it with \
+///      `gonk.store.max_overdue` in config.toml",
+/// );
+/// ```
+pub fn in_gonk_keys(text: &str) -> String {
+    STORE_SETTINGS_IN_GONK
+        .iter()
+        .fold(text.to_string(), |said, (store, gonk)| {
+            said.replace(store, gonk)
+        })
+}
+
+/// `error` with its words [`in_gonk_keys`]: what every door answers a caller the store refused
+/// (`doors::Forward`). Only the kinds the store's slot and lane refusals come as are rewritten;
+/// the kind, and so the status a door maps it to, is unchanged.
+pub fn error_in_gonk_keys(error: Error) -> Error {
+    match error {
+        Error::Unavailable(said) => Error::Unavailable(in_gonk_keys(&said)),
+        Error::Timeout(said) => Error::Timeout(in_gonk_keys(&said)),
+        Error::RetryAfter { delay, detail } => Error::RetryAfter {
+            delay,
+            detail: in_gonk_keys(&detail),
+        },
+        Error::InvalidArgument { name, detail } => Error::InvalidArgument {
+            name,
+            detail: in_gonk_keys(&detail),
+        },
+        other => other,
+    }
+}
+
 /// The marker an anonymous HTTP caller's capability carries.
 ///
 /// ```

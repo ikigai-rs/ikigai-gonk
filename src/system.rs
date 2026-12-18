@@ -110,8 +110,8 @@ pub struct System {
     started: Instant,
     doors: Mutex<Vec<Door>>,
     hub: OnceLock<Weak<Kernel>>,
-    /// The `grants.json` the QUIC door reads, for the System tab's list of the grants holding
-    /// the agent lane's token (ledger #5079). Unset, the list is empty.
+    /// The `grants.json` the QUIC door reads, for the System tab's COUNT of the grants holding
+    /// the agent lane's token (ledger #5079). Unset, the count is 0.
     grants_json: OnceLock<PathBuf>,
     /// Held across a count, so tabs polling together wait for one scan instead of each starting
     /// their own.
@@ -164,19 +164,22 @@ impl System {
         let _ = self.grants_json.set(path);
     }
 
-    /// The names of the grants in `grants.json` that hold the agent lane's token, read the way
-    /// the QUIC door reads the file ([`crate::quic::read_grants`]). A file that cannot be read
-    /// says so as `Err`.
-    fn lane_grants(&self) -> std::result::Result<Vec<String>, String> {
+    /// How many grants in `grants.json` hold the agent lane's token, read the way the QUIC
+    /// door reads the file ([`crate::quic::read_grants`]). A file that cannot be read says so
+    /// as `Err`.
+    ///
+    /// ★ A COUNT, never the names (ledger #5079 review): [`STORE`] answers at every door to a
+    /// holder of the system read grant, a second operator among them, and a grant's name is
+    /// often a person's or a machine's. The owner reads the names in `grants.json` itself.
+    fn lane_grants(&self) -> std::result::Result<usize, String> {
         let Some(path) = self.grants_json.get() else {
-            return Ok(Vec::new());
+            return Ok(0);
         };
         let grants = crate::quic::read_grants(path)?;
         Ok(grants
-            .into_iter()
-            .filter(|(_, scopes)| scopes.iter().any(|s| s == crate::budget::AGENT_LANE))
-            .map(|(name, _)| name)
-            .collect())
+            .values()
+            .filter(|scopes| scopes.iter().any(|s| s == crate::budget::AGENT_LANE))
+            .count())
     }
 
     /// Hand the family the hub it is bound in. Called once, after the hub is built; a second call
@@ -535,7 +538,7 @@ impl StoreEndpoint {
                 "agent_lane": system.store_time_budget.lane(),
             },
             "agent_lane_grants": match system.lane_grants() {
-                Ok(names) => json!(names),
+                Ok(count) => json!(count),
                 Err(_) => Value::Null,
             },
             "graphs": graphs,

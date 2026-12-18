@@ -12,7 +12,9 @@ there is no startup cap; a downgrade loses the priority and widens nothing; a fu
 back to the pool; direct reads only. The gonk side that needs no store change is built: the
 token (`budget::AGENT_LANE`), the strip in `doors::http_scopes_for`, and its tests
 (`tests/agent_lane_5072.rs`). The lane's own slots, the config key and the dashboard row are built
-on `ikigai-store` 0.7.3 (ledger #5079; `tests/store_starvation_4821.rs`, `tests/store_panel_4103.rs`).
+on `ikigai-store` 0.7.3 (ledger #5079; `tests/store_starvation_4821.rs`, `tests/agent_lane_door_5079.rs` through the
+QUIC door, `tests/store_panel_4103.rs`). The System tab shows a COUNT of the grants holding the
+token, not their names: that face answers a second operator.
 
 ## The claim
 
@@ -187,7 +189,10 @@ grants hold it.
 "Host-only slots" and "Slots per caller", add "Agent-lane slots" (`agent_lane`). Also list the
 `grants.json` grant names that hold `urn:cap:store:lane:name:agent`, read from the file the way
 the QUIC door reads it. Showing "in use now" counts needs a per-class readout from the store,
-which it does not expose today (see decision 5).
+which it does not expose today (see decision 5). *As built (ledger #5079 review):* the System tab
+shows how MANY grants hold the token, never their names, because `urn:iki:gonk:system:store`
+answers a second operator at every door and a grant's name is often a person's or a machine's
+(graph names are held back from that face for the same reason, ledger #3039).
 
 **The default with the key absent.** `agent_lane = 0`. With a lane of 0, the pool is
 `cap − reserve` and the lane token matches no slot. That is today's behavior exactly: same

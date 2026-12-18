@@ -5584,8 +5584,10 @@ of evaluation slots kept for its holders (default 0, no lane). A holder takes a
 free lane slot first and, with the lane full, falls back to the pool; a lane
 holder keeps to the same caller share. The lane may be at most
 `max_overdue - reserve - 1`, so callers without the token keep a slot; gonk refuses
-to start on a larger value, naming the key. The Dashboard's System tab shows the
-lane's slots and lists the grants holding the token. The HTTP door removes the token
+to start on a larger value, naming the key. `gonk.store.caller_share` must fit the pool
+the lane leaves (`max_overdue - reserve - agent_lane`). The Dashboard's System tab shows
+the lane's slots and how many grants hold the token (a count, never their names). A
+refusal for want of a slot names these `gonk.store.*` keys. The HTTP door removes the token
 from every request, so only clients on the QUIC door or the local socket use the
 lane, whatever their grant says. Script and plan runs never carry it. A downgrade is
 safe: an older gonk reads the token as a scope that grants nothing.

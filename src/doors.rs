@@ -268,6 +268,9 @@ impl Forward {
 
 #[async_trait]
 impl Endpoint for Forward {
+    /// A store refusal's sentence names gonk's `config.toml` keys, not the store's Rust setters
+    /// ([`crate::budget::error_in_gonk_keys`], ledger #5079): every door's answer passes here.
+    ///
     /// ★ Issued TRACED when the door line this request writes takes a `wait=` (ledger #4721,
     /// #4729): a [`WaitTally`] collects the `wait` notes the store's evaluations make inside the
     /// hub, and its sum goes to the line's tally ([`crate::access::add_wait`]), answered or
@@ -281,9 +284,12 @@ impl Endpoint for Forward {
                 .issue_traced(request, inv.capability, Arc::clone(&tally) as _)
                 .await;
             crate::access::add_wait(tally.waited_ms());
-            answer?
+            answer.map_err(crate::budget::error_in_gonk_keys)?
         } else {
-            self.hub.issue(request, inv.capability).await?
+            self.hub
+                .issue(request, inv.capability)
+                .await
+                .map_err(crate::budget::error_in_gonk_keys)?
         };
         Ok(if self.wire {
             for_the_wire(answer)
@@ -308,9 +314,12 @@ impl Endpoint for Forward {
                 )
                 .await;
             crate::access::add_wait(tally.waited_ms());
-            answer?
+            answer.map_err(crate::budget::error_in_gonk_keys)?
         } else {
-            self.hub.issue_body(request, inv.capability).await?
+            self.hub
+                .issue_body(request, inv.capability)
+                .await
+                .map_err(crate::budget::error_in_gonk_keys)?
         };
         Ok(if self.wire {
             for_the_wire(answer)

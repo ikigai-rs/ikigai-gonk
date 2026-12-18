@@ -2993,20 +2993,6 @@ fn store_time_budget(text: &str) -> Result<TimeBudget, String> {
             ));
         }
     }
-    if let Some(share) = slot_count(text, CALLER_SHARE_KEY)? {
-        budget = budget.with_caller_share(share);
-        if budget.caller_share() != share {
-            let pool = cap - budget.reserve();
-            let reason = if share == 0 {
-                "a caller's share must allow at least one slot".to_string()
-            } else {
-                format!("callers have {pool} slots in total after the host reserve")
-            };
-            return Err(format!(
-                "{CALLER_SHARE_KEY} = `{share}` is out of range; {reason}."
-            ));
-        }
-    }
     if let Some(lane) = slot_count(text, AGENT_LANE_KEY)? {
         // Refused, never clamped: the store would make every read fail under a lane that
         // leaves the callers' pool nothing, so say so here, naming the key.
@@ -3019,13 +3005,43 @@ fn store_time_budget(text: &str) -> Result<TimeBudget, String> {
                 budget.reserve()
             ));
         }
-        budget = budget
-            .with_lane(lane)
-            .map_err(|e| format!("{AGENT_LANE_KEY} = `{lane}`: {e}"))?;
+        budget = budget.with_lane(lane).map_err(|e| {
+            format!(
+                "{AGENT_LANE_KEY} = `{lane}`: {}",
+                crate::budget::in_gonk_keys(&e.to_string())
+            )
+        })?;
     }
-    budget
-        .validate()
-        .map_err(|e| format!("the store's evaluation limits are not usable: {e}"))?;
+    // The lane before the share (ledger #5079 review): the store clamps a share to the cap less
+    // the reserve less the lane, so a share checked before the lane would be cut afterwards
+    // with no refusal.
+    if let Some(share) = slot_count(text, CALLER_SHARE_KEY)? {
+        budget = budget.with_caller_share(share);
+        if budget.caller_share() != share {
+            let lane = budget.lane();
+            let pool = cap - budget.reserve() - lane;
+            let reason = if share == 0 {
+                "a caller's share must allow at least one slot".to_string()
+            } else if lane > 0 {
+                format!(
+                    "callers have {pool} slots in total after the host reserve and the \
+                     {lane} of {AGENT_LANE_KEY}. Lower {CALLER_SHARE_KEY}, lower \
+                     {AGENT_LANE_KEY}, or raise {MAX_OVERDUE_KEY}"
+                )
+            } else {
+                format!("callers have {pool} slots in total after the host reserve")
+            };
+            return Err(format!(
+                "{CALLER_SHARE_KEY} = `{share}` is out of range; {reason}."
+            ));
+        }
+    }
+    budget.validate().map_err(|e| {
+        format!(
+            "the store's evaluation limits are not usable: {}",
+            crate::budget::in_gonk_keys(&e.to_string())
+        )
+    })?;
     Ok(budget)
 }
 
