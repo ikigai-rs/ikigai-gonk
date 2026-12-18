@@ -717,6 +717,7 @@ fn serve(flags: &config::Flags) -> ! {
         store.time_budget(),
         jobs.clone(),
     );
+    system.set_grants_json(layout.grants_json());
     trigger_spaces.push(Arc::new(system.space()));
     // ★ The hub's consulted-prefix shadow, as a resource (ledger #4986, `shadow`): bound always,
     // so it can say the shadow is off; the switch is `gonk.kernel.prefix_shadow`.

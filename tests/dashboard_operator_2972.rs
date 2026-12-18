@@ -590,6 +590,8 @@ fn the_system_tab_says_what_each_row_is_and_what_to_do() {
         ("Evaluation slot cap", 8),
         ("Host-only slots", 2),
         ("Slots per caller", 5),
+        ("Agent lane slots", 0),
+        ("Grants holding the agent lane", 0),
     ] {
         assert!(
             store.contains(&format!("<dt>{label}</dt><dd>{value}</dd>")),
@@ -597,6 +599,13 @@ fn the_system_tab_says_what_each_row_is_and_what_to_do() {
         );
     }
     assert!(!store.contains("<dd>could not be read"), "{store}");
+    // Ledger #5079: the starvation sentence in gonk's keys, never the store's Rust setters.
+    assert!(
+        store.contains("There is no agent lane")
+            && store.contains("set gonk.store.agent_lane, or raise gonk.store.max_overdue"),
+        "{store}"
+    );
+    assert!(!store.contains("TimeBudget::"), "{store}");
 
     // One backup: fine, its time and age, and the quads per graph it recorded.
     futures::executor::block_on(Kernel::issue(

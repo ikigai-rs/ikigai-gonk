@@ -31,6 +31,11 @@ fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
 
 impl Hub {
     fn start() -> Hub {
+        Hub::start_with(None)
+    }
+
+    /// With the System family told where `grants.json` is (ledger #5079).
+    fn start_with(grants_json: Option<std::path::PathBuf>) -> Hub {
         let store_dir = tempfile::tempdir().unwrap();
         let backups = tempfile::tempdir().unwrap();
         let (store, handle) =
@@ -44,6 +49,9 @@ impl Hub {
             Some(every),
             store.time_budget(),
         );
+        if let Some(path) = grants_json {
+            system.set_grants_json(path);
+        }
         let hub = Arc::new(compose_with(
             store,
             None,
@@ -164,4 +172,37 @@ fn time_per_read() {
         polls[polls.len() / 2],
         polls[polls.len() - 1]
     );
+}
+
+/// Ledger #5079: the row COUNTS the grants holding the agent lane's token, read from
+/// `grants.json` as the QUIC door reads it, and re-read on each poll. It never names them: this
+/// resource answers a second operator at every door, and a grant's name is often a person's.
+#[test]
+fn the_store_row_counts_the_grants_holding_the_agent_lane_and_never_names_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grants.json");
+    let hub = Hub::start_with(Some(path.clone()));
+    assert_eq!(hub.store()["agent_lane_grants"], 0, "no file");
+    let read =
+        ikigai_gonk::grants::grants_for("default", ikigai_gonk::grants::Authority::Read).unwrap();
+    let mut agent = read.clone();
+    agent.push(ikigai_gonk::budget::AGENT_LANE.to_string());
+    std::fs::write(
+        &path,
+        serde_json::json!({ "reviewer": read, "worker-b": agent.clone(), "alice-laptop": agent })
+            .to_string(),
+    )
+    .unwrap();
+    let store = hub.store();
+    assert_eq!(store["agent_lane_grants"], 2, "{store}");
+    let said = store.to_string();
+    for name in ["worker-b", "alice-laptop", "reviewer"] {
+        assert!(
+            !said.contains(name),
+            "a grant's name on the System face: {said}"
+        );
+    }
+    assert_eq!(store["evaluation_slots"]["agent_lane"], 0);
+    std::fs::write(&path, "not json").unwrap();
+    assert!(hub.store()["agent_lane_grants"].is_null());
 }

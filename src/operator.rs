@@ -622,6 +622,24 @@ fn disk_html(disk: &Value, workers: Option<&Value>) -> String {
     out
 }
 
+/// What the agent lane does with `lane` slots, and what to raise when agents' reads wait
+/// behind page reads, in gonk's `config.toml` keys (ledger #5079).
+fn lane_sentence(lane: u64) -> String {
+    if lane == 0 {
+        "There is no agent lane: grants holding its token share the callers' slots with page \
+         reads. If agents' reads wait behind page reads, set gonk.store.agent_lane, or raise \
+         gonk.store.max_overdue."
+            .to_string()
+    } else {
+        format!(
+            "{lane} slot(s) are the agent lane: a grant holding its token takes a free lane slot \
+             first, and with the lane full waits for the callers' slots like anyone. If agents' \
+             reads still wait behind page reads, raise gonk.store.agent_lane or \
+             gonk.store.max_overdue."
+        )
+    }
+}
+
 fn store_html(store: &Value, now_ms: u64) -> String {
     let backup = &store["backup"];
     let attention = backup["attention"].as_bool().unwrap_or(true);
@@ -687,12 +705,27 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         ("max_overdue", "Evaluation slot cap"),
         ("reserve", "Host-only slots"),
         ("caller_share", "Slots per caller"),
+        ("agent_lane", "Agent lane slots"),
     ] {
         if let Some(slots) = store["evaluation_slots"][key].as_u64() {
             readout.push((label, slots.to_string()));
         }
     }
-    out.push_str(&totals(&readout));
+    // A count, never names (ledger #5079 review): this face answers a second operator too.
+    if let Some(lane) = store["evaluation_slots"]["agent_lane"].as_u64() {
+        let holders = match store["agent_lane_grants"].as_u64() {
+            Some(count) => count.to_string(),
+            None => "grants.json could not be read".to_string(),
+        };
+        readout.push(("Grants holding the agent lane", holders));
+        out.push_str(&totals(&readout));
+        out.push_str(&format!(
+            "<p class=\"note\">{}</p>",
+            html_text(&lane_sentence(lane))
+        ));
+    } else {
+        out.push_str(&totals(&readout));
+    }
     let hidden = store["graphs_hidden"].as_u64().unwrap_or(0);
     match store["graphs"].as_object() {
         Some(graphs) if !graphs.is_empty() => {

@@ -19,6 +19,10 @@ fn configured_slots_reach_the_served_store() {
             defaults.with_caller_share(1),
         ),
         (
+            "gonk.store.max_overdue = 8\ngonk.store.agent_lane = 2\n",
+            defaults.with_max_overdue(8).with_lane(2).unwrap(),
+        ),
+        (
             "gonk.store.max_overdue = 8\ngonk.store.reserve = 2\ngonk.store.caller_share = 6\n",
             defaults
                 .with_max_overdue(8)
@@ -40,6 +44,7 @@ fn configured_slots_reach_the_served_store() {
                 "max_overdue": expected.max_overdue(),
                 "reserve": expected.reserve(),
                 "caller_share": expected.caller_share(),
+                "agent_lane": expected.lane(),
             }),
             "{config}: {readout}"
         );
@@ -66,6 +71,21 @@ fn startup_refuses_slot_values_the_store_would_clamp() {
             "caller_share",
             7,
             "callers have 6 slots",
+        ),
+        (
+            "gonk.store.max_overdue = 8\ngonk.store.reserve = 2\ngonk.store.agent_lane = 6\n",
+            "agent_lane",
+            6,
+            "the lane may be at most 5",
+        ),
+        // Ledger #5079 review: the share is checked against the pool the lane leaves, so a
+        // share that fit before the lane is refused, never cut to fit.
+        (
+            "gonk.store.max_overdue = 8\ngonk.store.reserve = 1\ngonk.store.agent_lane = 3\n\
+             gonk.store.caller_share = 6\n",
+            "caller_share",
+            6,
+            "callers have 4 slots in total after the host reserve and the 3 of gonk.store.agent_lane",
         ),
         (
             "gonk.store.caller_share = 0\n",

@@ -110,6 +110,9 @@ pub struct System {
     started: Instant,
     doors: Mutex<Vec<Door>>,
     hub: OnceLock<Weak<Kernel>>,
+    /// The `grants.json` the QUIC door reads, for the System tab's COUNT of the grants holding
+    /// the agent lane's token (ledger #5079). Unset, the count is 0.
+    grants_json: OnceLock<PathBuf>,
     /// Held across a count, so tabs polling together wait for one scan instead of each starting
     /// their own.
     counted: tokio::sync::Mutex<Option<Counted>>,
@@ -151,8 +154,32 @@ impl System {
             started: Instant::now(),
             doors: Mutex::new(Vec::new()),
             hub: OnceLock::new(),
+            grants_json: OnceLock::new(),
             counted: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Tell the family where `grants.json` is (once; a second call is a no-op).
+    pub fn set_grants_json(&self, path: PathBuf) {
+        let _ = self.grants_json.set(path);
+    }
+
+    /// How many grants in `grants.json` hold the agent lane's token, read the way the QUIC
+    /// door reads the file ([`crate::quic::read_grants`]). A file that cannot be read says so
+    /// as `Err`.
+    ///
+    /// ★ A COUNT, never the names (ledger #5079 review): [`STORE`] answers at every door to a
+    /// holder of the system read grant, a second operator among them, and a grant's name is
+    /// often a person's or a machine's. The owner reads the names in `grants.json` itself.
+    fn lane_grants(&self) -> std::result::Result<usize, String> {
+        let Some(path) = self.grants_json.get() else {
+            return Ok(0);
+        };
+        let grants = crate::quic::read_grants(path)?;
+        Ok(grants
+            .values()
+            .filter(|scopes| scopes.iter().any(|s| s == crate::budget::AGENT_LANE))
+            .count())
     }
 
     /// Hand the family the hub it is bound in. Called once, after the hub is built; a second call
@@ -508,6 +535,11 @@ impl StoreEndpoint {
                 "max_overdue": system.store_time_budget.max_overdue(),
                 "reserve": system.store_time_budget.reserve(),
                 "caller_share": system.store_time_budget.caller_share(),
+                "agent_lane": system.store_time_budget.lane(),
+            },
+            "agent_lane_grants": match system.lane_grants() {
+                Ok(count) => json!(count),
+                Err(_) => Value::Null,
             },
             "graphs": graphs,
             "graphs_hidden": graphs_hidden,

@@ -5578,12 +5578,18 @@ Omitted keys keep the store's defaults, calculated against any cap or reserve
 you set. gonk refuses to start if an explicit value would be clamped. The
 Dashboard's operator-only System tab shows the effective values under Store.
 
-`urn:cap:store:lane:name:agent` is the agent lane's token (ledger #5072). A grant
-in `grants.json` may name it, but it has no effect yet: the lane's own slots,
-and the `gonk.store.agent_lane` key that sizes them, wait for an `ikigai-store`
-release. The HTTP door already removes the token from every request, so only
-clients on the QUIC door or the local socket will be able to use the lane,
-whatever their grant says. Script and plan runs never carry it. A downgrade is
+`urn:cap:store:lane:name:agent` is the agent lane's token (ledgers #5072, #5079). A
+grant in `grants.json` may name it, and `gonk.store.agent_lane` is the whole number
+of evaluation slots kept for its holders (default 0, no lane). A holder takes a
+free lane slot first and, with the lane full, falls back to the pool; a lane
+holder keeps to the same caller share. The lane may be at most
+`max_overdue - reserve - 1`, so callers without the token keep a slot; gonk refuses
+to start on a larger value, naming the key. `gonk.store.caller_share` must fit the pool
+the lane leaves (`max_overdue - reserve - agent_lane`). The Dashboard's System tab shows
+the lane's slots and how many grants hold the token (a count, never their names). A
+refusal for want of a slot names these `gonk.store.*` keys. The HTTP door removes the token
+from every request, so only clients on the QUIC door or the local socket use the
+lane, whatever their grant says. Script and plan runs never carry it. A downgrade is
 safe: an older gonk reads the token as a scope that grants nothing.
 
 `gonk.store.max_scoped_copy_quads` sets the store's scoped-update copy bound at boot,
