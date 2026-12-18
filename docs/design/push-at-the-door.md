@@ -231,8 +231,9 @@ Take V listening viewers, each showing the Ledgers tab with L charts.
    threads for counts, so a write to `beta` cuts only `beta`'s chart. Push makes that item more
    valuable, but neither blocks the other. The design works with today's store-wide thread and
    gets cheaper when `default#3201` lands.
-4. **Partition sharing** (open question 1) would turn V × L into G × L, where G is the number of
-   distinct grants. It is not proposed here.
+4. **Partition sharing** would turn the V × L store queries into G × L, where G is the number of
+   distinct scope sets. It is not part of this design's build items. Section 6 says what it
+   changes for push if `docs/design/shared-answers-by-scope.md` lands.
 
 ### Bounds that already exist, and the ones to add
 
@@ -268,12 +269,242 @@ not conclusions.
   client of both can compare them.
 - **Non-browser streams are `default#3200`'s** whether they come from `default#2963` or not.
 
+## 6. Viewers who share a scope set
+
+For ledger #5019. `docs/design/shared-answers-by-scope.md` (ledger #4820, "the shared-answers
+note" below) proposes that a ledger read may declare that its answer does not depend on who
+asks. The hub then keys it by the caller's scope set without the principal (its option A, and A2
+for writers). Its section 6 says the per-viewer partition this design relies on becomes a
+partition per scope set, and that a `Cut` event's `invalidated` may name an entry several
+viewers share. This section works that through against the design above. Nothing in it is
+built. Push is not built either: `main` at `8a8ccda` still has `NoCache` on every door kernel
+and no `urn:cap:kernel:listen` in any capability.
+
+Checked against `ikigai-core` 0.5.17 and `ikigai-web` 0.7.0, the versions `Cargo.lock` pins on
+`8a8ccda`, by reading their sources:
+
+- **Who hears a cut** (`ikigai-core` `src/listen.rs`, `Listeners::deliver`). A root listener
+  hears every matching cut and every invalidated target. Any other listener is registered as
+  `Hearing::OwnReads(capability_key(capability))` (`src/kernel.rs`, `Kernel::listen`). It hears
+  a cut only when a dependent entry was stored under that same fingerprint, and `invalidated`
+  lists only those entries' targets.
+- **What the edge sends** (`ikigai-web` `src/push.rs`, `render` and `Subscriptions::matches`).
+  With `path=` subscriptions, a cut that touches none of them is not sent. A cut that is sent
+  carries the kernel's `invalidated` list and `more` count **verbatim**, not cut down to the
+  subscribed paths. A stream with no subscription is sent every cut its listener hears.
+- 0.7.0 now has `PushConfig::max_streams` and `EdgeConfig::private_no_store`, so build item 1
+  has landed upstream. That does not change this section.
+- Core 0.5.17 has neither the principal-independent declaration nor single-flight
+  (`Kernel::with_single_flight`, ikigai-core PR 411). Both are still proposals.
+
+### What a viewer's partition becomes
+
+There are two caches. Sharing can apply to either one, and they behave differently:
+
+- **The hub's cache** holds the ledger reads: `items`, `count`, `counts`, `item:{id}` and so on.
+  This is the cache the shared-answers note changes. A declared read is keyed by the scope set
+  (the principal is gone, and under A2 the workspace scopes too), so viewers whose remaining scope
+  sets are equal share one hub entry. **The only listeners on the hub are root:** this design's
+  relay and `mirror::spawn_listener`. A root listener hears every cut whatever the key, so
+  sharing at the hub changes nothing the relay hears, and the relay replays thread names, not
+  entries. The `Kernel::listen` change the shared-answers note lists (section 6, the
+  `Hearing::OwnReads` row) is therefore **not needed for push** as long as the hub keeps no
+  non-root listener.
+- **The door's cache** (`LiveFragments`, section 1) holds gonk's fragments: the charts, agent
+  tables and face fragments. Each viewer's stream listens on the door kernel. Its partition is
+  whatever key the **fragment** has, and a fragment is a gonk door endpoint, not a ledger read.
+  The shared-answers note declares no gonk fragment. **This section recommends keeping it so:
+  the door's partition stays per viewer** (decision 1).
+
+So, with the recommendation:
+
+| | partition | why |
+|---|---|---|
+| hub ledger reads a fragment is made from (declared) | per scope set | the shared-answers note; this is where the store queries are |
+| door fragments (`LiveFragments`) | per viewer (the full capability, with the principal) | they are not declared; a viewer's stream hears only its own entries (below) |
+| the page around them | not cached (`NoCache` admits no page, section 1) | it names the viewer ("signed in", the layers greeting) and its refusals read `principal()` (shared-answers R2 and R3) |
+| the stream and its listener | per viewer: registered under the viewer's capability | `ikigai-web` runs one `Kernel::listen` per stream |
+| stream bounds (section 4: 8 per principal, `max_streams`) | per principal and per process | unchanged; a scope set is not a quota |
+| anything that reads the principal: a claim's notes, `next` with a standing offer, the dispatcher's cursor, the passkey session | per viewer | never declared (shared-answers section 2) |
+| the `ikigai-ui-push` meta and the trigger `dashboard::polled` chooses | per viewer at render | they read `CAP_LISTEN`, which every signed-in reader holds, so it does not split scope sets; `gonk.push = off` removes it for everyone at once |
+
+A door fragment composed from a hub **hit** still hangs from the hub's threads. A hit is handed
+back with the threads of the entry it serves (section 1: `HubSpace::new` keeps them in process).
+So B's fragment, built from a hub entry that A's refetch warmed, is cut by the next write just
+like A's. Test 2 below pins this, because push depends on it and nothing tests it today.
+
+### What a `Cut` event names, and what a viewer may learn from it
+
+With the door per viewer, **a viewer's stream is unchanged by hub sharing.** The door listener
+is `OwnReads(viewer's fingerprint)`. Its events list only door entries computed under that
+fingerprint: the viewer's own fragments, by their gonk target (`urn:iki:gonk:fragment:…`). They
+never list a hub target, and never an entry another viewer computed. The shared hub entries are
+named only to the root relay, which may know everything and forwards only thread names.
+The shared-answers note's remark that `invalidated` "names an entry several viewers share"
+holds **only for root at the hub**.
+
+The timing signal (shared-answers R6) still exists, through the refetch and not through the
+stream. After a cut, each viewer's refetch misses its own door fragment and composes it from hub
+reads. Those reads are hits when another viewer on the same scope set has already refetched them,
+and misses otherwise. A miss takes milliseconds and a hit microseconds, plus the door's own
+compose, which is the same either way. What a viewer can learn:
+
+- **Only about its own scope set.** A viewer on another scope set has a different hub key, so its
+  reads never warm this viewer's entries.
+- **Presence, not content.** "Someone on my scope set had this fragment's hub reads warm since
+  the last cut." On a listening Dashboard that mostly says "someone else on my grant has this tab
+  open," because every listening viewer refetches on every cut.
+- **Push makes it a little sharper than polling.** Every viewer refetches within the page's
+  coalescing window (250 ms plus up to 250 ms of jitter, section 4) after the same cut. The
+  measurement then repeats on every write, aligned to the cut, instead of drifting across a
+  30-second poll. The jitter blurs who was first. It does not hide that somebody was.
+
+**Is that acceptable?** It is for a shared grant: every viewer on the scope set may read every
+byte involved, and the shared-answers note already recommends accepting R6 there (its decision
+10). It is not acceptable for a grant whose members must not learn each other's presence. For
+those, the fix is to make the scope set differ, not to change push (decision 3).
+
+**If door fragments were shared (not recommended), the stream would leak directly**, with no
+timing needed:
+
+- **A cut is heard because of someone else's read.** A viewer would hear a cut of a thread that
+  only another viewer's fragment hangs from (`OwnReads` matches any dependent with the shared
+  fingerprint).
+- **`invalidated` names what others read.** It would list every shared fragment under the scope
+  set, such as `urn:iki:gonk:fragment:…:beta` for a ledger chart this viewer never opened.
+  `ikigai-web` 0.7.0 sends that list to the browser unfiltered. `more` would count everyone's
+  entries.
+- **The stream would hear nothing at all** until core changed `OwnReads`. The listener is
+  registered under the full capability, principal included, and the shared entries are stored
+  under the principal-free fingerprint. Push would fail silently and fall back to the 5-minute
+  safety poll. This is the shared-answers note's `Kernel::listen` row, and it applies only if the
+  door shares.
+
+Sharing at the door would therefore need three upstream changes before it is safe:
+
+1. core: `OwnReads` matches the principal-free fingerprint for declared entries;
+2. `ikigai-web`: the edge cuts `invalidated` down to the stream's own subscribed targets and
+   sends `more` as a bare "and others" flag or not at all;
+3. gonk: refuses a stream with no `path=` subscription, because such a stream is sent every cut
+   it hears.
+
+### How one cut reaches every viewer on the scope set, and what it costs
+
+The relay does not change. It hears the hub cut at root, replays the thread once per batch into
+the door kernel (section 4, coalescing in the relay), and core's `deliver` hands it to each door
+listener whose own entries depend on it. The fan-out to viewers is core's per-listener loop plus
+`ikigai-web`'s per-stream render. There is no step per scope set.
+
+Per store write, today's store-wide thread, with V listening viewers in G scope sets, each
+showing L charts, and q hub evaluations per chart:
+
+| step | push as designed (per viewer) | hub shared, door per viewer (recommended) | hub and door shared (not recommended) |
+|---|---|---|---|
+| relay cuts into the door | 1 per thread per batch | same | same |
+| `deliver` work under the door's cache lock | V listeners × D dependents of the thread, D ≤ V × L and ≤ 4096 (the `LiveFragments` bound) | same | V × D with D ≤ G × L |
+| `cut` events sent | V | V | V |
+| refetches | V × L | V × L | V × L |
+| door fragment composes | V × L | V × L | G × L, if refetches do not overlap |
+| hub evaluations | V × L × q | **G × L × q if each scope set's first refetch finishes before the rest arrive; up to V × L × q if they all overlap** | same as the middle column |
+
+What this shows:
+
+- **The saving is in the hub, where the store queries are.** That is the cost section 4 and the
+  shared-answers note's section 3 measure (40 queries at N = 5 become 8). The door's compose
+  stays V × L. It is what the shared-answers note calls the page-render floor, now at fragment
+  size.
+- ⚠ **Push synchronizes the misses that sharing relies on.** Under polling, readers on one scope
+  set arrive spread over 30 seconds, so the later ones are hits. Under push they all arrive within
+  250 to 500 ms of the same cut. If a scope set's first hub miss takes longer than the gap to the
+  next viewer's arrival, the second viewer misses too, and so does every viewer after it until
+  the first entry is stored. How much overlap there is depends on the miss time against the
+  jitter spread, and **this section has not measured it**. Single-flight (shared-answers option C)
+  turns the overlap back into G × L × q exactly, because a follower waits and is then served
+  from the cache under its own key. Push makes C worth building where the shared-answers note
+  found little reason to.
+- **`deliver` is quadratic in viewers, with or without sharing.** Each listener scans the
+  thread's dependents for its own fingerprint, under the cache lock. The door cache bound (4096)
+  caps D, so the cost is at most V × 4096 comparisons per cut. Core measured a cut over 4096
+  dependents at about 205 µs in all before `name_the_first`, of which about 175 µs was the sort
+  it replaced (`listen.rs`, `name_the_first`), so the scan itself is the remaining cost. At V = 200
+  the scan is 200 times the dependents. Build item 9 must report time spent under the lock, not
+  only end-to-end time.
+- **One listener per scope set** (the edge shares a `CutListener` among streams with equal
+  capabilities and fans out outside the lock) would make `deliver` V-independent. But streams
+  carry the principal, so their capabilities are never equal unless the door shares. That makes
+  it part of the rejected column. Recorded here so it is not rediscovered.
+- **A warmer** (the relay re-issues each invalidated hub read once per scope set before the
+  viewers arrive, core's "recompute before the first reader") would also remove the overlap.
+  But the relay is root, and a read under root warms root's partition. A warmer would have to
+  hold one principal-free capability per live scope set, which is a new kind of authority held by
+  the process. Single-flight does the same job with no held authority.
+
+### Tests the push build needs for it
+
+These extend build items 3, 4 and 9. Each runs through `http_cap`, never `grants_for_all`,
+because the shared-answers note found that only `http_cap` shows the per-person workspace
+scopes. Each one that needs the declaration lands with whichever of push and shared answers ships
+second.
+
+1. **Two viewers, one scope set, one hub evaluation.** Two read-only people on one grant, both
+   streaming the Dashboard. A write, then A's refetches complete before B's start. A hub tracer
+   counts the charts' hub evaluations: L × q, not 2 × L × q. Both streams send a `cut` naming
+   their own `/dashboard/chart/{ledger}` path.
+2. **A door fragment built from a hub hit is still heard.** A warms the hub reads and B composes
+   from hits. On the next write, B's stream hears the cut. This fails if a hit loses its threads
+   on the way through `HubSpace`.
+3. **No stream names another viewer's entry.** A and B are on one scope set. A opens a fragment B
+   does not (beta's chart). After a write, B's stream bytes are the same, apart from `sequence`,
+   whether or not A opened it: its `invalidated` and `more` cover only B's own fragments, and a
+   cut only A's fragment hangs from sends B nothing. `urn:kernel:inspect` on the door shows one
+   entry per fragment per viewer.
+4. **Different scope sets stay apart.** A reads `default` and `beta`, B reads `default`. Two hub
+   evaluations, never one, and B's stream never names a `beta` fragment.
+5. **Writers under A2.** Two writers on one grant share hub evaluations. Their door entries and
+   streams stay separate, and a workspace read still answers for each.
+6. **The hub keeps only root listeners.** Assert that every listener registered on the hub is
+   root (the relay, `mirror`). If a non-root hub listener is ever added, this fails and points
+   here, because it would need the `OwnReads` change.
+7. **No fragment is declared.** A conformance check fails if any target `LiveFragments` admits
+   (`urn:iki:gonk:fragment:`, a face's `live_prefix()`) carries the principal-independent
+   declaration. This guards decision 1 against drift (shared-answers R4).
+8. **Bounds stay per principal.** Two viewers on one scope set each open 8 streams. Each one's
+   ninth is a `429`, and neither one's count is affected by the other's streams.
+9. **The bench gains G.** Build item 9 runs V = 50 streams across G = 1, 5 and 50 scope sets. It
+   reports hub evaluations per write, door composes, time under the door's cache lock in
+   `deliver`, and p95 from write to last `cut`, with single-flight off and on once core has it.
+   The overlap the cost table cannot predict is measured here. The numbers go in the pull
+   request.
+
+### Decisions for the owner
+
+1. **Where sharing applies.** Share at the hub only and keep door fragments per viewer, or share
+   the door too? **Recommended: hub only.** It takes the store queries from V × L to about G × L
+   with no change to the stream, to core's listening or to what an event names. The door's
+   compose is the remaining V × L, and that is what door sharing would save.
+2. **Door sharing later.** If the bench shows the door's compose dominating, would you accept
+   door sharing only with the three upstream changes above (core `OwnReads`, edge filtering of
+   `invalidated` and `more`, no unsubscribed streams)? **Recommended: yes, and not before the
+   bench says so.**
+3. **The timing signal under push.** Accept "someone on my scope set has this open" as the price
+   of sharing on a shared grant? **Recommended: accept**, consistent with the shared-answers
+   note's decision 10. For a grant whose members must not see each other's presence, gonk adds a
+   per-person marker scope in `http_scopes_for` (opted into per grant in `grants.json`), which
+   makes the scope sets unequal and the keys separate with no core change. Build that marker
+   only when someone asks for it.
+4. **Synchronized misses.** Rely on the page's jitter first, then single-flight when the bench
+   shows overlap, and build no warmer? **Recommended: yes.** Single-flight needs no held
+   authority. A warmer needs a principal-free capability per scope set.
+5. **Order.** Push's build items 2 to 5 do not wait for shared answers, and shared answers does
+   not wait for push. Tests 1 to 9 land with whichever ships second, and test 7 lands with
+   either. **Recommended: yes.**
+
 ## Open questions (not blocking the build items)
 
 1. **Partition sharing.** Should viewers with identical scopes share a partition, with the
-   principal kept out of the cache key? That changes core's keying, not gonk's, and it would
-   also change what a cut event may name. It needs its own design if `default#3201` does not
-   make it moot.
+   principal kept out of the cache key? `docs/design/shared-answers-by-scope.md` (ledger #4820)
+   proposes this for the hub's reads, and section 6 answers the push side: share at the hub,
+   keep the door's partition per viewer. Its decisions are still open.
 2. **The agents' minute.** If the links in the agents tables stopped carrying the current
    minute, the last timer on a listening page would go away. That is `crate::agents`'s decision.
 3. **Anonymous push.** This is one line once build item 6's bounds exist. Decide after
