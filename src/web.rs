@@ -194,6 +194,8 @@ pub struct Web {
     /// gonk's data directory (`<data home>/workspaces`). `None`: no workspace name is bound,
     /// and a read or a save of one answers `404` as before.
     pub workspaces: Option<crate::workspace_store::Versions>,
+    /// The per-ledger revision counters and this process's epoch (ledger #5080, [`rev::Revs`]).
+    pub revs: rev::Revs,
 }
 
 /// Bind the face.
@@ -372,7 +374,12 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
                 web: Arc::clone(&web),
             },
         )
-        .bind(template(rev::TEMPLATE), rev::LedgerRev)
+        .bind(
+            template(rev::TEMPLATE),
+            rev::LedgerRev {
+                web: Arc::clone(&web),
+            },
+        )
         .bind(
             template(rev::INDEX_TEMPLATE),
             rev::AggregateRev {
@@ -6115,6 +6122,7 @@ mod tests {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revs: Default::default(),
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);

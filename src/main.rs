@@ -1246,6 +1246,7 @@ fn serve(flags: &config::Flags) -> ! {
             workspaces: Some(ikigai_gonk::workspace_store::Versions::at(
                 homes.data.join("workspaces"),
             )),
+            revs: Default::default(),
         });
         let pages = web::door_space_with(
             Arc::clone(&face),

@@ -81,6 +81,7 @@ fn a_save_elsewhere_moves_the_views_token() {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
     let mut grants = grants_for("default", Authority::Read).unwrap();

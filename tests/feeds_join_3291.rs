@@ -371,6 +371,7 @@ impl Gonk {
             faces: Vec::new(),
             inquiry: None,
             workspaces: None,
+            revs: Default::default(),
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, views);
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), pages));
@@ -986,4 +987,28 @@ fn a_clean_gonk_needs_no_config_line_for_the_default_door() {
         "nothing is fetched or dialed until the owner joins"
     );
     assert!(!data.path().join("feeds").exists());
+}
+
+/// Ledger #5080: `feeds leave` then `feeds join` makes a fresh copy of the layers whose own epoch
+/// counts from 0 again; `/rev/feed` folds in each copy's random id, so the rejoined token is
+/// news to a page that polled before the leave.
+#[test]
+fn a_leave_and_a_rejoin_change_the_feed_token() {
+    let c = clean();
+    let session = c.gonk.sign_in("owner", &all_tokens());
+    let token = || {
+        let body = c.gonk.page("/rev/feed", &session).body;
+        let start = body.find("data-rev=\"").expect("a data-rev") + "data-rev=\"".len();
+        body[start..start + body[start..].find('"').unwrap()].to_string()
+    };
+    c.feeds.join().expect("the join");
+    let joined = token();
+    c.feeds.leave().expect("leaving");
+    assert_eq!(token(), "none", "no copy, no token");
+    c.feeds.join().expect("joining again");
+    let rejoined = token();
+    assert_ne!(
+        joined, rejoined,
+        "a rejoined copy is news: {joined} {rejoined}"
+    );
 }

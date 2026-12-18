@@ -131,6 +131,7 @@ fn main() {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     let door = doors::http_kernel(Arc::clone(&hub), web::space(face));
 

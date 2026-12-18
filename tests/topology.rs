@@ -65,6 +65,7 @@ fn http_door(hub: Arc<Kernel>, config: &std::path::Path) -> Kernel {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
+        revs: Default::default(),
     });
     doors::http_kernel(hub, ikigai_gonk::web::door_space(face, None, None))
 }
