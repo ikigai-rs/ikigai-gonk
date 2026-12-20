@@ -68,7 +68,11 @@ const STORE_IDS: [&str; 16] = [
     "store-load",
 ];
 
-const LEDGER_IDS: [&str; 43] = [
+const LEDGER_IDS: [&str; 45] = [
+    // ikigai-ledger 0.27.7 and 0.27.8, additive: the revisit read for deferred items (ledger
+    // #4916, #4935) and the stuck close-condition read (ledger #4830).
+    "ledger-revisit",
+    "ledger-condition-stuck",
     // ikigai-ledger 0.27.6, additive: the declared close condition (ledger #4825), its `met`
     // question, the acknowledgment Sink and the evidence-kind read.
     "ledger-acknowledgment",
