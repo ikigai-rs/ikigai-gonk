@@ -2756,9 +2756,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-ipc"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df41d9ce65094cb606804e68df89bdc8fc8781e20adba8b3e76025df65d1afaf"
+checksum = "e2f07435e909ee59f5b43b982feb17e45c1c208328ca225cc1f1625dced5b2d2"
 dependencies = [
  "futures",
  "ikigai-core",
@@ -2876,9 +2876,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-passkey"
-version = "0.6.3"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46ca3ded535604b38757fa1405d9aac7822df2a2924209f63c8ffedab320dc84"
+checksum = "f31fd082eb03a689fca2ec26a81108c9b391301213ecf1b5ca78ba9c08a1a450"
 dependencies = [
  "p256 0.13.2",
  "serde_json",
@@ -2887,11 +2887,12 @@ dependencies = [
 
 [[package]]
 name = "ikigai-quic"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "608f854cdf9772c141ae9b8b967890134db33d55d23bbfa3ed249022ea76bd60"
+checksum = "3c72aa5ab73d4263d61762ec48980f033d82a4e8a2874bcab96226e19c38d9c4"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "futures",
  "ikigai-core",
  "ikigai-resolve",
@@ -2899,7 +2900,6 @@ dependencies = [
  "quinn",
  "quinn-proto",
  "rcgen",
- "ring",
  "rustls",
  "rustls-pemfile",
  "sha2 0.10.9",
@@ -2938,9 +2938,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-resolve"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e81adde3ac5e7538bdd6943c83a146864f70887d1a2c8f18505721a3c16189fe"
+checksum = "c21a29f3ea53d99adbe96c7dc3c18992e2d36ad49d315af75e3c598493ab17b1"
 dependencies = [
  "async-trait",
  "futures",
@@ -3138,9 +3138,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-web"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e24845cb6d0649a595f9b7573c450bf4cc9e49a1f48a0212e67140ab7de01750"
+checksum = "44a555a62191f9b13a33a803b3196f104acb33a58e72e8c0f56aa0ae130b7f69"
 dependencies = [
  "blake3",
  "bytes",
@@ -3161,9 +3161,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-wire"
-version = "0.7.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d62bbaa53d18cbcc34640d32f0836f034eec0d38d90b12deed0327eefd54f67f"
+checksum = "013c20b62cdeabf2ed6576eb63b25bbe6f183a8a59032d084a0dc10cf8b47f43"
 dependencies = [
  "ikigai-core",
  "ikigai-resolve",
@@ -4985,6 +4985,7 @@ version = "0.11.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "getrandom 0.4.3",
  "lru-slab",
@@ -5168,8 +5169,8 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75e669e5202259b5314d1ea5397316ad400819437857b90861765f24c4cf80a2"
 dependencies = [
+ "aws-lc-rs",
  "pem",
- "ring",
  "rustls-pki-types",
  "time",
  "yasna",
