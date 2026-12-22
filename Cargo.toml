@@ -1008,10 +1008,12 @@ ikigai-resolve = "0.8.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-ipc = "0.7.0"
+# 0.8.1: moves in step with ikigai-web 0.8.1 below (ledger #5184). `"0.8.1"` is `<0.9.0`.
+ikigai-ipc = "0.8.1"
 # `MAX_FRAME`, the frame a collected answer crosses a connection in: what a piped restore can
 # carry, named by the backup when an archive is past it (ledger #4832). The lock's own version.
-ikigai-wire = "0.7.0"
+# 0.8.1: moves in step with ikigai-web 0.8.1 below (ledger #5184). `"0.8.1"` is `<0.9.0`.
+ikigai-wire = "0.8.1"
 # The authenticated remote door. 0.1.18 carries `Minter`, `PeerIdentity { fingerprint }`
 # and `fingerprint_of_pem` — per-connection authority minted from which certificate
 # authenticated, refused when it maps to none — with the same resolve floor as ipc.
@@ -1112,7 +1114,8 @@ ikigai-wire = "0.7.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-quic = "0.7.0"
+# 0.8.1: moves in step with ikigai-web 0.8.1 below (ledger #5184). `"0.8.1"` is `<0.9.0`.
+ikigai-quic = "0.8.1"
 # The loopback HTTP door: `serve_with_listener`, the `CapFn` seam (a capability derived
 # per request), `HttpRequest::peer`, and the route table the browse face will extend.
 # ★ 0.1.27 is the floor for a reason this binary uses: `EdgeConfig::principal_fn`, the
@@ -1233,7 +1236,10 @@ ikigai-quic = "0.7.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.6.0"` is `<0.7.0`.
-ikigai-web = "0.7.0"
+# ★ 0.8.1 (ledger #5184, #5186): If-Match and If-None-Match on a write are judged against the view
+# the request selects, with GET's query arguments; a write-only resource answers 412, not 500.
+# The transports and passkey move in step. `"0.8.1"` is `<0.9.0`.
+ikigai-web = "0.8.1"
 # The shared UI path as resources (UX 4, ledger #2834): `urn:iki:ui:tokens.css`,
 # `urn:iki:ui:shell.js` and `urn:iki:ui:htmx`, bound in the HTTP door's kernel and served under
 # `/static/`, and `theme_chooser`, the markup of the header's theme chooser. It holds no state
@@ -1424,7 +1430,8 @@ ikigai-fn = "0.13.0"
 # "<0.6.0". Keep the store 0.5 family on one resolver.
 # ★ 0.6.0 (ledger #4069, the core 0.4.0 cascade): no core dependency of its own; it releases with
 # the transports (ipc, quic, web 0.6.0), so it moves in step. `"0.6.0"` is `<0.7.0`.
-ikigai-passkey = "0.6.0"
+# 0.8.1: moves in step with ikigai-web 0.8.1 below (ledger #5184). `"0.8.1"` is `<0.9.0`.
+ikigai-passkey = "0.8.1"
 # The session's proof of possession (ledger #4543): every write a signed-in page makes is signed
 # by a non-extractable WebCrypto ECDSA P-256 key bound at the sign-in, and verified with the same
 # vetted crate `ikigai-passkey` verifies passkeys with — already in the graph, no second copy.
