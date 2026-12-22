@@ -341,7 +341,10 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # timestamp reads its page candidates rather than every matching item. `"0.27.2"` is `<0.28.0`.
 # 0.27.6 (ledger #4825): every door serves the declared close condition, and the catalog tests pin
 # its four endpoint ids, so 0.27.6 is the true floor. `"0.27.6"` is `<0.28.0`.
-ikigai-ledger = "0.27.9"
+# 0.28.0 (ledger #5187): item edits, closes, reopens and deletes take `if_digest=`, which gonk's HTTP
+# and QUIC doors pass through, so 0.28.0 is the true floor. Those four writes now refuse an argument
+# they do not declare. `"0.28.0"` is `<0.29.0`.
+ikigai-ledger = "0.28.0"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -804,7 +807,9 @@ ikigai-nl = "0.8.0"
 # gonk browses every repository it serves. `"0.24.1"` is `<0.25.0`.
 # 0.25.0 = the core 0.5 cascade. 0.25.1 = the repository PR page reaches older pull requests (a
 # "Show more" button) and the directory listing states its window (ledger #4853). `"0.25.1"` is `<0.26.0`.
-ikigai-browse = "0.25.1"
+# 0.25.2 (ledger #5208): a pull request whose diff holds binary bytes renders. It moves WITH
+# ikigai-repo 0.8.1, which returns those bytes raw: 0.25.1 refuses the whole page over them.
+ikigai-browse = "0.25.2"
 # The dev-tooling facades browse's PR family resolves THROUGH THE KERNEL (`urn:repo:pr:list`,
 # `:view`, `:diff`) plus `urn:repo:{status,log,branch,list}`. browse
 # does not depend on this crate: without it the PR rows answer a typed `NotFound`, so linking
@@ -826,7 +831,9 @@ ikigai-browse = "0.25.1"
 # ★ 0.7.1 (ledger #4069, the core 0.4.0 cascade): a SECURITY floor, past the first core-0.4 release
 # (0.7.0): git reads no longer run programs a repository's own config names (fsmonitor, hooks).
 # `"0.7.1"` is `<0.8.0`.
-ikigai-repo = "0.8.0"
+# 0.8.1 (ledger #5207): gh 2.108 refuses a diff holding escape bytes unless a flag is passed; 0.8.1
+# passes it when the installed gh knows it. It moves WITH ikigai-browse 0.25.2 (see that pin).
+ikigai-repo = "0.8.1"
 # URL-template validation; already present transitively through the HTTP stack.
 url = "2"
 # The tuplespace behind the git-event review trigger (`crate::trigger`, ledger #261):
