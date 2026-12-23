@@ -396,7 +396,10 @@ ikigai-log = "0.15.1"
 # (the script atoms and run records are stored as 0.6.0 stored them; the narrowing is applied
 # when a record is answered, to records an older release wrote too), and gonk calls no new API,
 # so it needed no code change. `"0.6.1"` is `<0.7.0`, the line `ikigai-nl` 0.7.0 is on.
-ikigai-script = "0.7.0"
+# ★ 0.7.1 is the floor now, a DATA-SAFETY one (ledger #5237, ikigai-script PR 52): 0.7.0 could send
+# the store a query other than the one a SPARQL script's author wrote, and three shapes of update
+# deleted more than they should. gonk calls no new API. `"0.7.1"` is `<0.8.0`.
+ikigai-script = "0.7.1"
 # ★ The rate on ANONYMOUS script runs (ledger #1175, `crate::script::ANONYMOUS_RUNS`): one
 # `RateLimit` overlay over the script family, consulted only for a run whose capability carries
 # the anonymous door's marker, which is the advice `ikigai-script`'s README gives a host that
