@@ -344,7 +344,9 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # 0.28.0 (ledger #5187): item edits, closes, reopens and deletes take `if_digest=`, which gonk's HTTP
 # and QUIC doors pass through, so 0.28.0 is the true floor. Those four writes now refuse an argument
 # they do not declare. `"0.28.0"` is `<0.29.0`.
-ikigai-ledger = "0.28.0"
+# 0.28.1 (ledger #5212), a BEHAVIOR floor: 0.28.0 refused every item delete sent from a command line,
+# which carries an empty `content`. `"0.28.1"` is `<0.29.0`.
+ikigai-ledger = "0.28.1"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
