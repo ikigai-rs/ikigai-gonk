@@ -113,6 +113,9 @@ pub struct System {
     /// The `grants.json` the QUIC door reads, for the System tab's COUNT of the grants holding
     /// the agent lane's token (ledger #5079). Unset, the count is 0.
     grants_json: OnceLock<PathBuf>,
+    /// Whether `gonk.backup.rehearse` is set (ledger #4837). Unset, it is off: a failure the
+    /// rehearsal's state file still holds is not read as needing attention.
+    rehearsing: OnceLock<bool>,
     /// Held across a count, so tabs polling together wait for one scan instead of each starting
     /// their own.
     counted: tokio::sync::Mutex<Option<Counted>>,
@@ -155,8 +158,15 @@ impl System {
             doors: Mutex::new(Vec::new()),
             hub: OnceLock::new(),
             grants_json: OnceLock::new(),
+            rehearsing: OnceLock::new(),
             counted: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Tell the family whether `gonk.backup.rehearse` is set (once; a second call is a no-op).
+    /// Only while it is does a failed rehearsal the state file keeps need attention.
+    pub fn set_rehearsing(&self, on: bool) {
+        let _ = self.rehearsing.set(on);
     }
 
     /// Tell the family where `grants.json` is (once; a second call is a no-op).
@@ -283,7 +293,7 @@ fn ledger_of_graph(graph: &str) -> Option<Ledger> {
 
 /// Whether [`STORE`] names `graph` to this holder: a ledger's graphs by the test every ledger list
 /// uses (`web::require_read`), and any other by the store's own token for that one graph.
-pub(crate) fn may_see_graph(capability: &Capability, graph: &str) -> bool {
+pub fn may_see_graph(capability: &Capability, graph: &str) -> bool {
     match ledger_of_graph(graph) {
         Some(ledger) => crate::web::require_read(capability, &ledger).is_ok(),
         None => capability.allows(&ikigai_store::cap_read_graph(graph)),
@@ -511,6 +521,28 @@ impl StoreEndpoint {
             .as_ref()
             .and_then(|s| s["timer"]["failures_in_a_row"].as_u64())
             .unwrap_or(0);
+        // The newest backup's rehearsal (ledger #4837), or null: never rehearsed, which is not
+        // a failure. A failed one needs attention. Only its result, times and class reach
+        // this face: the record's sentence can name a graph this caller may not read, and a
+        // path (`rehearse::system_view`).
+        let record: Option<crate::backup::rehearse::Record> =
+            newest.and_then(|n| serde_json::from_value(n["rehearsal"].clone()).ok());
+        let rehearsal = crate::backup::rehearse::system_view(record.as_ref());
+        // A failed rehearsal keeps its attention until a later one PASSES: a newer archive with
+        // no record (taken by hand, or skipped by the cadence) does not clear it.
+        // Only while the key is set: with it off no rehearsal runs to clear the failure, so it
+        // asks nothing of anyone (`rehearse::standing_failure`); the file is kept as it is.
+        let rehearsing = system.rehearsing.get().copied().unwrap_or(false);
+        let failing = rehearsing
+            .then(|| crate::backup::rehearse::read_state(&system.backup_dir))
+            .flatten()
+            .and_then(|state| state.failing)
+            .map(|(_, record)| record);
+        let rehearsal_failing = match &failing {
+            Some(record) => crate::backup::rehearse::system_view(Some(record)),
+            None if rehearsal["result"] == crate::backup::rehearse::FAILED => rehearsal.clone(),
+            None => Value::Null,
+        };
         let (quads, counted_at, backing, unread) = match counted {
             Ok(counted) => (
                 Some(counted.quads),
@@ -549,7 +581,19 @@ impl StoreEndpoint {
                 "age_seconds": age.map(|a| a.as_secs()),
                 "every_seconds": system.backup_every.map(|e| e.as_secs()),
                 "failures_in_a_row": failures,
-                "attention": backup_late(age, system.backup_every) || failures > 0,
+                "attention": backup_late(age, system.backup_every)
+                    || failures > 0
+                    || !rehearsal_failing.is_null(),
+                // The newest backup's rehearsal: result, when, how long and its cause in
+                // words, never the record's sentence (ledger #4837); null when it was never
+                // rehearsed. `urn:iki:gonk:backup:status` carries the detail.
+                "rehearsal": rehearsal,
+                // The last failed rehearsal, until one passes (in the same shape), or null.
+                // With the key off, only the newest archive's own failed record.
+                "rehearsal_failing": rehearsal_failing,
+                // Whether `gonk.backup.rehearse` is set: with it off no later backup is
+                // rehearsed, and the System tab must not promise one (ledger #4837).
+                "rehearsing": rehearsing,
                 // The newest archive past what a piped restore carries, and how to restore it
                 // by name (ledger #4832); null when the pipe carries it.
                 "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),

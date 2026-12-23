@@ -112,6 +112,7 @@
 
 mod chunked;
 mod export;
+pub mod rehearse;
 pub use chunked::{BACKUP_CHUNKS, RESTORE_CHUNKS};
 pub use export::EXPORT_GRAPH;
 
@@ -364,6 +365,10 @@ pub struct Settings {
     /// directory [`RESTORE_SCRIPTS`] refuses to write into; `None` for a server that binds no
     /// script family (its backups hold the dataset alone).
     pub scripts: Option<PathBuf>,
+    /// `gonk.backup.rehearse` (ledger #4837): the cadence a scheduled backup is rehearsed at, or
+    /// `None` when the key is off. [`STATUS`] and the System tab read a standing rehearsal
+    /// failure ([`rehearse::State::failing`]) as needing attention only while it is set.
+    pub rehearse: Option<rehearse::Cadence>,
 }
 
 /// What the backup family is composed against: the settings, and the timer whose health
@@ -943,12 +948,24 @@ impl NextRun {
 pub struct BackupTimer {
     first: Duration,
     next: NextRun,
+    rehearsal: Option<Arc<rehearse::Rehearsal>>,
 }
 
 impl BackupTimer {
     /// A timer whose first tick is `first` from its start, recording each next tick in `next`.
     pub fn new(first: Duration, next: NextRun) -> Self {
-        BackupTimer { first, next }
+        BackupTimer {
+            first,
+            next,
+            rehearsal: None,
+        }
+    }
+
+    /// Rehearse the archive each tick writes ([`rehearse`], ledger #4837), in this timer's own
+    /// thread after the tick returns, so the next tick waits for it.
+    pub fn with_rehearsal(mut self, rehearsal: rehearse::Rehearsal) -> Self {
+        self.rehearsal = Some(Arc::new(rehearsal));
+        self
     }
 }
 
@@ -962,6 +979,7 @@ impl ikigai_time::TimerBackend for BackupTimer {
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = Arc::clone(&cancelled);
         let (first, next) = (self.first, self.next.clone());
+        let rehearsal = self.rehearsal.clone();
         next.arm(first);
         std::thread::spawn(move || {
             let mut wait = first;
@@ -971,11 +989,32 @@ impl ikigai_time::TimerBackend for BackupTimer {
                     break;
                 }
                 next.set(None);
+                let before = rehearsal.as_ref().map(|r| r.seen());
                 on_tick();
+                // ★ The rehearsal runs HERE, after the tick and before the next is armed (ledger
+                // #4837): a rehearsal still running when the next backup is due delays that
+                // backup, which then fires at once; the two never overlap. Its time is taken
+                // out of the wait, so the cadence does not drift by it.
+                let mut spent = Duration::ZERO;
+                if let Some(rehearsal) = &rehearsal {
+                    let rehearsing = Instant::now();
+                    // A panic anywhere in it ends the rehearsal, never the schedule (`after_tick`
+                    // records one inside the restore as failed; this catches the rest).
+                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        rehearsal.after_tick(before.clone().unwrap_or_default(), &flag)
+                    }));
+                    if ran.is_err() {
+                        eprintln!(
+                            "ikigai-gonk: backup rehearsal: it stopped on an internal error; the \
+                             backup schedule goes on"
+                        );
+                    }
+                    spent = rehearsing.elapsed();
+                }
                 if !recurring {
                     break;
                 }
-                wait = interval;
+                wait = interval.saturating_sub(spent);
                 next.arm(wait);
             }
         });
@@ -993,14 +1032,39 @@ impl ikigai_time::TimerBackend for BackupTimer {
 /// The registry's ceiling is [`JOB_SCOPES`] and so is the job's own capability ([`start`]), so
 /// the clamp each tick takes (ikigai-time 0.4.0, ledger #79) is exactly `JOB_SCOPES`. `next`
 /// carries the clock everything here reads, so a test passes a fixed one.
-pub fn registry(settings: &Settings, every: Duration, next: &NextRun) -> (JobRegistry, Duration) {
+///
+/// It reads the schedule and the rehearsal from the config's own `policy`, so the server's
+/// start cannot build a backup schedule that leaves `gonk.backup.rehearse` out (ledger #4837).
+/// `None` when nothing is scheduled (`gonk.backup.every = "off"` or `--no-backup`).
+pub fn registry(
+    settings: &Settings,
+    policy: &crate::config::BackupPolicy,
+    next: &NextRun,
+) -> Option<(JobRegistry, Duration)> {
+    let (timer, first) = timer_for(settings, policy, next)?;
+    let jobs = JobRegistry::new(Arc::new(timer), Arc::clone(&next.clock))
+        .with_capability(Capability::scoped(JOB_SCOPES));
+    Some((jobs, first))
+}
+
+/// [`registry`]'s timer: every `policy.every`, phased to the rotation, rehearsing at
+/// `policy.rehearse`'s cadence ([`rehearse`]) when it is set.
+fn timer_for(
+    settings: &Settings,
+    policy: &crate::config::BackupPolicy,
+    next: &NextRun,
+) -> Option<(BackupTimer, Duration)> {
+    let every = policy.every?;
     let first = first_delay(next.now_ms(), newest_taken_at_ms(&settings.dir), every);
-    let jobs = JobRegistry::new(
-        Arc::new(BackupTimer::new(first, next.clone())),
-        Arc::clone(&next.clock),
-    )
-    .with_capability(Capability::scoped(JOB_SCOPES));
-    (jobs, first)
+    let mut timer = BackupTimer::new(first, next.clone());
+    if let Some(cadence) = policy.rehearse {
+        timer = timer.with_rehearsal(rehearse::Rehearsal::new(
+            Arc::new(settings.clone()),
+            cadence,
+            next.clock(),
+        ));
+    }
+    Some((timer, first))
 }
 
 /// Install `resolver` in a [`registry`] and schedule the backup on it, every `every`, under
@@ -1049,6 +1113,43 @@ struct TakeBackup {
     backups: Backups,
 }
 
+/// Backups this process is taking, per rotation directory (ledger #4837). The scheduled job's
+/// call returns at its 60-second deadline while the backup goes on in the job's own thread; a
+/// rehearsal waits on this for the archive to publish, rather than finding no new archive and
+/// leaving the one that publishes later never rehearsed.
+static TAKING: std::sync::Mutex<BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// One backup in progress in a rotation directory, until dropped (on success, error or unwind).
+pub(crate) struct Taking(PathBuf);
+
+impl Taking {
+    pub(crate) fn begin(dir: &Path) -> Taking {
+        let mut taking = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+        *taking.entry(dir.to_path_buf()).or_default() += 1;
+        Taking(dir.to_path_buf())
+    }
+}
+
+impl Drop for Taking {
+    fn drop(&mut self) {
+        let mut taking = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = taking.get_mut(&self.0) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                taking.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Whether this process is taking a backup into `dir` now.
+pub(crate) fn taking(dir: &Path) -> bool {
+    TAKING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(dir)
+}
+
 #[async_trait]
 impl Endpoint for TakeBackup {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
@@ -1095,6 +1196,8 @@ impl Endpoint for TakeBackup {
 impl TakeBackup {
     async fn take(&self, inv: &Invocation<'_>) -> Result<String> {
         let settings = &self.backups.settings;
+        // Until this returns, a rehearsal waits for what it publishes (`taking`).
+        let _taking = Taking::begin(&settings.dir);
         // The scripts FIRST: a directory that cannot be read fails the backup before anything
         // is written, rather than leaving a store archive whose sidecar says nothing of them.
         let scripts = match &settings.scripts {
@@ -1632,14 +1735,29 @@ impl Status {
                                  or taken before ledger #1175)\n",
                             ),
                         }
+                            out.push_str(&rehearse::status_line(
+                                rehearse::sidecar_record(meta).as_ref(),
+                            ));
                         }
                     }
                 }
             }
         }
+        out.push_str(&rehearse::failing_line(settings));
         out.push_str(&format!("  rotation  {} archive(s)\n", found.len()));
         for archive in &found {
-            out.push_str(&format!("    {:>10}  {}\n", archive.bytes, archive.name));
+            out.push_str(&format!(
+                "    {:>10}  {} — {}\n",
+                archive.bytes,
+                archive.name,
+                rehearse::rotation_word(
+                    archive
+                        .meta
+                        .as_deref()
+                        .and_then(rehearse::sidecar_record)
+                        .as_ref()
+                )
+            ));
         }
         out.push_str(&self.health_text());
         append_headroom_warnings(&mut out, &self.warnings(system_read));
@@ -1748,7 +1866,15 @@ impl Status {
             .unwrap_or_else(|| "null".to_string());
         let rotation: Vec<String> = found
             .iter()
-            .map(|a| format!("{{\"name\":{},\"bytes\":{}}}", quote(&a.name), a.bytes))
+            .map(|a| {
+                let record = a.meta.as_deref().and_then(rehearse::sidecar_record);
+                format!(
+                    "{{\"name\":{},\"bytes\":{},\"rehearsal\":{}}}",
+                    quote(&a.name),
+                    a.bytes,
+                    serde_json::to_string(&record).expect("a record serializes")
+                )
+            })
             .collect();
         let schedule = match settings.every {
             Some(every) => quote(&humanize(every)),
@@ -1783,12 +1909,14 @@ impl Status {
         };
         format!(
             "{{\"directory\":{},\"keep\":{},\"schedule\":{},\"newest\":{},\
-             \"rotation\":[{}],\"timer\":{},\"pipe\":{},\"headroom_warnings\":{}}}\n",
+             \"rotation\":[{}],\"rehearsal_failing\":{},\"timer\":{},\"pipe\":{},\
+             \"headroom_warnings\":{}}}\n",
             quote(&settings.dir.display().to_string()),
             settings.keep,
             schedule,
             newest,
             rotation.join(","),
+            rehearse::failing_json(settings),
             timer,
             pipe,
             serde_json::json!(self.warnings(system_read)),
@@ -2921,7 +3049,6 @@ impl Endpoint for RestoreScripts {
 
 impl RestoreScripts {
     async fn restore(&self, inv: &Invocation<'_>) -> Result<Representation> {
-        use ikigai_script::Backend as _;
         let into = PathBuf::from(inv.inline_str("into")?);
         self.check_target(&into)?;
         let content = restore_input(inv).await?;
@@ -2942,99 +3069,19 @@ impl RestoreScripts {
         } else {
             content.to_vec()
         };
-        // Every path is checked before the first byte is written.
-        let files = parse_scripts(&json)?;
-        for (path, text) in &files {
-            let target = into.join(path);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| Error::Endpoint(format!("creating {}: {e}", parent.display())))?;
-            }
-            std::fs::write(&target, text)
-                .map_err(|e| Error::Endpoint(format!("writing {}: {e}", target.display())))?;
-        }
-
-        // ★ The verification reads through the library, not through what this function wrote:
-        // a head the library cannot parse, a version whose bytes do not match its digest, a
-        // head naming a version the archive does not hold all fail here, by name.
-        let backend = ikigai_script::DirBackend::open(&into)
-            .map_err(|e| Error::Endpoint(format!("opening {}: {e}", into.display())))?;
-        let mut expected: BTreeMap<String, Vec<ScriptFile>> = BTreeMap::new();
-        for path in files.keys() {
-            if let Some((name, file)) = script_file(path) {
-                expected.entry(name).or_default().push(file);
-            }
-        }
-        let with_heads: Vec<&String> = expected
-            .iter()
-            .filter(|(_, held)| held.contains(&ScriptFile::Head))
-            .map(|(name, _)| name)
-            .collect();
-        let listed = backend.names()?;
-        if listed.iter().collect::<Vec<_>>() != with_heads {
-            return Err(Error::Endpoint(format!(
-                "the restored directory lists the scripts {listed:?}, the archive holds heads \
-                 for {with_heads:?}"
-            )));
-        }
-        let (mut versions, mut runs) = (0, 0);
-        let mut problems: Vec<String> = Vec::new();
-        for (name, held) in &expected {
-            if held.contains(&ScriptFile::Head) {
-                match backend.head(name) {
-                    Ok(Some(head)) => {
-                        let named = std::iter::once(head.version.clone())
-                            .chain(head.history.iter().map(|event| event.version.clone()));
-                        for digest in named {
-                            match backend.version(name, &digest) {
-                                Ok(Some(_)) => {}
-                                Ok(None) => problems.push(format!(
-                                    "{name}: its head names {digest}, which the archive does not hold"
-                                )),
-                                Err(e) => problems.push(format!("{name}: {digest}: {e}")),
-                            }
-                        }
-                    }
-                    Ok(None) => problems.push(format!("{name}: the head did not restore")),
-                    Err(e) => problems.push(format!("{name}: {e}")),
-                }
-            }
-            for file in held {
-                match file {
-                    ScriptFile::Head => {}
-                    ScriptFile::Version(hex) => {
-                        match backend.version(name, &format!("sha256:{hex}")) {
-                            Ok(Some(_)) => versions += 1,
-                            Ok(None) => problems.push(format!("{name}: version {hex} is missing")),
-                            Err(e) => problems.push(format!("{name}: version {hex}: {e}")),
-                        }
-                    }
-                    ScriptFile::Run(id) => match backend.run(name, *id) {
-                        Ok(Some(_)) => runs += 1,
-                        Ok(None) => problems.push(format!("{name}: run {id} is missing")),
-                        Err(e) => problems.push(format!("{name}: run {id}: {e}")),
-                    },
-                }
-            }
-        }
-        if !problems.is_empty() {
-            return Err(Error::Endpoint(format!(
-                "the restored scripts do not verify:\n  {}\n  (the files are in {}; nothing \
-                 live was touched)",
-                problems.join("\n  "),
-                into.display()
-            )));
-        }
+        let restored = write_and_verify_scripts(&json, &into, true)?;
         Ok(plain(format!(
-            "restored {} script(s) into {} (sha256 {})\n  {} file(s): {} head(s), {versions} \
-             version(s), {runs} run(s), every one read back through the script library\n  this \
+            "restored {} script(s) into {} (sha256 {})\n  {} file(s): {} head(s), {} \
+             version(s), {} run(s), every one read back through the script library\n  this \
              server still holds the LIVE scripts directory; to adopt this one, stop gonk and \
              swap the directories\n",
-            with_heads.len(),
+            restored.heads,
             into.display(),
             digest(content),
-            files.len(),
-            with_heads.len(),
+            restored.files,
+            restored.heads,
+            restored.versions,
+            restored.runs,
         )))
     }
 
@@ -3079,6 +3126,132 @@ impl RestoreScripts {
         }
         Ok(())
     }
+}
+
+/// What [`write_and_verify_scripts`] restored and read back.
+pub(crate) struct ScriptsRestored {
+    pub(crate) heads: usize,
+    pub(crate) files: usize,
+    pub(crate) versions: usize,
+    pub(crate) runs: usize,
+}
+
+/// Write a scripts archive's JSON document into `into` and read every file back through
+/// `ikigai-script`'s own `DirBackend`: [`RESTORE_SCRIPTS`]'s restore and its verifier, which a
+/// rehearsal ([`rehearse`]) runs too. `kept` says whether `into` stays after a failure (a
+/// restore's does; a rehearsal removes its own), so the failure says where the files are only
+/// when they are still there.
+pub(crate) fn write_and_verify_scripts(
+    json: &[u8],
+    into: &Path,
+    kept: bool,
+) -> Result<ScriptsRestored> {
+    use ikigai_script::Backend as _;
+    // Every path is checked before the first byte is written.
+    let files = parse_scripts(json)?;
+    for (path, text) in &files {
+        let target = into.join(path);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error::Endpoint(format!("creating {}: {e}", parent.display())))?;
+        }
+        std::fs::write(&target, text)
+            .map_err(|e| Error::Endpoint(format!("writing {}: {e}", target.display())))?;
+    }
+
+    // ★ The verification reads through the library, not through what this function wrote:
+    // a head the library cannot parse, a version whose bytes do not match its digest, a
+    // head naming a version the archive does not hold all fail here, by name.
+    let backend = ikigai_script::DirBackend::open(into)
+        .map_err(|e| Error::Endpoint(format!("opening {}: {e}", into.display())))?;
+    let mut expected: BTreeMap<String, Vec<ScriptFile>> = BTreeMap::new();
+    for path in files.keys() {
+        if let Some((name, file)) = script_file(path) {
+            expected.entry(name).or_default().push(file);
+        }
+    }
+    let with_heads: Vec<&String> = expected
+        .iter()
+        .filter(|(_, held)| held.contains(&ScriptFile::Head))
+        .map(|(name, _)| name)
+        .collect();
+    let listed = backend.names()?;
+    if listed.iter().collect::<Vec<_>>() != with_heads {
+        return Err(Error::Endpoint(format!(
+            "the restored directory lists the scripts {listed:?}, the archive holds heads \
+             for {with_heads:?}"
+        )));
+    }
+    // A restore's directory stays, so its problems say the library's words whole. A
+    // rehearsal's is removed before anyone reads them: its problems name each file within the
+    // archive, and say no error class.
+    let said = |e: &dyn std::fmt::Display| -> String {
+        let text = e.to_string();
+        if kept {
+            return text;
+        }
+        text.strip_prefix("endpoint error: ")
+            .unwrap_or(&text)
+            .replace(&format!("{}/", into.display()), "")
+    };
+    let (mut versions, mut runs) = (0, 0);
+    let mut problems: Vec<String> = Vec::new();
+    for (name, held) in &expected {
+        if held.contains(&ScriptFile::Head) {
+            match backend.head(name) {
+                Ok(Some(head)) => {
+                    let named = std::iter::once(head.version.clone())
+                        .chain(head.history.iter().map(|event| event.version.clone()));
+                    for digest in named {
+                        match backend.version(name, &digest) {
+                            Ok(Some(_)) => {}
+                            Ok(None) => problems.push(format!(
+                                "{name}: its head names {digest}, which the archive does not hold"
+                            )),
+                            Err(e) => problems.push(format!("{name}: {digest}: {}", said(&e))),
+                        }
+                    }
+                }
+                Ok(None) => problems.push(format!("{name}: the head did not restore")),
+                Err(e) => problems.push(format!("{name}: {}", said(&e))),
+            }
+        }
+        for file in held {
+            match file {
+                ScriptFile::Head => {}
+                ScriptFile::Version(hex) => match backend.version(name, &format!("sha256:{hex}")) {
+                    Ok(Some(_)) => versions += 1,
+                    Ok(None) => problems.push(format!("{name}: version {hex} is missing")),
+                    Err(e) => problems.push(format!("{name}: version {hex}: {}", said(&e))),
+                },
+                ScriptFile::Run(id) => match backend.run(name, *id) {
+                    Ok(Some(_)) => runs += 1,
+                    Ok(None) => problems.push(format!("{name}: run {id} is missing")),
+                    Err(e) => problems.push(format!("{name}: run {id}: {}", said(&e))),
+                },
+            }
+        }
+    }
+    if !problems.is_empty() {
+        let where_ = if kept {
+            format!(
+                "\n  (the files are in {}; nothing live was touched)",
+                into.display()
+            )
+        } else {
+            String::new()
+        };
+        return Err(Error::Endpoint(format!(
+            "the restored scripts do not verify:\n  {}{where_}",
+            problems.join("\n  "),
+        )));
+    }
+    Ok(ScriptsRestored {
+        heads: with_heads.len(),
+        files: files.len(),
+        versions,
+        runs,
+    })
 }
 
 // ---------------------------------------------------------------- odds and ends
@@ -4113,6 +4286,7 @@ mod tests {
                     every: Some(Duration::from_secs(86_400)),
                     store_path: PathBuf::from("/nonexistent/store"),
                     scripts: None,
+                    rehearse: None,
                 }),
                 jobs: None,
                 next: Default::default(),
@@ -4135,6 +4309,7 @@ mod tests {
                     every: None,
                     store_path: PathBuf::from("/nonexistent/store"),
                     scripts: None,
+                    rehearse: None,
                 }),
                 jobs: None,
                 next: Default::default(),

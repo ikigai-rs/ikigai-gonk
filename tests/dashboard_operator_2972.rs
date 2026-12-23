@@ -46,6 +46,17 @@ impl Server {
     /// A server configured with `configured` ledgers, whose anonymous caller reads `readable` and
     /// holds `extra`, with the System family bound.
     fn start(configured: &[&str], readable: &[&str], extra: &[&str]) -> Server {
+        Server::start_rehearsing(configured, readable, extra, None)
+    }
+
+    /// [`Server::start`] with `gonk.backup.rehearse` at `rehearse`, as `main` wires it into the
+    /// backup settings and the System family.
+    fn start_rehearsing(
+        configured: &[&str],
+        readable: &[&str],
+        extra: &[&str],
+        rehearse: Option<backup::rehearse::Cadence>,
+    ) -> Server {
         let names: Vec<String> = readable.iter().map(|s| s.to_string()).collect();
         let mut anonymous = grants_for_all(&names, Authority::Read).unwrap();
         anonymous.extend(extra.iter().map(|s| s.to_string()));
@@ -80,6 +91,7 @@ impl Server {
             Some(every),
             store.time_budget(),
         );
+        system.set_rehearsing(rehearse.is_some());
         system.listening("HTTP", addr.to_string());
         let hub = Arc::new(compose_with(
             store,
@@ -93,6 +105,7 @@ impl Server {
                     every: Some(every),
                     store_path: "/nonexistent/live/store".into(),
                     scripts: None,
+                    rehearse,
                 }),
                 jobs: None,
                 next: Default::default(),
@@ -689,6 +702,349 @@ fn a_viewer_without_a_ledgers_read_token_never_sees_its_name() {
     let no_ledger = store_as(&Capability::scoped([system::CAP_READ]));
     assert_eq!(no_ledger["graphs"], serde_json::json!({}), "{no_ledger}");
     assert_eq!(no_ledger["graphs_hidden"], every_graph.len() as u64);
+}
+
+/// Ledger #4837, first review: a rehearsal's failure sentence can name a graph and an absolute
+/// path. `urn:iki:gonk:system:store` and the System tab carry only the result, the times and the
+/// failure's class in words, so a holder of system read and of one ledger never reads another
+/// ledger's graph name (or the backup host's paths) there, and is pointed at the backup status.
+#[test]
+fn a_failed_rehearsal_shows_its_class_and_never_a_graph_it_names() {
+    let server = Server::start_rehearsing(
+        &["default", "secret"],
+        &["default"],
+        &[system::CAP_READ],
+        Some(backup::rehearse::Cadence::Every),
+    );
+    server.act("default", "append", &[("content", "sample item")]);
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, backup::BACKUP, &[]),
+        &Capability::root(),
+    ))
+    .expect("a backup");
+    // The newest sidecar gains a failed rehearsal whose sentence names the secret ledger's graph
+    // and a path, as a restore's mismatch does.
+    let dir = server._dirs[2].path();
+    let sidecar = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with(backup::META_SUFFIX))
+        .expect("a sidecar");
+    let meta = std::fs::read_to_string(&sidecar).unwrap();
+    let record = serde_json::json!({
+        "result": "failed",
+        "class": "restore",
+        "at": "2026-12-16T13:00:00Z",
+        "at_ms": 1_797_426_000_000_u64,
+        "took_ms": 4_000,
+        "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not restore: the \
+                     restored dataset did not match the archive. The restored dataset does not \
+                     match the archive: urn:iki:ledger:graph:secret archive 16, restored 12 \
+                     (/home/operator/.ikigai/backups/.rehearsal/store)",
+    });
+    let open = meta.trim_end().strip_suffix('}').unwrap();
+    std::fs::write(&sidecar, format!("{open},\"rehearsal\":{record}}}\n")).unwrap();
+
+    let mut scopes = grants_for_all(&["default".to_string()], Authority::Read).unwrap();
+    scopes.push(system::CAP_READ.to_string());
+    let viewer = Capability::scoped(scopes);
+    assert!(
+        !system::may_see_graph(&viewer, "urn:iki:ledger:graph:secret"),
+        "the caller cannot read the graph the failure names"
+    );
+    let answer = futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, system::STORE, &[]),
+        &viewer,
+    ))
+    .expect("the store's row");
+    let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let text = store.to_string();
+    for never in [
+        "secret",
+        "/home/operator",
+        ".rehearsal",
+        "restored 12",
+        "sentence",
+    ] {
+        assert!(!text.contains(never), "{never}: {text}");
+    }
+    assert_eq!(
+        store["backup"]["rehearsal"],
+        serde_json::json!({
+            "result": "failed",
+            "at": "2026-12-16T13:00:00Z",
+            "at_ms": 1_797_426_000_000_u64,
+            "took_ms": 4_000,
+            "cause": "the restored dataset did not match the archive",
+        }),
+        "{text}"
+    );
+    assert_eq!(store["backup"]["attention"], true, "{text}");
+
+    let part = server.fragment(&operator::Part::Store.path());
+    for never in ["secret", "/home/operator", ".rehearsal", "restored 12"] {
+        assert!(!part.contains(never), "{never}: {part}");
+    }
+    assert!(
+        part.contains("<strong>Needs attention:</strong> the last rehearsal of a scheduled backup"),
+        "{part}"
+    );
+    assert!(
+        part.contains(
+            " ago: the restored dataset did not match the archive. Read \
+             urn:iki:gonk:backup:status over the owner&#39;s socket for the detail."
+        ),
+        "{part}"
+    );
+
+    // A newer backup taken by hand is never rehearsed: the failure the rehearsal's own file
+    // keeps still needs attention, and the newest archive reads as never rehearsed.
+    let state = serde_json::json!({
+        "last": ["gonk-store-x.nq.gz", record],
+        "since": 0,
+        "failing": ["gonk-store-x.nq.gz", record],
+    });
+    std::fs::write(dir.join(backup::rehearse::STATE_FILE), format!("{state}\n")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, backup::BACKUP, &[]),
+        &Capability::root(),
+    ))
+    .expect("a backup by hand");
+    let answer = futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, system::STORE, &[]),
+        &viewer,
+    ))
+    .expect("the store's row");
+    let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let text = store.to_string();
+    assert_eq!(
+        store["backup"]["rehearsal"],
+        serde_json::Value::Null,
+        "{text}"
+    );
+    assert_eq!(
+        store["backup"]["rehearsal_failing"]["cause"],
+        "the restored dataset did not match the archive",
+        "{text}"
+    );
+    assert_eq!(store["backup"]["attention"], true, "{text}");
+    for never in [
+        "secret",
+        "/home/operator",
+        ".rehearsal",
+        "restored 12",
+        "sentence",
+    ] {
+        assert!(!text.contains(never), "{never}: {text}");
+    }
+}
+
+/// A server at `rehearse` with one backup taken, whose newest sidecar carries a failed rehearsal
+/// record (`sidecar_failed`) and whose state file holds the same failure (`state_failed`); the
+/// store's row as root reads it, and the System tab's store panel.
+fn failed_rehearsal_fixture(
+    rehearse: Option<backup::rehearse::Cadence>,
+    sidecar_failed: bool,
+    state_failed: bool,
+) -> (serde_json::Value, String) {
+    let server =
+        Server::start_rehearsing(&["default"], &["default"], &[system::CAP_READ], rehearse);
+    server.act("default", "append", &[("content", "sample item")]);
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, backup::BACKUP, &[]),
+        &Capability::root(),
+    ))
+    .expect("a backup");
+    let dir = server._dirs[2].path();
+    let sidecar = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with(backup::META_SUFFIX))
+        .expect("a sidecar");
+    let archive = sidecar
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .strip_suffix(backup::META_SUFFIX)
+        .unwrap()
+        .to_string();
+    // Two days ago, so the panel's "ago" reads "2d0h" however long the test takes.
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        - 2 * 86_400_000;
+    let record = serde_json::json!({
+        "result": "failed",
+        "class": "restore",
+        "at": "2026-12-16T13:00:00Z",
+        "at_ms": at_ms,
+        "took_ms": 4_000,
+        "sentence": format!("FAILED 2026-12-16T13:00:00Z: {archive} did not restore"),
+    });
+    if sidecar_failed {
+        let meta = std::fs::read_to_string(&sidecar).unwrap();
+        let open = meta.trim_end().strip_suffix('}').unwrap();
+        std::fs::write(&sidecar, format!("{open},\"rehearsal\":{record}}}\n")).unwrap();
+    }
+    if state_failed {
+        let state = serde_json::json!({
+            "last": [archive, record],
+            "since": 0,
+            "failing": [archive, record],
+        });
+        std::fs::write(dir.join(backup::rehearse::STATE_FILE), format!("{state}\n")).unwrap();
+    }
+    let answer = futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, system::STORE, &[]),
+        &Capability::root(),
+    ))
+    .expect("the store's row");
+    let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let part = server.fragment(&operator::Part::Store.path());
+    (store, part)
+}
+
+/// Ledger #4837, third review: with `gonk.backup.rehearse` off, the newest archive's own failed
+/// record still needs attention (it is the backup an operator would restore from), and the
+/// panel says what is true: rehearsal is off, no later backup will be checked, and what to do.
+/// It never promises a rehearsal. With the key on, the same fixture reads as before; and with
+/// the key on and no state file, the newest sidecar's failure alone needs attention.
+#[test]
+fn a_failed_newest_rehearsal_says_what_is_true_with_the_key_off_or_on() {
+    // (a) Key off; the newest sidecar and the state file hold the same failure.
+    let (store, part) = failed_rehearsal_fixture(None, true, true);
+    assert_eq!(store["backup"]["attention"], true, "{store}");
+    assert_eq!(store["backup"]["rehearsing"], false, "{store}");
+    assert!(
+        part.contains(
+            "<strong>Needs attention:</strong> the newest backup failed its restore rehearsal \
+             2d0h ago: the restored dataset did not match the archive. Read \
+             urn:iki:gonk:backup:status over the owner&#39;s socket for the detail. Rehearsal is \
+             now off (gonk.backup.rehearse), so no later backup will be checked. Take a new \
+             backup with Source urn:iki:gonk:backup, or set gonk.backup.rehearse again to \
+             rehearse the next scheduled one.</p>"
+        ),
+        "{part}"
+    );
+    assert!(
+        !part.contains("is rehearsed whatever the cadence says"),
+        "{part}"
+    );
+    // (b) The same fixture with the key on: today's sentence.
+    let (store, part) =
+        failed_rehearsal_fixture(Some(backup::rehearse::Cadence::Every), true, true);
+    assert_eq!(store["backup"]["attention"], true, "{store}");
+    assert!(
+        part.contains(
+            "<strong>Needs attention:</strong> the last rehearsal of a scheduled backup failed \
+             2d0h ago: the restored dataset did not match the archive. Read \
+             urn:iki:gonk:backup:status over the owner&#39;s socket for the detail. The next \
+             scheduled backup is rehearsed whatever the cadence says, and this stays until a \
+             rehearsal passes.</p>"
+        ),
+        "{part}"
+    );
+    // (c) Key off, a clean newest sidecar and a failing state file: no attention (also
+    // `a_failure_in_the_state_file_needs_attention_only_with_the_key_on`).
+    let (store, part) = failed_rehearsal_fixture(None, false, true);
+    assert_eq!(store["backup"]["attention"], false, "{store}");
+    assert!(
+        !part.contains("<strong>Needs attention:</strong>"),
+        "{part}"
+    );
+    // (d) Key on, a failed newest sidecar and no state file: attention.
+    let (store, part) =
+        failed_rehearsal_fixture(Some(backup::rehearse::Cadence::Every), true, false);
+    assert_eq!(store["backup"]["attention"], true, "{store}");
+    assert_eq!(
+        store["backup"]["rehearsal_failing"]["cause"],
+        "the restored dataset did not match the archive",
+        "{store}"
+    );
+    assert!(
+        part.contains("<strong>Needs attention:</strong> the last rehearsal of a scheduled backup"),
+        "{part}"
+    );
+}
+
+/// Ledger #4837, second review: with `gonk.backup.rehearse` off, a failure the rehearsal's state
+/// file still holds asks for no attention (no rehearsal will run to clear it) and is no
+/// `rehearsal_failing`; with the key on, the same file does both.
+#[test]
+fn a_failure_in_the_state_file_needs_attention_only_with_the_key_on() {
+    let record = serde_json::json!({
+        "result": "failed",
+        "class": "restore",
+        "at": "2026-12-16T13:00:00Z",
+        "at_ms": 1_797_426_000_000_u64,
+        "took_ms": 4_000,
+        "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not restore",
+    });
+    let state = serde_json::json!({
+        "last": ["gonk-store-x.nq.gz", record],
+        "since": 0,
+        "failing": ["gonk-store-x.nq.gz", record],
+    });
+    for (rehearse, attention) in [
+        (None, false),
+        (Some(backup::rehearse::Cadence::EveryNth(7)), true),
+    ] {
+        let server =
+            Server::start_rehearsing(&["default"], &["default"], &[system::CAP_READ], rehearse);
+        server.act("default", "append", &[("content", "sample item")]);
+        futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, backup::BACKUP, &[]),
+            &Capability::root(),
+        ))
+        .expect("a backup");
+        let dir = server._dirs[2].path();
+        std::fs::write(dir.join(backup::rehearse::STATE_FILE), format!("{state}\n")).unwrap();
+        let answer = futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, system::STORE, &[]),
+            &Capability::root(),
+        ))
+        .expect("the store's row");
+        let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+        let text = store.to_string();
+        assert_eq!(
+            store["backup"]["attention"], attention,
+            "{rehearse:?}: {text}"
+        );
+        assert_eq!(store["backup"]["failures_in_a_row"], 0, "{text}");
+        if attention {
+            assert_eq!(
+                store["backup"]["rehearsal_failing"]["cause"],
+                "the restored dataset did not match the archive",
+                "{text}"
+            );
+        } else {
+            assert_eq!(
+                store["backup"]["rehearsal_failing"],
+                serde_json::Value::Null,
+                "{text}"
+            );
+        }
+        let part = server.fragment(&operator::Part::Store.path());
+        assert_eq!(
+            part.contains("<strong>Needs attention:</strong>"),
+            attention,
+            "{rehearse:?}: {part}"
+        );
+        // The file is kept either way: turning the key back on rehearses the next backup.
+        assert!(dir.join(backup::rehearse::STATE_FILE).exists());
+    }
 }
 
 #[test]

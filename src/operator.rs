@@ -640,6 +640,46 @@ fn lane_sentence(lane: u64) -> String {
     }
 }
 
+/// The newest backup's rehearsal in words (ledger #4837): a backup never rehearsed says so
+/// plainly and is not a failure; one that was says what happened and when.
+fn rehearsal_words(rehearsal: &Value, now_ms: u64) -> String {
+    let ago = |at: u64| humanize(Duration::from_millis(now_ms.saturating_sub(at)));
+    let took = humanize(Duration::from_millis(
+        rehearsal["took_ms"].as_u64().unwrap_or(0),
+    ));
+    let at = rehearsal["at_ms"].as_u64().unwrap_or(0);
+    match rehearsal["result"].as_str() {
+        Some(crate::backup::rehearse::PASSED) => format!(
+            "Restored and verified {} ago, in {took}; the copy was removed",
+            ago(at)
+        ),
+        Some(crate::backup::rehearse::FAILED) => format!(
+            "Failed {} ago: {}",
+            ago(at),
+            rehearsal["cause"]
+                .as_str()
+                .unwrap_or("the newest backup did not restore")
+        ),
+        Some(crate::backup::rehearse::NOT_RUN) => format!(
+            "Not run {} ago: {}",
+            ago(at),
+            rehearsal["cause"]
+                .as_str()
+                .unwrap_or("see urn:iki:gonk:backup:status")
+        ),
+        _ => "Never rehearsed: no restore of the newest backup has been tried".to_string(),
+    }
+}
+
+/// What the health panel says of a backup older than its schedule.
+fn late_sentence(schedule: &str) -> String {
+    format!(
+        "the last backup is older than its schedule ({schedule}). Read \
+         urn:iki:gonk:backup:status over the owner's socket for the timer's health, then take \
+         one with Source urn:iki:gonk:backup."
+    )
+}
+
 fn store_html(store: &Value, now_ms: u64) -> String {
     let backup = &store["backup"];
     let attention = backup["attention"].as_bool().unwrap_or(true);
@@ -653,21 +693,63 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         None => "a backup exists.".to_string(),
     };
     let failures = backup["failures_in_a_row"].as_u64().unwrap_or(0);
+    let rehearsal = &backup["rehearsal"];
+    let failing = &backup["rehearsal_failing"];
+    // The schedule's own problem first (ledger #4837's second review): a rehearsal failure
+    // stays until a rehearsal passes, and one can pass only after a scheduled backup, so it
+    // must never stand in for backups that fail or are late. When both hold, both are said.
+    let late = backup["age_seconds"]
+        .as_u64()
+        .is_some_and(|age| crate::system::backup_late(Some(Duration::from_secs(age)), every));
+    let schedule_wrong = if failures > 0 {
+        Some(format!(
+            "the last {failures} scheduled backup(s) failed. Read urn:iki:gonk:backup:status over \
+             the owner's socket for the reason, then take one with Source urn:iki:gonk:backup."
+        ))
+    } else if late {
+        Some(late_sentence(&schedule))
+    } else {
+        None
+    };
+    // With `gonk.backup.rehearse` off, a failure reaches here only as the newest archive's own
+    // record (ledger #4837's third review): no rehearsal will run, so none is promised.
+    let rehearsing = backup["rehearsing"].as_bool().unwrap_or(true);
+    let rehearsal_wrong = (!failing.is_null()).then(|| {
+        let ago = humanize(Duration::from_millis(
+            now_ms.saturating_sub(failing["at_ms"].as_u64().unwrap_or(0)),
+        ));
+        let cause = failing["cause"]
+            .as_str()
+            .unwrap_or("a restore of it was tried and did not verify");
+        if rehearsing {
+            format!(
+                "the last rehearsal of a scheduled backup failed {ago} ago: {cause}. Read \
+                 urn:iki:gonk:backup:status over the owner's socket for the detail. The next \
+                 scheduled backup is rehearsed whatever the cadence says, and this stays until \
+                 a rehearsal passes."
+            )
+        } else {
+            format!(
+                "the newest backup failed its restore rehearsal {ago} ago: {cause}. Read \
+                 urn:iki:gonk:backup:status over the owner's socket for the detail. Rehearsal \
+                 is now off (gonk.backup.rehearse), so no later backup will be checked. Take a \
+                 new backup with Source urn:iki:gonk:backup, or set gonk.backup.rehearse again \
+                 to rehearse the next scheduled one."
+            )
+        }
+    });
     let wrong = if taken.is_none() {
         "there is no backup to restore. Take one over the owner's socket with Source \
          urn:iki:gonk:backup, and check gonk.backup.every."
             .to_string()
-    } else if failures > 0 {
-        format!(
-            "the last {failures} scheduled backup(s) failed. Read urn:iki:gonk:backup:status over \
-             the owner's socket for the reason, then take one with Source urn:iki:gonk:backup."
-        )
     } else {
-        format!(
-            "the last backup is older than its schedule ({schedule}). Read \
-             urn:iki:gonk:backup:status over the owner's socket for the timer's health, then \
-             take one with Source urn:iki:gonk:backup."
-        )
+        match (schedule_wrong, rehearsal_wrong) {
+            (Some(schedule), Some(rehearsal)) => {
+                format!("{schedule} Also, {rehearsal}")
+            }
+            (Some(one), None) | (None, Some(one)) => one,
+            (None, None) => late_sentence(&schedule),
+        }
     };
     let mut out = verdict(attention, &fine, &wrong);
     let quads = match (
@@ -700,6 +782,7 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         ),
         ("Last backup", backup_at),
         ("Schedule", schedule),
+        ("Rehearsal", rehearsal_words(rehearsal, now_ms)),
     ];
     for (key, label) in [
         ("max_overdue", "Evaluation slot cap"),
@@ -1242,6 +1325,133 @@ impl Endpoint for Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The System tab's backup lines say the newest backup's rehearsal in words (ledger #4837):
+    /// a failed one needs attention and says what to do; one never rehearsed says so plainly
+    /// and is not a failure.
+    #[test]
+    fn the_backup_lines_say_the_rehearsal_in_words() {
+        let hour = 3_600_000_u64;
+        let now = 100 * hour;
+        let store = |rehearsal: Value, attention: bool| {
+            let failing = if rehearsal["result"] == "failed" {
+                rehearsal.clone()
+            } else {
+                Value::Null
+            };
+            json!({
+                "quads": 2,
+                "size_bytes": 10,
+                "backup": {
+                    "taken_at_ms": now - 2 * hour,
+                    "age_seconds": 7_200,
+                    "every_seconds": 86_400,
+                    "failures_in_a_row": 0,
+                    "attention": attention,
+                    "rehearsal": rehearsal,
+                    "rehearsal_failing": failing,
+                },
+            })
+        };
+        let never = store_html(&store(Value::Null, false), now);
+        assert!(never.contains("<strong>OK:</strong>"), "{never}");
+        assert!(
+            never.contains(
+                "<dt>Rehearsal</dt><dd>Never rehearsed: no restore of the newest backup has been \
+                 tried</dd>"
+            ),
+            "{never}"
+        );
+        let passed = store_html(
+            &store(
+                json!({"result": "passed", "at_ms": now - hour, "took_ms": 4_000,
+                       "sentence": "passed …"}),
+                false,
+            ),
+            now,
+        );
+        assert!(
+            passed.contains(
+                "<dt>Rehearsal</dt><dd>Restored and verified 1h0m ago, in 4s; the copy was \
+                 removed</dd>"
+            ),
+            "{passed}"
+        );
+        let failed = store_html(
+            &store(
+                json!({"result": "failed", "at_ms": now - hour, "took_ms": 4_000,
+                       "cause": "the restored dataset did not match the archive"}),
+                true,
+            ),
+            now,
+        );
+        assert!(
+            failed.contains(
+                "<strong>Needs attention:</strong> the last rehearsal of a scheduled backup \
+                 failed 1h0m ago: the restored dataset did not match the archive. Read \
+                 urn:iki:gonk:backup:status over the owner&#39;s socket for the detail. The \
+                 next scheduled backup is rehearsed whatever the cadence says, and this stays \
+                 until a rehearsal passes.</p>"
+            ),
+            "{failed}"
+        );
+        assert!(
+            failed.contains(
+                "<dt>Rehearsal</dt><dd>Failed 1h0m ago: the restored dataset did not match the \
+                 archive</dd>"
+            ),
+            "{failed}"
+        );
+        // A standing rehearsal failure never hides the schedule's own problem (ledger #4837's
+        // second review): the schedule's sentence first, the rehearsal's second.
+        let rehearsal_said = "Also, the last rehearsal of a scheduled backup failed 1h0m ago: the \
+                              restored dataset did not match the archive. Read \
+                              urn:iki:gonk:backup:status over the owner&#39;s socket for the \
+                              detail. The next scheduled backup is rehearsed whatever the cadence \
+                              says, and this stays until a rehearsal passes.</p>";
+        let failed_record = json!({"result": "failed", "at_ms": now - hour, "took_ms": 4_000,
+                                   "cause": "the restored dataset did not match the archive"});
+        let mut failing_backups = store(failed_record.clone(), true);
+        failing_backups["backup"]["failures_in_a_row"] = json!(3);
+        let both = store_html(&failing_backups, now);
+        assert!(
+            both.contains(&format!(
+                "<strong>Needs attention:</strong> the last 3 scheduled backup(s) failed. Read \
+                 urn:iki:gonk:backup:status over the owner&#39;s socket for the reason, then take \
+                 one with Source urn:iki:gonk:backup. {rehearsal_said}"
+            )),
+            "{both}"
+        );
+        let mut late = store(failed_record, true);
+        late["backup"]["taken_at_ms"] = json!(now - 30 * hour);
+        late["backup"]["age_seconds"] = json!(30 * 3_600);
+        let both = store_html(&late, now);
+        assert!(
+            both.contains(&format!(
+                "<strong>Needs attention:</strong> the last backup is older than its schedule \
+                 (every 1d0h). Read urn:iki:gonk:backup:status over the owner&#39;s socket for \
+                 the timer&#39;s health, then take one with Source urn:iki:gonk:backup. \
+                 {rehearsal_said}"
+            )),
+            "{both}"
+        );
+        let not_run = store_html(
+            &store(
+                json!({"result": "not run", "at_ms": now - hour, "took_ms": 0,
+                       "cause": "the backup volume did not have the room a rehearsal needs"}),
+                false,
+            ),
+            now,
+        );
+        assert!(not_run.contains("<strong>OK:</strong>"), "{not_run}");
+        assert!(
+            not_run.contains(
+                "<dt>Rehearsal</dt><dd>Not run 1h0m ago: the backup volume did not have the \
+                 room a rehearsal needs</dd>"
+            ),
+            "{not_run}"
+        );
+    }
 
     #[test]
     fn the_graphs_a_grant_cannot_read_are_one_count_in_words() {
