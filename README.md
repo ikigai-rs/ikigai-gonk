@@ -5355,7 +5355,11 @@ whatever the cadence says**, and so is the next one when the file is missing or 
 A config without the key behaves as before. **Turning the key on never rehearses an archive
 taken before**, only the ones the schedule writes from then on. A key set with no backup
 scheduled (`gonk.backup.every = "off"` or `--no-backup`) stops the start with a sentence
-saying so, since it could never act.
+saying so, since it could never act. **Turning the key off** stops rehearsals and drops the
+attention a failed one held (no rehearsal would run to clear it); the status then says the last
+failure as history (`rehearsal is off (gonk.backup.rehearse is not set); the last one failed
+<when>: <archive> did not restore: <what failed>`), and the state file is kept, so turning the
+key back on rehearses the next scheduled backup.
 
 What it does, in order: the archive's bytes against the SHA-256 its sidecar recorded; the
 restore's own input check; the gzip decompressed directly (bounded as the restore bounds it,
@@ -5438,7 +5442,8 @@ sidecar's new `rehearsal` key under `newest` (`result` `passed`, `failed` or `no
 beside its manifest, which is never rewritten.
 
 The System tab's backup lines show a **Rehearsal** row in words, and **Needs attention** from
-a failed rehearsal until a later rehearsal passes: a newer backup taken by hand, one the
+a failed rehearsal (while the key is on) until a later rehearsal passes, said after a failing
+or late backup schedule when both hold: a newer backup taken by hand, one the
 cadence skipped, or a not-run rehearsal does not clear it. `urn:iki:gonk:system:store`
 (`backup.rehearsal` for the newest archive, `backup.rehearsal_failing` for an unpassed failure)
 carries only the result, the times and the kind of failure in words (`cause`, for example "the

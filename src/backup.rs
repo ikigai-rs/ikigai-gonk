@@ -365,6 +365,10 @@ pub struct Settings {
     /// directory [`RESTORE_SCRIPTS`] refuses to write into; `None` for a server that binds no
     /// script family (its backups hold the dataset alone).
     pub scripts: Option<PathBuf>,
+    /// `gonk.backup.rehearse` (ledger #4837): the cadence a scheduled backup is rehearsed at, or
+    /// `None` when the key is off. [`STATUS`] and the System tab read a standing rehearsal
+    /// failure ([`rehearse::State::failing`]) as needing attention only while it is set.
+    pub rehearse: Option<rehearse::Cadence>,
 }
 
 /// What the backup family is composed against: the settings, and the timer whose health
@@ -1739,7 +1743,7 @@ impl Status {
                 }
             }
         }
-        out.push_str(&rehearse::failing_line(&settings.dir));
+        out.push_str(&rehearse::failing_line(settings));
         out.push_str(&format!("  rotation  {} archive(s)\n", found.len()));
         for archive in &found {
             out.push_str(&format!(
@@ -1912,7 +1916,7 @@ impl Status {
             schedule,
             newest,
             rotation.join(","),
-            rehearse::failing_json(&settings.dir),
+            rehearse::failing_json(settings),
             timer,
             pipe,
             serde_json::json!(self.warnings(system_read)),
@@ -4258,6 +4262,7 @@ mod tests {
                     every: Some(Duration::from_secs(86_400)),
                     store_path: PathBuf::from("/nonexistent/store"),
                     scripts: None,
+                    rehearse: None,
                 }),
                 jobs: None,
                 next: Default::default(),
@@ -4280,6 +4285,7 @@ mod tests {
                     every: None,
                     store_path: PathBuf::from("/nonexistent/store"),
                     scripts: None,
+                    rehearse: None,
                 }),
                 jobs: None,
                 next: Default::default(),

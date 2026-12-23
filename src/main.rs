@@ -618,6 +618,7 @@ fn serve(flags: &config::Flags) -> ! {
         every: settings.backup.every,
         store_path: store_path.clone(),
         scripts: Some(settings.script_dir.clone()),
+        rehearse: settings.backup.rehearse,
     });
     // ★ The backup fires under exactly `backup::JOB_SCOPES` and nothing else, so a scheduled
     // backup has the authority to read every graph and write the rotation — and no authority
@@ -728,6 +729,7 @@ fn serve(flags: &config::Flags) -> ! {
         jobs.clone(),
     );
     system.set_grants_json(layout.grants_json());
+    system.set_rehearsing(settings.backup.rehearse.is_some());
     trigger_spaces.push(Arc::new(system.space()));
     // ★ The hub's consulted-prefix shadow, as a resource (ledger #4986, `shadow`): bound always,
     // so it can say the shadow is off; the switch is `gonk.kernel.prefix_shadow`.

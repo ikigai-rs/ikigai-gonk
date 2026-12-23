@@ -779,6 +779,7 @@ mod tests {
             every: None,
             store_path: scratch.path().join("live"),
             scripts: Some(scripts.path().to_path_buf()),
+            rehearse: None,
         };
         assert!(take(
             &source,

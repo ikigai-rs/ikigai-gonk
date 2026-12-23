@@ -368,21 +368,47 @@ pub fn rotation_word(record: Option<&Record>) -> String {
     }
 }
 
-/// The status line for a failure no rehearsal has passed since ([`State::failing`]), or
+/// A failure no rehearsal has passed since ([`State::failing`]), while the key is on, or `None`.
+/// With `gonk.backup.rehearse` off, a failure the file still holds asks nothing of anyone (no
+/// rehearsal will run to clear it), so it is not a standing failure. The file is kept as it is:
+/// turning the key back on rehearses the next scheduled backup, whatever the cadence says.
+pub fn standing_failure(settings: &Settings) -> Option<(String, Record)> {
+    settings.rehearse?;
+    read_state(&settings.dir)?.failing
+}
+
+/// The status line for a failure no rehearsal has passed since ([`standing_failure`]), or
 /// nothing. Its archive may be pruned since; the sentence stays here until a rehearsal passes.
-pub fn failing_line(dir: &Path) -> String {
-    match read_state(dir).and_then(|state| state.failing) {
-        Some((_, record)) => format!(
+/// With the key off, the last failure is history: when it was, of which archive and its class,
+/// and none of the sentence's promises (they hold only while rehearsals run).
+pub fn failing_line(settings: &Settings) -> String {
+    if let Some((_, record)) = standing_failure(settings) {
+        return format!(
             "  ⚠ rehearsal failing until one passes: {}\n",
             record.sentence
+        );
+    }
+    if settings.rehearse.is_some() {
+        return String::new();
+    }
+    match read_state(&settings.dir).and_then(|state| state.failing) {
+        Some((archive, record)) => format!(
+            "  rehearsal is off ({KEY} is not set); the last one failed {}: {archive} did not \
+             restore: {}. Set the key again and the next scheduled backup is rehearsed\n",
+            record.at,
+            record
+                .class
+                .as_deref()
+                .and_then(Class::from_slug)
+                .map_or("the rehearsal did not pass", Class::words)
         ),
         None => String::new(),
     }
 }
 
-/// [`State::failing`]'s record, for the status's JSON; `null` for none.
-pub fn failing_json(dir: &Path) -> serde_json::Value {
-    read_state(dir).and_then(|state| state.failing).map_or(
+/// [`standing_failure`]'s record, for the status's JSON; `null` for none (and with the key off).
+pub fn failing_json(settings: &Settings) -> serde_json::Value {
+    standing_failure(settings).map_or(
         serde_json::Value::Null,
         |(archive, record)| serde_json::json!({"archive": archive, "record": record}),
     )
@@ -1014,6 +1040,7 @@ mod tests {
             every: Some(Duration::from_secs(86_400)),
             store_path: root.path().join("store"),
             scripts,
+            rehearse: Some(Cadence::Every),
         });
         Host {
             _root: root,
@@ -1370,6 +1397,7 @@ mod tests {
             every: None,
             store_path: store.clone(),
             scripts: None,
+            rehearse: None,
         });
         take_single(&settings, TAKEN);
         let record = rehearsal(&settings, Cadence::Every, REHEARSED)
@@ -1589,7 +1617,7 @@ mod tests {
         take_single(&host.settings, TAKEN + 86_400_000);
         assert_eq!(failing(), Some((name.clone(), failed.clone())));
         assert_eq!(
-            failing_line(dir),
+            failing_line(&host.settings),
             format!(
                 "  ⚠ rehearsal failing until one passes: {}\n",
                 failed.sentence
@@ -1608,13 +1636,52 @@ mod tests {
         // Even its archive pruned away, the failure and its sentence stay in the status.
         std::fs::remove_file(dir.join(&name)).unwrap();
         std::fs::remove_file(dir.join(format!("{name}{META_SUFFIX}"))).unwrap();
-        assert_eq!(failing_json(dir)["record"]["sentence"], failed.sentence);
+        assert_eq!(
+            failing_json(&host.settings)["record"]["sentence"],
+            failed.sentence
+        );
         // A scheduled backup whose rehearsal passes clears it.
         let passed = scheduled_day(&host, Cadence::EveryNth(3), 3).unwrap();
         assert_eq!(passed.result, PASSED);
         assert_eq!(failing(), None);
-        assert_eq!(failing_line(dir), "");
-        assert_eq!(failing_json(dir), serde_json::Value::Null);
+        assert_eq!(failing_line(&host.settings), "");
+        assert_eq!(failing_json(&host.settings), serde_json::Value::Null);
+    }
+
+    /// With the key off (ledger #4837's second review), a failure the state file still holds
+    /// stands for nothing: no rehearsal will run to clear it. The status says it as history,
+    /// with none of the failed sentence's promises; the JSON carries no standing failure. The
+    /// file is kept, so turning the key back on rehearses the next scheduled backup.
+    #[test]
+    fn with_the_key_off_a_failure_in_the_state_file_is_history() {
+        let host = host(false);
+        let dir = &host.settings.dir;
+        let name = take_single(&host.settings, TAKEN);
+        corrupt(&host.settings, &name);
+        let failed = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(failed.result, FAILED);
+        let off = Settings {
+            rehearse: None,
+            ..(*host.settings).clone()
+        };
+        assert_eq!(standing_failure(&off), None);
+        assert_eq!(failing_json(&off), serde_json::Value::Null);
+        assert_eq!(
+            failing_line(&off),
+            format!(
+                "  rehearsal is off (gonk.backup.rehearse is not set); the last one failed \
+                 2026-12-16T13:00:00Z: {name} did not restore: the archive's bytes changed after \
+                 it was written. Set the key again and the next scheduled backup is rehearsed\n"
+            )
+        );
+        // The file is kept as it was, and with the key on again the failure stands.
+        assert_eq!(
+            read_state(dir).and_then(|state| state.failing),
+            Some((name.clone(), failed.clone()))
+        );
+        assert_eq!(standing_failure(&host.settings), Some((name, failed)));
     }
 
     #[test]

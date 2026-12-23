@@ -46,6 +46,17 @@ impl Server {
     /// A server configured with `configured` ledgers, whose anonymous caller reads `readable` and
     /// holds `extra`, with the System family bound.
     fn start(configured: &[&str], readable: &[&str], extra: &[&str]) -> Server {
+        Server::start_rehearsing(configured, readable, extra, None)
+    }
+
+    /// [`Server::start`] with `gonk.backup.rehearse` at `rehearse`, as `main` wires it into the
+    /// backup settings and the System family.
+    fn start_rehearsing(
+        configured: &[&str],
+        readable: &[&str],
+        extra: &[&str],
+        rehearse: Option<backup::rehearse::Cadence>,
+    ) -> Server {
         let names: Vec<String> = readable.iter().map(|s| s.to_string()).collect();
         let mut anonymous = grants_for_all(&names, Authority::Read).unwrap();
         anonymous.extend(extra.iter().map(|s| s.to_string()));
@@ -80,6 +91,7 @@ impl Server {
             Some(every),
             store.time_budget(),
         );
+        system.set_rehearsing(rehearse.is_some());
         system.listening("HTTP", addr.to_string());
         let hub = Arc::new(compose_with(
             store,
@@ -93,6 +105,7 @@ impl Server {
                     every: Some(every),
                     store_path: "/nonexistent/live/store".into(),
                     scripts: None,
+                    rehearse,
                 }),
                 jobs: None,
                 next: Default::default(),
@@ -697,7 +710,12 @@ fn a_viewer_without_a_ledgers_read_token_never_sees_its_name() {
 /// ledger's graph name (or the backup host's paths) there, and is pointed at the backup status.
 #[test]
 fn a_failed_rehearsal_shows_its_class_and_never_a_graph_it_names() {
-    let server = Server::start(&["default", "secret"], &["default"], &[system::CAP_READ]);
+    let server = Server::start_rehearsing(
+        &["default", "secret"],
+        &["default"],
+        &[system::CAP_READ],
+        Some(backup::rehearse::Cadence::Every),
+    );
     server.act("default", "append", &[("content", "sample item")]);
     futures::executor::block_on(Kernel::issue(
         &server.hub,
@@ -824,6 +842,76 @@ fn a_failed_rehearsal_shows_its_class_and_never_a_graph_it_names() {
         "sentence",
     ] {
         assert!(!text.contains(never), "{never}: {text}");
+    }
+}
+
+/// Ledger #4837, second review: with `gonk.backup.rehearse` off, a failure the rehearsal's state
+/// file still holds asks for no attention (no rehearsal will run to clear it) and is no
+/// `rehearsal_failing`; with the key on, the same file does both.
+#[test]
+fn a_failure_in_the_state_file_needs_attention_only_with_the_key_on() {
+    let record = serde_json::json!({
+        "result": "failed",
+        "class": "restore",
+        "at": "2026-12-16T13:00:00Z",
+        "at_ms": 1_797_426_000_000_u64,
+        "took_ms": 4_000,
+        "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not restore",
+    });
+    let state = serde_json::json!({
+        "last": ["gonk-store-x.nq.gz", record],
+        "since": 0,
+        "failing": ["gonk-store-x.nq.gz", record],
+    });
+    for (rehearse, attention) in [
+        (None, false),
+        (Some(backup::rehearse::Cadence::EveryNth(7)), true),
+    ] {
+        let server =
+            Server::start_rehearsing(&["default"], &["default"], &[system::CAP_READ], rehearse);
+        server.act("default", "append", &[("content", "sample item")]);
+        futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, backup::BACKUP, &[]),
+            &Capability::root(),
+        ))
+        .expect("a backup");
+        let dir = server._dirs[2].path();
+        std::fs::write(dir.join(backup::rehearse::STATE_FILE), format!("{state}\n")).unwrap();
+        let answer = futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, system::STORE, &[]),
+            &Capability::root(),
+        ))
+        .expect("the store's row");
+        let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+        let text = store.to_string();
+        assert_eq!(
+            store["backup"]["attention"], attention,
+            "{rehearse:?}: {text}"
+        );
+        assert_eq!(store["backup"]["failures_in_a_row"], 0, "{text}");
+        if attention {
+            assert_eq!(
+                store["backup"]["rehearsal_failing"]["cause"],
+                "the restored dataset did not match the archive",
+                "{text}"
+            );
+        } else {
+            assert_eq!(
+                store["backup"]["rehearsal_failing"],
+                serde_json::Value::Null,
+                "{text}"
+            );
+        }
+        let part = server.fragment(&operator::Part::Store.path());
+        assert_eq!(
+            part.contains("<strong>Needs attention:</strong>"),
+            attention,
+            "{rehearse:?}: {part}"
+        );
+        // The file is kept either way: turning the key back on rehearses the next backup.
+        assert!(dir.join(backup::rehearse::STATE_FILE).exists());
     }
 }
 

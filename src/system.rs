@@ -113,6 +113,9 @@ pub struct System {
     /// The `grants.json` the QUIC door reads, for the System tab's COUNT of the grants holding
     /// the agent lane's token (ledger #5079). Unset, the count is 0.
     grants_json: OnceLock<PathBuf>,
+    /// Whether `gonk.backup.rehearse` is set (ledger #4837). Unset, it is off: a failure the
+    /// rehearsal's state file still holds is not read as needing attention.
+    rehearsing: OnceLock<bool>,
     /// Held across a count, so tabs polling together wait for one scan instead of each starting
     /// their own.
     counted: tokio::sync::Mutex<Option<Counted>>,
@@ -155,8 +158,15 @@ impl System {
             doors: Mutex::new(Vec::new()),
             hub: OnceLock::new(),
             grants_json: OnceLock::new(),
+            rehearsing: OnceLock::new(),
             counted: tokio::sync::Mutex::new(None),
         })
+    }
+
+    /// Tell the family whether `gonk.backup.rehearse` is set (once; a second call is a no-op).
+    /// Only while it is does a failed rehearsal the state file keeps need attention.
+    pub fn set_rehearsing(&self, on: bool) {
+        let _ = self.rehearsing.set(on);
     }
 
     /// Tell the family where `grants.json` is (once; a second call is a no-op).
@@ -520,7 +530,12 @@ impl StoreEndpoint {
         let rehearsal = crate::backup::rehearse::system_view(record.as_ref());
         // A failed rehearsal keeps its attention until a later one PASSES: a newer archive with
         // no record (taken by hand, or skipped by the cadence) does not clear it.
-        let failing = crate::backup::rehearse::read_state(&system.backup_dir)
+        // Only while the key is set: with it off no rehearsal runs to clear the failure, so it
+        // asks nothing of anyone (`rehearse::standing_failure`); the file is kept as it is.
+        let rehearsing = system.rehearsing.get().copied().unwrap_or(false);
+        let failing = rehearsing
+            .then(|| crate::backup::rehearse::read_state(&system.backup_dir))
+            .flatten()
             .and_then(|state| state.failing)
             .map(|(_, record)| record);
         let rehearsal_failing = match &failing {
