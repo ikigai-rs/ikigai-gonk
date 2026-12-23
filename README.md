@@ -5408,8 +5408,10 @@ run's figure (about 30 times the N-Quads bytes at 300,000 quads). Disk is the re
 oxigraph's indexes on RocksDB before compaction, about 14 times the N-Quads bytes (the
 sidecar's `nquads_bytes`), all removed when the rehearsal ends. A rehearsal holds the archive,
 its decompressed N-Quads and the loader's batch, as a restore by name does. For a store of the
-live dataset's 2026-10 size (361,607 quads, about 80 MB of N-Quads), expect about 1.1 GB of
-free disk for the duration, and time and memory a little above the 300,000-quad row's.
+live dataset's 2026-10 size (361,607 quads, about 80 MB of N-Quads, 3.4 times the
+300,000-quad row's), expect about 1.1 GB of free disk for the duration; if time and memory
+scale with the N-Quads as they did between the two rows (not measured at that size), about
+45 s and 2.4 GB.
 
 **What the status says.** `urn:iki:gonk:backup:status` says it for the newest archive, and for
 each archive in the rotation:
