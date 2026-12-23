@@ -90,7 +90,7 @@ access log:
 ### session (past-idle)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -104,7 +104,7 @@ body:
 ### session (past-write)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -118,7 +118,7 @@ body:
 ### session (past-end)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -132,7 +132,7 @@ body:
 ### session (live)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -222,7 +222,7 @@ Enrolled { credential_id: "c29mdHdhcmUtY3JlZGVudGlhbC0x", person: "urn:iki:gonk:
 ### session (live, after its passkey was revoked)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'

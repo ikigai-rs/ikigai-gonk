@@ -206,7 +206,7 @@ access log:
 ### session (GET)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -352,7 +352,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,
@@ -448,7 +448,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,
@@ -532,7 +532,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,
@@ -615,7 +615,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,
@@ -711,7 +711,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,
@@ -726,7 +726,7 @@ access log:
 ### site (GET)
 status 200
 Content-Type: application/json
-Etag: <etag>
+Etag: "<digest>"
 Cache-Control: no-store
 Vary: Authorization, Cookie
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
@@ -787,7 +787,7 @@ files:
 == gonk/invites.json 600
 {}
 == gonk/passkeys.log 600
-<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:bffcb3cc4ae9b1be18646be4a2902233285f09e73e64b88a821c94fedf788462 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,reader added=reader invite=sha256:1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6 person=urn:iki:gonk:person:id:Pj9AQUJDREVG
 == gonk/sessions.json 600
 {
   "format": 2,

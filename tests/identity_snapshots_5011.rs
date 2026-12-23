@@ -588,7 +588,13 @@ impl<'a> Record<'a> {
     /// A record of a run that began at `start`, before the server's files were seeded.
     fn since(server: &'a Server, start: u64) -> Record<'a> {
         let mut normal = Normal::since(start);
-        normal.name(format!(":{}", server.addr.port()), ":<port>");
+        // The port only where it is one: after the host, never a number that equals it.
+        for host in ["localhost", "127.0.0.1"] {
+            normal.name(
+                format!("{host}:{}", server.addr.port()),
+                format!("{host}:<port>"),
+            );
+        }
         normal.name(server.config.display().to_string(), "<config>");
         Record {
             server,
@@ -623,9 +629,11 @@ impl<'a> Record<'a> {
         }
         self.out.push_str(&format!("### {step}\nstatus {status}\n"));
         for h in &headers {
-            // An entity tag digests a body holding clock-derived values.
+            // An entity tag digests a body holding clock-derived values: its digest is named,
+            // its form (weak or strong, quoted) kept.
             if h.to_ascii_lowercase().starts_with("etag:") {
-                self.out.push_str("Etag: <etag>\n");
+                self.out.push_str(&etag_form(h));
+                self.out.push('\n');
                 continue;
             }
             self.out.push_str(&self.normal.apply(h));
@@ -653,6 +661,20 @@ impl<'a> Record<'a> {
         }
         self.logged = lines.len();
         self.out.push('\n');
+    }
+}
+
+/// An `Etag` header line with the digest between its quotes named `<digest>`, the rest kept:
+/// `ETag: W/"abc"` is `ETag: W/"<digest>"`.
+fn etag_form(line: &str) -> String {
+    match (line.find('"'), line.rfind('"')) {
+        (Some(open), Some(close)) if open < close => {
+            format!("{}<digest>{}", &line[..=open], &line[close..])
+        }
+        _ => {
+            let (name, _) = line.split_once(':').unwrap();
+            format!("{name}: <digest, unquoted>")
+        }
     }
 }
 
@@ -703,17 +725,12 @@ fn the_auth_routes_in_a_fixed_sequence() {
     let origin = server.origin();
     let now = identity::now_seconds();
 
+    // Both invites draw from one generator, so each has its own code.
+    let codes = fixed_random();
     let scopes = grants_for("default", Authority::Write).unwrap();
-    let code = identity::invite_with_random(
-        &server.layout,
-        "writer",
-        &scopes,
-        false,
-        30,
-        now,
-        &fixed_random(),
-    )
-    .unwrap();
+    let code =
+        identity::invite_with_random(&server.layout, "writer", &scopes, false, 30, now, &codes)
+            .unwrap();
     r.out.push_str(&format!("### invite\ncode {code}\n"));
     r.files();
 
@@ -750,16 +767,9 @@ fn the_auth_routes_in_a_fixed_sequence() {
 
     // A second grant for the same person: add-grant through an invite.
     let read = grants_for("default", Authority::Read).unwrap();
-    let second = identity::invite_with_random(
-        &server.layout,
-        "reader",
-        &read,
-        false,
-        30,
-        now,
-        &fixed_random(),
-    )
-    .unwrap();
+    let second =
+        identity::invite_with_random(&server.layout, "reader", &read, false, 30, now, &codes)
+            .unwrap();
     let c = r.answer(
         "add-grant-options",
         server.post_signed(
