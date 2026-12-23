@@ -646,16 +646,16 @@ impl Rehearsal {
     /// After a scheduled tick returns: first wait for a backup this process is still taking
     /// into the rotation (the job's call returns at its deadline while the backup goes on in its
     /// own thread), then [`Rehearsal::after_backup`]. The wait ends early, rehearsing nothing,
-    /// when `cancelled` is set (the schedule was stopped). Only when the tick published nothing
+    /// when `canceled` is set (the schedule was stopped). Only when the tick published nothing
     /// yet: a tick whose archive is there already is rehearsed at once.
     pub fn after_tick(
         &self,
         before: Seen,
-        cancelled: &std::sync::atomic::AtomicBool,
+        canceled: &std::sync::atomic::AtomicBool,
     ) -> Option<Record> {
         if self.newest_since(&before).is_none() {
             while super::taking(&self.settings.dir) {
-                if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                if canceled.load(std::sync::atomic::Ordering::SeqCst) {
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -1631,7 +1631,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cadence_parses_and_says_itself() {
+    fn the_cadence_parses_each_spelling_and_refuses_the_rest() {
         assert_eq!(Cadence::parse("off"), Ok(None));
         assert_eq!(Cadence::parse("every"), Ok(Some(Cadence::Every)));
         assert_eq!(Cadence::parse("every 1"), Ok(Some(Cadence::Every)));
@@ -1723,7 +1723,8 @@ mod tests {
                 .after_backup(before)
                 .unwrap();
             assert_eq!(not_run.result, NOT_RUN);
-            let day1 = scheduled_day(&host, cadence, 1).expect("{cadence:?}: day 1 is rehearsed");
+            let day1 = scheduled_day(&host, cadence, 1)
+                .unwrap_or_else(|| panic!("{cadence:?}: day 1 is rehearsed"));
             assert_eq!(day1.result, PASSED);
             // Day 2 is skipped by the cadence; day 3 fails; day 4 is rehearsed anyway.
             assert_eq!(scheduled_day(&host, cadence, 2), None, "{cadence:?}");

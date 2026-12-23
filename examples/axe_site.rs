@@ -620,7 +620,7 @@ fn main() {
     let commit = git(&["rev-parse", "HEAD"]);
     let blob = git(&["rev-parse", "HEAD:example.rs"]);
     let graph = ikigai_gonk::browse::Graph::chosen();
-    let (store, _shared) =
+    let (store, shared) =
         DurableStore::in_memory_shared_declaring(graph.sharer_writes()).expect("a store");
     // The ledgers' word index, as `main` enrolls it (ledger #4130).
     let store = store
@@ -653,23 +653,59 @@ fn main() {
             .unwrap()
             .set_len(size_mib * (1 << 20))
             .unwrap();
-        std::fs::write(
-            backups.join(format!("{name}.meta.json")),
-            serde_json::json!({
-                "taken_at_ms": taken.timestamp_millis(),
-                "quads": 8_000_000 + day,
-                "nquads_bytes": 950_000_000 + day * 10_000_000,
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let mut meta = serde_json::json!({
+            "taken_at_ms": taken.timestamp_millis(),
+            "quads": 8_000_000 + day,
+            "nquads_bytes": 950_000_000 + day * 10_000_000,
+        });
+        // Ledger #4837: the newest backup's rehearsal failed, so the System tab's store panel
+        // shows its attention sentence and its Rehearsal row to axe.
+        if day == 2 {
+            let at = (now - chrono::Duration::hours(1)).timestamp_millis() as u64;
+            let record = serde_json::json!({
+                "result": "failed",
+                "class": "restore",
+                "at": ikigai_gonk::backup::stamp_iso(at),
+                "at_ms": at,
+                "took_ms": 4_000,
+                "sentence": format!("FAILED: {name} did not restore"),
+            });
+            meta["rehearsal"] = record.clone();
+            std::fs::write(
+                backups.join(ikigai_gonk::backup::rehearse::STATE_FILE),
+                serde_json::json!({
+                    "last": [name, record],
+                    "since": 0,
+                    "failing": [name, record],
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        std::fs::write(backups.join(format!("{name}.meta.json")), meta.to_string()).unwrap();
     }
     let system = ikigai_gonk::system::System::new(
         config.path().to_path_buf(),
-        backups,
+        backups.clone(),
         None,
         store.time_budget(),
     );
+    system.set_rehearsing(true);
+    // The backup family over the same rotation, so the store panel reads its newest backup
+    // and that backup's rehearsal (ledger #4837).
+    let backup_family = ikigai_gonk::backup::Backups {
+        settings: Arc::new(ikigai_gonk::backup::Settings {
+            dir: backups.clone(),
+            keep: 5,
+            every: None,
+            store_path: config.path().join("nonexistent-store"),
+            scripts: None,
+            rehearse: Some(ikigai_gonk::backup::rehearse::Cadence::Every),
+        }),
+        jobs: None,
+        next: Default::default(),
+        dataset: ikigai_gonk::backup::Dataset::new(&store, shared),
+    };
     let views = ikigai_gonk::views::Views::new();
     let hub = Arc::new(compose_serving(
         store,
@@ -679,7 +715,7 @@ fn main() {
             Arc::new(git_object::space("configured", &repositories)),
             Arc::new(system.space()),
         ],
-        None,
+        Some(backup_family),
         None,
         None,
         Some(&views),
@@ -1150,6 +1186,23 @@ fn main() {
         "dashboard/part/headroom".into(),
         "text/html; charset=utf-8",
         headroom,
+    ));
+    // Ledger #4837: the store panel with a failed rehearsal, as the System page fetches it.
+    let (status, store_part) = get(addr, "/dashboard/part/store");
+    assert_eq!(status, 200, "the store panel fixture");
+    let store_text = std::str::from_utf8(&store_part).unwrap();
+    assert!(
+        store_text.contains("the last rehearsal of a scheduled backup failed 1h"),
+        "{store_text}"
+    );
+    assert!(
+        store_text.contains("<dt>Rehearsal</dt><dd>Failed 1h"),
+        "{store_text}"
+    );
+    bodies.push((
+        "dashboard/part/store".into(),
+        "text/html; charset=utf-8",
+        store_part,
     ));
     for (name, media) in FILES {
         let (status, body) = get(addr, &format!("/{name}"));

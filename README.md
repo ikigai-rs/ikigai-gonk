@@ -5387,7 +5387,9 @@ archive through the scripts restore's verifier. A chunked snapshot goes through 
 - **Room.** Before it starts, a rehearsal asks for 16 times the archive's N-Quads bytes free
   on the backup volume (plus the scripts). With less, or if the disk fills during it, it is
   recorded as **not run** with the reason, and the backup stands: the job's answer is the
-  backup's.
+  backup's. On a platform with no `statvfs` (Windows), free space cannot be read, so every
+  rehearsal there is recorded **not run** ("the free space on the backup volume could not be
+  read").
 
 **What it costs**, measured on 2026-12-22 with a release build, three runs per size, the median
 shown. Machine: an 11th Gen Intel Core i7-11800H (8 cores, 16 threads, 2.3 GHz), 62 GB of
