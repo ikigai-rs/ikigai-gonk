@@ -393,7 +393,7 @@ pub fn failing_line(settings: &Settings) -> String {
     }
     match read_state(&settings.dir).and_then(|state| state.failing) {
         Some((archive, record)) => format!(
-            "  rehearsal is off ({KEY} is not set); the last one failed {}: {archive} did not \
+            "  rehearsal is off ({KEY} is unset or \"off\"); the last one failed {}: {archive} did not \
              restore: {}. Set the key again and the next scheduled backup is rehearsed\n",
             record.at,
             record
@@ -1822,7 +1822,7 @@ mod tests {
         assert_eq!(
             failing_line(&off),
             format!(
-                "  rehearsal is off (gonk.backup.rehearse is not set); the last one failed \
+                "  rehearsal is off (gonk.backup.rehearse is unset or \"off\"); the last one failed \
                  2026-12-16T13:00:00Z: {name} did not restore: the archive's bytes changed after \
                  it was written. Set the key again and the next scheduled backup is rehearsed\n"
             )

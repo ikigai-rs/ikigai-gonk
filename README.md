@@ -5355,11 +5355,16 @@ whatever the cadence says**, and so is the next one when the file is missing or 
 A config without the key behaves as before. **Turning the key on never rehearses an archive
 taken before**, only the ones the schedule writes from then on. A key set with no backup
 scheduled (`gonk.backup.every = "off"` or `--no-backup`) stops the start with a sentence
-saying so, since it could never act. **Turning the key off** stops rehearsals and drops the
-attention a failed one held (no rehearsal would run to clear it); the status then says the last
-failure as history (`rehearsal is off (gonk.backup.rehearse is not set); the last one failed
-<when>: <archive> did not restore: <what failed>`), and the state file is kept, so turning the
-key back on rehearses the next scheduled backup.
+saying so, since it could never act. **Turning the key off** (removing it, or setting it to
+`"off"`) stops rehearsals and drops the standing failure kept in the state file, whose archive
+may since have been pruned: it asks for no attention, and the status says it as history
+(`rehearsal is off (gonk.backup.rehearse is unset or "off"); the last one failed <when>:
+<archive> did not restore: <what failed>`). It does not drop the newest archive's own failed
+record: that is a fact about the backup an operator would restore from, so the System tab keeps
+"Needs attention" for it, saying that the newest backup failed its restore rehearsal, that
+rehearsal is now off so no later backup will be checked, and to take a new backup or set the
+key again; a newer backup replaces it. The state file is kept, so turning the key back on
+rehearses the next scheduled backup.
 
 What it does, in order: the archive's bytes against the SHA-256 its sidecar recorded; the
 restore's own input check; the gzip decompressed directly (bounded as the restore bounds it,

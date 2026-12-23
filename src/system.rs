@@ -589,7 +589,11 @@ impl StoreEndpoint {
                 // rehearsed. `urn:iki:gonk:backup:status` carries the detail.
                 "rehearsal": rehearsal,
                 // The last failed rehearsal, until one passes (in the same shape), or null.
+                // With the key off, only the newest archive's own failed record.
                 "rehearsal_failing": rehearsal_failing,
+                // Whether `gonk.backup.rehearse` is set: with it off no later backup is
+                // rehearsed, and the System tab must not promise one (ledger #4837).
+                "rehearsing": rehearsing,
                 // The newest archive past what a piped restore carries, and how to restore it
                 // by name (ledger #4832); null when the pipe carries it.
                 "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),

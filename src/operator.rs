@@ -711,19 +711,32 @@ fn store_html(store: &Value, now_ms: u64) -> String {
     } else {
         None
     };
+    // With `gonk.backup.rehearse` off, a failure reaches here only as the newest archive's own
+    // record (ledger #4837's third review): no rehearsal will run, so none is promised.
+    let rehearsing = backup["rehearsing"].as_bool().unwrap_or(true);
     let rehearsal_wrong = (!failing.is_null()).then(|| {
-        format!(
-            "the last rehearsal of a scheduled backup failed {} ago: {}. Read \
-             urn:iki:gonk:backup:status over the owner's socket for the detail. The next \
-             scheduled backup is rehearsed whatever the cadence says, and this stays until a \
-             rehearsal passes.",
-            humanize(Duration::from_millis(
-                now_ms.saturating_sub(failing["at_ms"].as_u64().unwrap_or(0))
-            )),
-            failing["cause"]
-                .as_str()
-                .unwrap_or("a restore of it was tried and did not verify")
-        )
+        let ago = humanize(Duration::from_millis(
+            now_ms.saturating_sub(failing["at_ms"].as_u64().unwrap_or(0)),
+        ));
+        let cause = failing["cause"]
+            .as_str()
+            .unwrap_or("a restore of it was tried and did not verify");
+        if rehearsing {
+            format!(
+                "the last rehearsal of a scheduled backup failed {ago} ago: {cause}. Read \
+                 urn:iki:gonk:backup:status over the owner's socket for the detail. The next \
+                 scheduled backup is rehearsed whatever the cadence says, and this stays until \
+                 a rehearsal passes."
+            )
+        } else {
+            format!(
+                "the newest backup failed its restore rehearsal {ago} ago: {cause}. Read \
+                 urn:iki:gonk:backup:status over the owner's socket for the detail. Rehearsal \
+                 is now off (gonk.backup.rehearse), so no later backup will be checked. Take a \
+                 new backup with Source urn:iki:gonk:backup, or set gonk.backup.rehearse again \
+                 to rehearse the next scheduled one."
+            )
+        }
     });
     let wrong = if taken.is_none() {
         "there is no backup to restore. Take one over the owner's socket with Source \
