@@ -812,16 +812,10 @@ fn each_refusal_the_door_and_the_passkey_resource_make() {
     );
     let now = identity::now_seconds();
     let scopes = grants_for("default", Authority::Write).unwrap();
-    let code = identity::invite_with_random(
-        &server.layout,
-        "writer",
-        &scopes,
-        false,
-        30,
-        now,
-        &fixed_random(),
-    )
-    .unwrap();
+    let codes = fixed_random();
+    let code =
+        identity::invite_with_random(&server.layout, "writer", &scopes, false, 30, now, &codes)
+            .unwrap();
     let c = r.answer(
         "register-options 2",
         server.post("/auth/register-options", &[], "{}"),
@@ -847,7 +841,7 @@ fn each_refusal_the_door_and_the_passkey_resource_make() {
             &other.register_body(&c2, &code, &origin),
         ),
     );
-    // Challenges: spent, foreign (another purpose), and one of another relying party.
+    // Challenges: spent, foreign (another purpose); client data from another origin.
     r.answer(
         "register with a spent challenge",
         server.post(
@@ -869,7 +863,7 @@ fn each_refusal_the_door_and_the_passkey_resource_make() {
         server.post("/auth/login-options", &[], "{}"),
     );
     r.answer(
-        "login for another relying party",
+        "login with client data from another origin",
         server.post(
             "/auth/login",
             &[],
@@ -883,6 +877,44 @@ fn each_refusal_the_door_and_the_passkey_resource_make() {
             &[],
             &Authenticator::named("stranger").login_body(&c, &origin, 1),
         ),
+    );
+    // A passkey registered for another site (`refuse_other_rp`): enrolled here, then its
+    // stored `rp_id` names another relying party, as a file carried over from that site does.
+    let elsewhere = Authenticator::named("elsewhere");
+    {
+        let now = identity::now_seconds();
+        let code =
+            identity::invite_with_random(&server.layout, "writer", &scopes, false, 30, now, &codes)
+                .unwrap();
+        let c = server.passkeys.challenge(Purpose::Register, now).unwrap();
+        server
+            .passkeys
+            .register(
+                elsewhere
+                    .register_body(&c, &code, server.passkeys.origin())
+                    .as_bytes(),
+                now,
+            )
+            .expect("enrolls");
+        let path = server.layout.clients_json();
+        let mut doc = json_body(&std::fs::read_to_string(&path).unwrap());
+        let label = elsewhere.label();
+        let entry = doc["passkeys"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .find(|e| e["label"] == label.as_str())
+            .expect("the enrolled passkey");
+        entry["rp_id"] = "gonk.example.org".into();
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    }
+    let c = r.answer(
+        "login-options 2",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    r.answer(
+        "login with a passkey registered for another site",
+        server.post("/auth/login", &[], &elsewhere.login_body(&c, &origin, 1)),
     );
     r.files();
 

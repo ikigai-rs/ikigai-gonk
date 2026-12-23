@@ -145,7 +145,7 @@ Content-Length: 111
 Connection: close
 body:
 {"challenge":"<challenge-5>","rpId":"localhost"}
-### login for another relying party
+### login with client data from another origin
 status 403
 Content-Type: text/plain; charset=utf-8
 Vary: Accept
@@ -169,6 +169,29 @@ Content-Length: 51
 Connection: close
 body:
 denied: this passkey is not enrolled on this server
+### login-options 2
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 111
+Connection: close
+body:
+{"challenge":"<challenge-6>","rpId":"localhost"}
+### login with a passkey registered for another site
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 172
+Connection: close
+body:
+denied: passkey `software-elsewhere` was registered for the site `gonk.example.org`, and this page is `localhost`: a passkey signs in only at the site it was registered for
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600
@@ -182,6 +205,12 @@ files:
       "grants": [
         "writer"
       ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-elsewhere",
+      "grants": [
+        "writer"
+      ]
     }
   },
   "passkeys": {
@@ -190,6 +219,17 @@ files:
       "rp_id": "localhost",
       "label": "software",
       "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1lbHNld2hlcmU": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "gonk.example.org",
+      "label": "software-elsewhere",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMJaEyyaAdEXEKBl2rYCcB0kx6RYIAJFTW2q2iix1QCkbUf8j-xHFhe89M0ksGF3eyFD4sYP29ekppULj-My2lw",
       "sign_count": 0,
       "grants": [
         "writer"
@@ -221,6 +261,7 @@ access log:
 <stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=2 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
 <stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=3 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
 <stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=4 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC1zdHJhbmdlcg sessions=0
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=5 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC1lbHNld2hlcmU sessions=0
 
 ### two session cookies
 status 200
@@ -304,8 +345,8 @@ urn:cap:store:read:graph:urn:collab:participants
 urn:iki:gonk:door:unproven:urn:cap:ledger:write:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:FxgZGhscHR4f
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:FxgZGhscHR4f
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:dHV2d3h5ent8
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:dHV2d3h5ent8
 urn:iki:gonk:door:http
 ### a write with a stale proof (121 s)
 urn:cap:ledger:read:default
@@ -315,8 +356,8 @@ urn:cap:store:read:graph:urn:collab:participants
 urn:iki:gonk:door:unproven:urn:cap:ledger:write:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:FxgZGhscHR4f
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:FxgZGhscHR4f
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:dHV2d3h5ent8
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:dHV2d3h5ent8
 urn:iki:gonk:door:http
 ### a write with a fresh proof
 urn:cap:ledger:read:default
@@ -326,8 +367,8 @@ urn:cap:ledger:write:default
 urn:cap:store:write:graph:urn:iki:ledger:graph:default
 urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
 urn:cap:store:read:graph:urn:collab:participants
-urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:FxgZGhscHR4f
-urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:FxgZGhscHR4f
+urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:dHV2d3h5ent8
+urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:dHV2d3h5ent8
 urn:iki:gonk:door:http
 ### a write with a spent nonce
 urn:cap:ledger:read:default
@@ -337,8 +378,8 @@ urn:cap:store:read:graph:urn:collab:participants
 urn:iki:gonk:door:unproven:urn:cap:ledger:write:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:FxgZGhscHR4f
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:FxgZGhscHR4f
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:dHV2d3h5ent8
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:dHV2d3h5ent8
 urn:iki:gonk:door:http
 ### a write with a wrong signature
 urn:cap:ledger:read:default
@@ -348,8 +389,8 @@ urn:cap:store:read:graph:urn:collab:participants
 urn:iki:gonk:door:unproven:urn:cap:ledger:write:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default
 urn:iki:gonk:door:unproven:urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:FxgZGhscHR4f
-urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:FxgZGhscHR4f
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:read:person:urn:iki:gonk:person:id:dHV2d3h5ent8
+urn:iki:gonk:door:unproven:urn:cap:ui:workspace:write:person:urn:iki:gonk:person:id:dHV2d3h5ent8
 urn:iki:gonk:door:http
 files:
 == gonk/ 700
@@ -366,6 +407,12 @@ files:
       ]
     },
     "FxgZGhscHR4f": {
+      "label": "software-elsewhere",
+      "grants": [
+        "writer"
+      ]
+    },
+    "dHV2d3h5ent8": {
       "label": "software-writer2",
       "grants": [
         "writer"
@@ -384,8 +431,19 @@ files:
       ],
       "grant": "writer"
     },
-    "c29mdHdhcmUtY3JlZGVudGlhbC13cml0ZXIy": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC1lbHNld2hlcmU": {
       "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "gonk.example.org",
+      "label": "software-elsewhere",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMJaEyyaAdEXEKBl2rYCcB0kx6RYIAJFTW2q2iix1QCkbUf8j-xHFhe89M0ksGF3eyFD4sYP29ekppULj-My2lw",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC13cml0ZXIy": {
+      "person": "urn:iki:gonk:person:id:dHV2d3h5ent8",
       "rp_id": "localhost",
       "label": "software-writer2",
       "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESgFrIILaW-HAGnBF_2dVJLALOynM9hyxuVFppbEwZvG-VsBlBY5YiY6AkOIEC7w_rx1EuJPcYVVNDK2y-FWosA",
@@ -421,7 +479,7 @@ files:
   "format": 2,
   "log_seen": 0,
   "sessions": {
-    "47483c1b97ee682beeb8600e197f2b0a9567d6177aa213d9113d3aa20c691c2c": {
+    "7b2f12490a417a0bc69b4b6f813e9d505f314c4cfbf24d6967abac555b971b59": {
       "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC13cml0ZXIy",
       "grants": [
         "writer"
@@ -434,5 +492,5 @@ files:
   }
 }
 access log:
-<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=5 door=http outcome=ok principal=urn:iki:gonk:person:id:FxgZGhscHR4f credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC13cml0ZXIy sessions=1
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=6 door=http outcome=ok principal=urn:iki:gonk:person:id:dHV2d3h5ent8 credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC13cml0ZXIy sessions=1
 
