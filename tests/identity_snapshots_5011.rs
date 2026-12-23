@@ -620,7 +620,8 @@ fn enroll_and_sign_in(server: &Server, auth: &Authenticator, grant: &str) -> Str
 // ---------------------------------------------------------------------------------------------
 
 /// The fixed sequence: invite, register-options, register, login-options, login, session,
-/// add-grant-options, add-grant, reassert-options, reassert, logout, logout-all, site.
+/// add-grant-options, add-grant, reassert-options, reassert, session (POST), logout, logout-all,
+/// site.
 #[test]
 fn the_auth_routes_in_a_fixed_sequence() {
     let server = Server::start(|_| {});
@@ -706,10 +707,14 @@ fn the_auth_routes_in_a_fixed_sequence() {
         server.post_signed(&token, "/auth/reassert-options", "{}"),
     );
     let body = auth.login_body(&c, &origin, 3);
-    r.answer(
-        "reassert",
-        server.post_signed(&token, "/auth/reassert", &body),
-    );
+    let answer = server.post_signed(&token, "/auth/reassert", &body);
+    // Reassert replaces the session: the page carries the new cookie from here on.
+    let token = token_of(&answer.1);
+    r.answer("reassert", answer);
+    r.files();
+
+    let cookie = vec![format!("Cookie: {}={token}", identity::SESSION_COOKIE)];
+    r.answer("session (POST)", server.post("/auth/session", &cookie, ""));
     r.files();
 
     r.answer("logout", server.post_signed(&token, "/auth/logout", ""));
