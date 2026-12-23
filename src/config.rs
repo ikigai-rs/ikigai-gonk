@@ -4289,8 +4289,10 @@ mod tests {
             .unwrap_err(),
             refusal
         );
-        let mut no_backup = Flags::default();
-        no_backup.no_backup = true;
+        let no_backup = Flags {
+            no_backup: true,
+            ..Flags::default()
+        };
         assert_eq!(
             read(&no_backup, "gonk.backup.rehearse = \"every\"\n").unwrap_err(),
             refusal

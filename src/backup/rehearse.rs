@@ -30,6 +30,12 @@
 //! does not fail the backup: the backup was written before it started, and the job's answer is
 //! the backup's.
 //!
+//! **A backup that outlives the job's deadline is still rehearsed.** The job's call returns at
+//! its 60-second deadline while the backup goes on in the job's own thread; the rehearsal waits
+//! for a backup this process is still taking into the rotation, and rehearses what it publishes
+//! ([`Rehearsal::after_tick`]). **A panic is contained**: one inside the restore is recorded as a
+//! failure, and the timer catches any other, so the schedule goes on.
+//!
 //! # No overlap with the next backup
 //!
 //! The timer thread runs the backup and then its rehearsal, one after the other, so a rehearsal
@@ -44,6 +50,11 @@
 //! chunked snapshot's record is `rehearsal.json` beside its manifest (the manifest is digested,
 //! so it is never rewritten). A sidecar or snapshot without one was never rehearsed: every
 //! sidecar an older release wrote reads that way.
+//!
+//! The cadence and a failure no rehearsal has passed since are kept in [`STATE_FILE`], which
+//! pruning never removes. The System face reads that failure for its attention, and shows a
+//! record only through [`system_view`]: the result, the times and the [`Class`] in words, never
+//! the sentence, which can name a graph its reader may not read and the host's paths.
 
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -1238,7 +1249,7 @@ mod tests {
     #[test]
     fn an_archive_that_does_not_restore_fails_even_when_its_digest_was_not_recorded() {
         // A sidecar whose digest matches altered bytes (both rewritten) still fails on the
-        // restore's own expansion and on the counts the backup recorded.
+        // direct decompression and on the counts the backup recorded.
         let host = host(false);
         let name = take_single(&host.settings, TAKEN);
         let path = host.settings.dir.join(&name);
@@ -1872,15 +1883,25 @@ mod tests {
         no_rehearsal_dir(&settings);
     }
 
-    /// The cost a README states, measured: `cargo test --release --lib
-    /// a_rehearsal_measures_its_cost -- --ignored --nocapture`.
+    /// The cost the README states, measured. The README's command, exactly:
+    ///
+    /// `REHEARSAL_QUADS=300000 REHEARSAL_RUNS=3 cargo test --release --lib
+    /// a_rehearsal_measures_its_cost -- --ignored --nocapture`
+    ///
+    /// Each run rehearses the same archive into a fresh place. Memory is the rehearsal's own:
+    /// the process's peak resident set is reset (`/proc/self/clear_refs`, `5`) just before the
+    /// rehearsal, and the figure is that peak less the resident set at the reset, so the source
+    /// dataset the test holds is not counted. Prints each run and the median.
     #[test]
     #[ignore = "a measurement, run by hand"]
     fn a_rehearsal_measures_its_cost() {
-        let quads: u64 = std::env::var("REHEARSAL_QUADS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(200_000);
+        let env = |name: &str, default: u64| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (quads, runs) = (env("REHEARSAL_QUADS", 300_000), env("REHEARSAL_RUNS", 3));
         let host = host(false);
         let (store, handle) = ikigai_store::DurableStore::in_memory_shared().unwrap();
         let mut text = String::new();
@@ -1894,6 +1915,7 @@ mod tests {
         handle
             .load_from_slice(RdfFormat::NQuads, text.as_bytes())
             .unwrap();
+        drop(text);
         let dataset = Dataset::new(&store, handle);
         let dump = dump(&dataset, Bounds::for_caller(&dataset, &Capability::root())).unwrap();
         let name = format!("gonk-store-{}{ARCHIVE_SUFFIX}", stamp_compact(TAKEN));
@@ -1918,30 +1940,48 @@ mod tests {
             meta.as_bytes(),
         )
         .unwrap();
-        drop(text);
-        // Measure the restored store's size before the place is removed.
-        let place = Place::fresh(&host.settings).unwrap();
+        let kib = |key: &str| -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .unwrap()
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .and_then(|rest| rest.split_whitespace().nth(1))
+                .and_then(|n| n.parse().ok())
+                .unwrap()
+        };
         let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
-        let started = Instant::now();
-        rehearse.single(&place, &name, &meta).unwrap();
-        let took = started.elapsed();
-        let size = walk_bytes(&place.path);
-        drop(place);
-        let hwm = std::fs::read_to_string("/proc/self/status")
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .find(|l| l.starts_with("VmHWM"))
-                    .map(str::to_string)
-            });
+        let mut measured: Vec<(Duration, u64, u64)> = Vec::new();
+        for run in 1..=runs {
+            let place = Place::fresh(&host.settings).unwrap();
+            std::fs::write("/proc/self/clear_refs", b"5").unwrap();
+            let baseline = kib("VmRSS:");
+            let started = Instant::now();
+            rehearse.single(&place, &name, &meta).unwrap();
+            let took = started.elapsed();
+            let own = kib("VmHWM:").saturating_sub(baseline) * 1024;
+            let size = walk_bytes(&place.path);
+            drop(place);
+            println!(
+                "run {run}: {took:?}, restored store {size} bytes ({:.2} x the n-quads), the \
+                 rehearsal's own peak memory {own} bytes",
+                size as f64 / dump.nquads_bytes as f64
+            );
+            measured.push((took, size, own));
+        }
+        let median = |mut values: Vec<u64>| {
+            values.sort_unstable();
+            values[values.len() / 2]
+        };
         println!(
-            "quads {quads} n-quads {} bytes archive {} bytes: rehearsal {:?}, restored store {} \
-             bytes ({:.2} x the n-quads), process {hwm:?}",
+            "quads {quads}, n-quads {} bytes, archive {} bytes, {runs} runs; median: {:?}, \
+             restored store {} bytes, the rehearsal's own peak memory {} bytes",
             dump.nquads_bytes,
             dump.archive.len(),
-            took,
-            size,
-            size as f64 / dump.nquads_bytes as f64
+            Duration::from_millis(median(
+                measured.iter().map(|m| m.0.as_millis() as u64).collect()
+            )),
+            median(measured.iter().map(|m| m.1).collect()),
+            median(measured.iter().map(|m| m.2).collect()),
         );
     }
 
