@@ -365,6 +365,11 @@ struct Server {
 
 impl Server {
     fn start(seed: impl FnOnce(&quic::Layout)) -> Server {
+        Server::lasting(identity::SESSION_SECONDS, seed)
+    }
+
+    /// A server whose sessions last at most `max_seconds` (`gonk.http.session_max_hours`).
+    fn lasting(max_seconds: u64, seed: impl FnOnce(&quic::Layout)) -> Server {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -384,6 +389,7 @@ impl Server {
                 identity::now_seconds(),
                 fixed_random(),
             )
+            .with_max_seconds(max_seconds)
             .auditing(ikigai_gonk::access::Record::to(Arc::new(
                 move |line: &str| into.lock().unwrap().push(line.to_string()),
             ))),
@@ -1013,7 +1019,10 @@ fn a_session_past_each_bound_and_a_revoked_passkeys() {
     };
     let auth = Authenticator::new();
     let seeded_at = identity::now_seconds();
-    let server = Server::start(|layout| {
+    // A lifetime above the 12 h write bound, so a session can be past the write bound and
+    // still live, reading.
+    const LIFETIME: u64 = 24 * 3600;
+    let server = Server::lasting(LIFETIME, |layout| {
         let rp = Passkeys::with_random(layout.clone(), 1, seeded_at, fixed_random());
         let scopes = grants_for("default", Authority::Write).unwrap();
         let code = identity::invite_with_random(
@@ -1047,8 +1056,11 @@ fn a_session_past_each_bound_and_a_revoked_passkeys() {
             "log_seen": 0,
             "sessions": {
                 hash("past-idle"): session(now - 7200, now - 2 * 3600, now + 3600),
-                hash("past-write"): session(now - 11 * 3600, now - 60, now + 3600),
-                hash("past-end"): session(now - 13 * 3600, now - 60, now - 60),
+                // Past the 12 h write bound, inside the lifetime: reads only.
+                hash("past-write"): session(now - 13 * 3600, now - 60, now + 3600),
+                // Its stored end is still ahead, so the load keeps it; it was issued longer
+                // ago than the lifetime, so the request ends it (`why=expired`).
+                hash("past-end"): session(now - LIFETIME - 3600, now - 60, now + 3600),
                 hash("live"): session(now - 60, now - 60, now + 3600),
             },
         });

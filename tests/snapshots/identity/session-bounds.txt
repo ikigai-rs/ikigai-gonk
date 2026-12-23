@@ -53,18 +53,25 @@ files:
       ],
       "issued": <now-60>,
       "last_seen": <now-60>,
-      "expires": <now+3600>,
-      "proof_key": null
+      "expires": <now+3600>
     },
     "2b33bfd464accd4bb07643d456bf1271455f06a3511b526fcccdeba728b6fcea": {
       "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
       "grants": [
         "writer"
       ],
-      "issued": <now-39600>,
+      "issued": <now-46800>,
       "last_seen": <now-60>,
-      "expires": <now+3600>,
-      "proof_key": null
+      "expires": <now+3600>
+    },
+    "c6de70f3503bfa8d4d4b70f0ff92d8a7e3bed24dfe057303d8763cb2d892d90b": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-90000>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
     },
     "d5451d357275e4453ea889e9ce64d4717ab7a6938da754599d158d1beea8da46": {
       "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
@@ -73,11 +80,11 @@ files:
       ],
       "issued": <now-7200>,
       "last_seen": <now-7200>,
-      "expires": <now+3600>,
-      "proof_key": null
+      "expires": <now+3600>
     }
   }
 }
+<no newline at end>
 access log:
 
 ### session (past-idle)
@@ -104,10 +111,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 636
+Content-Length: 632
 Connection: close
 body:
-{"label":"software","grant":"writer","grants":["writer"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 3600>","writeSeconds":"<about 3600>","restore":[],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"proofNonce":"<proof-nonce-1>"}
+{"label":"software","grant":"writer","grants":["writer"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 3600>","writeSeconds":"<about 0>","restore":["urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session"],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"proofNonce":"<proof-nonce-1>"}
 ### session (past-end)
 status 200
 Content-Type: application/json
@@ -199,7 +206,7 @@ files:
       "grants": [
         "writer"
       ],
-      "issued": <now-39600>,
+      "issued": <now-46800>,
       "last_seen": <now+0>,
       "expires": <now+3600>,
       "proof_key": null
@@ -208,6 +215,7 @@ files:
 }
 access log:
 <stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:session seq=2 door=http outcome=ok principal=urn:iki:gonk:person:id:Pj9AQUJDREVG credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=1 why=idle
+<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:session seq=3 door=http outcome=ok principal=urn:iki:gonk:person:id:Pj9AQUJDREVG credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=1 why=expired
 
 ### revoke
 Enrolled { credential_id: "c29mdHdhcmUtY3JlZGVudGlhbC0x", person: "urn:iki:gonk:person:id:Pj9AQUJDREVG", rp_id: "localhost", grants: ["writer"], label: "software", public_key: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ", sign_count: 0 }
@@ -265,5 +273,5 @@ files:
   "sessions": {}
 }
 access log:
-<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:session seq=3 door=cli outcome=ok principal=urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=2 why=revoked
+<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:session seq=4 door=cli outcome=ok principal=urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=2 why=revoked
 
