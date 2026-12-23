@@ -691,6 +691,95 @@ fn a_viewer_without_a_ledgers_read_token_never_sees_its_name() {
     assert_eq!(no_ledger["graphs_hidden"], every_graph.len() as u64);
 }
 
+/// Ledger #4837, first review: a rehearsal's failure sentence can name a graph and an absolute
+/// path. `urn:iki:gonk:system:store` and the System tab carry only the result, the times and the
+/// failure's class in words, so a holder of system read and of one ledger never reads another
+/// ledger's graph name (or the backup host's paths) there, and is pointed at the backup status.
+#[test]
+fn a_failed_rehearsal_shows_its_class_and_never_a_graph_it_names() {
+    let server = Server::start(&["default", "secret"], &["default"], &[system::CAP_READ]);
+    server.act("default", "append", &[("content", "sample item")]);
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, backup::BACKUP, &[]),
+        &Capability::root(),
+    ))
+    .expect("a backup");
+    // The newest sidecar gains a failed rehearsal whose sentence names the secret ledger's graph
+    // and a path, as a restore's mismatch does.
+    let dir = server._dirs[2].path();
+    let sidecar = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().ends_with(backup::META_SUFFIX))
+        .expect("a sidecar");
+    let meta = std::fs::read_to_string(&sidecar).unwrap();
+    let record = serde_json::json!({
+        "result": "failed",
+        "class": "restore",
+        "at": "2026-12-16T13:00:00Z",
+        "at_ms": 1_797_426_000_000_u64,
+        "took_ms": 4_000,
+        "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not restore: the \
+                     restored dataset did not match the archive. The restored dataset does not \
+                     match the archive: urn:iki:ledger:graph:secret archive 16, restored 12 \
+                     (/home/operator/.ikigai/backups/.rehearsal/store)",
+    });
+    let open = meta.trim_end().strip_suffix('}').unwrap();
+    std::fs::write(&sidecar, format!("{open},\"rehearsal\":{record}}}\n")).unwrap();
+
+    let mut scopes = grants_for_all(&["default".to_string()], Authority::Read).unwrap();
+    scopes.push(system::CAP_READ.to_string());
+    let viewer = Capability::scoped(scopes);
+    assert!(
+        !system::may_see_graph(&viewer, "urn:iki:ledger:graph:secret"),
+        "the caller cannot read the graph the failure names"
+    );
+    let answer = futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, system::STORE, &[]),
+        &viewer,
+    ))
+    .expect("the store's row");
+    let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let text = store.to_string();
+    for never in [
+        "secret",
+        "/home/operator",
+        ".rehearsal",
+        "restored 12",
+        "sentence",
+    ] {
+        assert!(!text.contains(never), "{never}: {text}");
+    }
+    assert_eq!(
+        store["backup"]["rehearsal"],
+        serde_json::json!({
+            "result": "failed",
+            "at": "2026-12-16T13:00:00Z",
+            "at_ms": 1_797_426_000_000_u64,
+            "took_ms": 4_000,
+            "cause": "the restored dataset did not match the archive",
+        }),
+        "{text}"
+    );
+    assert_eq!(store["backup"]["attention"], true, "{text}");
+
+    let part = server.fragment(&operator::Part::Store.path());
+    for never in ["secret", "/home/operator", ".rehearsal", "restored 12"] {
+        assert!(!part.contains(never), "{never}: {part}");
+    }
+    assert!(
+        part.contains(
+            "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: the \
+             restored dataset did not match the archive. Read urn:iki:gonk:backup:status over \
+             the owner&#39;s socket for the detail."
+        ),
+        "{part}"
+    );
+}
+
 #[test]
 fn the_workers_rows_are_each_status_items_latest_lines_as_data() {
     let server = Server::start(&["default", "secret"], &["default"], &[system::CAP_READ]);

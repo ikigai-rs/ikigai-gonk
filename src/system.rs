@@ -283,7 +283,7 @@ fn ledger_of_graph(graph: &str) -> Option<Ledger> {
 
 /// Whether [`STORE`] names `graph` to this holder: a ledger's graphs by the test every ledger list
 /// uses (`web::require_read`), and any other by the store's own token for that one graph.
-pub(crate) fn may_see_graph(capability: &Capability, graph: &str) -> bool {
+pub fn may_see_graph(capability: &Capability, graph: &str) -> bool {
     match ledger_of_graph(graph) {
         Some(ledger) => crate::web::require_read(capability, &ledger).is_ok(),
         None => capability.allows(&ikigai_store::cap_read_graph(graph)),
@@ -512,10 +512,12 @@ impl StoreEndpoint {
             .and_then(|s| s["timer"]["failures_in_a_row"].as_u64())
             .unwrap_or(0);
         // The newest backup's rehearsal (ledger #4837), or null: never rehearsed, which is not
-        // a failure. A failed one needs attention.
-        let rehearsal = newest
-            .map(|n| n["rehearsal"].clone())
-            .unwrap_or(Value::Null);
+        // a failure. A failed one needs attention. Only its result, times and class reach
+        // this face: the record's sentence can name a graph this caller may not read, and a
+        // path (`rehearse::system_view`).
+        let record: Option<crate::backup::rehearse::Record> =
+            newest.and_then(|n| serde_json::from_value(n["rehearsal"].clone()).ok());
+        let rehearsal = crate::backup::rehearse::system_view(record.as_ref());
         let rehearsal_failed = rehearsal["result"] == crate::backup::rehearse::FAILED;
         let (quads, counted_at, backing, unread) = match counted {
             Ok(counted) => (
@@ -558,8 +560,9 @@ impl StoreEndpoint {
                 "attention": backup_late(age, system.backup_every)
                     || failures > 0
                     || rehearsal_failed,
-                // The newest backup's rehearsal, as its record says it: result, when, how long,
-                // and the sentence (ledger #4837); null when it was never rehearsed.
+                // The newest backup's rehearsal: result, when, how long and its cause in
+                // words, never the record's sentence (ledger #4837); null when it was never
+                // rehearsed. `urn:iki:gonk:backup:status` carries the detail.
                 "rehearsal": rehearsal,
                 // The newest archive past what a piped restore carries, and how to restore it
                 // by name (ledger #4832); null when the pipe carries it.

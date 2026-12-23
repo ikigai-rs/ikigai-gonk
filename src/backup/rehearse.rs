@@ -116,14 +116,154 @@ impl Cadence {
             _ => Err(refused()),
         }
     }
+}
 
-    /// The cadence in words, for the banner and the status.
-    pub fn describe(&self) -> String {
+/// What kind of failure a rehearsal met, or why it did not run: the words the System tab and
+/// `urn:iki:gonk:system:store` show. A class names no graph and no path, so it is safe for any
+/// holder of system read; the full detail is in the record's sentence, which only
+/// [`STATUS`] carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// The archive's bytes are not the ones its sidecar recorded.
+    Changed,
+    /// The archive could not be read, expanded or parsed.
+    Unreadable,
+    /// The archive's per-graph counts are not the ones its sidecar recorded.
+    Counts,
+    /// The restored dataset did not load or did not verify against the archive.
+    Restore,
+    /// One piece of a chunked snapshot did not restore.
+    Piece,
+    /// The scripts archive did not restore.
+    Scripts,
+    /// The rehearsal panicked.
+    Internal,
+    /// Not run: the volume lacked the room it asks for.
+    Room,
+    /// Not run: the volume's free space could not be read.
+    Free,
+    /// Not run: the rehearsal's own directory could not be made.
+    Place,
+    /// Not run: the disk filled during the rehearsal.
+    Filled,
+    /// Not run: the scheduled backup published after the rehearsal stopped waiting for it.
+    Late,
+}
+
+impl Class {
+    const ALL: [Class; 12] = [
+        Class::Changed,
+        Class::Unreadable,
+        Class::Counts,
+        Class::Restore,
+        Class::Piece,
+        Class::Scripts,
+        Class::Internal,
+        Class::Room,
+        Class::Free,
+        Class::Place,
+        Class::Filled,
+        Class::Late,
+    ];
+
+    /// The record's `class` field.
+    pub fn slug(self) -> &'static str {
         match self {
-            Cadence::Every => "every scheduled backup".to_string(),
-            Cadence::EveryNth(n) => format!("every {n}th scheduled backup"),
-            Cadence::OncePer(period) => format!("at most once per {}", humanize(*period)),
+            Class::Changed => "changed",
+            Class::Unreadable => "unreadable",
+            Class::Counts => "counts",
+            Class::Restore => "restore",
+            Class::Piece => "piece",
+            Class::Scripts => "scripts",
+            Class::Internal => "internal",
+            Class::Room => "room",
+            Class::Free => "free space unknown",
+            Class::Place => "directory",
+            Class::Filled => "disk filled",
+            Class::Late => "late",
         }
+    }
+
+    /// The class in words, with no graph name and no path.
+    pub fn words(self) -> &'static str {
+        match self {
+            Class::Changed => "the archive's bytes changed after it was written",
+            Class::Unreadable => "the archive could not be read as a backup",
+            Class::Counts => "the archive's counts did not match what the backup recorded",
+            Class::Restore => "the restored dataset did not match the archive",
+            Class::Piece => "a piece of the chunked snapshot did not restore",
+            Class::Scripts => "the scripts archive did not restore",
+            Class::Internal => "the rehearsal stopped on an internal error",
+            Class::Room => "the backup volume did not have the room a rehearsal needs",
+            Class::Free => "the free space on the backup volume could not be read",
+            Class::Place => "the rehearsal's own directory could not be made",
+            Class::Filled => "the disk filled during the rehearsal",
+            Class::Late => "the backup was published after the rehearsal stopped waiting for it",
+        }
+    }
+
+    /// The class a record's `class` field names.
+    pub fn from_slug(slug: &str) -> Option<Class> {
+        Class::ALL.into_iter().find(|class| class.slug() == slug)
+    }
+}
+
+/// A rehearsal that did not pass: its class, and the detail for [`STATUS`].
+#[derive(Debug)]
+struct Failure {
+    class: Class,
+    detail: String,
+}
+
+impl Failure {
+    fn new(class: Class, detail: impl Into<String>) -> Self {
+        Failure {
+            class,
+            detail: detail.into(),
+        }
+    }
+
+    /// `map_err(Failure::of(Class::…))`: an error, in its own words, under a class.
+    fn of(class: Class) -> impl FnOnce(Error) -> Failure {
+        move |error| Failure::new(class, plain_words(error))
+    }
+}
+
+/// What an error says, without the class prefix a log line carries ("Invalid argument
+/// `snapshot`:", "endpoint error:", "not found:", "over budget:"): an operator reads the
+/// sentence, not the error's type.
+fn plain_words(error: Error) -> String {
+    match error {
+        Error::Endpoint(detail)
+        | Error::NotFound(detail)
+        | Error::Gone(detail)
+        | Error::Conflict(detail)
+        | Error::Timeout(detail)
+        | Error::Unavailable(detail)
+        | Error::MissingArgument(detail) => detail,
+        Error::InvalidArgument { detail, .. }
+        | Error::OverBudget { detail }
+        | Error::RetryAfter { detail, .. } => detail,
+        other => other.to_string(),
+    }
+}
+
+/// A record as `urn:iki:gonk:system:store` and the System tab carry it: the result, when, how
+/// long, and its class in words. Never the sentence: a failure's detail can name a graph the
+/// reader may not read, and an absolute path (ledger #4837's first review). `null` for none.
+pub fn system_view(record: Option<&Record>) -> serde_json::Value {
+    match record {
+        None => serde_json::Value::Null,
+        Some(record) => serde_json::json!({
+            "result": record.result,
+            "at": record.at,
+            "at_ms": record.at_ms,
+            "took_ms": record.took_ms,
+            "cause": record
+                .class
+                .as_deref()
+                .map(|slug| Class::from_slug(slug).map_or("the rehearsal did not pass", Class::words)),
+        }),
     }
 }
 
@@ -132,6 +272,9 @@ impl Cadence {
 pub struct Record {
     /// `passed`, `failed` or `not run`.
     pub result: String,
+    /// Unless it passed, the [`Class`] of what went wrong ([`Class::slug`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
     /// When it started, `YYYY-MM-DDTHH:MM:SSZ`.
     pub at: String,
     /// When it started, in milliseconds since the epoch.
@@ -286,8 +429,8 @@ impl Newest {
 /// Why a rehearsal ended as it did, before it is put into words.
 enum Outcome {
     Passed(String),
-    Failed(String),
-    NotRun(String),
+    Failed(Failure),
+    NotRun(Failure),
 }
 
 /// The rehearsal a scheduled backup runs after itself.
@@ -452,21 +595,25 @@ impl Rehearsal {
         };
         match (self.free)(&self.settings.dir) {
             Ok(free) if free < need => {
-                return Outcome::NotRun(format!(
-                    "the backup volume has {free} bytes free and rehearsing this archive needs \
-                     about {need}"
+                return Outcome::NotRun(Failure::new(
+                    Class::Room,
+                    format!(
+                        "the backup volume has {free} bytes free and rehearsing this archive \
+                         needs about {need}"
+                    ),
                 ))
             }
             Ok(_) => {}
             Err(e) => {
-                return Outcome::NotRun(format!(
-                    "the free space on the backup volume could not be read ({e})"
+                return Outcome::NotRun(Failure::new(
+                    Class::Free,
+                    format!("the free space on the backup volume could not be read ({e})"),
                 ))
             }
         }
         let place = match Place::fresh(&self.settings) {
             Ok(place) => place,
-            Err(reason) => return Outcome::NotRun(reason),
+            Err(reason) => return Outcome::NotRun(Failure::new(Class::Place, reason)),
         };
         let restored = match newest {
             Newest::Single { name, meta, .. } => self.single(&place, name, meta),
@@ -475,74 +622,93 @@ impl Rehearsal {
         drop(place);
         match restored {
             Ok(detail) => Outcome::Passed(detail),
-            Err(error) => {
-                // The refusal's own words, without the class prefix a log line wants.
-                let text = one_line(&match error {
-                    Error::Endpoint(detail) => detail,
-                    other => other.to_string(),
-                });
-                if out_of_room(&text) {
-                    Outcome::NotRun(format!("the disk filled during the rehearsal ({text})"))
+            Err(failure) => {
+                let detail = one_line(&failure.detail);
+                if out_of_room(&detail) {
+                    Outcome::NotRun(Failure::new(
+                        Class::Filled,
+                        format!("the disk filled during the rehearsal ({detail})"),
+                    ))
                 } else {
-                    Outcome::Failed(text)
+                    Outcome::Failed(Failure::new(failure.class, detail))
                 }
             }
         }
     }
 
-    /// The single-file archive `name`: its recorded digest, then the restore's own expansion,
-    /// count, load and verification into the place, then the counts its sidecar recorded, then
-    /// its scripts archive through the scripts restore.
-    fn single(&self, place: &Place, name: &str, meta: &str) -> Result<String> {
+    /// The single-file archive `name`: its recorded digest, then the restore's own checks
+    /// (`check_restore_input`), the gzip decompressed directly here (bounded as the restore
+    /// bounds it), counted, loaded and verified into the place, then the counts its sidecar
+    /// recorded, then its scripts archive through the scripts restore.
+    fn single(
+        &self,
+        place: &Place,
+        name: &str,
+        meta: &str,
+    ) -> std::result::Result<String, Failure> {
         let dir = &self.settings.dir;
-        let bytes = read_archive_bytes(&dir.join(name), ARCHIVE_MAX_BYTES)?;
+        let bytes = read_archive_bytes(&dir.join(name), ARCHIVE_MAX_BYTES)
+            .map_err(Failure::of(Class::Unreadable))?;
         if let Some(recorded) = field(meta, "archive_sha256") {
             let on_disk = digest(&bytes);
             if on_disk != recorded {
-                return Err(Error::Endpoint(format!(
-                    "the archive's bytes changed after it was written: its sidecar recorded \
-                     sha256 {recorded}, the file now has {on_disk}"
-                )));
+                return Err(Failure::new(
+                    Class::Changed,
+                    format!("its sidecar recorded sha256 {recorded}, the file now has {on_disk}"),
+                ));
             }
         }
-        check_restore_input(&bytes)?;
-        let nquads = expand(bytes, RESTORE_MAX_BYTES)?;
-        let expected = blank_graphs_by_shape(counts_in_nquads(&nquads)?);
+        check_restore_input(&bytes).map_err(Failure::of(Class::Unreadable))?;
+        let nquads = expand(bytes, RESTORE_MAX_BYTES).map_err(Failure::of(Class::Unreadable))?;
+        let expected = blank_graphs_by_shape(
+            counts_in_nquads(&nquads).map_err(Failure::of(Class::Unreadable))?,
+        );
         let total: u64 = expected.values().sum();
-        let recorded = recorded_graphs(meta);
-        if let Some(recorded) = recorded {
+        if let Some(recorded) = recorded_graphs(meta) {
             if recorded != expected {
-                return Err(Error::Endpoint(format!(
-                    "the archive holds {total} quads in {} graph(s), not the {} quads in {} \
-                     graph(s) its sidecar recorded when the backup was taken",
-                    expected.len(),
-                    recorded.values().sum::<u64>(),
-                    recorded.len()
-                )));
+                return Err(Failure::new(
+                    Class::Counts,
+                    format!(
+                        "the archive holds {total} quads in {} graph(s), not the {} quads in {} \
+                         graph(s) its sidecar recorded when the backup was taken",
+                        expected.len(),
+                        recorded.values().sum::<u64>(),
+                        recorded.len()
+                    ),
+                ));
             }
         }
         let into = place.store();
-        let staging = Staging::begin(&into)?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| Error::Endpoint(format!("starting the rehearsal's runtime: {e}")))?;
-        runtime.block_on(load_and_verify(staging.path(), nquads, &expected, total))?;
-        staging.finish(&into)?;
+        let restore = Failure::of(Class::Restore);
+        let loaded = (|| {
+            let staging = Staging::begin(&into)?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| Error::Endpoint(format!("starting the rehearsal's runtime: {e}")))?;
+            runtime.block_on(load_and_verify(staging.path(), nquads, &expected, total))?;
+            staging.finish(&into)
+        })();
+        loaded.map_err(restore)?;
         let mut detail = format!("{total} quads in {} graph(s)", expected.len());
         if let Some(scripts) = field(meta, "scripts_archive") {
-            let archive = read_archive_bytes(&dir.join(&scripts), ARCHIVE_MAX_BYTES)?;
+            let archive = read_archive_bytes(&dir.join(&scripts), ARCHIVE_MAX_BYTES)
+                .map_err(Failure::of(Class::Scripts))?;
             if let Some(recorded) = field(meta, "scripts_archive_sha256") {
                 let on_disk = digest(&archive);
                 if on_disk != recorded {
-                    return Err(Error::Endpoint(format!(
-                        "the scripts archive {scripts} changed after it was written: its \
-                         sidecar recorded sha256 {recorded}, the file now has {on_disk}"
-                    )));
+                    return Err(Failure::new(
+                        Class::Scripts,
+                        format!(
+                            "the scripts archive {scripts} changed after it was written: its \
+                             sidecar recorded sha256 {recorded}, the file now has {on_disk}"
+                        ),
+                    ));
                 }
             }
-            let restored =
-                write_and_verify_scripts(&expand(archive, RESTORE_MAX_BYTES)?, &place.scripts())?;
+            let restored = expand(archive, RESTORE_MAX_BYTES)
+                .and_then(|json| write_and_verify_scripts(&json, &place.scripts()))
+                .map_err(Failure::of(Class::Scripts))?;
             detail.push_str(&format!(
                 ", and {} script(s) in {} file(s)",
                 restored.heads, restored.files
@@ -556,37 +722,42 @@ impl Rehearsal {
         let at = stamp_iso(started);
         let took_ms = finished.saturating_sub(started);
         let took = humanize(Duration::from_millis(took_ms));
-        let (result, sentence) = match outcome {
+        let (result, class, sentence) = match outcome {
             Outcome::Passed(detail) => (
                 PASSED,
+                None,
                 format!(
                     "passed {at}: {name} restored into a fresh directory and verified in \
                      {took} ({detail} match what the backup recorded); the directory was removed"
                 ),
             ),
-            Outcome::Failed(what) => (FAILED, {
-                let mut chars = what.chars();
-                let what: String = chars
-                    .next()
-                    .map(|first| first.to_uppercase().chain(chars).collect())
-                    .unwrap_or_default();
+            Outcome::Failed(failure) => (
+                FAILED,
+                Some(failure.class),
                 format!(
-                    "FAILED {at}: {name} did not restore. {what}. Do not count on this \
-                     archive: take a new backup now (Source {BACKUP} over the owner's socket) \
-                     and read {STATUS} to see that its rehearsal passes"
-                )
-            }),
-            Outcome::NotRun(reason) => (
+                    "FAILED {at}: {name} did not restore: {}. {}. Do not count on this \
+                     archive. The next scheduled backup is rehearsed whatever the cadence says, \
+                     and the System tab shows this failure until a rehearsal passes. A backup \
+                     taken by hand is never rehearsed: to check one sooner, take it (Source \
+                     {BACKUP}) and restore it by name ({RESTORE}) into a directory of your own",
+                    failure.class.words(),
+                    capitalized(&failure.detail),
+                ),
+            ),
+            Outcome::NotRun(failure) => (
                 NOT_RUN,
+                Some(failure.class),
                 format!(
-                    "not run {at}: {name} was not rehearsed because {reason}. The backup itself \
-                     was written and kept; free the space or fix the cause, and the next \
-                     scheduled backup's rehearsal will try again"
+                    "not run {at}: {name} was not rehearsed because {}. The backup itself was \
+                     written and kept; free the space or fix the cause, and the next scheduled \
+                     backup is rehearsed whatever the cadence says",
+                    failure.detail
                 ),
             ),
         };
         Record {
             result: result.to_string(),
+            class: class.map(|class| class.slug().to_string()),
             at,
             at_ms: started,
             took_ms,
@@ -621,8 +792,20 @@ impl Rehearsal {
 }
 
 /// A chunked snapshot: `chunked::restore` into the place, then its scripts archive.
-fn chunked_rehearsal(place: &Place, path: &Path) -> Result<String> {
-    let report = chunked::restore(path, &place.store())?;
+fn chunked_rehearsal(place: &Place, path: &Path) -> std::result::Result<String, Failure> {
+    let report = chunked::restore(path, &place.store()).map_err(|error| {
+        let detail = plain_words(error);
+        let class = if detail.starts_with("piece ") {
+            Class::Piece
+        } else if detail.starts_with("restored graph set") {
+            Class::Restore
+        } else if detail.starts_with("scripts archive") {
+            Class::Scripts
+        } else {
+            Class::Unreadable
+        };
+        Failure::new(class, detail)
+    })?;
     let mut detail = report
         .lines()
         .next()
@@ -632,9 +815,10 @@ fn chunked_rehearsal(place: &Place, path: &Path) -> Result<String> {
         .to_string();
     let scripts = path.join("scripts.json.gz");
     if scripts.exists() {
-        let archive = read_archive_bytes(&scripts, ARCHIVE_MAX_BYTES)?;
-        let restored =
-            write_and_verify_scripts(&expand(archive, RESTORE_MAX_BYTES)?, &place.scripts())?;
+        let restored = read_archive_bytes(&scripts, ARCHIVE_MAX_BYTES)
+            .and_then(|archive| expand(archive, RESTORE_MAX_BYTES))
+            .and_then(|json| write_and_verify_scripts(&json, &place.scripts()))
+            .map_err(Failure::of(Class::Scripts))?;
         detail.push_str(&format!(
             ", and {} script(s) in {} file(s)",
             restored.heads, restored.files
@@ -649,7 +833,7 @@ fn expand(bytes: Vec<u8>, max: u64) -> Result<Vec<u8>> {
         let decoder = flate2::read::MultiGzDecoder::new(bytes.as_slice());
         read_archive_input(decoder, max).map_err(|e| match e {
             Error::OverBudget { .. } => e,
-            other => Error::Endpoint(format!("expanding the archive: {other}")),
+            other => Error::Endpoint(format!("expanding the archive: {}", plain_words(other))),
         })
     } else {
         Ok(bytes)
@@ -665,6 +849,15 @@ fn recorded_graphs(meta: &str) -> Option<BTreeMap<String, u64>> {
         .map(|(graph, count)| Some((graph.clone(), count.as_u64()?)))
         .collect::<Option<BTreeMap<_, _>>>()?;
     Some(blank_graphs_by_shape(counts))
+}
+
+/// `text` with its first letter capitalized: a detail that starts a sentence.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 fn one_line(text: &str) -> String {
@@ -809,6 +1002,13 @@ mod tests {
         std::fs::read_to_string(settings.dir.join(format!("{name}{META_SUFFIX}"))).unwrap()
     }
 
+    /// What every failed sentence ends with.
+    const ADVICE: &str = "Do not count on this archive. The next scheduled backup is rehearsed \
+        whatever the cadence says, and the System tab shows this failure until a rehearsal \
+        passes. A backup taken by hand is never rehearsed: to check one sooner, take it (Source \
+        urn:iki:gonk:backup) and restore it by name (urn:iki:gonk:restore) into a directory of \
+        your own";
+
     fn no_rehearsal_dir(settings: &Settings) {
         assert!(
             std::fs::symlink_metadata(settings.dir.join(DIR_NAME)).is_err(),
@@ -924,23 +1124,16 @@ mod tests {
             .after_backup(None)
             .unwrap();
         assert_eq!(record.result, FAILED);
+        assert_eq!(record.class.as_deref(), Some("changed"));
         assert!(
             record.sentence.starts_with(&format!(
-                "FAILED 2026-12-16T13:00:00Z: {name} did not restore. The archive's bytes \
-                 changed after it was written: its sidecar recorded sha256 "
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore: the archive's bytes \
+                 changed after it was written. Its sidecar recorded sha256 "
             )),
             "{}",
             record.sentence
         );
-        assert!(
-            record.sentence.ends_with(
-                ". Do not count on this archive: take a new backup now (Source \
-                 urn:iki:gonk:backup over the owner's socket) and read \
-                 urn:iki:gonk:backup:status to see that its rehearsal passes"
-            ),
-            "{}",
-            record.sentence
-        );
+        assert!(record.sentence.ends_with(ADVICE), "{}", record.sentence);
         assert_eq!(
             status_line(Some(&record)),
             format!("    ⚠ rehearsal    {}\n", record.sentence)
@@ -970,11 +1163,23 @@ mod tests {
             .after_backup(None)
             .unwrap();
         assert_eq!(record.result, FAILED, "{}", record.sentence);
+        assert_eq!(record.class.as_deref(), Some("unreadable"));
         assert!(
-            record.sentence.contains("Expanding the archive"),
+            record.sentence.starts_with(&format!(
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore: the archive could not be \
+                 read as a backup. Expanding the archive: "
+            )),
             "{}",
             record.sentence
         );
+        for class_word in [
+            "Invalid argument",
+            "endpoint error",
+            "not found:",
+            "over budget:",
+        ] {
+            assert!(!record.sentence.contains(class_word), "{}", record.sentence);
+        }
         no_rehearsal_dir(&host.settings);
     }
 
@@ -995,7 +1200,7 @@ mod tests {
                 "not run 2026-12-16T13:00:00Z: {name} was not rehearsed because the backup \
                  volume has 0 bytes free and rehearsing this archive needs about {need}. The \
                  backup itself was written and kept; free the space or fix the cause, and the \
-                 next scheduled backup's rehearsal will try again"
+                 next scheduled backup is rehearsed whatever the cadence says"
             )
         );
         no_rehearsal_dir(&host.settings);
@@ -1129,10 +1334,15 @@ mod tests {
             .after_backup(None)
             .unwrap();
         assert_eq!(record.result, FAILED);
-        assert!(
-            record.sentence.contains("snapshot piece digest mismatch"),
-            "{}",
-            record.sentence
+        assert_eq!(record.class.as_deref(), Some("piece"));
+        // Compared whole: the piece is named, and no error-class words are left in.
+        assert_eq!(
+            record.sentence,
+            format!(
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore: a piece of the chunked \
+                 snapshot did not restore. Piece 00000000.nq.gz: snapshot piece digest \
+                 mismatch. {ADVICE}"
+            )
         );
         no_rehearsal_dir(&host.settings);
     }
@@ -1150,10 +1360,6 @@ mod tests {
         for bad in ["", "on", "every 0", "every x", "once per 10s", "weekly"] {
             assert!(Cadence::parse(bad).is_err(), "{bad}");
         }
-        assert_eq!(
-            Cadence::EveryNth(3).describe(),
-            "every 3th scheduled backup"
-        );
     }
 
     /// Takes a backup a day apart and rehearses after each; the results in order.

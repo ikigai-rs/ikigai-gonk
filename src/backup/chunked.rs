@@ -282,6 +282,21 @@ fn sync_dir(path: &Path) -> Result<()> {
         .map_err(|e| Error::Endpoint(format!("syncing {}: {e}", path.display())))
 }
 
+/// `error`, saying which piece it met.
+fn in_piece(piece: &str, error: Error) -> Error {
+    match error {
+        Error::InvalidArgument { name, detail } => Error::InvalidArgument {
+            name,
+            detail: format!("piece {piece}: {detail}"),
+        },
+        Error::Endpoint(detail) => Error::Endpoint(format!("piece {piece}: {detail}")),
+        Error::OverBudget { detail } => Error::OverBudget {
+            detail: format!("piece {piece}: {detail}"),
+        },
+        other => other,
+    }
+}
+
 fn invalid(detail: &str) -> Error {
     Error::InvalidArgument {
         name: "snapshot".into(),
@@ -550,28 +565,33 @@ pub(super) fn restore(from: &Path, into: &Path) -> Result<String> {
         .with_num_threads(2)
         .with_max_memory_size_in_megabytes(128);
     for (index, piece) in manifest.pieces.iter().enumerate() {
-        let archive = read_archive_bytes(&from.join(piece_name(index)), 2 * CHUNK_BYTES)?;
-        if digest(&archive) != piece.sha256 {
-            return Err(invalid("snapshot piece digest mismatch"));
-        }
-        // A gzip bomb cannot exceed one piece, regardless of untrusted manifest lengths.
-        let decoder = flate2::read::MultiGzDecoder::new(archive.as_slice());
-        let bytes = read_archive_input(decoder, piece.bytes)?;
-        if bytes.len() as u64 != piece.bytes {
-            return Err(invalid("snapshot piece length mismatch"));
-        }
-        // Independent parser/count path, bounded to one piece rather than the whole dataset.
-        if counts_in_nquads(&bytes)? != piece.graphs {
-            return Err(invalid("snapshot piece graph counts mismatch"));
-        }
-        let quads: std::result::Result<Vec<_>, _> = RdfParser::from_format(RdfFormat::NQuads)
-            .for_reader(bytes.as_slice())
-            .collect();
-        // load_quads preserves labels. load_from_reader renames them independently per call,
-        // which would split one blank node shared by two chunks into two distinct nodes.
-        loader
-            .load_quads(quads.map_err(|e| invalid(&format!("parsing piece: {e}")))?)
-            .map_err(|e| Error::Endpoint(format!("loading piece: {e}")))?;
+        // Every refusal names the piece it met (ledger #4837): "piece 00000003.nq.gz: …".
+        let name = piece_name(index);
+        let mut one = || -> Result<()> {
+            let archive = read_archive_bytes(&from.join(&name), 2 * CHUNK_BYTES)?;
+            if digest(&archive) != piece.sha256 {
+                return Err(invalid("snapshot piece digest mismatch"));
+            }
+            // A gzip bomb cannot exceed one piece, regardless of untrusted manifest lengths.
+            let decoder = flate2::read::MultiGzDecoder::new(archive.as_slice());
+            let bytes = read_archive_input(decoder, piece.bytes)?;
+            if bytes.len() as u64 != piece.bytes {
+                return Err(invalid("snapshot piece length mismatch"));
+            }
+            // Independent parser/count path, bounded to one piece rather than the whole dataset.
+            if counts_in_nquads(&bytes)? != piece.graphs {
+                return Err(invalid("snapshot piece graph counts mismatch"));
+            }
+            let quads: std::result::Result<Vec<_>, _> = RdfParser::from_format(RdfFormat::NQuads)
+                .for_reader(bytes.as_slice())
+                .collect();
+            // load_quads preserves labels. load_from_reader renames them independently per
+            // call, which would split one blank node shared by two chunks into two nodes.
+            loader
+                .load_quads(quads.map_err(|e| invalid(&format!("parsing piece: {e}")))?)
+                .map_err(|e| Error::Endpoint(format!("loading piece: {e}")))
+        };
+        one().map_err(|error| in_piece(&name, error))?;
     }
     loader
         .commit()

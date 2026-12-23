@@ -653,17 +653,19 @@ fn rehearsal_words(rehearsal: &Value, now_ms: u64) -> String {
             "Restored and verified {} ago, in {took}; the copy was removed",
             ago(at)
         ),
-        Some(crate::backup::rehearse::FAILED) => {
-            format!("Failed {} ago: the newest backup did not restore", ago(at))
-        }
+        Some(crate::backup::rehearse::FAILED) => format!(
+            "Failed {} ago: {}",
+            ago(at),
+            rehearsal["cause"]
+                .as_str()
+                .unwrap_or("the newest backup did not restore")
+        ),
         Some(crate::backup::rehearse::NOT_RUN) => format!(
             "Not run {} ago: {}",
             ago(at),
-            rehearsal["sentence"]
+            rehearsal["cause"]
                 .as_str()
-                .and_then(|s| s.split(" because ").nth(1))
-                .and_then(|s| s.split(". ").next())
-                .unwrap_or("see the backup status")
+                .unwrap_or("see urn:iki:gonk:backup:status")
         ),
         _ => "Never rehearsed: no restore of the newest backup has been tried".to_string(),
     }
@@ -690,9 +692,12 @@ fn store_html(store: &Value, now_ms: u64) -> String {
             .to_string()
     } else if rehearsal_failed {
         format!(
-            "the newest backup's rehearsal failed: a restore of it was tried and did not \
-             verify. {}",
-            rehearsal["sentence"].as_str().unwrap_or_default()
+            "the newest backup's rehearsal failed: {}. Read urn:iki:gonk:backup:status over \
+             the owner's socket for the detail. The next scheduled backup is rehearsed whatever \
+             the cadence says, and this stays until a rehearsal passes.",
+            rehearsal["cause"]
+                .as_str()
+                .unwrap_or("a restore of it was tried and did not verify")
         )
     } else if failures > 0 {
         format!(
@@ -1328,32 +1333,32 @@ mod tests {
         let failed = store_html(
             &store(
                 json!({"result": "failed", "at_ms": now - hour, "took_ms": 4_000,
-                       "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not \
-                                    restore. Take a new backup now"}),
+                       "cause": "the restored dataset did not match the archive"}),
                 true,
             ),
             now,
         );
         assert!(
             failed.contains(
-                "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: a \
-                 restore of it was tried and did not verify. FAILED 2026-12-16T13:00:00Z: \
-                 gonk-store-x.nq.gz did not restore. Take a new backup now</p>"
+                "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: the \
+                 restored dataset did not match the archive. Read urn:iki:gonk:backup:status \
+                 over the owner&#39;s socket for the detail. The next scheduled backup is \
+                 rehearsed whatever the cadence says, and this stays until a rehearsal \
+                 passes.</p>"
             ),
             "{failed}"
         );
         assert!(
             failed.contains(
-                "<dt>Rehearsal</dt><dd>Failed 1h0m ago: the newest backup did not restore</dd>"
+                "<dt>Rehearsal</dt><dd>Failed 1h0m ago: the restored dataset did not match the \
+                 archive</dd>"
             ),
             "{failed}"
         );
         let not_run = store_html(
             &store(
                 json!({"result": "not run", "at_ms": now - hour, "took_ms": 0,
-                       "sentence": "not run 2026-12-16T13:00:00Z: x was not rehearsed because \
-                                    the backup volume has 0 bytes free and rehearsing this \
-                                    archive needs about 300. The backup itself was kept"}),
+                       "cause": "the backup volume did not have the room a rehearsal needs"}),
                 false,
             ),
             now,
@@ -1361,8 +1366,8 @@ mod tests {
         assert!(not_run.contains("<strong>OK:</strong>"), "{not_run}");
         assert!(
             not_run.contains(
-                "<dt>Rehearsal</dt><dd>Not run 1h0m ago: the backup volume has 0 bytes free and \
-                 rehearsing this archive needs about 300</dd>"
+                "<dt>Rehearsal</dt><dd>Not run 1h0m ago: the backup volume did not have the \
+                 room a rehearsal needs</dd>"
             ),
             "{not_run}"
         );
