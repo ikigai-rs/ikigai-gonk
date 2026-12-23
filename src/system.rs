@@ -518,7 +518,16 @@ impl StoreEndpoint {
         let record: Option<crate::backup::rehearse::Record> =
             newest.and_then(|n| serde_json::from_value(n["rehearsal"].clone()).ok());
         let rehearsal = crate::backup::rehearse::system_view(record.as_ref());
-        let rehearsal_failed = rehearsal["result"] == crate::backup::rehearse::FAILED;
+        // A failed rehearsal keeps its attention until a later one PASSES: a newer archive with
+        // no record (taken by hand, or skipped by the cadence) does not clear it.
+        let failing = crate::backup::rehearse::read_state(&system.backup_dir)
+            .and_then(|state| state.failing)
+            .map(|(_, record)| record);
+        let rehearsal_failing = match &failing {
+            Some(record) => crate::backup::rehearse::system_view(Some(record)),
+            None if rehearsal["result"] == crate::backup::rehearse::FAILED => rehearsal.clone(),
+            None => Value::Null,
+        };
         let (quads, counted_at, backing, unread) = match counted {
             Ok(counted) => (
                 Some(counted.quads),
@@ -559,11 +568,13 @@ impl StoreEndpoint {
                 "failures_in_a_row": failures,
                 "attention": backup_late(age, system.backup_every)
                     || failures > 0
-                    || rehearsal_failed,
+                    || !rehearsal_failing.is_null(),
                 // The newest backup's rehearsal: result, when, how long and its cause in
                 // words, never the record's sentence (ledger #4837); null when it was never
                 // rehearsed. `urn:iki:gonk:backup:status` carries the detail.
                 "rehearsal": rehearsal,
+                // The last failed rehearsal, until one passes (in the same shape), or null.
+                "rehearsal_failing": rehearsal_failing,
                 // The newest archive past what a piped restore carries, and how to restore it
                 // by name (ledger #4832); null when the pipe carries it.
                 "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),

@@ -685,17 +685,21 @@ fn store_html(store: &Value, now_ms: u64) -> String {
     };
     let failures = backup["failures_in_a_row"].as_u64().unwrap_or(0);
     let rehearsal = &backup["rehearsal"];
-    let rehearsal_failed = rehearsal["result"] == crate::backup::rehearse::FAILED;
+    let failing = &backup["rehearsal_failing"];
     let wrong = if taken.is_none() {
         "there is no backup to restore. Take one over the owner's socket with Source \
          urn:iki:gonk:backup, and check gonk.backup.every."
             .to_string()
-    } else if rehearsal_failed {
+    } else if !failing.is_null() {
         format!(
-            "the newest backup's rehearsal failed: {}. Read urn:iki:gonk:backup:status over \
-             the owner's socket for the detail. The next scheduled backup is rehearsed whatever \
-             the cadence says, and this stays until a rehearsal passes.",
-            rehearsal["cause"]
+            "the last rehearsal of a scheduled backup failed {} ago: {}. Read \
+             urn:iki:gonk:backup:status over the owner's socket for the detail. The next \
+             scheduled backup is rehearsed whatever the cadence says, and this stays until a \
+             rehearsal passes.",
+            humanize(Duration::from_millis(
+                now_ms.saturating_sub(failing["at_ms"].as_u64().unwrap_or(0))
+            )),
+            failing["cause"]
                 .as_str()
                 .unwrap_or("a restore of it was tried and did not verify")
         )
@@ -1294,6 +1298,11 @@ mod tests {
         let hour = 3_600_000_u64;
         let now = 100 * hour;
         let store = |rehearsal: Value, attention: bool| {
+            let failing = if rehearsal["result"] == "failed" {
+                rehearsal.clone()
+            } else {
+                Value::Null
+            };
             json!({
                 "quads": 2,
                 "size_bytes": 10,
@@ -1303,6 +1312,7 @@ mod tests {
                     "failures_in_a_row": 0,
                     "attention": attention,
                     "rehearsal": rehearsal,
+                    "rehearsal_failing": failing,
                 },
             })
         };
@@ -1340,11 +1350,11 @@ mod tests {
         );
         assert!(
             failed.contains(
-                "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: the \
-                 restored dataset did not match the archive. Read urn:iki:gonk:backup:status \
-                 over the owner&#39;s socket for the detail. The next scheduled backup is \
-                 rehearsed whatever the cadence says, and this stays until a rehearsal \
-                 passes.</p>"
+                "<strong>Needs attention:</strong> the last rehearsal of a scheduled backup \
+                 failed 1h0m ago: the restored dataset did not match the archive. Read \
+                 urn:iki:gonk:backup:status over the owner&#39;s socket for the detail. The \
+                 next scheduled backup is rehearsed whatever the cadence says, and this stays \
+                 until a rehearsal passes.</p>"
             ),
             "{failed}"
         );

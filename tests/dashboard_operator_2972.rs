@@ -771,13 +771,60 @@ fn a_failed_rehearsal_shows_its_class_and_never_a_graph_it_names() {
         assert!(!part.contains(never), "{never}: {part}");
     }
     assert!(
+        part.contains("<strong>Needs attention:</strong> the last rehearsal of a scheduled backup"),
+        "{part}"
+    );
+    assert!(
         part.contains(
-            "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: the \
-             restored dataset did not match the archive. Read urn:iki:gonk:backup:status over \
-             the owner&#39;s socket for the detail."
+            " ago: the restored dataset did not match the archive. Read \
+             urn:iki:gonk:backup:status over the owner&#39;s socket for the detail."
         ),
         "{part}"
     );
+
+    // A newer backup taken by hand is never rehearsed: the failure the rehearsal's own file
+    // keeps still needs attention, and the newest archive reads as never rehearsed.
+    let state = serde_json::json!({
+        "last": ["gonk-store-x.nq.gz", record],
+        "since": 0,
+        "failing": ["gonk-store-x.nq.gz", record],
+    });
+    std::fs::write(dir.join(backup::rehearse::STATE_FILE), format!("{state}\n")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, backup::BACKUP, &[]),
+        &Capability::root(),
+    ))
+    .expect("a backup by hand");
+    let answer = futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Source, system::STORE, &[]),
+        &viewer,
+    ))
+    .expect("the store's row");
+    let store: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let text = store.to_string();
+    assert_eq!(
+        store["backup"]["rehearsal"],
+        serde_json::Value::Null,
+        "{text}"
+    );
+    assert_eq!(
+        store["backup"]["rehearsal_failing"]["cause"],
+        "the restored dataset did not match the archive",
+        "{text}"
+    );
+    assert_eq!(store["backup"]["attention"], true, "{text}");
+    for never in [
+        "secret",
+        "/home/operator",
+        ".rehearsal",
+        "restored 12",
+        "sentence",
+    ] {
+        assert!(!text.contains(never), "{never}: {text}");
+    }
 }
 
 #[test]

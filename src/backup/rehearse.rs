@@ -58,6 +58,43 @@ pub const DIR_NAME: &str = ".rehearsal";
 /// A chunked snapshot's rehearsal record, beside its manifest.
 pub(super) const CHUNKED_RECORD: &str = "rehearsal.json";
 
+/// The cadence's own record, in the rotation directory: what [`Cadence`] needs to know (when the
+/// last rehearsal ran, its result, how many scheduled backups were taken since) and a failure no
+/// rehearsal has passed since. Pruning never removes it (it is no archive), so the cadence holds
+/// however few archives the rotation keeps. Written atomically, `0600`. A missing or unreadable
+/// one means the next scheduled backup is rehearsed.
+pub const STATE_FILE: &str = ".rehearsal-state.json";
+
+/// What [`STATE_FILE`] holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct State {
+    /// The archive the last rehearsal was of, and its record (passed, failed or not run).
+    pub last: Option<(String, Record)>,
+    /// Scheduled backups taken since `last` that the cadence did not rehearse.
+    pub since: u64,
+    /// The last failed rehearsal, until a later one passes: what keeps the System tab's
+    /// attention. A `not run` record, or a backup never rehearsed, does not clear it.
+    pub failing: Option<(String, Record)>,
+}
+
+/// [`STATE_FILE`] in `dir`, or `None`: missing or unreadable.
+pub fn read_state(dir: &Path) -> Option<State> {
+    let bytes = read_archive_bytes(&dir.join(STATE_FILE), 1 << 20).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_state(dir: &Path, state: &State) {
+    let json = serde_json::to_string(state).expect("a state serializes");
+    if let Err(e) = write_atomic(&dir.join(STATE_FILE), format!("{json}\n").as_bytes()) {
+        eprintln!(
+            "ikigai-gonk: backup rehearsal: its cadence could not be recorded in {}: {}; the \
+             next scheduled backup is rehearsed",
+            dir.join(STATE_FILE).display(),
+            plain_words(e)
+        );
+    }
+}
+
 /// The disk a rehearsal asks for, as a multiple of the N-Quads bytes it restores. Measured
 /// 2026-12-16 by `a_rehearsal_measures_its_cost`: the restored store (oxigraph's indexes on
 /// RocksDB, before compaction) was 14.30 times the N-Quads at 30,000 quads and 13.87 times at
@@ -69,11 +106,11 @@ pub const DISK_FACTOR: u64 = 16;
 pub enum Cadence {
     /// Every scheduled backup.
     Every,
-    /// Every Nth scheduled backup (N is 2 or more): the first new backup, then each Nth after the
-    /// last one rehearsed, counted over the backups still in the rotation.
+    /// Every Nth scheduled backup (N is 2 or more): the first, then each Nth after the last one
+    /// rehearsed, counted in [`STATE_FILE`], not over the archives the rotation still keeps.
     EveryNth(u32),
-    /// At most once per period: a new backup is rehearsed when no rehearsal is recorded in the
-    /// rotation within the period.
+    /// At most once per period: a scheduled backup is rehearsed when the last rehearsal
+    /// ([`STATE_FILE`]) started a period or more before it.
     OncePer(Duration),
 }
 
@@ -325,6 +362,26 @@ pub fn rotation_word(record: Option<&Record>) -> String {
     }
 }
 
+/// The status line for a failure no rehearsal has passed since ([`State::failing`]), or
+/// nothing. Its archive may be pruned since; the sentence stays here until a rehearsal passes.
+pub fn failing_line(dir: &Path) -> String {
+    match read_state(dir).and_then(|state| state.failing) {
+        Some((_, record)) => format!(
+            "  ⚠ rehearsal failing until one passes: {}\n",
+            record.sentence
+        ),
+        None => String::new(),
+    }
+}
+
+/// [`State::failing`]'s record, for the status's JSON; `null` for none.
+pub fn failing_json(dir: &Path) -> serde_json::Value {
+    read_state(dir).and_then(|state| state.failing).map_or(
+        serde_json::Value::Null,
+        |(archive, record)| serde_json::json!({"archive": archive, "record": record}),
+    )
+}
+
 /// Remove a rehearsal directory a crash left in `dir`, the rotation directory. Returns whether
 /// one was removed. Only a real directory under the rehearsal's own name is removed: a symbolic
 /// link there is left alone (and every rehearsal is then refused until an operator removes it).
@@ -499,51 +556,22 @@ impl Rehearsal {
         }
     }
 
-    /// Every archive in the rotation, either format, oldest first, with its record.
-    fn history(&self) -> Vec<(u64, String, Option<Record>)> {
-        let dir = &self.settings.dir;
-        let mut all: Vec<(u64, String, Option<Record>)> = archives(dir)
-            .into_iter()
-            .filter_map(|archive| {
-                let meta = archive.meta?;
-                let at = field(&meta, "taken_at_ms")?.parse().ok()?;
-                Some((at, archive.name, sidecar_record(&meta)))
-            })
-            .chain(chunked::snapshots(dir).into_iter().filter_map(|path| {
-                let (at, _, _) = chunked::rehearsal_facts(&path)?;
-                let name = path.file_name()?.to_str()?.to_string();
-                Some((at, name, chunked_record(&path)))
-            }))
-            .collect();
-        all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-        all
-    }
-
-    /// Whether the cadence calls for rehearsing `newest`, given the rotation's records.
-    fn due(&self, newest: &str, now_ms: u64) -> bool {
-        let history: Vec<_> = self
-            .history()
-            .into_iter()
-            .filter(|(_, name, _)| name != newest)
-            .collect();
+    /// Whether the cadence calls for rehearsing the scheduled backup just taken, at `now_ms`.
+    /// After a failed or not-run rehearsal, and with no readable [`STATE_FILE`], always.
+    fn due(&self, state: Option<&State>, now_ms: u64) -> bool {
+        let Some((_, last)) = state.and_then(|state| state.last.as_ref()) else {
+            return true;
+        };
+        if last.result != PASSED {
+            return true;
+        }
+        let since = state.map_or(0, |state| state.since);
         match self.cadence {
             Cadence::Every => true,
-            Cadence::EveryNth(n) => {
-                // Backups since the last one that has a record, this one included.
-                match history.iter().rposition(|(_, _, record)| record.is_some()) {
-                    None => true,
-                    Some(last) => history.len() - last >= n as usize,
-                }
-            }
+            Cadence::EveryNth(n) => since.saturating_add(1) >= u64::from(n),
             Cadence::OncePer(period) => {
                 let period = u64::try_from(period.as_millis()).unwrap_or(u64::MAX);
-                history
-                    .iter()
-                    .filter_map(|(_, _, record)| record.as_ref())
-                    .filter(|record| record.result != NOT_RUN)
-                    .map(|record| record.at_ms)
-                    .max()
-                    .is_none_or(|last| now_ms.saturating_sub(last) >= period)
+                now_ms.saturating_sub(last.at_ms) >= period
             }
         }
     }
@@ -559,14 +587,37 @@ impl Rehearsal {
         if before.as_deref() == Some(newest.name()) || self.has_record(&newest) {
             return None;
         }
+        let dir = &self.settings.dir;
+        let state = read_state(dir);
         let started = self.clock.now().0;
-        if !self.due(newest.name(), started) {
+        if !self.due(state.as_ref(), started) {
+            let mut state = state.unwrap_or_default();
+            state.since = state.since.saturating_add(1);
+            write_state(dir, &state);
             return None;
         }
         let outcome = self.run(&newest);
         let finished = self.clock.now().0;
         let record = self.record(&newest, outcome, started, finished);
         self.write(&newest, &record);
+        eprintln!(
+            "ikigai-gonk: backup rehearsal {}: {}",
+            record.result, record.sentence
+        );
+        let name = newest.name().to_string();
+        let failing = match record.result.as_str() {
+            PASSED => None,
+            FAILED => Some((name.clone(), record.clone())),
+            _ => state.and_then(|state| state.failing),
+        };
+        write_state(
+            dir,
+            &State {
+                last: Some((name, record.clone())),
+                since: 0,
+                failing,
+            },
+        );
         drop(rotation);
         Some(record)
     }
@@ -779,16 +830,30 @@ impl Rehearsal {
                     return;
                 };
                 let text = format!("{open},\"rehearsal\":{json}}}\n");
-                let _ = write_atomic(&dir.join(format!("{name}{META_SUFFIX}")), text.as_bytes());
+                let path = dir.join(format!("{name}{META_SUFFIX}"));
+                if let Err(e) = write_atomic(&path, text.as_bytes()) {
+                    unrecorded(&path, e);
+                }
             }
             Newest::Chunked { path, .. } => {
                 if path.join("manifest.json").exists() {
-                    let _ =
-                        write_atomic(&path.join(CHUNKED_RECORD), format!("{json}\n").as_bytes());
+                    let path = path.join(CHUNKED_RECORD);
+                    if let Err(e) = write_atomic(&path, format!("{json}\n").as_bytes()) {
+                        unrecorded(&path, e);
+                    }
                 }
             }
         }
     }
+}
+
+/// The stderr line for a record that could not be written.
+fn unrecorded(path: &Path, error: Error) {
+    eprintln!(
+        "ikigai-gonk: backup rehearsal: its record could not be written to {}: {}",
+        path.display(),
+        plain_words(error)
+    );
 }
 
 /// A chunked snapshot: `chunked::restore` into the place, then its scripts archive.
@@ -1362,19 +1427,154 @@ mod tests {
         }
     }
 
+    /// A scheduled backup on `day`, pruned as [`TakeBackup::take`] prunes (keep 5), then the
+    /// timer's rehearsal after it: whether it rehearsed.
+    fn scheduled_day(host: &Host, cadence: Cadence, day: u64) -> Option<Record> {
+        let at = TAKEN + day * 86_400_000;
+        let before = rehearsal(&host.settings, cadence, at).newest_name();
+        let name = take_single(&host.settings, at);
+        prune(&host.settings.dir, host.settings.keep, &name);
+        rehearsal(&host.settings, cadence, at + 1).after_backup(before)
+    }
+
     /// Takes a backup a day apart and rehearses after each; the results in order.
     fn run_days(cadence: Cadence, days: u64) -> Vec<bool> {
         let host = host(false);
         (0..days)
-            .map(|day| {
-                let at = TAKEN + day * 86_400_000;
-                let before = rehearsal(&host.settings, cadence, at).newest_name();
-                take_single(&host.settings, at);
-                rehearsal(&host.settings, cadence, at + 1)
-                    .after_backup(before)
-                    .is_some()
-            })
+            .map(|day| scheduled_day(&host, cadence, day).is_some())
             .collect()
+    }
+
+    /// Ledger #4837, first review: with the defaults (keep 5, daily), `every 7` and `once per 7d`
+    /// rehearsed every 5th backup, because the day-6 backup pruned the last rehearsed archive
+    /// and `due` found no record left in the rotation. The cadence lives in its own file now.
+    #[test]
+    fn the_cadence_holds_across_pruning() {
+        let expected: Vec<bool> = (0..16).map(|day| day % 7 == 0).collect();
+        assert_eq!(run_days(Cadence::EveryNth(7), 16), expected);
+        assert_eq!(
+            run_days(Cadence::OncePer(Duration::from_secs(7 * 86_400)), 16),
+            expected
+        );
+        // The file pruning never removes, private, holding the count.
+        let host = host(false);
+        for day in 0..3 {
+            scheduled_day(&host, Cadence::EveryNth(7), day);
+        }
+        let path = host.settings.dir.join(STATE_FILE);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let state = read_state(&host.settings.dir).unwrap();
+        assert_eq!(state.since, 2);
+        assert_eq!(state.last.as_ref().unwrap().1.result, PASSED);
+        // A missing or unreadable file: the next scheduled backup is rehearsed.
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(scheduled_day(&host, Cadence::EveryNth(7), 3).is_some());
+        std::fs::remove_file(&path).unwrap();
+        assert!(scheduled_day(&host, Cadence::EveryNth(7), 4).is_some());
+    }
+
+    /// The archive `name` with one byte flipped: its rehearsal fails.
+    fn corrupt(settings: &Settings, name: &str) {
+        let path = settings.dir.join(name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+    }
+
+    /// After a failed or not-run rehearsal the next SCHEDULED backup is rehearsed whatever the
+    /// cadence says (the failed and not-run sentences promise it).
+    #[test]
+    fn after_a_failure_or_not_run_the_next_scheduled_backup_is_rehearsed() {
+        for cadence in [
+            Cadence::EveryNth(7),
+            Cadence::OncePer(Duration::from_secs(7 * 86_400)),
+        ] {
+            let host = host(false);
+            // Day 0 is not run (no room); day 1 is rehearsed, and passes.
+            let at = TAKEN;
+            let before = rehearsal(&host.settings, cadence, at).newest_name();
+            take_single(&host.settings, at);
+            let not_run = rehearsal(&host.settings, cadence, at + 1)
+                .with_free_space(Arc::new(|_: &Path| Ok(0)))
+                .after_backup(before)
+                .unwrap();
+            assert_eq!(not_run.result, NOT_RUN);
+            let day1 = scheduled_day(&host, cadence, 1).expect("{cadence:?}: day 1 is rehearsed");
+            assert_eq!(day1.result, PASSED);
+            // Day 2 is skipped by the cadence; day 3 fails; day 4 is rehearsed anyway.
+            assert_eq!(scheduled_day(&host, cadence, 2), None, "{cadence:?}");
+            let at = TAKEN + 3 * 86_400_000;
+            let before = rehearsal(&host.settings, cadence, at).newest_name();
+            let name = take_single(&host.settings, at);
+            corrupt(&host.settings, &name);
+            let before_rehearsal = Some(before.unwrap());
+            // With a cadence that would skip day 3, it is skipped, failure or not.
+            assert_eq!(
+                rehearsal(&host.settings, cadence, at + 1).after_backup(before_rehearsal),
+                None
+            );
+            // Force one to fail: `every` rehearses it.
+            let failed = rehearsal(&host.settings, Cadence::Every, at + 2)
+                .after_backup(None)
+                .unwrap();
+            assert_eq!(failed.result, FAILED);
+            assert!(
+                scheduled_day(&host, cadence, 4).is_some(),
+                "{cadence:?}: after a failure the next scheduled backup is rehearsed"
+            );
+        }
+    }
+
+    /// "Needs attention" clears only when a later rehearsal PASSES: not by a newer backup taken
+    /// by hand (never rehearsed), not by one the cadence skipped, not by a `not run`.
+    #[test]
+    fn a_failed_rehearsal_stays_until_a_rehearsal_passes() {
+        let host = host(false);
+        let dir = &host.settings.dir;
+        let name = take_single(&host.settings, TAKEN);
+        corrupt(&host.settings, &name);
+        let failed = rehearsal(&host.settings, Cadence::EveryNth(3), REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(failed.result, FAILED);
+        let failing = || read_state(dir).and_then(|state| state.failing);
+        assert_eq!(failing(), Some((name.clone(), failed.clone())));
+        // A backup by hand: newer, never rehearsed. The failure stays, in the status too.
+        take_single(&host.settings, TAKEN + 86_400_000);
+        assert_eq!(failing(), Some((name.clone(), failed.clone())));
+        assert_eq!(
+            failing_line(dir),
+            format!(
+                "  ⚠ rehearsal failing until one passes: {}\n",
+                failed.sentence
+            )
+        );
+        // The next scheduled one finds no room: not run, and the failure stays.
+        let at = TAKEN + 2 * 86_400_000;
+        let before = rehearsal(&host.settings, Cadence::EveryNth(3), at).newest_name();
+        take_single(&host.settings, at);
+        let not_run = rehearsal(&host.settings, Cadence::EveryNth(3), at + 1)
+            .with_free_space(Arc::new(|_: &Path| Ok(0)))
+            .after_backup(before)
+            .unwrap();
+        assert_eq!(not_run.result, NOT_RUN);
+        assert_eq!(failing(), Some((name.clone(), failed.clone())));
+        // Even its archive pruned away, the failure and its sentence stay in the status.
+        std::fs::remove_file(dir.join(&name)).unwrap();
+        std::fs::remove_file(dir.join(format!("{name}{META_SUFFIX}"))).unwrap();
+        assert_eq!(failing_json(dir)["record"]["sentence"], failed.sentence);
+        // A scheduled backup whose rehearsal passes clears it.
+        let passed = scheduled_day(&host, Cadence::EveryNth(3), 3).unwrap();
+        assert_eq!(passed.result, PASSED);
+        assert_eq!(failing(), None);
+        assert_eq!(failing_line(dir), "");
+        assert_eq!(failing_json(dir), serde_json::Value::Null);
     }
 
     #[test]

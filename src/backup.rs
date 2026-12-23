@@ -1681,6 +1681,7 @@ impl Status {
                 }
             }
         }
+        out.push_str(&rehearse::failing_line(&settings.dir));
         out.push_str(&format!("  rotation  {} archive(s)\n", found.len()));
         for archive in &found {
             out.push_str(&format!(
@@ -1846,12 +1847,14 @@ impl Status {
         };
         format!(
             "{{\"directory\":{},\"keep\":{},\"schedule\":{},\"newest\":{},\
-             \"rotation\":[{}],\"timer\":{},\"pipe\":{},\"headroom_warnings\":{}}}\n",
+             \"rotation\":[{}],\"rehearsal_failing\":{},\"timer\":{},\"pipe\":{},\
+             \"headroom_warnings\":{}}}\n",
             quote(&settings.dir.display().to_string()),
             settings.keep,
             schedule,
             newest,
             rotation.join(","),
+            rehearse::failing_json(&settings.dir),
             timer,
             pipe,
             serde_json::json!(self.warnings(system_read)),
