@@ -515,6 +515,18 @@ impl Newest {
     }
 }
 
+/// The names of the archives in the rotation before a tick ([`Rehearsal::seen`]), either
+/// format: the archive a tick wrote is the newest one not among them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen(std::collections::BTreeSet<String>);
+
+impl Seen {
+    /// `names`, as if they were in the rotation before the tick.
+    pub fn of<'a>(names: impl IntoIterator<Item = &'a str>) -> Seen {
+        Seen(names.into_iter().map(str::to_string).collect())
+    }
+}
+
 /// Why a rehearsal ended as it did, before it is put into words.
 enum Outcome {
     Passed(String),
@@ -554,27 +566,50 @@ impl Rehearsal {
         self
     }
 
-    /// The name of the newest archive in the rotation, either format: what [`BackupTimer`] reads
-    /// before a tick, so that only an archive the tick wrote is rehearsed.
-    pub fn newest_name(&self) -> Option<String> {
-        self.newest().map(|newest| newest.name().to_string())
+    /// The archives in the rotation now, either format: what [`BackupTimer`] reads before a
+    /// tick, so that only an archive the tick wrote is rehearsed.
+    pub fn seen(&self) -> Seen {
+        let dir = &self.settings.dir;
+        Seen(
+            archives(dir)
+                .into_iter()
+                .map(|archive| archive.name)
+                .chain(
+                    chunked::snapshots(dir)
+                        .iter()
+                        .filter_map(|path| Some(path.file_name()?.to_str()?.to_string())),
+                )
+                .collect(),
+        )
     }
 
-    fn newest(&self) -> Option<Newest> {
+    /// The newest archive, either format, that is not in `before`: the one a tick wrote, found
+    /// by what is new rather than by the newest name (an archive stamped later than this
+    /// clock, which `prune` allows for, would otherwise stay the newest name forever).
+    fn newest_since(&self, before: &Seen) -> Option<Newest> {
         let dir = &self.settings.dir;
-        let single = archives(dir).pop().and_then(|archive| {
-            let meta = archive.meta?;
-            let taken_at_ms = field(&meta, "taken_at_ms")?.parse().ok()?;
-            Some(Newest::Single {
-                name: archive.name,
-                meta,
-                taken_at_ms,
-            })
-        });
+        let new = |name: &str| !before.0.contains(name);
+        let single = archives(dir)
+            .into_iter()
+            .rev()
+            .find(|archive| new(&archive.name))
+            .and_then(|archive| {
+                let meta = archive.meta?;
+                let taken_at_ms = field(&meta, "taken_at_ms")?.parse().ok()?;
+                Some(Newest::Single {
+                    name: archive.name,
+                    meta,
+                    taken_at_ms,
+                })
+            });
         let chunks = chunked::snapshots(dir).into_iter().rev().find_map(|path| {
+            let name = path.file_name()?.to_str()?.to_string();
+            if !new(&name) {
+                return None;
+            }
             let (taken_at_ms, _, _) = chunked::rehearsal_facts(&path)?;
             Some(Newest::Chunked {
-                name: path.file_name()?.to_str()?.to_string(),
+                name,
                 path,
                 taken_at_ms,
             })
@@ -615,10 +650,10 @@ impl Rehearsal {
     /// yet: a tick whose archive is there already is rehearsed at once.
     pub fn after_tick(
         &self,
-        before: Option<String>,
+        before: Seen,
         cancelled: &std::sync::atomic::AtomicBool,
     ) -> Option<Record> {
-        if self.newest_name() == before {
+        if self.newest_since(&before).is_none() {
             while super::taking(&self.settings.dir) {
                 if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                     return None;
@@ -629,15 +664,27 @@ impl Rehearsal {
         self.after_backup(before)
     }
 
-    /// After a scheduled tick: rehearse the archive it wrote, if it wrote one (its newest name is
-    /// not `before`), the archive has no record yet, and the cadence calls for it. Returns the
-    /// record written, or `None` when nothing was rehearsed.
-    pub fn after_backup(&self, before: Option<String>) -> Option<Record> {
+    /// After a scheduled tick: rehearse the archive it wrote, if it wrote one (the newest
+    /// archive not in `before`), the archive has no record yet, and the cadence calls for it.
+    /// Returns the record written, or `None` when nothing was rehearsed.
+    pub fn after_backup(&self, before: Seen) -> Option<Record> {
         // Held for the whole rehearsal: the archive cannot be pruned under it, and a backup
         // taken by hand meanwhile waits to publish (the module comment says why).
-        let rotation = lock_rotation(&self.settings.dir).ok()?;
-        let newest = self.newest()?;
-        if before.as_deref() == Some(newest.name()) || self.has_record(&newest) {
+        let rotation = match lock_rotation(&self.settings.dir) {
+            Ok(rotation) => rotation,
+            Err(e) => {
+                eprintln!(
+                    "ikigai-gonk: backup rehearsal: not run: the rotation lock in {} could not be \
+                     opened: {}",
+                    self.settings.dir.display(),
+                    plain_words(e)
+                );
+                return None;
+            }
+        };
+        // No new archive: the tick wrote none (a failed backup says so in its own status).
+        let newest = self.newest_since(&before)?;
+        if self.has_record(&newest) {
             return None;
         }
         let dir = &self.settings.dir;
@@ -824,7 +871,7 @@ impl Rehearsal {
                 }
             }
             let restored = expand(archive, RESTORE_MAX_BYTES)
-                .and_then(|json| write_and_verify_scripts(&json, &place.scripts()))
+                .and_then(|json| write_and_verify_scripts(&json, &place.scripts(), false))
                 .map_err(Failure::of(Class::Scripts))?;
             detail.push_str(&format!(
                 ", and {} script(s) in {} file(s)",
@@ -890,9 +937,18 @@ impl Rehearsal {
             Newest::Single { name, meta, .. } => {
                 let dir = &self.settings.dir;
                 if !dir.join(name).exists() {
+                    eprintln!(
+                        "ikigai-gonk: backup rehearsal: its record was not written: {name} is no \
+                         longer in {}",
+                        dir.display()
+                    );
                     return;
                 }
                 let Some(open) = meta.trim_end().strip_suffix('}') else {
+                    eprintln!(
+                        "ikigai-gonk: backup rehearsal: its record was not written: the sidecar \
+                         of {name} does not end in `}}`, so the record cannot be added to it"
+                    );
                     return;
                 };
                 let text = format!("{open},\"rehearsal\":{json}}}\n");
@@ -948,7 +1004,7 @@ fn chunked_rehearsal(place: &Place, path: &Path) -> std::result::Result<String, 
     if scripts.exists() {
         let restored = read_archive_bytes(&scripts, ARCHIVE_MAX_BYTES)
             .and_then(|archive| expand(archive, RESTORE_MAX_BYTES))
-            .and_then(|json| write_and_verify_scripts(&json, &place.scripts()))
+            .and_then(|json| write_and_verify_scripts(&json, &place.scripts(), false))
             .map_err(Failure::of(Class::Scripts))?;
         detail.push_str(&format!(
             ", and {} script(s) in {} file(s)",
@@ -1154,7 +1210,7 @@ mod tests {
         let name = take_single(&host.settings, TAKEN);
         let before = sidecar(&host.settings, &name);
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .expect("the new archive is rehearsed");
         assert_eq!(record.result, PASSED);
         no_rehearsal_dir(&host.settings);
@@ -1187,7 +1243,7 @@ mod tests {
         );
         // It is rehearsed once: a second look finds the record and does nothing.
         assert_eq!(
-            rehearsal(&host.settings, Cadence::Every, REHEARSED + 1).after_backup(None),
+            rehearsal(&host.settings, Cadence::Every, REHEARSED + 1).after_backup(Seen::default()),
             None
         );
     }
@@ -1220,7 +1276,7 @@ mod tests {
         assert_eq!(json["newest"]["rehearsal"], serde_json::Value::Null);
 
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         let text = status.text(false);
         assert!(
@@ -1253,7 +1309,7 @@ mod tests {
         bytes[middle] ^= 0xff;
         std::fs::write(&path, &bytes).unwrap();
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, FAILED);
         assert_eq!(record.class.as_deref(), Some("changed"));
@@ -1292,7 +1348,7 @@ mod tests {
         )
         .unwrap();
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, FAILED, "{}", record.sentence);
         assert_eq!(record.class.as_deref(), Some("unreadable"));
@@ -1321,7 +1377,7 @@ mod tests {
         let name = take_single(&host.settings, TAKEN);
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
             .with_free_space(Arc::new(|_: &Path| Ok(0)))
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, NOT_RUN);
         let nquads = field(&sidecar(&host.settings, &name), "nquads_bytes").unwrap();
@@ -1358,7 +1414,7 @@ mod tests {
         // A leftover the start did not see is removed before the next rehearsal, too.
         std::fs::create_dir_all(&leftover).unwrap();
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, PASSED, "{}", record.sentence);
         no_rehearsal_dir(&host.settings);
@@ -1370,7 +1426,7 @@ mod tests {
             std::os::unix::fs::symlink(elsewhere.path(), host.settings.dir.join(DIR_NAME)).unwrap();
             let name = take_single(&host.settings, TAKEN + 86_400_000);
             let record = rehearsal(&host.settings, Cadence::Every, REHEARSED + 86_400_000)
-                .after_backup(None)
+                .after_backup(Seen::default())
                 .unwrap();
             assert_eq!(record.result, NOT_RUN);
             assert!(
@@ -1401,7 +1457,7 @@ mod tests {
         });
         take_single(&settings, TAKEN);
         let record = rehearsal(&settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, NOT_RUN);
         assert!(record.sentence.contains("which this server holds live"));
@@ -1427,7 +1483,7 @@ mod tests {
         let host = host(true);
         let name = take_chunked(&host.settings, TAKEN);
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, PASSED, "{}", record.sentence);
         assert_eq!(
@@ -1464,7 +1520,7 @@ mod tests {
         bytes[middle] ^= 0xff;
         std::fs::write(&piece, &bytes).unwrap();
         let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(record.result, FAILED);
         assert_eq!(record.class.as_deref(), Some("piece"));
@@ -1478,6 +1534,100 @@ mod tests {
             )
         );
         no_rehearsal_dir(&host.settings);
+    }
+
+    /// A MISSING piece is a piece failure, named, like a corrupted one (ledger #4837's second
+    /// review): `chunked::in_piece` names the piece for every kind of error, `NotFound`
+    /// included.
+    #[test]
+    fn a_deleted_chunked_piece_fails_as_a_piece_by_name() {
+        let host = host(false);
+        let name = take_chunked(&host.settings, TAKEN);
+        let piece = host.settings.dir.join(&name).join("00000000.nq.gz");
+        std::fs::remove_file(&piece).unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(Seen::default())
+            .unwrap();
+        assert_eq!(record.result, FAILED);
+        assert_eq!(record.class.as_deref(), Some("piece"));
+        assert_eq!(
+            record.sentence,
+            format!(
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore: a piece of the chunked \
+                 snapshot did not restore. Piece 00000000.nq.gz: reading archive {}: No such \
+                 file or directory (os error 2). {ADVICE}",
+                piece.display()
+            )
+        );
+        no_rehearsal_dir(&host.settings);
+    }
+
+    /// A scripts archive that does not verify, in a rehearsal: the sentence never says the
+    /// files are in the rehearsal's directory, which is removed by the time anyone reads it
+    /// (ledger #4837's second review). Compared whole.
+    #[test]
+    fn a_scripts_archive_that_does_not_verify_says_nothing_of_a_removed_directory() {
+        let host = host(true);
+        let name = take_single(&host.settings, TAKEN);
+        let meta = sidecar(&host.settings, &name);
+        let scripts = field(&meta, "scripts_archive").unwrap();
+        let recorded = field(&meta, "scripts_archive_sha256").unwrap();
+        // A version whose text is not the one its name's digest says.
+        let zeros = "0".repeat(64);
+        let document = format!(
+            "{{\"format\":\"{SCRIPTS_FORMAT}\",\"files\":{{\"probe/versions/{zeros}.json\":\"{{}}\"}}}}\n"
+        );
+        let mut encoder =
+            flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(GZIP_LEVEL));
+        encoder.write_all(document.as_bytes()).unwrap();
+        let archive = encoder.finish().unwrap();
+        std::fs::write(host.settings.dir.join(&scripts), &archive).unwrap();
+        std::fs::write(
+            host.settings.dir.join(format!("{name}{META_SUFFIX}")),
+            meta.replace(&recorded, &digest(&archive)),
+        )
+        .unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(Seen::default())
+            .unwrap();
+        assert_eq!(record.result, FAILED);
+        assert_eq!(record.class.as_deref(), Some("scripts"));
+        assert_eq!(
+            record.sentence,
+            format!(
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore: the scripts archive did \
+                 not restore. The restored scripts do not verify: probe: version {zeros}: \
+                 probe/versions/{zeros}.json is not a record this crate wrote (edited out of \
+                 band?): missing field `schema` at line 1 column 2. {ADVICE}"
+            )
+        );
+        no_rehearsal_dir(&host.settings);
+    }
+
+    /// An archive stamped later than the clock (which `prune` allows for) stays the newest name.
+    /// The tick's own archive is still the one rehearsed: it is found by what is new since the
+    /// tick began, not by the newest name (ledger #4837's second review).
+    #[test]
+    fn a_later_stamped_archive_does_not_hide_the_ticks_own() {
+        let host = host(false);
+        let later = take_single(&host.settings, TAKEN + 10 * 86_400_000);
+        let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
+        let before = rehearse.seen();
+        let name = take_single(&host.settings, TAKEN);
+        assert!(name < later, "the tick's archive is not the newest name");
+        let record = rehearse
+            .after_backup(before)
+            .expect("the tick's archive is rehearsed");
+        assert_eq!(record.result, PASSED, "{}", record.sentence);
+        assert_eq!(
+            sidecar_record(&sidecar(&host.settings, &name)),
+            Some(record)
+        );
+        assert_eq!(sidecar_record(&sidecar(&host.settings, &later)), None);
+        // A tick that writes nothing rehearses nothing, the later archive included.
+        let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED + 1);
+        assert_eq!(rehearse.after_backup(rehearse.seen()), None);
+        assert_eq!(sidecar_record(&sidecar(&host.settings, &later)), None);
     }
 
     #[test]
@@ -1499,7 +1649,7 @@ mod tests {
     /// timer's rehearsal after it: whether it rehearsed.
     fn scheduled_day(host: &Host, cadence: Cadence, day: u64) -> Option<Record> {
         let at = TAKEN + day * 86_400_000;
-        let before = rehearsal(&host.settings, cadence, at).newest_name();
+        let before = rehearsal(&host.settings, cadence, at).seen();
         let name = take_single(&host.settings, at);
         prune(&host.settings.dir, host.settings.keep, &name);
         rehearsal(&host.settings, cadence, at + 1).after_backup(before)
@@ -1566,7 +1716,7 @@ mod tests {
             let host = host(false);
             // Day 0 is not run (no room); day 1 is rehearsed, and passes.
             let at = TAKEN;
-            let before = rehearsal(&host.settings, cadence, at).newest_name();
+            let before = rehearsal(&host.settings, cadence, at).seen();
             take_single(&host.settings, at);
             let not_run = rehearsal(&host.settings, cadence, at + 1)
                 .with_free_space(Arc::new(|_: &Path| Ok(0)))
@@ -1578,10 +1728,10 @@ mod tests {
             // Day 2 is skipped by the cadence; day 3 fails; day 4 is rehearsed anyway.
             assert_eq!(scheduled_day(&host, cadence, 2), None, "{cadence:?}");
             let at = TAKEN + 3 * 86_400_000;
-            let before = rehearsal(&host.settings, cadence, at).newest_name();
+            let before = rehearsal(&host.settings, cadence, at).seen();
             let name = take_single(&host.settings, at);
             corrupt(&host.settings, &name);
-            let before_rehearsal = Some(before.unwrap());
+            let before_rehearsal = before;
             // With a cadence that would skip day 3, it is skipped, failure or not.
             assert_eq!(
                 rehearsal(&host.settings, cadence, at + 1).after_backup(before_rehearsal),
@@ -1589,7 +1739,7 @@ mod tests {
             );
             // Force one to fail: `every` rehearses it.
             let failed = rehearsal(&host.settings, Cadence::Every, at + 2)
-                .after_backup(None)
+                .after_backup(Seen::default())
                 .unwrap();
             assert_eq!(failed.result, FAILED);
             assert!(
@@ -1608,7 +1758,7 @@ mod tests {
         let name = take_single(&host.settings, TAKEN);
         corrupt(&host.settings, &name);
         let failed = rehearsal(&host.settings, Cadence::EveryNth(3), REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(failed.result, FAILED);
         let failing = || read_state(dir).and_then(|state| state.failing);
@@ -1625,7 +1775,7 @@ mod tests {
         );
         // The next scheduled one finds no room: not run, and the failure stays.
         let at = TAKEN + 2 * 86_400_000;
-        let before = rehearsal(&host.settings, Cadence::EveryNth(3), at).newest_name();
+        let before = rehearsal(&host.settings, Cadence::EveryNth(3), at).seen();
         take_single(&host.settings, at);
         let not_run = rehearsal(&host.settings, Cadence::EveryNth(3), at + 1)
             .with_free_space(Arc::new(|_: &Path| Ok(0)))
@@ -1659,7 +1809,7 @@ mod tests {
         let name = take_single(&host.settings, TAKEN);
         corrupt(&host.settings, &name);
         let failed = rehearsal(&host.settings, Cadence::Every, REHEARSED)
-            .after_backup(None)
+            .after_backup(Seen::default())
             .unwrap();
         assert_eq!(failed.result, FAILED);
         let off = Settings {
@@ -1750,8 +1900,8 @@ mod tests {
             assert!(!text.contains("FAILED"), "{shape}: {text}");
             // Turning the key on: the next tick that writes nothing rehearses nothing.
             let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
-            let before = rehearse.newest_name();
-            assert_eq!(before.as_deref(), Some(name.as_str()), "{shape}");
+            let before = rehearse.seen();
+            assert_eq!(before, Seen::of([name.as_str()]), "{shape}");
             assert_eq!(rehearse.after_backup(before), None, "{shape}");
             assert_eq!(sidecar(&host.settings, &name), meta, "{shape}: untouched");
         }
@@ -1764,7 +1914,7 @@ mod tests {
         assert_eq!(latest.json["rehearsal"], serde_json::Value::Null);
         assert!(latest.text.contains("never rehearsed"));
         let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
-        assert_eq!(rehearse.after_backup(Some(name)), None);
+        assert_eq!(rehearse.after_backup(Seen::of([name.as_str()])), None);
         assert!(!snapshot.join(CHUNKED_RECORD).exists());
     }
 

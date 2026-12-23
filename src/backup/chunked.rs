@@ -282,18 +282,30 @@ fn sync_dir(path: &Path) -> Result<()> {
         .map_err(|e| Error::Endpoint(format!("syncing {}: {e}", path.display())))
 }
 
-/// `error`, saying which piece it met.
+/// `error`, saying which piece it met: every kind, a missing piece's `NotFound` included, keeps
+/// its kind and gains the piece's name. A kind with no sentence of its own is said as one.
 fn in_piece(piece: &str, error: Error) -> Error {
+    let named = |detail: String| format!("piece {piece}: {detail}");
     match error {
         Error::InvalidArgument { name, detail } => Error::InvalidArgument {
             name,
-            detail: format!("piece {piece}: {detail}"),
+            detail: named(detail),
         },
-        Error::Endpoint(detail) => Error::Endpoint(format!("piece {piece}: {detail}")),
+        Error::Endpoint(detail) => Error::Endpoint(named(detail)),
         Error::OverBudget { detail } => Error::OverBudget {
-            detail: format!("piece {piece}: {detail}"),
+            detail: named(detail),
         },
-        other => other,
+        Error::NotFound(detail) => Error::NotFound(named(detail)),
+        Error::Gone(detail) => Error::Gone(named(detail)),
+        Error::Conflict(detail) => Error::Conflict(named(detail)),
+        Error::Timeout(detail) => Error::Timeout(named(detail)),
+        Error::Unavailable(detail) => Error::Unavailable(named(detail)),
+        Error::MissingArgument(detail) => Error::MissingArgument(named(detail)),
+        Error::RetryAfter { delay, detail } => Error::RetryAfter {
+            delay,
+            detail: named(detail),
+        },
+        other => Error::Endpoint(named(other.to_string())),
     }
 }
 

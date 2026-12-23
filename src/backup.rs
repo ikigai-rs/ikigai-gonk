@@ -989,7 +989,7 @@ impl ikigai_time::TimerBackend for BackupTimer {
                     break;
                 }
                 next.set(None);
-                let before = rehearsal.as_ref().map(|r| r.newest_name());
+                let before = rehearsal.as_ref().map(|r| r.seen());
                 on_tick();
                 // ★ The rehearsal runs HERE, after the tick and before the next is armed (ledger
                 // #4837): a rehearsal still running when the next backup is due delays that
@@ -1001,7 +1001,7 @@ impl ikigai_time::TimerBackend for BackupTimer {
                     // A panic anywhere in it ends the rehearsal, never the schedule (`after_tick`
                     // records one inside the restore as failed; this catches the rest).
                     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        rehearsal.after_tick(before.flatten(), &flag)
+                        rehearsal.after_tick(before.clone().unwrap_or_default(), &flag)
                     }));
                     if ran.is_err() {
                         eprintln!(
@@ -3069,7 +3069,7 @@ impl RestoreScripts {
         } else {
             content.to_vec()
         };
-        let restored = write_and_verify_scripts(&json, &into)?;
+        let restored = write_and_verify_scripts(&json, &into, true)?;
         Ok(plain(format!(
             "restored {} script(s) into {} (sha256 {})\n  {} file(s): {} head(s), {} \
              version(s), {} run(s), every one read back through the script library\n  this \
@@ -3138,8 +3138,14 @@ pub(crate) struct ScriptsRestored {
 
 /// Write a scripts archive's JSON document into `into` and read every file back through
 /// `ikigai-script`'s own `DirBackend`: [`RESTORE_SCRIPTS`]'s restore and its verifier, which a
-/// rehearsal ([`rehearse`]) runs too.
-pub(crate) fn write_and_verify_scripts(json: &[u8], into: &Path) -> Result<ScriptsRestored> {
+/// rehearsal ([`rehearse`]) runs too. `kept` says whether `into` stays after a failure (a
+/// restore's does; a rehearsal removes its own), so the failure says where the files are only
+/// when they are still there.
+pub(crate) fn write_and_verify_scripts(
+    json: &[u8],
+    into: &Path,
+    kept: bool,
+) -> Result<ScriptsRestored> {
     use ikigai_script::Backend as _;
     // Every path is checked before the first byte is written.
     let files = parse_scripts(json)?;
@@ -3176,6 +3182,18 @@ pub(crate) fn write_and_verify_scripts(json: &[u8], into: &Path) -> Result<Scrip
              for {with_heads:?}"
         )));
     }
+    // A restore's directory stays, so its problems say the library's words whole. A
+    // rehearsal's is removed before anyone reads them: its problems name each file within the
+    // archive, and say no error class.
+    let said = |e: &dyn std::fmt::Display| -> String {
+        let text = e.to_string();
+        if kept {
+            return text;
+        }
+        text.strip_prefix("endpoint error: ")
+            .unwrap_or(&text)
+            .replace(&format!("{}/", into.display()), "")
+    };
     let (mut versions, mut runs) = (0, 0);
     let mut problems: Vec<String> = Vec::new();
     for (name, held) in &expected {
@@ -3190,12 +3208,12 @@ pub(crate) fn write_and_verify_scripts(json: &[u8], into: &Path) -> Result<Scrip
                             Ok(None) => problems.push(format!(
                                 "{name}: its head names {digest}, which the archive does not hold"
                             )),
-                            Err(e) => problems.push(format!("{name}: {digest}: {e}")),
+                            Err(e) => problems.push(format!("{name}: {digest}: {}", said(&e))),
                         }
                     }
                 }
                 Ok(None) => problems.push(format!("{name}: the head did not restore")),
-                Err(e) => problems.push(format!("{name}: {e}")),
+                Err(e) => problems.push(format!("{name}: {}", said(&e))),
             }
         }
         for file in held {
@@ -3204,22 +3222,28 @@ pub(crate) fn write_and_verify_scripts(json: &[u8], into: &Path) -> Result<Scrip
                 ScriptFile::Version(hex) => match backend.version(name, &format!("sha256:{hex}")) {
                     Ok(Some(_)) => versions += 1,
                     Ok(None) => problems.push(format!("{name}: version {hex} is missing")),
-                    Err(e) => problems.push(format!("{name}: version {hex}: {e}")),
+                    Err(e) => problems.push(format!("{name}: version {hex}: {}", said(&e))),
                 },
                 ScriptFile::Run(id) => match backend.run(name, *id) {
                     Ok(Some(_)) => runs += 1,
                     Ok(None) => problems.push(format!("{name}: run {id} is missing")),
-                    Err(e) => problems.push(format!("{name}: run {id}: {e}")),
+                    Err(e) => problems.push(format!("{name}: run {id}: {}", said(&e))),
                 },
             }
         }
     }
     if !problems.is_empty() {
+        let where_ = if kept {
+            format!(
+                "\n  (the files are in {}; nothing live was touched)",
+                into.display()
+            )
+        } else {
+            String::new()
+        };
         return Err(Error::Endpoint(format!(
-            "the restored scripts do not verify:\n  {}\n  (the files are in {}; nothing \
-             live was touched)",
+            "the restored scripts do not verify:\n  {}{where_}",
             problems.join("\n  "),
-            into.display()
         )));
     }
     Ok(ScriptsRestored {
