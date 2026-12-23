@@ -2951,9 +2951,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-script"
-version = "0.7.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ba36c59122ddd3880828ef23bb046856ff42cf85a83694d65f80b69eed11d06"
+checksum = "0debb4ebd75a3f83664e3d0360a30f64a557bd9ebd58c7228ca32cbd61a10974"
 dependencies = [
  "async-trait",
  "ikigai-core",
