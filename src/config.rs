@@ -68,6 +68,8 @@
 //! gonk.backup.every = "24h"
 //! # gonk.backup.keep = 5               # how many archives the rotation keeps (this IS the default)
 //! # gonk.backup.dir = "~/.ikigai/backups"   # where they land (this IS the default)
+//! # gonk.backup.rehearse = "off"      # restore each scheduled backup to check it: "every",
+//! #                                   # "every 7" (every 7th) or "once per 7d" (off IS the default)
 //! # gonk.script.dir = "~/.ikigai/scripts"   # where the scripts live (this IS the default)
 //! # gonk.script.anonymous_runs_per_minute = 30   # anonymous runs, all together (this IS the
 //!                                       # default; 0 for none): scripts, plans, draft dry runs
@@ -153,7 +155,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 84] = [
+const KEYS: [&str; 85] = [
     CACHE_POLICY_KEY,
     crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
@@ -218,6 +220,7 @@ const KEYS: [&str; 84] = [
     "gonk.backup.dir",
     "gonk.backup.every",
     "gonk.backup.keep",
+    crate::backup::rehearse::KEY,
     "gonk.script.dir",
     "gonk.script.anonymous_runs_per_minute",
     crate::sensor::EVERY_KEY,
@@ -1156,6 +1159,9 @@ pub struct BackupPolicy {
     /// a `urn:iki:gonk:backup` that vanished with the schedule would leave them with no way
     /// to take one by hand.
     pub every: Option<Duration>,
+    /// `gonk.backup.rehearse` (ledger #4837): how often a scheduled backup is restored into a
+    /// fresh private directory and verified, or `None` (the default) for never.
+    pub rehearse: Option<crate::backup::rehearse::Cadence>,
 }
 
 impl Settings {
@@ -3328,7 +3334,16 @@ fn backup_policy(flags: &Flags, text: &str, homes: &Homes) -> Result<BackupPolic
             Some(spelled) => Some(parse_every(&spelled)?),
         }
     };
-    Ok(BackupPolicy { dir, keep, every })
+    let rehearse = match value_for(text, crate::backup::rehearse::KEY) {
+        None => None,
+        Some(spelled) => crate::backup::rehearse::Cadence::parse(&spelled)?,
+    };
+    Ok(BackupPolicy {
+        dir,
+        keep,
+        every,
+        rehearse,
+    })
 }
 
 /// A cadence in `ikigai-time`'s own compact grammar (`30m`, `6h`, `24h`), checked HERE so a

@@ -1,0 +1,1388 @@
+//! Rehearse the restore of each scheduled backup, opt-in (ledger #4837).
+//!
+//! A backup that has never been restored is a hope. [`RESTORE`] verifies a dataset when someone
+//! runs it, and nothing ran it: an operator found out whether a backup restores on the day it was
+//! needed. With `gonk.backup.rehearse` set, the scheduled job restores the archive it has just
+//! written, by name, into a fresh private directory, runs the restore's own verification, checks
+//! the result against what the backup recorded, writes the outcome into the backup's own record,
+//! and removes the directory.
+//!
+//! # Where it runs, and under what
+//!
+//! **Only in the scheduled job, never from a request.** [`BackupTimer`] calls
+//! [`Rehearsal::after_backup`] in its own thread, after the tick that took the backup returns.
+//! Nothing binds a resource that starts one, so no caller of any door can. It reads the rotation
+//! directory the host's own backup job writes (the authority [`JOB_SCOPES`] holds for the job),
+//! and it writes only its own directory ([`DIR_NAME`], inside the rotation directory) and the
+//! record beside the archive.
+//!
+//! **It never touches the live store.** The single-file archive is loaded into a NEW store under
+//! [`DIR_NAME`] through the restore's own staging, loader and verifier (`load_and_verify`); a
+//! chunked snapshot goes through `chunked::restore`, and a scripts archive through
+//! `write_and_verify_scripts`: the three restores an operator runs, minus the door.
+//!
+//! **Its directory is its own and fresh**, or it does not run: a target that is a symbolic link,
+//! that cannot be created new, or that is the live store, the live scripts directory or inside
+//! either, is refused and recorded as not run. It is removed whether the rehearsal passes or
+//! fails (a guard's destructor), and the next start removes one left by a crash ([`sweep`]).
+//!
+//! **A rehearsal that cannot get the disk it needs is recorded as "not run"**, with the reason, and
+//! does not fail the backup: the backup was written before it started, and the job's answer is
+//! the backup's.
+//!
+//! # No overlap with the next backup
+//!
+//! The timer thread runs the backup and then its rehearsal, one after the other, so a rehearsal
+//! still running when the next backup is due **delays that backup until it finishes**; the backup
+//! then fires at once. The rotation lock (`lock_rotation`) is held for the whole rehearsal, so a
+//! backup taken by hand over the socket meanwhile also waits to publish, and the archive being
+//! rehearsed cannot be pruned under it.
+//!
+//! # The record
+//!
+//! A single-file archive's sidecar gains one key, `"rehearsal"`, an object [`Record`] spells; a
+//! chunked snapshot's record is `rehearsal.json` beside its manifest (the manifest is digested,
+//! so it is never rewritten). A sidecar or snapshot without one was never rehearsed: every
+//! sidecar an older release wrote reads that way.
+
+use super::*;
+use serde::{Deserialize, Serialize};
+
+/// The config key: `off` (the default), `every`, `every N` or `once per <duration>`.
+pub const KEY: &str = "gonk.backup.rehearse";
+
+/// The rehearsal's own directory, inside the rotation directory. A dot name, so no listing of
+/// archives (`archives`, `chunked::snapshots`) ever counts it.
+pub const DIR_NAME: &str = ".rehearsal";
+
+/// A chunked snapshot's rehearsal record, beside its manifest.
+pub(super) const CHUNKED_RECORD: &str = "rehearsal.json";
+
+/// The disk a rehearsal asks for, as a multiple of the N-Quads bytes it restores. Measured
+/// 2026-12-16 by `a_rehearsal_measures_its_cost`: the restored store (oxigraph's indexes on
+/// RocksDB, before compaction) was 14.30 times the N-Quads at 30,000 quads and 13.87 times at
+/// 300,000, so 16 leaves about an eighth of headroom.
+pub const DISK_FACTOR: u64 = 16;
+
+/// How often a scheduled backup is rehearsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cadence {
+    /// Every scheduled backup.
+    Every,
+    /// Every Nth scheduled backup (N is 2 or more): the first new backup, then each Nth after the
+    /// last one rehearsed, counted over the backups still in the rotation.
+    EveryNth(u32),
+    /// At most once per period: a new backup is rehearsed when no rehearsal is recorded in the
+    /// rotation within the period.
+    OncePer(Duration),
+}
+
+impl Cadence {
+    /// `gonk.backup.rehearse`'s value: `None` for `off`.
+    pub fn parse(spelled: &str) -> std::result::Result<Option<Cadence>, String> {
+        let words: Vec<String> = spelled
+            .split_whitespace()
+            .map(|w| w.to_ascii_lowercase())
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let refused = || {
+            format!(
+                "{KEY}: `{spelled}` is not a rehearsal cadence. Say `off` (the default), `every` \
+                 (every scheduled backup), `every 7` (every 7th) or `once per 7d` (at most once a \
+                 week, a duration like `24h` or `7d`)"
+            )
+        };
+        match words.as_slice() {
+            ["off"] => Ok(None),
+            ["every"] | ["every", "1"] => Ok(Some(Cadence::Every)),
+            ["every", n] => match n.parse::<u32>() {
+                Ok(n) if n >= 2 => Ok(Some(Cadence::EveryNth(n))),
+                _ => Err(refused()),
+            },
+            ["once", "per", period] => {
+                // Days are the natural unit here, and `ikigai-time` stops at hours.
+                let interval = match period.strip_suffix('d').map(str::parse::<u64>) {
+                    Some(Ok(days)) => Duration::from_secs(days.saturating_mul(86_400)),
+                    Some(Err(_)) => return Err(refused()),
+                    None => ikigai_time::parse_schedule(period)
+                        .map_err(|_| refused())?
+                        .interval(),
+                };
+                if interval < Duration::from_secs(60) {
+                    return Err(refused());
+                }
+                Ok(Some(Cadence::OncePer(interval)))
+            }
+            _ => Err(refused()),
+        }
+    }
+
+    /// The cadence in words, for the banner and the status.
+    pub fn describe(&self) -> String {
+        match self {
+            Cadence::Every => "every scheduled backup".to_string(),
+            Cadence::EveryNth(n) => format!("every {n}th scheduled backup"),
+            Cadence::OncePer(period) => format!("at most once per {}", humanize(*period)),
+        }
+    }
+}
+
+/// What a rehearsal recorded of one archive.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// `passed`, `failed` or `not run`.
+    pub result: String,
+    /// When it started, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub at: String,
+    /// When it started, in milliseconds since the epoch.
+    pub at_ms: u64,
+    /// How long it took, in milliseconds.
+    pub took_ms: u64,
+    /// The sentence: the archive, what happened and, unless it passed, what to do.
+    pub sentence: String,
+}
+
+/// The result word of a rehearsal that restored and verified.
+pub const PASSED: &str = "passed";
+/// The result word of a rehearsal that ran and did not verify.
+pub const FAILED: &str = "failed";
+/// The result word of a rehearsal that could not start or could not finish for want of room.
+pub const NOT_RUN: &str = "not run";
+
+/// The record a single-file archive's sidecar carries, or `None`: never rehearsed (every
+/// sidecar an older release wrote).
+pub fn sidecar_record(meta: &str) -> Option<Record> {
+    let value: serde_json::Value = serde_json::from_str(meta).ok()?;
+    serde_json::from_value(value.get("rehearsal")?.clone()).ok()
+}
+
+/// The record beside a chunked snapshot's manifest, or `None`: never rehearsed.
+pub(super) fn chunked_record(snapshot: &Path) -> Option<Record> {
+    let bytes = read_archive_bytes(&snapshot.join(CHUNKED_RECORD), 1 << 20).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// The status line for the newest archive's rehearsal.
+pub fn status_line(record: Option<&Record>) -> String {
+    match record {
+        None => "    rehearsal      never rehearsed: no restore of this archive has been tried\n"
+            .to_string(),
+        Some(record) if record.result == FAILED => {
+            format!("    ⚠ rehearsal    {}\n", record.sentence)
+        }
+        Some(record) => format!("    rehearsal      {}\n", record.sentence),
+    }
+}
+
+/// A short form for a rotation line: `rehearsal passed 2026-…Z`, or `never rehearsed`.
+pub fn rotation_word(record: Option<&Record>) -> String {
+    match record {
+        None => "never rehearsed".to_string(),
+        Some(record) => format!("rehearsal {} {}", record.result, record.at),
+    }
+}
+
+/// Remove a rehearsal directory a crash left in `dir`, the rotation directory. Returns whether
+/// one was removed. Only a real directory under the rehearsal's own name is removed: a symbolic
+/// link there is left alone (and every rehearsal is then refused until an operator removes it).
+pub fn sweep(dir: &Path) -> bool {
+    let path = dir.join(DIR_NAME);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_dir() => std::fs::remove_dir_all(&path).is_ok(),
+        _ => false,
+    }
+}
+
+/// The rehearsal's own fresh directory, removed when dropped: on a pass, a failure or a panic.
+struct Place {
+    path: PathBuf,
+}
+
+impl Place {
+    /// Make `<dir>/.rehearsal` new, `0700`, or refuse with the reason.
+    fn fresh(settings: &Settings) -> std::result::Result<Place, String> {
+        let path = settings.dir.join(DIR_NAME);
+        // A leftover from a crash in this process's lifetime is removed as at start.
+        sweep(&settings.dir);
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            return Err(format!(
+                "{} exists and is not the rehearsal's own directory ({}); remove it",
+                path.display(),
+                if meta.file_type().is_symlink() {
+                    "a symbolic link"
+                } else {
+                    "not a directory"
+                }
+            ));
+        }
+        let live: Vec<&Path> = std::iter::once(settings.store_path.as_path())
+            .chain(settings.scripts.as_deref())
+            .collect();
+        let canonical_dir = std::fs::canonicalize(&settings.dir).unwrap_or(settings.dir.clone());
+        for live in live {
+            let live = std::fs::canonicalize(live).unwrap_or(live.to_path_buf());
+            if canonical_dir.starts_with(&live) {
+                return Err(format!(
+                    "{} is inside {}, which this server holds live; a rehearsal never writes \
+                     there. Set gonk.backup.dir to a directory of its own",
+                    path.display(),
+                    live.display()
+                ));
+            }
+        }
+        create_private_dir(&settings.dir)
+            .map_err(|e| format!("creating {}: {e}", settings.dir.display()))?;
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        // `create`, not `recursive`: a name that already exists is not this rehearsal's.
+        builder
+            .create(&path)
+            .map_err(|e| format!("creating {}: {e}", path.display()))?;
+        Ok(Place { path })
+    }
+
+    fn store(&self) -> PathBuf {
+        self.path.join("store")
+    }
+
+    fn scripts(&self) -> PathBuf {
+        self.path.join("scripts")
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The newest archive in the rotation, either format.
+#[derive(Debug, Clone)]
+enum Newest {
+    Single {
+        name: String,
+        meta: String,
+        taken_at_ms: u64,
+    },
+    Chunked {
+        name: String,
+        path: PathBuf,
+        taken_at_ms: u64,
+    },
+}
+
+impl Newest {
+    fn name(&self) -> &str {
+        match self {
+            Newest::Single { name, .. } | Newest::Chunked { name, .. } => name,
+        }
+    }
+}
+
+/// Why a rehearsal ended as it did, before it is put into words.
+enum Outcome {
+    Passed(String),
+    Failed(String),
+    NotRun(String),
+}
+
+/// The rehearsal a scheduled backup runs after itself.
+pub struct Rehearsal {
+    settings: Arc<Settings>,
+    cadence: Cadence,
+    clock: Arc<dyn ikigai_core::Clock>,
+    free: FreeSpace,
+}
+
+/// Free bytes on the volume holding a path: `crate::system::volume`, or a test's stand-in.
+pub type FreeSpace = Arc<dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync>;
+
+impl Rehearsal {
+    /// A rehearsal of the backups in `settings.dir`, at `cadence`, stamped on `clock`.
+    pub fn new(
+        settings: Arc<Settings>,
+        cadence: Cadence,
+        clock: Arc<dyn ikigai_core::Clock>,
+    ) -> Self {
+        Rehearsal {
+            settings,
+            cadence,
+            clock,
+            free: Arc::new(|path: &Path| crate::system::volume(path).map(|(free, _)| free)),
+        }
+    }
+
+    /// Measure free space with `free` instead of the volume's own figure (a test's full disk).
+    pub fn with_free_space(mut self, free: FreeSpace) -> Self {
+        self.free = free;
+        self
+    }
+
+    /// The name of the newest archive in the rotation, either format: what [`BackupTimer`] reads
+    /// before a tick, so that only an archive the tick wrote is rehearsed.
+    pub fn newest_name(&self) -> Option<String> {
+        self.newest().map(|newest| newest.name().to_string())
+    }
+
+    fn newest(&self) -> Option<Newest> {
+        let dir = &self.settings.dir;
+        let single = archives(dir).pop().and_then(|archive| {
+            let meta = archive.meta?;
+            let taken_at_ms = field(&meta, "taken_at_ms")?.parse().ok()?;
+            Some(Newest::Single {
+                name: archive.name,
+                meta,
+                taken_at_ms,
+            })
+        });
+        let chunks = chunked::snapshots(dir).into_iter().rev().find_map(|path| {
+            let (taken_at_ms, _, _) = chunked::rehearsal_facts(&path)?;
+            Some(Newest::Chunked {
+                name: path.file_name()?.to_str()?.to_string(),
+                path,
+                taken_at_ms,
+            })
+        });
+        match (single, chunks) {
+            (Some(single @ Newest::Single { taken_at_ms: s, .. }), Some(chunks)) => match chunks {
+                Newest::Chunked { taken_at_ms: c, .. } if c >= s => Some(chunks),
+                _ => Some(single),
+            },
+            (single, chunks) => single.or(chunks),
+        }
+    }
+
+    /// Every archive in the rotation, either format, oldest first, with its record.
+    fn history(&self) -> Vec<(u64, String, Option<Record>)> {
+        let dir = &self.settings.dir;
+        let mut all: Vec<(u64, String, Option<Record>)> = archives(dir)
+            .into_iter()
+            .filter_map(|archive| {
+                let meta = archive.meta?;
+                let at = field(&meta, "taken_at_ms")?.parse().ok()?;
+                Some((at, archive.name, sidecar_record(&meta)))
+            })
+            .chain(chunked::snapshots(dir).into_iter().filter_map(|path| {
+                let (at, _, _) = chunked::rehearsal_facts(&path)?;
+                let name = path.file_name()?.to_str()?.to_string();
+                Some((at, name, chunked_record(&path)))
+            }))
+            .collect();
+        all.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        all
+    }
+
+    /// Whether the cadence calls for rehearsing `newest`, given the rotation's records.
+    fn due(&self, newest: &str, now_ms: u64) -> bool {
+        let history: Vec<_> = self
+            .history()
+            .into_iter()
+            .filter(|(_, name, _)| name != newest)
+            .collect();
+        match self.cadence {
+            Cadence::Every => true,
+            Cadence::EveryNth(n) => {
+                // Backups since the last one that has a record, this one included.
+                match history.iter().rposition(|(_, _, record)| record.is_some()) {
+                    None => true,
+                    Some(last) => history.len() - last >= n as usize,
+                }
+            }
+            Cadence::OncePer(period) => {
+                let period = u64::try_from(period.as_millis()).unwrap_or(u64::MAX);
+                history
+                    .iter()
+                    .filter_map(|(_, _, record)| record.as_ref())
+                    .filter(|record| record.result != NOT_RUN)
+                    .map(|record| record.at_ms)
+                    .max()
+                    .is_none_or(|last| now_ms.saturating_sub(last) >= period)
+            }
+        }
+    }
+
+    /// After a scheduled tick: rehearse the archive it wrote, if it wrote one (its newest name is
+    /// not `before`), the archive has no record yet, and the cadence calls for it. Returns the
+    /// record written, or `None` when nothing was rehearsed.
+    pub fn after_backup(&self, before: Option<String>) -> Option<Record> {
+        // Held for the whole rehearsal: the archive cannot be pruned under it, and a backup
+        // taken by hand meanwhile waits to publish (the module comment says why).
+        let rotation = lock_rotation(&self.settings.dir).ok()?;
+        let newest = self.newest()?;
+        if before.as_deref() == Some(newest.name()) || self.has_record(&newest) {
+            return None;
+        }
+        let started = self.clock.now().0;
+        if !self.due(newest.name(), started) {
+            return None;
+        }
+        let outcome = self.run(&newest);
+        let finished = self.clock.now().0;
+        let record = self.record(&newest, outcome, started, finished);
+        self.write(&newest, &record);
+        drop(rotation);
+        Some(record)
+    }
+
+    fn has_record(&self, newest: &Newest) -> bool {
+        match newest {
+            Newest::Single { meta, .. } => sidecar_record(meta).is_some(),
+            Newest::Chunked { path, .. } => chunked_record(path).is_some(),
+        }
+    }
+
+    /// Room first, then the restore; whatever happens, the directory goes with `place`.
+    fn run(&self, newest: &Newest) -> Outcome {
+        let need = match newest {
+            Newest::Single { meta, .. } => {
+                let nquads = field(meta, "nquads_bytes").and_then(|v| v.parse::<u64>().ok());
+                let scripts = field(meta, "scripts_json_bytes").and_then(|v| v.parse::<u64>().ok());
+                nquads
+                    .unwrap_or(0)
+                    .saturating_mul(DISK_FACTOR)
+                    .saturating_add(scripts.unwrap_or(0))
+            }
+            Newest::Chunked { path, .. } => chunked::rehearsal_facts(path)
+                .map(|(_, nquads, _)| nquads.saturating_mul(DISK_FACTOR))
+                .unwrap_or(0),
+        };
+        match (self.free)(&self.settings.dir) {
+            Ok(free) if free < need => {
+                return Outcome::NotRun(format!(
+                    "the backup volume has {free} bytes free and rehearsing this archive needs \
+                     about {need}"
+                ))
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Outcome::NotRun(format!(
+                    "the free space on the backup volume could not be read ({e})"
+                ))
+            }
+        }
+        let place = match Place::fresh(&self.settings) {
+            Ok(place) => place,
+            Err(reason) => return Outcome::NotRun(reason),
+        };
+        let restored = match newest {
+            Newest::Single { name, meta, .. } => self.single(&place, name, meta),
+            Newest::Chunked { path, .. } => chunked_rehearsal(&place, path),
+        };
+        drop(place);
+        match restored {
+            Ok(detail) => Outcome::Passed(detail),
+            Err(error) => {
+                // The refusal's own words, without the class prefix a log line wants.
+                let text = one_line(&match error {
+                    Error::Endpoint(detail) => detail,
+                    other => other.to_string(),
+                });
+                if out_of_room(&text) {
+                    Outcome::NotRun(format!("the disk filled during the rehearsal ({text})"))
+                } else {
+                    Outcome::Failed(text)
+                }
+            }
+        }
+    }
+
+    /// The single-file archive `name`: its recorded digest, then the restore's own expansion,
+    /// count, load and verification into the place, then the counts its sidecar recorded, then
+    /// its scripts archive through the scripts restore.
+    fn single(&self, place: &Place, name: &str, meta: &str) -> Result<String> {
+        let dir = &self.settings.dir;
+        let bytes = read_archive_bytes(&dir.join(name), ARCHIVE_MAX_BYTES)?;
+        if let Some(recorded) = field(meta, "archive_sha256") {
+            let on_disk = digest(&bytes);
+            if on_disk != recorded {
+                return Err(Error::Endpoint(format!(
+                    "the archive's bytes changed after it was written: its sidecar recorded \
+                     sha256 {recorded}, the file now has {on_disk}"
+                )));
+            }
+        }
+        check_restore_input(&bytes)?;
+        let nquads = expand(bytes, RESTORE_MAX_BYTES)?;
+        let expected = blank_graphs_by_shape(counts_in_nquads(&nquads)?);
+        let total: u64 = expected.values().sum();
+        let recorded = recorded_graphs(meta);
+        if let Some(recorded) = recorded {
+            if recorded != expected {
+                return Err(Error::Endpoint(format!(
+                    "the archive holds {total} quads in {} graph(s), not the {} quads in {} \
+                     graph(s) its sidecar recorded when the backup was taken",
+                    expected.len(),
+                    recorded.values().sum::<u64>(),
+                    recorded.len()
+                )));
+            }
+        }
+        let into = place.store();
+        let staging = Staging::begin(&into)?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| Error::Endpoint(format!("starting the rehearsal's runtime: {e}")))?;
+        runtime.block_on(load_and_verify(staging.path(), nquads, &expected, total))?;
+        staging.finish(&into)?;
+        let mut detail = format!("{total} quads in {} graph(s)", expected.len());
+        if let Some(scripts) = field(meta, "scripts_archive") {
+            let archive = read_archive_bytes(&dir.join(&scripts), ARCHIVE_MAX_BYTES)?;
+            if let Some(recorded) = field(meta, "scripts_archive_sha256") {
+                let on_disk = digest(&archive);
+                if on_disk != recorded {
+                    return Err(Error::Endpoint(format!(
+                        "the scripts archive {scripts} changed after it was written: its \
+                         sidecar recorded sha256 {recorded}, the file now has {on_disk}"
+                    )));
+                }
+            }
+            let restored =
+                write_and_verify_scripts(&expand(archive, RESTORE_MAX_BYTES)?, &place.scripts())?;
+            detail.push_str(&format!(
+                ", and {} script(s) in {} file(s)",
+                restored.heads, restored.files
+            ));
+        }
+        Ok(detail)
+    }
+
+    fn record(&self, newest: &Newest, outcome: Outcome, started: u64, finished: u64) -> Record {
+        let name = newest.name();
+        let at = stamp_iso(started);
+        let took_ms = finished.saturating_sub(started);
+        let took = humanize(Duration::from_millis(took_ms));
+        let (result, sentence) = match outcome {
+            Outcome::Passed(detail) => (
+                PASSED,
+                format!(
+                    "passed {at}: {name} restored into a fresh directory and verified in \
+                     {took} ({detail} match what the backup recorded); the directory was removed"
+                ),
+            ),
+            Outcome::Failed(what) => (FAILED, {
+                let mut chars = what.chars();
+                let what: String = chars
+                    .next()
+                    .map(|first| first.to_uppercase().chain(chars).collect())
+                    .unwrap_or_default();
+                format!(
+                    "FAILED {at}: {name} did not restore. {what}. Do not count on this \
+                     archive: take a new backup now (Source {BACKUP} over the owner's socket) \
+                     and read {STATUS} to see that its rehearsal passes"
+                )
+            }),
+            Outcome::NotRun(reason) => (
+                NOT_RUN,
+                format!(
+                    "not run {at}: {name} was not rehearsed because {reason}. The backup itself \
+                     was written and kept; free the space or fix the cause, and the next \
+                     scheduled backup's rehearsal will try again"
+                ),
+            ),
+        };
+        Record {
+            result: result.to_string(),
+            at,
+            at_ms: started,
+            took_ms,
+            sentence,
+        }
+    }
+
+    /// Into the sidecar (one key added before its closing brace) or beside the manifest; only
+    /// while the archive is still there.
+    fn write(&self, newest: &Newest, record: &Record) {
+        let json = serde_json::to_string(record).expect("a record serializes");
+        match newest {
+            Newest::Single { name, meta, .. } => {
+                let dir = &self.settings.dir;
+                if !dir.join(name).exists() {
+                    return;
+                }
+                let Some(open) = meta.trim_end().strip_suffix('}') else {
+                    return;
+                };
+                let text = format!("{open},\"rehearsal\":{json}}}\n");
+                let _ = write_atomic(&dir.join(format!("{name}{META_SUFFIX}")), text.as_bytes());
+            }
+            Newest::Chunked { path, .. } => {
+                if path.join("manifest.json").exists() {
+                    let _ =
+                        write_atomic(&path.join(CHUNKED_RECORD), format!("{json}\n").as_bytes());
+                }
+            }
+        }
+    }
+}
+
+/// A chunked snapshot: `chunked::restore` into the place, then its scripts archive.
+fn chunked_rehearsal(place: &Place, path: &Path) -> Result<String> {
+    let report = chunked::restore(path, &place.store())?;
+    let mut detail = report
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("restored "))
+        .and_then(|rest| rest.split(" into ").next())
+        .unwrap_or("every piece")
+        .to_string();
+    let scripts = path.join("scripts.json.gz");
+    if scripts.exists() {
+        let archive = read_archive_bytes(&scripts, ARCHIVE_MAX_BYTES)?;
+        let restored =
+            write_and_verify_scripts(&expand(archive, RESTORE_MAX_BYTES)?, &place.scripts())?;
+        detail.push_str(&format!(
+            ", and {} script(s) in {} file(s)",
+            restored.heads, restored.files
+        ));
+    }
+    Ok(detail)
+}
+
+/// Gzip expanded (at most `max` bytes), or plain bytes as they are: the restore's own rule.
+fn expand(bytes: Vec<u8>, max: u64) -> Result<Vec<u8>> {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let decoder = flate2::read::MultiGzDecoder::new(bytes.as_slice());
+        read_archive_input(decoder, max).map_err(|e| match e {
+            Error::OverBudget { .. } => e,
+            other => Error::Endpoint(format!("expanding the archive: {other}")),
+        })
+    } else {
+        Ok(bytes)
+    }
+}
+
+/// The per-graph counts a sidecar recorded, in the shape the restore compares.
+fn recorded_graphs(meta: &str) -> Option<BTreeMap<String, u64>> {
+    let value: serde_json::Value = serde_json::from_str(meta).ok()?;
+    let graphs = value.get("graphs")?.as_object()?;
+    let counts = graphs
+        .iter()
+        .map(|(graph, count)| Some((graph.clone(), count.as_u64()?)))
+        .collect::<Option<BTreeMap<_, _>>>()?;
+    Some(blank_graphs_by_shape(counts))
+}
+
+fn one_line(text: &str) -> String {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = joined.trim_end_matches('.').to_string();
+    if joined.chars().count() > 400 {
+        let cut: String = joined.chars().take(400).collect();
+        format!("{cut}…")
+    } else {
+        joined
+    }
+}
+
+fn out_of_room(text: &str) -> bool {
+    text.contains("No space left on device") || text.contains("os error 28")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NQUADS: &[u8] = b"<urn:a> <urn:p> \"x\" <urn:g:1> .\n<urn:b> <urn:p> \"y\" .\n";
+    /// 2026-12-16T12:00:00Z.
+    const TAKEN: u64 = 1_797_422_400_000;
+    /// An hour later.
+    const REHEARSED: u64 = TAKEN + 3_600_000;
+
+    fn dataset() -> Dataset {
+        let (store, handle) = ikigai_store::DurableStore::in_memory_shared().unwrap();
+        handle.load_from_slice(RdfFormat::NQuads, NQUADS).unwrap();
+        Dataset::new(&store, handle)
+    }
+
+    struct Host {
+        _root: tempfile::TempDir,
+        settings: Arc<Settings>,
+    }
+
+    fn host(scripts: bool) -> Host {
+        let root = tempfile::tempdir().unwrap();
+        let scripts = scripts.then(|| {
+            let dir = root.path().join("scripts");
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        });
+        let settings = Arc::new(Settings {
+            dir: root.path().join("backups"),
+            keep: 5,
+            every: Some(Duration::from_secs(86_400)),
+            store_path: root.path().join("store"),
+            scripts,
+        });
+        Host {
+            _root: root,
+            settings,
+        }
+    }
+
+    /// A single-file backup as [`TakeBackup::take`] writes one: archive, scripts archive, sidecar.
+    fn take_single(settings: &Settings, now: u64) -> String {
+        let dataset = dataset();
+        let dump = dump(&dataset, Bounds::for_caller(&dataset, &Capability::root())).unwrap();
+        let stamp = stamp_compact(now);
+        let name = format!("gonk-store-{stamp}{ARCHIVE_SUFFIX}");
+        let scripts_name = format!("{SCRIPTS_PREFIX}{stamp}{SCRIPTS_SUFFIX}");
+        let scripts = settings
+            .scripts
+            .as_deref()
+            .map(|dir| snapshot_scripts(dir).unwrap());
+        let scripts_archive = scripts.as_ref().map(|snapshot| {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(GZIP_LEVEL));
+            encoder.write_all(&snapshot.json).unwrap();
+            encoder.finish().unwrap()
+        });
+        create_private_dir(&settings.dir).unwrap();
+        let meta = meta_json(&MetaFields {
+            archive: &name,
+            taken_at: &stamp_iso(now),
+            taken_at_ms: now,
+            quads: dump.quads(),
+            graphs: &dump.graphs,
+            nquads_bytes: dump.nquads_bytes as usize,
+            nquads_sha256: &dump.nquads_sha256,
+            archive_bytes: dump.archive.len(),
+            archive_sha256: &digest(&dump.archive),
+            archive_content_id: &ContentId::of(&dump.archive).to_string(),
+            store_quads_after_dump: dump.quads(),
+            scripts: match (&scripts, &scripts_archive) {
+                (Some(snapshot), Some(archive)) => Some(ScriptsMeta {
+                    archive: &scripts_name,
+                    names: snapshot.names,
+                    files: snapshot.files,
+                    json_bytes: snapshot.json.len(),
+                    json_sha256: digest(&snapshot.json),
+                    archive_bytes: archive.len(),
+                    archive_sha256: digest(archive),
+                    archive_content_id: ContentId::of(archive).to_string(),
+                }),
+                _ => None,
+            },
+        });
+        write_atomic(&settings.dir.join(&name), &dump.archive).unwrap();
+        if let Some(archive) = &scripts_archive {
+            write_atomic(&settings.dir.join(&scripts_name), archive).unwrap();
+        }
+        write_atomic(
+            &settings.dir.join(format!("{name}{META_SUFFIX}")),
+            meta.as_bytes(),
+        )
+        .unwrap();
+        name
+    }
+
+    fn take_chunked(settings: &Settings, now: u64) -> String {
+        let dataset = dataset();
+        let bounds = Bounds {
+            time: Duration::from_secs(120),
+            rows: 1,
+            bytes: 1024,
+        };
+        let report = chunked::take(&dataset, settings, bounds, now).unwrap();
+        report
+            .lines()
+            .next()
+            .unwrap()
+            .strip_prefix("backup ")
+            .unwrap()
+            .to_string()
+    }
+
+    fn rehearsal(settings: &Arc<Settings>, cadence: Cadence, at: u64) -> Rehearsal {
+        Rehearsal::new(
+            Arc::clone(settings),
+            cadence,
+            Arc::new(ikigai_core::FixedClock::at(at)),
+        )
+        .with_free_space(Arc::new(|_: &Path| Ok(u64::MAX)))
+    }
+
+    fn sidecar(settings: &Settings, name: &str) -> String {
+        std::fs::read_to_string(settings.dir.join(format!("{name}{META_SUFFIX}"))).unwrap()
+    }
+
+    fn no_rehearsal_dir(settings: &Settings) {
+        assert!(
+            std::fs::symlink_metadata(settings.dir.join(DIR_NAME)).is_err(),
+            "the rehearsal's directory is gone"
+        );
+    }
+
+    #[test]
+    fn a_rehearsal_that_passes_is_recorded_in_the_sidecar_byte_for_byte() {
+        let host = host(true);
+        let name = take_single(&host.settings, TAKEN);
+        let before = sidecar(&host.settings, &name);
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .expect("the new archive is rehearsed");
+        assert_eq!(record.result, PASSED);
+        no_rehearsal_dir(&host.settings);
+        let expected_record = "{\"result\":\"passed\",\"at\":\"2026-12-16T13:00:00Z\",\
+             \"at_ms\":1797426000000,\"took_ms\":0,\"sentence\":\"passed 2026-12-16T13:00:00Z: \
+             gonk-store-2026-12-16T120000Z.nq.gz restored into a fresh directory and verified in \
+             less than a second (2 quads in 2 graph(s), and 0 script(s) in 0 file(s) match what \
+             the backup recorded); the directory was removed\"}";
+        let after = sidecar(&host.settings, &name);
+        assert_eq!(
+            after,
+            format!(
+                "{},\"rehearsal\":{expected_record}}}\n",
+                before.trim_end().strip_suffix('}').unwrap()
+            )
+        );
+        // The sidecar is still JSON, and every key the status reads still reads.
+        let value: serde_json::Value = serde_json::from_str(&after).unwrap();
+        assert_eq!(value["quads"], 2);
+        assert_eq!(field(&after, "taken_at_ms").unwrap(), TAKEN.to_string());
+        assert_eq!(sidecar_record(&after), Some(record.clone()));
+        // The status says it in words, for the newest archive and in the rotation.
+        assert_eq!(
+            status_line(Some(&record)),
+            format!("    rehearsal      {}\n", record.sentence)
+        );
+        assert_eq!(
+            rotation_word(Some(&record)),
+            "rehearsal passed 2026-12-16T13:00:00Z"
+        );
+        // It is rehearsed once: a second look finds the record and does nothing.
+        assert_eq!(
+            rehearsal(&host.settings, Cadence::Every, REHEARSED + 1).after_backup(None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_status_says_the_rehearsal_in_text_and_json() {
+        let host = host(false);
+        let name = take_single(&host.settings, TAKEN);
+        let status = Status {
+            backups: Backups {
+                settings: Arc::clone(&host.settings),
+                jobs: None,
+                next: NextRun::default(),
+                dataset: dataset(),
+            },
+        };
+        let never = status.text(false);
+        assert!(
+            never.contains(
+                "    rehearsal      never rehearsed: no restore of this archive has been tried\n"
+            ),
+            "{never}"
+        );
+        assert!(
+            never.contains(&format!("  {name} — never rehearsed\n")),
+            "{never}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&status.json(false)).unwrap();
+        assert_eq!(json["rotation"][0]["rehearsal"], serde_json::Value::Null);
+        assert_eq!(json["newest"]["rehearsal"], serde_json::Value::Null);
+
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        let text = status.text(false);
+        assert!(
+            text.contains(&format!("    rehearsal      {}\n", record.sentence)),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!(
+                "  {name} — rehearsal passed 2026-12-16T13:00:00Z\n"
+            )),
+            "{text}"
+        );
+        let raw = status.json(false);
+        // The newest sidecar passes through verbatim, record and all.
+        let newest = sidecar(&host.settings, &name);
+        assert!(raw.contains(newest.trim_end()), "{raw}");
+        let json: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let recorded = serde_json::to_value(&record).unwrap();
+        assert_eq!(json["newest"]["rehearsal"], recorded);
+        assert_eq!(json["rotation"][0]["rehearsal"], recorded);
+    }
+
+    #[test]
+    fn an_archive_corrupted_after_writing_fails_with_the_sentence() {
+        let host = host(false);
+        let name = take_single(&host.settings, TAKEN);
+        let path = host.settings.dir.join(&name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, FAILED);
+        assert!(
+            record.sentence.starts_with(&format!(
+                "FAILED 2026-12-16T13:00:00Z: {name} did not restore. The archive's bytes \
+                 changed after it was written: its sidecar recorded sha256 "
+            )),
+            "{}",
+            record.sentence
+        );
+        assert!(
+            record.sentence.ends_with(
+                ". Do not count on this archive: take a new backup now (Source \
+                 urn:iki:gonk:backup over the owner's socket) and read \
+                 urn:iki:gonk:backup:status to see that its rehearsal passes"
+            ),
+            "{}",
+            record.sentence
+        );
+        assert_eq!(
+            status_line(Some(&record)),
+            format!("    ⚠ rehearsal    {}\n", record.sentence)
+        );
+        no_rehearsal_dir(&host.settings);
+    }
+
+    #[test]
+    fn an_archive_that_does_not_restore_fails_even_when_its_digest_was_not_recorded() {
+        // A sidecar whose digest matches altered bytes (both rewritten) still fails on the
+        // restore's own expansion and on the counts the backup recorded.
+        let host = host(false);
+        let name = take_single(&host.settings, TAKEN);
+        let path = host.settings.dir.join(&name);
+        let mut bytes = std::fs::read(&path).unwrap();
+        let end = bytes.len() - 6;
+        bytes[end] ^= 0xff; // the gzip trailer's CRC
+        std::fs::write(&path, &bytes).unwrap();
+        let meta = sidecar(&host.settings, &name);
+        let recorded = field(&meta, "archive_sha256").unwrap();
+        std::fs::write(
+            host.settings.dir.join(format!("{name}{META_SUFFIX}")),
+            meta.replace(&recorded, &digest(&bytes)),
+        )
+        .unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, FAILED, "{}", record.sentence);
+        assert!(
+            record.sentence.contains("Expanding the archive"),
+            "{}",
+            record.sentence
+        );
+        no_rehearsal_dir(&host.settings);
+    }
+
+    #[test]
+    fn a_full_disk_records_not_run_and_writes_nothing_else() {
+        let host = host(false);
+        let name = take_single(&host.settings, TAKEN);
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .with_free_space(Arc::new(|_: &Path| Ok(0)))
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, NOT_RUN);
+        let nquads = field(&sidecar(&host.settings, &name), "nquads_bytes").unwrap();
+        let need = nquads.parse::<u64>().unwrap() * DISK_FACTOR;
+        assert_eq!(
+            record.sentence,
+            format!(
+                "not run 2026-12-16T13:00:00Z: {name} was not rehearsed because the backup \
+                 volume has 0 bytes free and rehearsing this archive needs about {need}. The \
+                 backup itself was written and kept; free the space or fix the cause, and the \
+                 next scheduled backup's rehearsal will try again"
+            )
+        );
+        no_rehearsal_dir(&host.settings);
+        // The archive is untouched.
+        assert!(host.settings.dir.join(&name).exists());
+    }
+
+    #[test]
+    fn a_leftover_from_a_crash_is_removed_and_a_planted_link_is_refused() {
+        let host = host(false);
+        take_single(&host.settings, TAKEN);
+        // A crash mid-rehearsal leaves its directory, with a half-built store in it.
+        let leftover = host.settings.dir.join(DIR_NAME).join("store.restoring-1-0");
+        std::fs::create_dir_all(&leftover).unwrap();
+        std::fs::write(leftover.join("000001.sst"), b"half").unwrap();
+        assert!(sweep(&host.settings.dir), "the next start removes it");
+        no_rehearsal_dir(&host.settings);
+        assert!(
+            !sweep(&host.settings.dir),
+            "and there is nothing left to remove"
+        );
+
+        // A leftover the start did not see is removed before the next rehearsal, too.
+        std::fs::create_dir_all(&leftover).unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, PASSED, "{}", record.sentence);
+        no_rehearsal_dir(&host.settings);
+
+        // A symbolic link at the name is not its own directory: refused, and left alone.
+        #[cfg(unix)]
+        {
+            let elsewhere = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(elsewhere.path(), host.settings.dir.join(DIR_NAME)).unwrap();
+            let name = take_single(&host.settings, TAKEN + 86_400_000);
+            let record = rehearsal(&host.settings, Cadence::Every, REHEARSED + 86_400_000)
+                .after_backup(None)
+                .unwrap();
+            assert_eq!(record.result, NOT_RUN);
+            assert!(
+                record.sentence.contains("a symbolic link"),
+                "{}",
+                record.sentence
+            );
+            assert!(record.sentence.contains(&name));
+            assert!(
+                !sweep(&host.settings.dir),
+                "a link is never removed as ours"
+            );
+            assert!(elsewhere.path().exists());
+        }
+    }
+
+    #[test]
+    fn a_rehearsal_never_writes_inside_the_live_store() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join("store");
+        let settings = Arc::new(Settings {
+            dir: store.join("backups"),
+            keep: 5,
+            every: None,
+            store_path: store.clone(),
+            scripts: None,
+        });
+        take_single(&settings, TAKEN);
+        let record = rehearsal(&settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, NOT_RUN);
+        assert!(record.sentence.contains("which this server holds live"));
+        no_rehearsal_dir(&settings);
+    }
+
+    #[test]
+    fn a_crash_mid_rehearsal_leaves_nothing_once_unwound() {
+        // A panic inside the restore unwinds through the place's guard.
+        let host = host(false);
+        let place = Place::fresh(&host.settings).unwrap();
+        std::fs::create_dir_all(place.store()).unwrap();
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _place = place;
+            panic!("mid-rehearsal");
+        }));
+        assert!(unwound.is_err());
+        no_rehearsal_dir(&host.settings);
+    }
+
+    #[test]
+    fn a_chunked_snapshot_is_rehearsed_with_its_scripts() {
+        let host = host(true);
+        let name = take_chunked(&host.settings, TAKEN);
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, PASSED, "{}", record.sentence);
+        assert_eq!(
+            record.sentence,
+            format!(
+                "passed 2026-12-16T13:00:00Z: {name} restored into a fresh directory and verified \
+                 in less than a second (2 quads in 2 graph(s), and 0 script(s) in 0 file(s) match \
+                 what the backup recorded); the directory was removed"
+            )
+        );
+        no_rehearsal_dir(&host.settings);
+        let snapshot = host.settings.dir.join(&name);
+        assert_eq!(
+            std::fs::read_to_string(snapshot.join(CHUNKED_RECORD)).unwrap(),
+            format!("{}\n", serde_json::to_string(&record).unwrap())
+        );
+        let latest = chunked::newest(&host.settings.dir).unwrap();
+        assert_eq!(
+            latest.json["rehearsal"],
+            serde_json::to_value(&record).unwrap()
+        );
+        assert!(latest
+            .text
+            .ends_with(&format!("    rehearsal      {}\n", record.sentence)));
+    }
+
+    #[test]
+    fn a_corrupted_chunked_piece_fails() {
+        let host = host(false);
+        let name = take_chunked(&host.settings, TAKEN);
+        let piece = host.settings.dir.join(&name).join("00000000.nq.gz");
+        let mut bytes = std::fs::read(&piece).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xff;
+        std::fs::write(&piece, &bytes).unwrap();
+        let record = rehearsal(&host.settings, Cadence::Every, REHEARSED)
+            .after_backup(None)
+            .unwrap();
+        assert_eq!(record.result, FAILED);
+        assert!(
+            record.sentence.contains("snapshot piece digest mismatch"),
+            "{}",
+            record.sentence
+        );
+        no_rehearsal_dir(&host.settings);
+    }
+
+    #[test]
+    fn the_cadence_parses_and_says_itself() {
+        assert_eq!(Cadence::parse("off"), Ok(None));
+        assert_eq!(Cadence::parse("every"), Ok(Some(Cadence::Every)));
+        assert_eq!(Cadence::parse("every 1"), Ok(Some(Cadence::Every)));
+        assert_eq!(Cadence::parse("every 7"), Ok(Some(Cadence::EveryNth(7))));
+        assert_eq!(
+            Cadence::parse("once per 7d"),
+            Ok(Some(Cadence::OncePer(Duration::from_secs(7 * 86_400))))
+        );
+        for bad in ["", "on", "every 0", "every x", "once per 10s", "weekly"] {
+            assert!(Cadence::parse(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            Cadence::EveryNth(3).describe(),
+            "every 3th scheduled backup"
+        );
+    }
+
+    /// Takes a backup a day apart and rehearses after each; the results in order.
+    fn run_days(cadence: Cadence, days: u64) -> Vec<bool> {
+        let host = host(false);
+        (0..days)
+            .map(|day| {
+                let at = TAKEN + day * 86_400_000;
+                let before = rehearsal(&host.settings, cadence, at).newest_name();
+                take_single(&host.settings, at);
+                rehearsal(&host.settings, cadence, at + 1)
+                    .after_backup(before)
+                    .is_some()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_cadence_chooses_which_backups_are_rehearsed() {
+        assert_eq!(run_days(Cadence::Every, 4), [true, true, true, true]);
+        assert_eq!(
+            run_days(Cadence::EveryNth(3), 5),
+            [true, false, false, true, false]
+        );
+        assert_eq!(
+            run_days(Cadence::OncePer(Duration::from_secs(2 * 86_400)), 5),
+            [true, false, true, false, true]
+        );
+    }
+
+    /// The sidecar shapes every older release wrote (ledger #4837's upgrade fixtures), and the
+    /// chunked manifest: each reads as never rehearsed, and a host that turns the key on does
+    /// not rehearse it.
+    const SIDECAR_2026_09_16: &str = "{\"archive\":\"gonk-store-2026-09-16T172813Z.nq.gz\",\
+        \"taken_at\":\"2026-09-16T17:28:13Z\",\"taken_at_ms\":1789579693000,\"quads\":2,\
+        \"graphs\":{\"\":1,\"urn:g:1\":1},\"nquads_bytes\":51,\"nquads_sha256\":\"00\",\
+        \"archive_bytes\":60,\"archive_sha256\":\"00\",\"store_quads_after_dump\":2}\n";
+    const SIDECAR_2026_10_10: &str = "{\"archive\":\"gonk-store-2026-10-10T120000Z.nq.gz\",\
+        \"taken_at\":\"2026-10-10T12:00:00Z\",\"taken_at_ms\":1791633600000,\"quads\":2,\
+        \"graphs\":{\"\":1,\"urn:g:1\":1},\"nquads_bytes\":51,\"nquads_sha256\":\"00\",\
+        \"archive_bytes\":60,\"archive_sha256\":\"00\",\"store_quads_after_dump\":2,\
+        \"scripts_archive\":\"gonk-scripts-2026-10-10T120000Z.json.gz\",\"scripts_names\":0,\
+        \"scripts_files\":0,\"scripts_json_bytes\":2,\"scripts_json_sha256\":\"00\",\
+        \"scripts_archive_bytes\":22,\"scripts_archive_sha256\":\"00\"}\n";
+    const SIDECAR_2026_10_31: &str = "{\"archive\":\"gonk-store-2026-10-31T120000Z.nq.gz\",\
+        \"taken_at\":\"2026-10-31T12:00:00Z\",\"taken_at_ms\":1793448000000,\"quads\":2,\
+        \"graphs\":{\"\":1,\"urn:g:1\":1},\"nquads_bytes\":51,\"nquads_sha256\":\"00\",\
+        \"archive_bytes\":60,\"archive_sha256\":\"00\",\"archive_content_id\":\"b3:00\",\
+        \"store_quads_after_dump\":2,\
+        \"scripts_archive\":\"gonk-scripts-2026-10-31T120000Z.json.gz\",\"scripts_names\":0,\
+        \"scripts_files\":0,\"scripts_json_bytes\":2,\"scripts_json_sha256\":\"00\",\
+        \"scripts_archive_bytes\":22,\"scripts_archive_sha256\":\"00\",\
+        \"scripts_archive_content_id\":\"b3:00\"}\n";
+
+    #[test]
+    fn every_older_sidecar_shape_reads_as_never_rehearsed_and_is_not_rehearsed() {
+        for (shape, meta) in [
+            ("2026-09-16", SIDECAR_2026_09_16),
+            ("2026-10-10", SIDECAR_2026_10_10),
+            ("2026-10-31", SIDECAR_2026_10_31),
+        ] {
+            assert_eq!(sidecar_record(meta), None, "{shape}");
+            let host = host(false);
+            create_private_dir(&host.settings.dir).unwrap();
+            let name = field(meta, "archive").unwrap();
+            std::fs::write(host.settings.dir.join(&name), b"old").unwrap();
+            std::fs::write(host.settings.dir.join(format!("{name}{META_SUFFIX}")), meta).unwrap();
+            let status = Status {
+                backups: Backups {
+                    settings: Arc::clone(&host.settings),
+                    jobs: None,
+                    next: NextRun::default(),
+                    dataset: dataset(),
+                },
+            };
+            let text = status.text(false);
+            assert!(
+                text.contains("never rehearsed: no restore"),
+                "{shape}: {text}"
+            );
+            assert!(!text.contains("FAILED"), "{shape}: {text}");
+            // Turning the key on: the next tick that writes nothing rehearses nothing.
+            let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
+            let before = rehearse.newest_name();
+            assert_eq!(before.as_deref(), Some(name.as_str()), "{shape}");
+            assert_eq!(rehearse.after_backup(before), None, "{shape}");
+            assert_eq!(sidecar(&host.settings, &name), meta, "{shape}: untouched");
+        }
+        // A chunked snapshot as gonk-chunks/1 wrote it, with no record beside its manifest.
+        let host = host(false);
+        let name = take_chunked(&host.settings, TAKEN);
+        let snapshot = host.settings.dir.join(&name);
+        assert_eq!(chunked_record(&snapshot), None);
+        let latest = chunked::newest(&host.settings.dir).unwrap();
+        assert_eq!(latest.json["rehearsal"], serde_json::Value::Null);
+        assert!(latest.text.contains("never rehearsed"));
+        let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
+        assert_eq!(rehearse.after_backup(Some(name)), None);
+        assert!(!snapshot.join(CHUNKED_RECORD).exists());
+    }
+
+    /// The scheduled job, end to end through [`BackupTimer`]: with a rehearsal, the archive a
+    /// tick writes is rehearsed; without one (the key off), nothing is.
+    #[test]
+    fn the_timer_rehearses_what_its_tick_wrote_and_nothing_with_the_key_off() {
+        use ikigai_time::TimerBackend;
+        for on in [true, false] {
+            let host = host(false);
+            let settings = Arc::clone(&host.settings);
+            let next = NextRun::with_clock(Arc::new(ikigai_core::FixedClock::at(REHEARSED)));
+            let mut timer = BackupTimer::new(Duration::from_millis(10), next);
+            if on {
+                timer = timer.with_rehearsal(rehearsal(&settings, Cadence::Every, REHEARSED));
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            let written = Arc::clone(&settings);
+            let handle = timer.start(
+                Duration::from_secs(3_600),
+                false,
+                Arc::new(move || {
+                    let _ = tx.send(take_single(&written, TAKEN));
+                }),
+            );
+            let name = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            let sidecar_has =
+                |settings: &Settings| sidecar_record(&sidecar(settings, &name)).is_some();
+            if on {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !sidecar_has(&settings) {
+                    assert!(
+                        Instant::now() < deadline,
+                        "the tick's archive was rehearsed"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(
+                    !sidecar_has(&settings),
+                    "nothing is rehearsed with the key off"
+                );
+            }
+            no_rehearsal_dir(&settings);
+            handle.cancel();
+        }
+    }
+
+    /// The cost a README states, measured: `cargo test --release --lib
+    /// a_rehearsal_measures_its_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, run by hand"]
+    fn a_rehearsal_measures_its_cost() {
+        let quads: u64 = std::env::var("REHEARSAL_QUADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200_000);
+        let host = host(false);
+        let (store, handle) = ikigai_store::DurableStore::in_memory_shared().unwrap();
+        let mut text = String::new();
+        for i in 0..quads {
+            text.push_str(&format!(
+                "<urn:s:{i}> <urn:p:{}> \"a literal of some length, number {i}\" <urn:g:{}> .\n",
+                i % 17,
+                i % 5
+            ));
+        }
+        handle
+            .load_from_slice(RdfFormat::NQuads, text.as_bytes())
+            .unwrap();
+        let dataset = Dataset::new(&store, handle);
+        let dump = dump(&dataset, Bounds::for_caller(&dataset, &Capability::root())).unwrap();
+        let name = format!("gonk-store-{}{ARCHIVE_SUFFIX}", stamp_compact(TAKEN));
+        create_private_dir(&host.settings.dir).unwrap();
+        let meta = meta_json(&MetaFields {
+            archive: &name,
+            taken_at: &stamp_iso(TAKEN),
+            taken_at_ms: TAKEN,
+            quads: dump.quads(),
+            graphs: &dump.graphs,
+            nquads_bytes: dump.nquads_bytes as usize,
+            nquads_sha256: &dump.nquads_sha256,
+            archive_bytes: dump.archive.len(),
+            archive_sha256: &digest(&dump.archive),
+            archive_content_id: &ContentId::of(&dump.archive).to_string(),
+            store_quads_after_dump: dump.quads(),
+            scripts: None,
+        });
+        write_atomic(&host.settings.dir.join(&name), &dump.archive).unwrap();
+        write_atomic(
+            &host.settings.dir.join(format!("{name}{META_SUFFIX}")),
+            meta.as_bytes(),
+        )
+        .unwrap();
+        drop(text);
+        // Measure the restored store's size before the place is removed.
+        let place = Place::fresh(&host.settings).unwrap();
+        let rehearse = rehearsal(&host.settings, Cadence::Every, REHEARSED);
+        let started = Instant::now();
+        rehearse.single(&place, &name, &meta).unwrap();
+        let took = started.elapsed();
+        let size = walk_bytes(&place.path);
+        drop(place);
+        let hwm = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("VmHWM"))
+                    .map(str::to_string)
+            });
+        println!(
+            "quads {quads} n-quads {} bytes archive {} bytes: rehearsal {:?}, restored store {} \
+             bytes ({:.2} x the n-quads), process {hwm:?}",
+            dump.nquads_bytes,
+            dump.archive.len(),
+            took,
+            size,
+            size as f64 / dump.nquads_bytes as f64
+        );
+    }
+
+    fn walk_bytes(path: &Path) -> u64 {
+        std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| match entry.file_type() {
+                Ok(t) if t.is_dir() => walk_bytes(&entry.path()),
+                _ => entry.metadata().map(|m| m.len()).unwrap_or(0),
+            })
+            .sum()
+    }
+}

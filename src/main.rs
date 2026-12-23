@@ -635,9 +635,26 @@ fn serve(flags: &config::Flags) -> ! {
     // when the newest archive is one cadence old rather than one cadence after this start —
     // see `backup::first_delay`.
     let backup_next = backup::NextRun::default();
+    // A rehearsal directory a crash left behind goes at start, whatever the key says (ledger
+    // #4837): it is a restored copy of the whole dataset, and nothing else ever removes it.
+    if backup::rehearse::sweep(&settings.backup.dir) {
+        eprintln!(
+            "ikigai-gonk: removed a backup rehearsal's directory left by an earlier run ({})",
+            settings
+                .backup
+                .dir
+                .join(backup::rehearse::DIR_NAME)
+                .display()
+        );
+    }
     let (jobs, first_backup) = match settings.backup.every {
         Some(every) => {
-            let (jobs, first) = backup::registry(&backup_settings, every, &backup_next);
+            let (jobs, first) = backup::registry_rehearsing(
+                &backup_settings,
+                every,
+                &backup_next,
+                settings.backup.rehearse,
+            );
             (Some(jobs), Some(first))
         }
         None => (None, None),

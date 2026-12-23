@@ -511,6 +511,12 @@ impl StoreEndpoint {
             .as_ref()
             .and_then(|s| s["timer"]["failures_in_a_row"].as_u64())
             .unwrap_or(0);
+        // The newest backup's rehearsal (ledger #4837), or null: never rehearsed, which is not
+        // a failure. A failed one needs attention.
+        let rehearsal = newest
+            .map(|n| n["rehearsal"].clone())
+            .unwrap_or(Value::Null);
+        let rehearsal_failed = rehearsal["result"] == crate::backup::rehearse::FAILED;
         let (quads, counted_at, backing, unread) = match counted {
             Ok(counted) => (
                 Some(counted.quads),
@@ -549,7 +555,12 @@ impl StoreEndpoint {
                 "age_seconds": age.map(|a| a.as_secs()),
                 "every_seconds": system.backup_every.map(|e| e.as_secs()),
                 "failures_in_a_row": failures,
-                "attention": backup_late(age, system.backup_every) || failures > 0,
+                "attention": backup_late(age, system.backup_every)
+                    || failures > 0
+                    || rehearsal_failed,
+                // The newest backup's rehearsal, as its record says it: result, when, how long,
+                // and the sentence (ledger #4837); null when it was never rehearsed.
+                "rehearsal": rehearsal,
                 // The newest archive past what a piped restore carries, and how to restore it
                 // by name (ledger #4832); null when the pipe carries it.
                 "pipe": status.as_ref().map_or(Value::Null, |s| s["pipe"].clone()),

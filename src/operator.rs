@@ -640,6 +640,35 @@ fn lane_sentence(lane: u64) -> String {
     }
 }
 
+/// The newest backup's rehearsal in words (ledger #4837): a backup never rehearsed says so
+/// plainly and is not a failure; one that was says what happened and when.
+fn rehearsal_words(rehearsal: &Value, now_ms: u64) -> String {
+    let ago = |at: u64| humanize(Duration::from_millis(now_ms.saturating_sub(at)));
+    let took = humanize(Duration::from_millis(
+        rehearsal["took_ms"].as_u64().unwrap_or(0),
+    ));
+    let at = rehearsal["at_ms"].as_u64().unwrap_or(0);
+    match rehearsal["result"].as_str() {
+        Some(crate::backup::rehearse::PASSED) => format!(
+            "Restored and verified {} ago, in {took}; the copy was removed",
+            ago(at)
+        ),
+        Some(crate::backup::rehearse::FAILED) => {
+            format!("Failed {} ago: the newest backup did not restore", ago(at))
+        }
+        Some(crate::backup::rehearse::NOT_RUN) => format!(
+            "Not run {} ago: {}",
+            ago(at),
+            rehearsal["sentence"]
+                .as_str()
+                .and_then(|s| s.split(" because ").nth(1))
+                .and_then(|s| s.split(". ").next())
+                .unwrap_or("see the backup status")
+        ),
+        _ => "Never rehearsed: no restore of the newest backup has been tried".to_string(),
+    }
+}
+
 fn store_html(store: &Value, now_ms: u64) -> String {
     let backup = &store["backup"];
     let attention = backup["attention"].as_bool().unwrap_or(true);
@@ -653,10 +682,18 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         None => "a backup exists.".to_string(),
     };
     let failures = backup["failures_in_a_row"].as_u64().unwrap_or(0);
+    let rehearsal = &backup["rehearsal"];
+    let rehearsal_failed = rehearsal["result"] == crate::backup::rehearse::FAILED;
     let wrong = if taken.is_none() {
         "there is no backup to restore. Take one over the owner's socket with Source \
          urn:iki:gonk:backup, and check gonk.backup.every."
             .to_string()
+    } else if rehearsal_failed {
+        format!(
+            "the newest backup's rehearsal failed: a restore of it was tried and did not \
+             verify. {}",
+            rehearsal["sentence"].as_str().unwrap_or_default()
+        )
     } else if failures > 0 {
         format!(
             "the last {failures} scheduled backup(s) failed. Read urn:iki:gonk:backup:status over \
@@ -700,6 +737,7 @@ fn store_html(store: &Value, now_ms: u64) -> String {
         ),
         ("Last backup", backup_at),
         ("Schedule", schedule),
+        ("Rehearsal", rehearsal_words(rehearsal, now_ms)),
     ];
     for (key, label) in [
         ("max_overdue", "Evaluation slot cap"),
@@ -1242,6 +1280,93 @@ impl Endpoint for Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The System tab's backup lines say the newest backup's rehearsal in words (ledger #4837):
+    /// a failed one needs attention and says what to do; one never rehearsed says so plainly
+    /// and is not a failure.
+    #[test]
+    fn the_backup_lines_say_the_rehearsal_in_words() {
+        let hour = 3_600_000_u64;
+        let now = 100 * hour;
+        let store = |rehearsal: Value, attention: bool| {
+            json!({
+                "quads": 2,
+                "size_bytes": 10,
+                "backup": {
+                    "taken_at_ms": now - 2 * hour,
+                    "every_seconds": 86_400,
+                    "failures_in_a_row": 0,
+                    "attention": attention,
+                    "rehearsal": rehearsal,
+                },
+            })
+        };
+        let never = store_html(&store(Value::Null, false), now);
+        assert!(never.contains("<strong>OK:</strong>"), "{never}");
+        assert!(
+            never.contains(
+                "<dt>Rehearsal</dt><dd>Never rehearsed: no restore of the newest backup has been \
+                 tried</dd>"
+            ),
+            "{never}"
+        );
+        let passed = store_html(
+            &store(
+                json!({"result": "passed", "at_ms": now - hour, "took_ms": 4_000,
+                       "sentence": "passed …"}),
+                false,
+            ),
+            now,
+        );
+        assert!(
+            passed.contains(
+                "<dt>Rehearsal</dt><dd>Restored and verified 1h0m ago, in 4s; the copy was \
+                 removed</dd>"
+            ),
+            "{passed}"
+        );
+        let failed = store_html(
+            &store(
+                json!({"result": "failed", "at_ms": now - hour, "took_ms": 4_000,
+                       "sentence": "FAILED 2026-12-16T13:00:00Z: gonk-store-x.nq.gz did not \
+                                    restore. Take a new backup now"}),
+                true,
+            ),
+            now,
+        );
+        assert!(
+            failed.contains(
+                "<strong>Needs attention:</strong> the newest backup&#39;s rehearsal failed: a \
+                 restore of it was tried and did not verify. FAILED 2026-12-16T13:00:00Z: \
+                 gonk-store-x.nq.gz did not restore. Take a new backup now</p>"
+            ),
+            "{failed}"
+        );
+        assert!(
+            failed.contains(
+                "<dt>Rehearsal</dt><dd>Failed 1h0m ago: the newest backup did not restore</dd>"
+            ),
+            "{failed}"
+        );
+        let not_run = store_html(
+            &store(
+                json!({"result": "not run", "at_ms": now - hour, "took_ms": 0,
+                       "sentence": "not run 2026-12-16T13:00:00Z: x was not rehearsed because \
+                                    the backup volume has 0 bytes free and rehearsing this \
+                                    archive needs about 300. The backup itself was kept"}),
+                false,
+            ),
+            now,
+        );
+        assert!(not_run.contains("<strong>OK:</strong>"), "{not_run}");
+        assert!(
+            not_run.contains(
+                "<dt>Rehearsal</dt><dd>Not run 1h0m ago: the backup volume has 0 bytes free and \
+                 rehearsing this archive needs about 300</dd>"
+            ),
+            "{not_run}"
+        );
+    }
 
     #[test]
     fn the_graphs_a_grant_cannot_read_are_one_count_in_words() {
