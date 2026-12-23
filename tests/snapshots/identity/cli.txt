@@ -1430,6 +1430,53 @@ files:
   }
 }
 
+$ ikigai-gonk passkey logout --all nobody
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
 $ ikigai-gonk passkey remove-grant nobody viewer
 exit 1
 stdout:
@@ -1808,6 +1855,53 @@ files:
   }
 }
 
+$ ikigai-gonk passkey remove-grant nobody --grant viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
 $ ikigai-gonk passkey attach nobody viewer
 exit 1
 stdout:
@@ -2144,6 +2238,53 @@ otherwise):
   gonk/grants.json          grant name -> capability scopes
   gonk/quic/                server identity (generated on first use) and clients/<name>/ bundles
 
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/grants.json 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "brian": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/grants.json.bak-<stamp>-grant-set 600
+{
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-2>": {
+    "grant": "brian",
+    "expires": <now+1800>
+  }
+}
+
+$ ikigai-gonk passkey attach nobody --person viewer
+exit 1
+stdout:
+stderr:
+ikigai-gonk: no passkey is labeled `nobody` — `ikigai-gonk passkey list` shows what there is
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600

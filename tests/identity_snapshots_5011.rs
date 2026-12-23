@@ -1260,9 +1260,13 @@ fn the_identity_commands_as_a_subprocess() {
         &["passkey", "invite"],
         &["passkey", "list"],
         &["passkey", "revoke", "nobody"],
+        // Each of these three once as the parser refuses it, once as the command does.
         &["passkey", "logout", "nobody"],
+        &["passkey", "logout", "--all", "nobody"],
         &["passkey", "remove-grant", "nobody", "viewer"],
+        &["passkey", "remove-grant", "nobody", "--grant", "viewer"],
         &["passkey", "attach", "nobody", "viewer"],
+        &["passkey", "attach", "nobody", "--person", "viewer"],
         &["passkey", "grant", "add", "nobody", "viewer"],
         &["passkey", "grant", "remove", "nobody", "viewer"],
         &["client", "list"],
