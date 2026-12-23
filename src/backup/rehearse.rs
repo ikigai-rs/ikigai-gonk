@@ -1814,6 +1814,69 @@ mod tests {
         }
     }
 
+    /// A real backup, through `urn:iki:gonk:backup`, holds the in-progress guard a rehearsal
+    /// waits on (ledger #4837's second review): `taking` is true while it runs and false once
+    /// it returns, on an error return too. The backup is held mid-way by a named pipe where a
+    /// script's head belongs: it reads the head, and the test writes it when it has looked.
+    #[cfg(unix)]
+    #[test]
+    fn a_backup_through_its_door_holds_the_in_progress_guard() {
+        use ikigai_core::{Iri, Kernel, Request, Verb};
+        for fails in [false, true] {
+            let host = host(true);
+            let dir = host.settings.dir.clone();
+            let probe = host.settings.scripts.as_deref().unwrap().join("probe");
+            std::fs::create_dir_all(&probe).unwrap();
+            let head = probe.join("head.json");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&head)
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo");
+            let (store, handle) = ikigai_store::DurableStore::in_memory_shared().unwrap();
+            handle.load_from_slice(RdfFormat::NQuads, NQUADS).unwrap();
+            let dataset = Dataset::new(&store, handle);
+            let hub = Arc::new(crate::compose_with(
+                store,
+                None,
+                Vec::new(),
+                Vec::new(),
+                Some(Backups {
+                    settings: Arc::clone(&host.settings),
+                    jobs: None,
+                    next: NextRun::default(),
+                    dataset,
+                }),
+                None,
+                None,
+            ));
+            assert!(!taking(&dir), "nothing is in progress before");
+            let issuing = std::thread::spawn({
+                let hub = Arc::clone(&hub);
+                move || {
+                    futures::executor::block_on(Kernel::issue(
+                        &hub,
+                        Request::new(Verb::Source, Iri::parse(BACKUP).unwrap()),
+                        &Capability::root(),
+                    ))
+                }
+            });
+            eventually("the backup holds the guard while it runs", || taking(&dir));
+            // The backup is blocked reading the head: still in progress.
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(taking(&dir), "still in progress");
+            // Bytes that are not UTF-8 fail the backup; JSON lets it finish.
+            let written: &[u8] = if fails { &[0xff, 0xfe, 0xfd] } else { b"{}" };
+            std::fs::write(&head, written).unwrap();
+            let answer = issuing.join().unwrap();
+            assert_eq!(answer.is_err(), fails, "{:?}", answer.map(|r| r.bytes));
+            assert!(
+                !taking(&dir),
+                "the guard is gone once it returns (fails: {fails})"
+            );
+        }
+    }
+
     /// The registry the server's start builds (`main` calls [`registry`] with the config's
     /// `BackupPolicy`): with `gonk.backup.rehearse` set, its timer rehearses what a tick wrote;
     /// without it, it rehearses nothing; with nothing scheduled there is no registry at all.
