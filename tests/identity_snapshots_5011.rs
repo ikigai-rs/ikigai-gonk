@@ -10,9 +10,11 @@
 //! - [`the_identity_commands_as_a_subprocess`]: `passkey`, `client` and `grant set`.
 //!
 //! The random bytes a `Passkeys` method draws are fixed ([`Passkeys::with_random`]); the wall
-//! clock is not. Every clock-derived value is replaced by a stable name, `<now+K>`, where K is
-//! the bound it was computed with: [`Normal::time`] asserts the relation (the value minus the
-//! test's start is K, within the test's run). Certificate fingerprints, the port and the CLI's
+//! clock is not. Every clock-derived value is replaced by a stable name, `<now+K>`: K is the
+//! whole minute at or below the value minus the test's start, which holds while the run lasts
+//! under a minute ([`Normal::apply`] asserts that). [`Normal::relations`] asserts what the names
+//! stand for: a session's `expires - issued` is its bound exactly, and an invite expires the
+//! minutes asked after its command started. Certificate fingerprints, the port and the CLI's
 //! random invite codes are replaced by names as well.
 //!
 //! To write the expected files after an INTENDED change: `GONK_SNAPSHOTS=update cargo test
@@ -102,19 +104,68 @@ fn fixed_random() -> Random {
 
 /// What turns a run's text into its stable form.
 struct Normal {
-    /// The wall clock when the test began, and the run may last this long.
+    /// The wall clock when the test began: read before any value the test names by it.
     start: u64,
+    /// How long the run may last, in seconds: a time `start + K + e` read `e` seconds into
+    /// the run is named `<now+K>` only while `e` is under a minute, so [`Normal::apply`]
+    /// fails the test once the run has lasted that long rather than name a time wrongly.
     slack: u64,
     /// Literal values replaced by names, longest first at use.
     names: Vec<(String, String)>,
+    /// The invites [`Normal::relations`] has checked: each is checked once, when it is new.
+    invites: std::collections::HashSet<String>,
 }
 
 impl Normal {
     fn new() -> Normal {
+        Normal::since(identity::now_seconds())
+    }
+
+    /// A run that began at `start`, read before anything the run seeds.
+    fn since(start: u64) -> Normal {
         Normal {
-            start: identity::now_seconds(),
-            slack: 120,
+            start,
+            slack: 60,
             names: Vec::new(),
+            invites: Default::default(),
+        }
+    }
+
+    /// Assert the relations the names `<now+K>` stand for, in the identity files under
+    /// `config`: every session issued in this run lasts exactly `session_bound`
+    /// (`expires - issued`), and every invite new since the last call expires the minutes it
+    /// was asked for (`minutes`) after its command started, which lies in `window`.
+    fn relations(&mut self, config: &Path, session_bound: u64, minutes: u64, window: (u64, u64)) {
+        let read = |name: &str| -> Option<serde_json::Value> {
+            let text = std::fs::read_to_string(config.join("gonk").join(name)).ok()?;
+            serde_json::from_str(&text).ok()
+        };
+        if let Some(doc) = read("sessions.json") {
+            for (key, session) in doc["sessions"].as_object().into_iter().flatten() {
+                let issued = session["issued"].as_u64().unwrap();
+                let expires = session["expires"].as_u64().unwrap();
+                if issued >= self.start {
+                    assert_eq!(
+                        expires - issued,
+                        session_bound,
+                        "session {key}: expires - issued is not the session's bound"
+                    );
+                }
+            }
+        }
+        if let Some(doc) = read("invites.json") {
+            for (key, invite) in doc.as_object().into_iter().flatten() {
+                let expires = invite["expires"].as_u64().unwrap();
+                if expires < self.start || !self.invites.insert(key.clone()) {
+                    continue;
+                }
+                let started = expires - minutes * 60;
+                assert!(
+                    window.0 <= started && started <= window.1,
+                    "invite {key}: expires {expires} is not {minutes} minutes after a start \
+                     in {window:?}"
+                );
+            }
         }
     }
 
@@ -134,13 +185,11 @@ impl Normal {
             return None;
         }
         let d = t as i64 - self.start as i64;
-        // The bound K is a whole number of minutes; the run adds at most `slack` seconds.
-        // The nearest whole minute: the run is far shorter than half of one.
-        let k = (d + 30).div_euclid(60) * 60;
-        assert!(
-            (d - k).abs() <= 30 && self.slack < 3600,
-            "{t} is not the run's start plus a whole bound: {d}"
-        );
+        // `d` is K plus the `e` seconds the run had lasted when the value was read, with K a
+        // whole number of minutes and `e` under `slack` (a minute, asserted in `apply`): K is
+        // the whole minute at or below `d`. The relations themselves are asserted by
+        // `Normal::relations`.
+        let k = d.div_euclid(60) * 60;
         Some(if k < 0 {
             format!("<now{k}>")
         } else {
@@ -149,6 +198,12 @@ impl Normal {
     }
 
     fn apply(&self, text: &str) -> String {
+        let lasted = identity::now_seconds() - self.start;
+        assert!(
+            lasted < self.slack,
+            "the run has lasted {lasted} s, past the {} s its time names hold for",
+            self.slack
+        );
         let mut text = text.to_string();
         let mut names = self.names.clone();
         names.sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
@@ -236,8 +291,9 @@ fn sessions_sorted(bytes: &[u8]) -> String {
 }
 
 /// The durations an answer counts down on the wall clock (`"seconds":43200`,
-/// `"writeSeconds":3540`) as the whole minute they started from, `<about 43200>`: the request
-/// may land a second after the session's clock read.
+/// `"writeSeconds":3540`) as the whole minute they started from, `<about 43200>`: the bound,
+/// less the seconds the run had lasted when the request landed, under a minute
+/// ([`Normal::apply`] asserts it), so the whole minute at or above.
 fn durations(text: &str) -> String {
     let mut out = text.to_string();
     for field in ["\"seconds\":", "\"writeSeconds\":"] {
@@ -248,8 +304,7 @@ fn durations(text: &str) -> String {
             done.push_str(&rest[..after]);
             let digits = rest[after..].bytes().take_while(u8::is_ascii_digit).count();
             let n: i64 = rest[after..after + digits].parse().unwrap_or(0);
-            let k = (n + 30).div_euclid(60) * 60;
-            assert!((n - k).abs() <= 30, "{field}{n} is not a whole bound");
+            let k = (n + 59).div_euclid(60) * 60;
             done.push_str(&format!("\"<about {k}>\""));
             rest = &rest[after + digits..];
         }
@@ -358,6 +413,8 @@ struct Server {
     config: PathBuf,
     layout: quic::Layout,
     passkeys: Arc<Passkeys>,
+    /// The longest a session lasts (`with_max_seconds`): a writer's sessions last exactly this.
+    max_seconds: u64,
     door: doors::HttpDoor,
     audit: Arc<Mutex<Vec<String>>>,
     _home: tempfile::TempDir,
@@ -436,6 +493,7 @@ impl Server {
             config,
             layout,
             passkeys,
+            max_seconds,
             door: kept,
             audit,
             _home: home,
@@ -524,7 +582,12 @@ struct Record<'a> {
 
 impl<'a> Record<'a> {
     fn new(server: &'a Server) -> Record<'a> {
-        let mut normal = Normal::new();
+        Record::since(server, identity::now_seconds())
+    }
+
+    /// A record of a run that began at `start`, before the server's files were seeded.
+    fn since(server: &'a Server, start: u64) -> Record<'a> {
+        let mut normal = Normal::since(start);
         normal.name(format!(":{}", server.addr.port()), ":<port>");
         normal.name(server.config.display().to_string(), "<config>");
         Record {
@@ -576,6 +639,10 @@ impl<'a> Record<'a> {
 
     /// The identity files and their modes now, and the access-log lines since the last step.
     fn files(&mut self) {
+        // Every invite these tests make in their run asks for 30 minutes.
+        let window = (self.normal.start, identity::now_seconds());
+        self.normal
+            .relations(&self.server.config, self.server.max_seconds, 30, window);
         self.out.push_str("files:\n");
         self.out.push_str(&tree(&self.server.config, &self.normal));
         let lines = self.server.audit.lock().unwrap().clone();
@@ -1104,7 +1171,7 @@ fn a_session_past_each_bound_and_a_revoked_passkeys() {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
     });
-    let mut r = Record::new(&server);
+    let mut r = Record::since(&server, seeded_at);
     r.files();
     for token in ["past-idle", "past-write", "past-end", "live"] {
         r.answer(
@@ -1287,7 +1354,15 @@ fn the_identity_commands_as_a_subprocess() {
     // an edit to gonk's usage text is not a change to its identity.
     let mut usage: Option<String> = None;
     for args in steps {
+        let started = identity::now_seconds();
         let (code, stdout, stderr) = homes.run(args);
+        // No command here signs in; `passkey invite` asks for its default, 30 minutes.
+        normal.relations(
+            &homes.root.join("cfg"),
+            identity::SESSION_SECONDS,
+            30,
+            (started, identity::now_seconds()),
+        );
         let stderr = match stderr.split_once(USAGE_STARTS) {
             Some((refusal, text)) => {
                 let text = format!("{}{text}", &USAGE_STARTS[2..]);
