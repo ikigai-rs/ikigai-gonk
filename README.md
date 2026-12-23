@@ -5344,21 +5344,33 @@ gonk.backup.rehearse = "every"          # every scheduled backup
 # gonk.backup.rehearse = "off"          # the default: nothing is rehearsed
 ```
 
-"Every 7th" and "once per" are counted over the archives still in the rotation, from the
-records they carry: the first new backup after the key is turned on is rehearsed, and then
-each 7th after the last one rehearsed, or the first one a period after it. A config without
-the key behaves as before. **Turning the key on never rehearses an archive taken before**,
-only the ones the schedule writes from then on.
+"Every 7th" and "once per" are counted in a small file of their own,
+`<backup dir>/.rehearsal-state.json` (mode 0600, written atomically), which pruning never
+removes: when the last rehearsal ran, its result, and how many scheduled backups were taken
+since. So the cadence holds however few archives the rotation keeps (with the defaults, keep 5
+and daily, `every 7` rehearses every 7th backup). The first scheduled backup after the key is
+turned on is rehearsed, then each 7th after the last one rehearsed, or the first one a period
+after it. **After a failed or not-run rehearsal, the next scheduled backup is rehearsed
+whatever the cadence says**, and so is the next one when the file is missing or unreadable.
+A config without the key behaves as before. **Turning the key on never rehearses an archive
+taken before**, only the ones the schedule writes from then on. A key set with no backup
+scheduled (`gonk.backup.every = "off"` or `--no-backup`) stops the start with a sentence
+saying so, since it could never act.
 
 What it does, in order: the archive's bytes against the SHA-256 its sidecar recorded; the
-restore's own expansion and per-graph count; a new store built under `<backup dir>/.rehearsal`
-through the restore's own staging, load and verification; those counts against the ones the
-sidecar recorded when the backup was taken; and the scripts archive through the scripts
-restore's verifier. A chunked snapshot goes through `urn:iki:gonk:restore:chunks`'s own restore
+restore's own input check; the gzip decompressed directly (bounded as the restore bounds it,
+not through `urn:compress:gzip`) and its quads counted per graph; a new store built under
+`<backup dir>/.rehearsal` through the restore's own staging, load and verification; those
+counts against the ones the sidecar recorded when the backup was taken; and the scripts
+archive through the scripts restore's verifier. A chunked snapshot goes through `urn:iki:gonk:restore:chunks`'s own restore
 (every piece digest and count), and its scripts archive the same way.
 
 - **Only in the scheduled job, never from a request.** It runs in the backup timer's thread,
-  after the tick that took the backup. No resource starts one. It never touches the live store,
+  after the tick that took the backup. No resource starts one. A backup taken by hand is never
+  rehearsed. When a backup outlives the job's 60-second deadline (the job's call returns while
+  the backup goes on in its own thread), the rehearsal waits for it and rehearses the archive
+  when it publishes. A panic inside a rehearsal is recorded as a failure, and the schedule goes
+  on. Each outcome is one line on stderr, and so is a record that could not be written. It never touches the live store,
   refuses a directory that is not its own and new (a symbolic link at `.rehearsal`, or a backup
   directory inside the live store or scripts directory, is recorded as not run), and removes
   the directory whether it passes or fails. A directory left by a crash is removed at the next
@@ -5373,22 +5385,31 @@ restore's verifier. A chunked snapshot goes through `urn:iki:gonk:restore:chunks
   recorded as **not run** with the reason, and the backup stands: the job's answer is the
   backup's.
 
-**What it costs**, measured (`cargo test --lib a_rehearsal_measures_its_cost -- --ignored
---nocapture`, `REHEARSAL_QUADS=<n>`). Measured 2026-12-16 on the worker machine (Linux, a debug build, so the
-times are an upper bound):
+**What it costs**, measured on 2026-12-22 with a release build, three runs per size, the median
+shown. Machine: an 11th Gen Intel Core i7-11800H (8 cores, 16 threads, 2.3 GHz), 62 GB of
+memory, a Samsung 980 PRO 1 TB NVMe SSD (ext4 on LVM), Linux. The command, from the test's own
+doc comment:
 
-| Quads | N-Quads | Archive | Time | Disk while it runs | Peak memory of the test process |
+```sh
+REHEARSAL_QUADS=300000 REHEARSAL_RUNS=3 cargo test --release --lib \
+  a_rehearsal_measures_its_cost -- --ignored --nocapture
+```
+
+| Quads | N-Quads | Archive | Time (median; runs) | Disk while it runs | The rehearsal's own peak memory (median; runs) |
 |---|---|---|---|---|---|
-| 30,000 | 2.3 MB | 0.18 MB | 3.9 s | 32.9 MB (14.3 × the N-Quads) | 146 MB |
-| 300,000 | 23.6 MB | 1.8 MB | 42.2 s | 327 MB (13.9 × the N-Quads) | 952 MB |
+| 30,000 | 2.3 MB | 0.18 MB | 1.37 s (1.37, 1.37, 1.39) | 32.9 MB (14.3 × the N-Quads) | 79 MB (79, 83, 19) |
+| 300,000 | 23.6 MB | 1.8 MB | 13.1 s (13.1, 12.9, 13.2) | 327 MB (13.9 × the N-Quads) | 483 MB (710, 386, 483) |
 
-Disk is the restored store, oxigraph's indexes on RocksDB before compaction: about 14 times the
-N-Quads bytes (the sidecar's `nquads_bytes`), and it is all removed when the rehearsal ends. The
-memory figure is the whole test process, which also holds the source dataset in memory and its
-generated text, so a rehearsal alone holds less. A rehearsal holds the archive, its expanded
-N-Quads and the loader's batch, as a restore by name does. For a store of the live dataset's
-2026-10 size (361,607 quads, about 80 MB of N-Quads), expect about 1.1 GB of free disk for the
-duration and time of the order of the 300,000-quad row.
+Memory is the rehearsal's own: the test resets the process's peak resident set
+(`/proc/self/clear_refs`) just before each run and reports the peak less the resident set at
+that moment, so the source dataset the test holds is not counted. The first run is the
+highest; later runs reuse memory the allocator kept from the one before, so plan on the first
+run's figure (about 30 times the N-Quads bytes at 300,000 quads). Disk is the restored store,
+oxigraph's indexes on RocksDB before compaction, about 14 times the N-Quads bytes (the
+sidecar's `nquads_bytes`), all removed when the rehearsal ends. A rehearsal holds the archive,
+its decompressed N-Quads and the loader's batch, as a restore by name does. For a store of the
+live dataset's 2026-10 size (361,607 quads, about 80 MB of N-Quads), expect about 1.1 GB of
+free disk for the duration, and time and memory a little above the 300,000-quad row's.
 
 **What the status says.** `urn:iki:gonk:backup:status` says it for the newest archive, and for
 each archive in the rotation:
@@ -5399,17 +5420,29 @@ each archive in the rotation:
           60  gonk-store-2026-12-16T120000Z.nq.gz — rehearsal passed 2026-12-16T13:00:00Z
 ```
 
-A failed rehearsal reads `⚠ rehearsal    FAILED <when>: <archive> did not restore. <what
-failed>. Do not count on this archive: take a new backup now (Source urn:iki:gonk:backup over
-the owner's socket) and read urn:iki:gonk:backup:status to see that its rehearsal passes`. One
-not run says why and that the backup was kept. An archive never rehearsed (the key off, the
-cadence skipped it, or a sidecar from an older release) says `never rehearsed`, and is not a
-failure. The JSON face carries the record: the sidecar's new `rehearsal` key under `newest`
-(`result` `passed`, `failed` or `not run`, `at`, `at_ms`, `took_ms`, `sentence`), and
-`rehearsal` on each `rotation` entry (null when never rehearsed). A chunked snapshot's record
-is `rehearsal.json` beside its manifest, which is never rewritten. The System tab's backup lines
-show a **Rehearsal** row in words, and a newest backup whose rehearsal failed needs attention
-(`urn:iki:gonk:system:store`, `backup.rehearsal`).
+A failed rehearsal reads `⚠ rehearsal    FAILED <when>: <archive> did not restore: <what
+kind of failure>. <the detail>. Do not count on this archive. The next scheduled backup is
+rehearsed whatever the cadence says, and the System tab shows this failure until a rehearsal
+passes. A backup taken by hand is never rehearsed: to check one sooner, take it (Source
+urn:iki:gonk:backup) and restore it by name (urn:iki:gonk:restore) into a directory of your
+own`. Until a later rehearsal passes, the status also says `⚠ rehearsal failing until one
+passes: <that sentence>`, even once the failed archive is pruned (JSON: `rehearsal_failing`,
+with its `archive` and `record`). One not run says why and that the backup was kept. An archive
+never rehearsed (the key off, the cadence skipped it, taken by hand, or a sidecar from an older
+release) says `never rehearsed`, and is not a failure. The JSON face carries the record: the
+sidecar's new `rehearsal` key under `newest` (`result` `passed`, `failed` or `not run`;
+`class`, unless it passed; `at`, `at_ms`, `took_ms`, `sentence`), and `rehearsal` on each
+`rotation` entry (null when never rehearsed). A chunked snapshot's record is `rehearsal.json`
+beside its manifest, which is never rewritten.
+
+The System tab's backup lines show a **Rehearsal** row in words, and **Needs attention** from
+a failed rehearsal until a later rehearsal passes: a newer backup taken by hand, one the
+cadence skipped, or a not-run rehearsal does not clear it. `urn:iki:gonk:system:store`
+(`backup.rehearsal` for the newest archive, `backup.rehearsal_failing` for an unpassed failure)
+carries only the result, the times and the kind of failure in words (`cause`, for example "the
+restored dataset did not match the archive"), never the sentence: a failure's detail can name a
+graph the reader of that page may not read, and the backup host's paths. The detail is in
+`urn:iki:gonk:backup:status`, over the owner's socket.
 
 ### A merge is not a restore
 

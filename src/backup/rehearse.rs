@@ -1945,7 +1945,7 @@ mod tests {
                 .unwrap()
                 .lines()
                 .find_map(|line| line.strip_prefix(key))
-                .and_then(|rest| rest.split_whitespace().nth(1))
+                .and_then(|rest| rest.split_whitespace().next())
                 .and_then(|n| n.parse().ok())
                 .unwrap()
         };
