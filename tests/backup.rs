@@ -1250,7 +1250,13 @@ fn a_restart_does_not_postpone_the_next_backup_and_the_status_says_when_it_is_du
         store_path: PathBuf::from("/nonexistent/live/store"),
         scripts: None,
     });
-    let (jobs, first) = backup::registry(&settings, day, &next);
+    let policy = ikigai_gonk::config::BackupPolicy {
+        dir: settings.dir.clone(),
+        keep: settings.keep,
+        every: Some(day),
+        rehearse: None,
+    };
+    let (jobs, first) = backup::registry(&settings, &policy, &next).expect("scheduled");
     assert_eq!(
         first,
         std::time::Duration::from_millis(13 * HOUR),

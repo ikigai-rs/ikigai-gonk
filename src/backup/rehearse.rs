@@ -1736,6 +1736,50 @@ mod tests {
         }
     }
 
+    /// The registry the server's start builds (`main` calls [`registry`] with the config's
+    /// `BackupPolicy`): with `gonk.backup.rehearse` set, its timer rehearses what a tick wrote;
+    /// without it, it rehearses nothing; with nothing scheduled there is no registry at all.
+    #[test]
+    fn the_registry_main_builds_rehearses_at_the_configs_cadence() {
+        use ikigai_time::TimerBackend;
+        let policy =
+            |every: Option<Duration>, rehearse: Option<Cadence>| crate::config::BackupPolicy {
+                dir: PathBuf::from("/unused"),
+                keep: 5,
+                every,
+                rehearse,
+            };
+        let day = Some(Duration::from_secs(86_400));
+        let host = host(false);
+        let next = NextRun::with_clock(Arc::new(ikigai_core::FixedClock::at(REHEARSED)));
+        assert!(registry(&host.settings, &policy(None, None), &next).is_none());
+        assert!(registry(&host.settings, &policy(day, Some(Cadence::Every)), &next).is_some());
+        let (off, _) = timer_for(&host.settings, &policy(day, None), &next).unwrap();
+        assert!(off.rehearsal.is_none(), "the key off rehearses nothing");
+        let (timer, first) =
+            timer_for(&host.settings, &policy(day, Some(Cadence::Every)), &next).unwrap();
+        assert!(first >= Duration::from_secs(60));
+        // Its first tick brought forward; the timer is the one the registry runs.
+        let timer = BackupTimer {
+            first: Duration::from_millis(10),
+            ..timer
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let written = Arc::clone(&host.settings);
+        let handle = timer.start(
+            Duration::from_secs(3_600),
+            false,
+            Arc::new(move || {
+                let _ = tx.send(take_single(&written, TAKEN));
+            }),
+        );
+        let name = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        eventually("the registry's timer rehearsed its tick", || {
+            sidecar_record(&sidecar(&host.settings, &name)).is_some()
+        });
+        handle.cancel();
+    }
+
     /// Waits (bounded) until `done` holds.
     fn eventually(what: &str, done: impl Fn() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);

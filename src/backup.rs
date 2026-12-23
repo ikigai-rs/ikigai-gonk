@@ -1028,30 +1028,39 @@ impl ikigai_time::TimerBackend for BackupTimer {
 /// The registry's ceiling is [`JOB_SCOPES`] and so is the job's own capability ([`start`]), so
 /// the clamp each tick takes (ikigai-time 0.4.0, ledger #79) is exactly `JOB_SCOPES`. `next`
 /// carries the clock everything here reads, so a test passes a fixed one.
-pub fn registry(settings: &Settings, every: Duration, next: &NextRun) -> (JobRegistry, Duration) {
-    registry_rehearsing(settings, every, next, None)
+///
+/// It reads the schedule and the rehearsal from the config's own `policy`, so the server's
+/// start cannot build a backup schedule that leaves `gonk.backup.rehearse` out (ledger #4837).
+/// `None` when nothing is scheduled (`gonk.backup.every = "off"` or `--no-backup`).
+pub fn registry(
+    settings: &Settings,
+    policy: &crate::config::BackupPolicy,
+    next: &NextRun,
+) -> Option<(JobRegistry, Duration)> {
+    let (timer, first) = timer_for(settings, policy, next)?;
+    let jobs = JobRegistry::new(Arc::new(timer), Arc::clone(&next.clock))
+        .with_capability(Capability::scoped(JOB_SCOPES));
+    Some((jobs, first))
 }
 
-/// [`registry`], with each scheduled backup rehearsed at `rehearse`'s cadence ([`rehearse`],
-/// ledger #4837); `None` rehearses nothing, exactly as [`registry`].
-pub fn registry_rehearsing(
+/// [`registry`]'s timer: every `policy.every`, phased to the rotation, rehearsing at
+/// `policy.rehearse`'s cadence ([`rehearse`]) when it is set.
+fn timer_for(
     settings: &Settings,
-    every: Duration,
+    policy: &crate::config::BackupPolicy,
     next: &NextRun,
-    rehearse: Option<rehearse::Cadence>,
-) -> (JobRegistry, Duration) {
+) -> Option<(BackupTimer, Duration)> {
+    let every = policy.every?;
     let first = first_delay(next.now_ms(), newest_taken_at_ms(&settings.dir), every);
     let mut timer = BackupTimer::new(first, next.clone());
-    if let Some(cadence) = rehearse {
+    if let Some(cadence) = policy.rehearse {
         timer = timer.with_rehearsal(rehearse::Rehearsal::new(
             Arc::new(settings.clone()),
             cadence,
             next.clock(),
         ));
     }
-    let jobs = JobRegistry::new(Arc::new(timer), Arc::clone(&next.clock))
-        .with_capability(Capability::scoped(JOB_SCOPES));
-    (jobs, first)
+    Some((timer, first))
 }
 
 /// Install `resolver` in a [`registry`] and schedule the backup on it, every `every`, under

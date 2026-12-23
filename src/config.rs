@@ -3336,7 +3336,20 @@ fn backup_policy(flags: &Flags, text: &str, homes: &Homes) -> Result<BackupPolic
     };
     let rehearse = match value_for(text, crate::backup::rehearse::KEY) {
         None => None,
-        Some(spelled) => crate::backup::rehearse::Cadence::parse(&spelled)?,
+        Some(spelled) => {
+            let cadence = crate::backup::rehearse::Cadence::parse(&spelled)?;
+            // Only a scheduled backup is rehearsed: a key that would never act is refused,
+            // rather than read as a promise.
+            if cadence.is_some() && every.is_none() {
+                return Err(format!(
+                    "{}: `{spelled}` rehearses scheduled backups, and no backup is scheduled \
+                     (gonk.backup.every = \"off\" or --no-backup). Schedule backups, or remove \
+                     the key (or set it to \"off\")",
+                    crate::backup::rehearse::KEY
+                ));
+            }
+            cadence
+        }
     };
     Ok(BackupPolicy {
         dir,
@@ -4231,6 +4244,67 @@ mod tests {
         let zero = settings(&Flags::default(), "gonk.backup.keep = \"0\"\n", &homes())
             .expect_err("a rotation that keeps nothing");
         assert!(zero.contains("delete the backup it just took"), "{zero}");
+    }
+
+    /// `gonk.backup.rehearse` through `backup_policy` (ledger #4837): absent is off, each
+    /// spelling reads, a bad one and a key with no backup scheduled stop the start.
+    #[test]
+    fn the_rehearsal_key_reads_each_spelling_and_refuses_what_cannot_act() {
+        use crate::backup::rehearse::Cadence;
+        let read = |flags: &Flags, text: &str| backup_policy(flags, text, &homes());
+        let plain = Flags::default();
+        assert_eq!(read(&plain, "").unwrap().rehearse, None);
+        for (spelled, cadence) in [
+            ("off", None),
+            ("every", Some(Cadence::Every)),
+            ("Every 1", Some(Cadence::Every)),
+            ("every 7", Some(Cadence::EveryNth(7))),
+            (
+                "once per 7d",
+                Some(Cadence::OncePer(Duration::from_secs(7 * 86_400))),
+            ),
+            (
+                "once per 12h",
+                Some(Cadence::OncePer(Duration::from_secs(12 * 3_600))),
+            ),
+        ] {
+            let text = format!("gonk.backup.rehearse = \"{spelled}\"\n");
+            assert_eq!(read(&plain, &text).unwrap().rehearse, cadence, "{spelled}");
+        }
+        let bad = read(&plain, "gonk.backup.rehearse = \"weekly\"\n").unwrap_err();
+        assert_eq!(
+            bad,
+            "gonk.backup.rehearse: `weekly` is not a rehearsal cadence. Say `off` (the default), \
+             `every` (every scheduled backup), `every 7` (every 7th) or `once per 7d` (at most \
+             once a week, a duration like `24h` or `7d`)"
+        );
+        let refusal = "gonk.backup.rehearse: `every` rehearses scheduled backups, and no backup \
+                       is scheduled (gonk.backup.every = \"off\" or --no-backup). Schedule \
+                       backups, or remove the key (or set it to \"off\")";
+        assert_eq!(
+            read(
+                &plain,
+                "gonk.backup.every = \"off\"\ngonk.backup.rehearse = \"every\"\n"
+            )
+            .unwrap_err(),
+            refusal
+        );
+        let mut no_backup = Flags::default();
+        no_backup.no_backup = true;
+        assert_eq!(
+            read(&no_backup, "gonk.backup.rehearse = \"every\"\n").unwrap_err(),
+            refusal
+        );
+        // "off" with nothing scheduled is fine: it asks for nothing.
+        assert_eq!(
+            read(&no_backup, "gonk.backup.rehearse = \"off\"\n")
+                .unwrap()
+                .rehearse,
+            None
+        );
+        // Through the whole config, as the start reads it.
+        let whole = settings(&plain, "gonk.backup.rehearse = \"every 3\"\n", &homes()).unwrap();
+        assert_eq!(whole.backup.rehearse, Some(Cadence::EveryNth(3)));
     }
 
     #[test]

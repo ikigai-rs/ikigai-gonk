@@ -647,18 +647,11 @@ fn serve(flags: &config::Flags) -> ! {
                 .display()
         );
     }
-    let (jobs, first_backup) = match settings.backup.every {
-        Some(every) => {
-            let (jobs, first) = backup::registry_rehearsing(
-                &backup_settings,
-                every,
-                &backup_next,
-                settings.backup.rehearse,
-            );
-            (Some(jobs), Some(first))
-        }
-        None => (None, None),
-    };
+    let (jobs, first_backup) =
+        match backup::registry(&backup_settings, &settings.backup, &backup_next) {
+            Some((jobs, first)) => (Some(jobs), Some(first)),
+            None => (None, None),
+        };
     // The review queue, when one is configured. `prepare` creates the tree 0700 up front for
     // the reason `ikigai-intray`'s own watcher does: a directory that appears later races
     // whatever writes into it, and `review request` writes with no server running.
