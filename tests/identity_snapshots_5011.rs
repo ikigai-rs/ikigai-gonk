@@ -1236,6 +1236,9 @@ fn name_cli_values(text: &str, normal: &mut Normal) {
     }
 }
 
+/// Where the usage text begins in a parser refusal's stderr, after its first line.
+const USAGE_STARTS: &str = "\n\nikigai-gonk — a standalone ikigai work-ledger server\n";
+
 #[test]
 fn the_identity_commands_as_a_subprocess() {
     let homes = Homes::new();
@@ -1280,8 +1283,23 @@ fn the_identity_commands_as_a_subprocess() {
         &["client", "list"],
     ];
     let mut out = String::new();
+    // The usage text a parser refusal prints after its first line, recorded once at the end:
+    // an edit to gonk's usage text is not a change to its identity.
+    let mut usage: Option<String> = None;
     for args in steps {
         let (code, stdout, stderr) = homes.run(args);
+        let stderr = match stderr.split_once(USAGE_STARTS) {
+            Some((refusal, text)) => {
+                let text = format!("{}{text}", &USAGE_STARTS[2..]);
+                let seen = usage.get_or_insert_with(|| text.clone());
+                assert_eq!(
+                    *seen, text,
+                    "every parser refusal prints the same usage text"
+                );
+                format!("{refusal}\n<the usage text, recorded once at the end>\n")
+            }
+            None => stderr,
+        };
         name_cli_values(&stdout, &mut normal);
         name_cli_values(&stderr, &mut normal);
         let files = tree(&homes.root.join("cfg"), &normal);
@@ -1297,5 +1315,7 @@ fn the_identity_commands_as_a_subprocess() {
         out.push_str(&tree(&homes.root.join("cfg"), &normal));
         out.push('\n');
     }
+    out.push_str("### the usage text\n");
+    out.push_str(&normal.apply(&usage.expect("a parser refusal prints the usage text")));
     assert_snapshot("cli.txt", &out);
 }
