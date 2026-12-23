@@ -183,12 +183,10 @@ pub enum Class {
     Place,
     /// Not run: the disk filled during the rehearsal.
     Filled,
-    /// Not run: the scheduled backup published after the rehearsal stopped waiting for it.
-    Late,
 }
 
 impl Class {
-    const ALL: [Class; 12] = [
+    const ALL: [Class; 11] = [
         Class::Changed,
         Class::Unreadable,
         Class::Counts,
@@ -200,7 +198,6 @@ impl Class {
         Class::Free,
         Class::Place,
         Class::Filled,
-        Class::Late,
     ];
 
     /// The record's `class` field.
@@ -217,7 +214,6 @@ impl Class {
             Class::Free => "free space unknown",
             Class::Place => "directory",
             Class::Filled => "disk filled",
-            Class::Late => "late",
         }
     }
 
@@ -235,7 +231,6 @@ impl Class {
             Class::Free => "the free space on the backup volume could not be read",
             Class::Place => "the rehearsal's own directory could not be made",
             Class::Filled => "the disk filled during the rehearsal",
-            Class::Late => "the backup was published after the rehearsal stopped waiting for it",
         }
     }
 
@@ -576,6 +571,27 @@ impl Rehearsal {
         }
     }
 
+    /// After a scheduled tick returns: first wait for a backup this process is still taking
+    /// into the rotation (the job's call returns at its deadline while the backup goes on in its
+    /// own thread), then [`Rehearsal::after_backup`]. The wait ends early, rehearsing nothing,
+    /// when `cancelled` is set (the schedule was stopped). Only when the tick published nothing
+    /// yet: a tick whose archive is there already is rehearsed at once.
+    pub fn after_tick(
+        &self,
+        before: Option<String>,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Option<Record> {
+        if self.newest_name() == before {
+            while super::taking(&self.settings.dir) {
+                if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        self.after_backup(before)
+    }
+
     /// After a scheduled tick: rehearse the archive it wrote, if it wrote one (its newest name is
     /// not `before`), the archive has no record yet, and the cadence calls for it. Returns the
     /// record written, or `None` when nothing was rehearsed.
@@ -596,7 +612,20 @@ impl Rehearsal {
             write_state(dir, &state);
             return None;
         }
-        let outcome = self.run(&newest);
+        // Contained: a panic in the parser or the store on a corrupt archive is this
+        // rehearsal's failure, recorded, and never the end of the backup schedule.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(&newest)))
+            .unwrap_or_else(|panic| {
+                let said = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "no message".to_string());
+                Outcome::Failed(Failure::new(
+                    Class::Internal,
+                    format!("the rehearsal panicked ({})", one_line(&said)),
+                ))
+            });
         let finished = self.clock.now().0;
         let record = self.record(&newest, outcome, started, finished);
         self.write(&newest, &record);
@@ -1705,6 +1734,98 @@ mod tests {
             no_rehearsal_dir(&settings);
             handle.cancel();
         }
+    }
+
+    /// Waits (bounded) until `done` holds.
+    fn eventually(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ledger #4837, first review: the job's call returns at its 60-second deadline while the
+    /// backup goes on in its own thread. A tick that returns before its archive is written still
+    /// has that archive rehearsed when it publishes.
+    #[test]
+    fn a_tick_that_returns_before_its_archive_is_written_is_rehearsed_when_it_publishes() {
+        use ikigai_time::TimerBackend;
+        let host = host(false);
+        let settings = Arc::clone(&host.settings);
+        let next = NextRun::with_clock(Arc::new(ikigai_core::FixedClock::at(REHEARSED)));
+        let timer = BackupTimer::new(Duration::from_millis(10), next).with_rehearsal(rehearsal(
+            &settings,
+            Cadence::Every,
+            REHEARSED,
+        ));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let written = Arc::clone(&settings);
+        let handle = timer.start(
+            Duration::from_secs(3_600),
+            false,
+            Arc::new(move || {
+                // As `TakeBackup::take` does: in progress from the start, and still going when
+                // the job's call gives up on it.
+                let taking = Taking::begin(&written.dir);
+                let (written, tx) = (Arc::clone(&written), tx.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let name = take_single(&written, TAKEN);
+                    drop(taking);
+                    let _ = tx.send(name);
+                });
+            }),
+        );
+        let name = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        eventually("the late archive was rehearsed", || {
+            sidecar_record(&sidecar(&settings, &name)).is_some()
+        });
+        let record = sidecar_record(&sidecar(&settings, &name)).unwrap();
+        assert_eq!(record.result, PASSED, "{}", record.sentence);
+        no_rehearsal_dir(&settings);
+        handle.cancel();
+    }
+
+    /// A panic inside a rehearsal is recorded as a failure with a sentence, and the backup
+    /// schedule goes on: the next tick still fires and is rehearsed.
+    #[test]
+    fn a_panic_in_a_rehearsal_is_a_recorded_failure_and_the_schedule_goes_on() {
+        use ikigai_time::TimerBackend;
+        let host = host(false);
+        let settings = Arc::clone(&host.settings);
+        let next = NextRun::with_clock(Arc::new(ikigai_core::FixedClock::at(REHEARSED)));
+        // The panic is injected where the rehearsal starts: reading the volume's free space.
+        let timer = BackupTimer::new(Duration::from_millis(10), next).with_rehearsal(
+            rehearsal(&settings, Cadence::Every, REHEARSED)
+                .with_free_space(Arc::new(|_: &Path| panic!("injected for the test"))),
+        );
+        let ticks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (written, counted) = (Arc::clone(&settings), Arc::clone(&ticks));
+        let handle = timer.start(
+            Duration::from_millis(200),
+            true,
+            Arc::new(move || {
+                let tick = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = tx.send(take_single(&written, TAKEN + tick * 86_400_000));
+            }),
+        );
+        let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        handle.cancel();
+        assert_ne!(first, second, "the schedule went on after the panic");
+        let record = sidecar_record(&sidecar(&settings, &first)).expect("the panic is recorded");
+        assert_eq!(record.result, FAILED);
+        assert_eq!(record.class.as_deref(), Some("internal"));
+        assert_eq!(
+            record.sentence,
+            format!(
+                "FAILED 2026-12-16T13:00:00Z: {first} did not restore: the rehearsal stopped on \
+                 an internal error. The rehearsal panicked (injected for the test). {ADVICE}"
+            )
+        );
+        no_rehearsal_dir(&settings);
     }
 
     /// The cost a README states, measured: `cargo test --release --lib

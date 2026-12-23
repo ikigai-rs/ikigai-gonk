@@ -994,7 +994,17 @@ impl ikigai_time::TimerBackend for BackupTimer {
                 let mut spent = Duration::ZERO;
                 if let Some(rehearsal) = &rehearsal {
                     let rehearsing = Instant::now();
-                    rehearsal.after_backup(before.flatten());
+                    // A panic anywhere in it ends the rehearsal, never the schedule (`after_tick`
+                    // records one inside the restore as failed; this catches the rest).
+                    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        rehearsal.after_tick(before.flatten(), &flag)
+                    }));
+                    if ran.is_err() {
+                        eprintln!(
+                            "ikigai-gonk: backup rehearsal: it stopped on an internal error; the \
+                             backup schedule goes on"
+                        );
+                    }
                     spent = rehearsing.elapsed();
                 }
                 if !recurring {
@@ -1090,6 +1100,43 @@ struct TakeBackup {
     backups: Backups,
 }
 
+/// Backups this process is taking, per rotation directory (ledger #4837). The scheduled job's
+/// call returns at its 60-second deadline while the backup goes on in the job's own thread; a
+/// rehearsal waits on this for the archive to publish, rather than finding no new archive and
+/// leaving the one that publishes later never rehearsed.
+static TAKING: std::sync::Mutex<BTreeMap<PathBuf, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// One backup in progress in a rotation directory, until dropped (on success, error or unwind).
+pub(crate) struct Taking(PathBuf);
+
+impl Taking {
+    pub(crate) fn begin(dir: &Path) -> Taking {
+        let mut taking = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+        *taking.entry(dir.to_path_buf()).or_default() += 1;
+        Taking(dir.to_path_buf())
+    }
+}
+
+impl Drop for Taking {
+    fn drop(&mut self) {
+        let mut taking = TAKING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = taking.get_mut(&self.0) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                taking.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Whether this process is taking a backup into `dir` now.
+pub(crate) fn taking(dir: &Path) -> bool {
+    TAKING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(dir)
+}
+
 #[async_trait]
 impl Endpoint for TakeBackup {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
@@ -1136,6 +1183,8 @@ impl Endpoint for TakeBackup {
 impl TakeBackup {
     async fn take(&self, inv: &Invocation<'_>) -> Result<String> {
         let settings = &self.backups.settings;
+        // Until this returns, a rehearsal waits for what it publishes (`taking`).
+        let _taking = Taking::begin(&settings.dir);
         // The scripts FIRST: a directory that cannot be read fails the backup before anything
         // is written, rather than leaving a store archive whose sidecar says nothing of them.
         let scripts = match &settings.scripts {
