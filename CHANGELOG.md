@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Deleting an item from the command line works again (ikigai-ledger 0.28.1, ledger #5212). The release `ledger-v0.28.0` refused every `delete urn:iki:ledger:item:{id}` sent by the `ikigai` command line, with a sentence about an undeclared argument `content`, because the command line sends that argument empty. An empty one is accepted now. A delete that carries text, or any other argument it does not declare, is still refused.
+  - **Upgrade:** nothing persisted changes. If you run `ledger-v0.28.0`, replace the binary and restart; a delete it refused changed nothing, so send it again.
+
 - Guarded writes: moved to ikigai-ledger 0.28.0 (ledger #5187). Editing, closing, reopening or deleting an item takes `if_digest=`, on every door. Read `item.digest` from the item's JSON face (or `ledger:digest` from its Turtle), send it back with the write, and a change someone else made in between is refused as a Conflict (409 over HTTP) with nothing written. Item edits also take `epoch=`. An edit, a deletion and a reopen now answer in JSON with `as=application/json`, as a close already did.
   - **Upgrade: check your scripts first.** Those four writes now refuse an argument they do not declare; it used to be ignored. gonk's own pages and doors send none. Before you send `if_digest=`, check that the write's `Meta` lists it. An older gonk ignores it over HTTP and writes unguarded, and `ikigai -c 'sink … if_digest=…'` against an older gonk replaces the item's text with that word (ledger #5210). Nothing persisted changes, and digests of existing items need no migration.
 - `If-Match` and `If-None-Match` work with the view a client read (ikigai-web 0.8.1, ledger #5184, #5186). A JSON ETag now matches a write that selects JSON again (`as=` or `Accept`); it used to be compared with the default view's tag, so a correct `If-Match` was refused with 412.
