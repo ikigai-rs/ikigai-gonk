@@ -17,7 +17,8 @@ v0.1.17. That report is a claim: the hub has not run the translator, and neither
   pins: ikigai-ledger 0.28.1. ikigai-ts and ikigai-python were read at their `main` READMEs on
   2026-12-24.
 - Nothing was executed against T3 or a gonk. Every claim below about runtime behavior comes from
-  reading the code. The build items in section 9 are where each claim gets a test.
+  reading the code, except one: the headers Node's built-in `fetch` sends (section 3), which the
+  hub measured on 2026-12-24. The build items in section 9 are where each claim gets a test.
 
 ## Direction (Brian, 2026-12-24), and what it rules out
 
@@ -31,7 +32,10 @@ That last point rules out the owner Unix socket, even on one machine. The socket
 owner's full powers and stamps no principal (README, "Claims, lifecycle state and the doctor").
 The adapter therefore reaches gonk through the QUIC door, which admits a connection only with an
 enrolled client certificate and runs it under that certificate's grant (README, opening
-paragraph). This holds for a gonk on the same machine (UDP 1070 on loopback) and for a remote one.
+paragraph). This holds for a gonk on the same machine and for a remote one. gonk's QUIC door
+follows its HTTP port, so a gonk with the defaults answers on UDP 1062 (README "The three doors"
+and the QUIC section's banner, `quic  udp 0.0.0.0:1062`). The adapter takes gonk's address from
+its configuration, defaulting to `127.0.0.1:1062`, because `--port` moves both doors.
 
 ## What T3 sends (v0.1.17)
 
@@ -156,7 +160,7 @@ The adapter needs four things:
 | Typed ledger answers | hand-written | hand-written | `ikigai_ledger::json` types, the contract the face is versioned by (`json.rs` "The shape, and how it is versioned") |
 | GraphQL | `graphql-js` (GraphQL Foundation). Closest to T3's own stack. | `graphql-core` (port of graphql-js) | `async-graphql` (schema, validation, execution) |
 | T3 user installs | Deno, Node or Bun, plus a JSR package that "once published" (README) is not yet published | Python 3 and `pip install '.[quic]'` from a checkout, with native wheels for `cryptography` | one signed binary from a release, the way `ikigai-gonk` ships (notarized, CHANGELOG ledger #4983) |
-| Local gonk | needs QUIC first | QUIC to `127.0.0.1:1070` | QUIC to `127.0.0.1:1070` |
+| Local gonk | needs QUIC first | QUIC to `127.0.0.1:1062` (configured) | QUIC to `127.0.0.1:1062` (configured) |
 | Remote gonk | needs QUIC first | QUIC | QUIC |
 | Upkeep | a QUIC client has to be written first, then npm-style dependency churn | two native crypto stacks, plus a wire version behind gonk's | same toolchain, release and CI as gonk. Wire and ledger types move with the crates gonk pins. |
 
@@ -180,11 +184,22 @@ browser. The adapter therefore checks the following, in this order, and answers 
    sentence. This defeats DNS rebinding, where a page's own name resolves to 127.0.0.1.
 3. **Browser requests.** A request is refused with 403 when it carries any of these:
    - an `Origin` header
-   - any `Sec-Fetch-*` header
+   - a `Sec-Fetch-Site` header
    - a `Cookie`
 
-   T3's server-side client sends none of them, since its HTTP client runs in T3's Node server
-   (`LinearApi.ts:236-260`, v0.1.17). Two more rules close the browser path:
+   `Sec-Fetch-Mode` alone is accepted, and so are the other headers Node adds. T3's Linear
+   client (`LinearApi.ts:236-260`, v0.1.17) runs in T3's server on Effect's `FetchHttpClient`
+   (imported at `apps/server/src/server.ts:36` and provided at `:1490`, v0.1.17), and that
+   server runs on Node (`engines.node` is `26.14.0` in the root `package.json` and
+   `^22.16 || ^23.11 || >=24.10` in `apps/server/package.json`, v0.1.17). Node's built-in
+   `fetch` is undici, which follows the Fetch standard and sends `Sec-Fetch-Mode`. The hub ran a
+   `POST` with Node 26.12.0's built-in `fetch` to a local server on 2026-12-24. It arrived with
+   `sec-fetch-mode: cors`, `accept-language: *` and `user-agent: node`, and with no `Origin`,
+   `Sec-Fetch-Site` or `Cookie`. Refusing every `Sec-Fetch-*` header would therefore refuse T3
+   itself. A browser sends `Sec-Fetch-Site` on every request it makes to another origin, and
+   `Origin` on every cross-origin `POST`, so those two still close the browser path. T3 on
+   another runtime (Bun, Deno, or an Electron build's own fetch) was not checked. Two more rules
+   close the browser path:
    - Only `POST` with `Content-Type: application/json` is served, so a cross-site form cannot
      produce one.
    - `OPTIONS` is answered 405 and no `Access-Control-*` header is ever sent, so a preflight
@@ -192,8 +207,13 @@ browser. The adapter therefore checks the following, in this order, and answers 
 
    GraphQL over `GET` is not served.
 4. **The key.** The `authorization` header must equal the adapter's local key exactly (no
-   `Bearer`, as T3 sends it). Comparison is in constant time. A missing or wrong key is 401,
-   which T3 shows as "rejected the API key".
+   `Bearer`, as T3 sends it). Comparison is in constant time. Only a missing or wrong key is
+   401, which T3 shows as "rejected the API key". A correct key that has expired (open decision
+   D3) is not 401, since T3 would show the same "rejected the API key" and the reason would
+   never be seen. It answers HTTP 200 with no `data` and one GraphQL error carrying the
+   sentence "This adapter's key expired on {date}; run `ikigai-t3-adapter key new` and paste
+   the new key into T3", which T3 shows as the failure detail (`LinearApi.ts:224-226`,
+   v0.1.17).
 5. **Size and shape.** The body is at most 64 KiB, and the document is at most depth 15. Only
    operations named in the supported set (section 7) are executed.
 
@@ -225,9 +245,20 @@ gonk sees only the adapter's certificate.
   - It is hashed at rest (SHA-256 of 256 random bits).
   - It is not single use, because T3 sends it on every request.
   - Its lifetime runs until `key new` replaces it. The recommended default is to also expire it
-    after 90 days and refuse with a sentence naming `key new` (open decision D3).
+    after 90 days (open decision D3). A correct but expired key answers HTTP 200 with no `data`
+    and a GraphQL error whose message names `key new`. Only a missing or wrong key answers 401,
+    because T3 shows every 401 as "Linear rejected the API key" and would hide the sentence.
   - Its reach is capped by a read-only gonk grant, so a stolen key reads no more than the
     adapter could.
+- **Where it goes if T3 drops `T3CODE_LINEAR_API_URL`:** T3 then sends the saved key to
+  Linear's endpoint, `https://api.linear.app/graphql` (`LinearApi.ts:57-60` and `:249-253`,
+  v0.1.17), so our credential reaches a third party (section 7). What limits that:
+  - The key is accepted only by this adapter's loopback listener on this machine. Linear, or
+    anyone who reads Linear's logs, holds a string that opens nothing reachable from their side.
+  - It is not a gonk credential. gonk never accepts it, and it reaches only what the adapter's
+    read-only grant reads, and only from this machine.
+  - `ikigai-t3-adapter key new` replaces it, and the adapter's README says to run it as soon as
+    the symptom (section 7) appears.
 - **The adapter's own credential to gonk** is a holder-bound client certificate (the QUIC door's
   mutual pinning). Its private key never leaves the machine.
 
@@ -312,7 +343,8 @@ read, at most 500 items, and says so in its log when the ledger has more.
   T3 shows `errors[0].message` as the failure detail (`LinearApi.ts:224-226`, v0.1.17), so the
   user sees that sentence in the panel.
 - **The environment variable disappearing.** If T3 drops `T3CODE_LINEAR_API_URL`, T3 calls
-  Linear with the local key and shows "rejected the API key". The adapter cannot see that
+  Linear with the local key and shows "rejected the API key". That sends the key to a third
+  party; "## Tokens" says what limits it and that `key new` replaces it. The adapter cannot see that
   happen. Its README names this symptom first, and a scheduled CI job in the adapter's repository
   diffs `LinearApi.graphql` and greps `LinearApi.ts` for the variable at T3's newest tag. It
   fails the job with the diff. It files nothing outside ikigai-rs.
@@ -354,7 +386,7 @@ If writes come, they need a second grant (`=write`) and these rules:
 | # | Item | Acceptance test |
 |---|---|---|
 | 1 | Repository `ikigai-t3-adapter` with the v0.1.17 copies of `LinearApi.graphql` and `LinearApi.graphql.ts`, their hashes, and `SUPPORTED_T3` | A test fails if a copied file's hash or the constant changes alone. |
-| 2 | The local door: bind, `Host`, browser refusal, key file (`key new`) | An HTTP test suite: wrong `Host` gives 421; any `Origin`, `Sec-Fetch-Site` or `Cookie` gives 403; `OPTIONS` gives 405 with no `Access-Control-*`; `GET` is refused; a wrong key gives 401; the key file is mode 0600 and holds no key, only its hash. |
+| 2 | The local door: bind, `Host`, browser refusal, key file (`key new`) | An HTTP test suite: wrong `Host` gives 421; any `Origin`, `Sec-Fetch-Site` or `Cookie` gives 403; a `POST` carrying exactly the headers Node's built-in `fetch` sends (`sec-fetch-mode: cors`, `accept-language: *`, `user-agent: node`, plus the key and `content-type: application/json`) is accepted; `OPTIONS` gives 405 with no `Access-Control-*`; `GET` is refused; a missing or wrong key gives 401; a correct but expired key gives HTTP 200 with no `data` and one GraphQL error naming `key new`; the key file is mode 0600 and holds no key, only its hash. |
 | 3 | Schema subset and `T3Viewer` against a fake gonk | All 12 v0.1.17 operations validate. `T3Viewer`'s answer decodes under the copied generated schema. |
 | 4 | QUIC client to gonk with a read grant | An integration test against a real `ikigai-gonk` on loopback with `client add t3-test --ledger default=read` lists `default` as a team. A ledger outside the grant is absent. |
 | 5 | Short codes | `my-app` becomes `MYAPP`. `2026` is left out with the logged sentence. A collision stops startup naming both. A retired code is never reassigned. |
@@ -371,7 +403,7 @@ If writes come, they need a second grant (`=write`) and these rules:
 |---|---|---|
 | D1 | Build on `T3CODE_LINEAR_API_URL`, a test hook T3 can remove without notice? | Yes for read-only, with the drift job (section 7) and the symptom first in the README. Do not invest in writes until T3 offers a stable endpoint setting. |
 | D2 | Language and home | Rust, its own ikigai-rs repository, one signed binary. Revisit TypeScript when `ikigai-ts` has QUIC and is on JSR. |
-| D3 | The local key's lifetime | Expire after 90 days, refused with a sentence naming `key new`. No expiry is simpler but leaves a pasted secret valid indefinitely. |
+| D3 | The local key's lifetime | Expire after 90 days. An expired key answers HTTP 200 with a GraphQL error naming `key new` (not 401, which T3 would show as a rejected key). No expiry is simpler but leaves a pasted secret valid indefinitely. |
 | D4 | Where short codes live | The adapter's configuration for v1. Move them to a ledger-declared property only if a second consumer needs them. |
 | D5 | Missing close time and lifecycle state | Return `null` for `completedAt` and fixed states in v1. Ask ikigai-ledger for a `closed` time on the JSON face, a schema-1 addition, before showing closed dates. |
 | D6 | History and attachments | `[]` in v1. Map `about` entries that are GitHub pull request URLs to attachments only if users ask. |
