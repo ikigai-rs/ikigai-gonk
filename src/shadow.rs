@@ -98,7 +98,7 @@ struct Reading {
 
 /// `numerator / kept`, or `None` before anything was kept.
 fn per_kept(numerator: u64, kept: u64) -> Option<f64> {
-    (kept > 0).then(|| numerator as f64 / kept as f64)
+    (kept > 0).then_some(numerator as f64 / kept as f64)
 }
 
 impl Reading {
