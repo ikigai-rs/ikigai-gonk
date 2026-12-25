@@ -1,11 +1,18 @@
 //! Ledger #5258. Exercise a scratch HTTP door once per page in the normal test build.
+
+use html5ever::tokenizer::{
+    BufferQueue, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
+};
 use ikigai_core::{ArgRef, Capability, Iri, Kernel, Request, Verb};
 use ikigai_gonk::grants::{browse_graph_grants, grants_for_all, Authority};
 use ikigai_gonk::identity::Passkeys;
 use ikigai_gonk::{browse, compose_with, doors, quic, web};
 use ikigai_store::DurableStore;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -26,12 +33,25 @@ fn load(hub: &Kernel, graph: &str, ttl: &str) {
 fn seed(hub: &Kernel, graph: &browse::Graph) {
     let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n@prefix d: <http://purl.org/dc/terms/> .\n");
     for n in 1..=5000 {
-        data.push_str(&format!(r#"<urn:iki:ledger:item:{n}> a l:Item; l:number {n}; d:title "Budget item {n}"; l:status l:open; l:label "team-{}"; l:priority {}; d:created "2026-09-{:02}T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-"#,n%20,n%5,1+n%28));
+        data.push_str(&format!(
+            r#"<urn:iki:ledger:item:{n}> a l:Item; l:number {n}; d:title "Budget item {n}";
+            l:status l:open; l:label "team-{}"; l:priority {};
+            d:created "2026-09-{:02}T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+"#,
+            n % 20,
+            n % 5,
+            1 + n % 28
+        ));
     }
     for n in 1..=100 {
-        data.push_str(&format!(r#"<urn:comment:{n}> a l:Comment; l:onItem <urn:iki:ledger:item:1>; l:body "Progress note {n} on the measured item."; d:created "2026-10-01T12:{:02}:{:02}Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
-"#, n/60,n%60));
+        data.push_str(&format!(
+            r#"<urn:comment:{n}> a l:Comment; l:onItem <urn:iki:ledger:item:1>;
+            l:body "Progress note {n} on the measured item.";
+            d:created "2026-10-01T12:{:02}:{:02}Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> .
+"#,
+            n / 60,
+            n % 60
+        ));
     }
     data.push_str(&format!(
         "<urn:iki:ledger:item:1> l:body \"{}End of long body\" .",
@@ -58,7 +78,8 @@ fn seed(hub: &Kernel, graph: &browse::Graph) {
     dcterms:creator "a-test-reviewer" ;
     dcterms:created "2026-09-19T12:00:00Z"^^xsd:dateTime ;
     prov:wasGeneratedBy <urn:ikigai:browse:review:demo:src/lib.rs> ;
-    sh:resultSeverity <urn:iki:severity:major> ;     ik:annotates <urn:repo:demo:file:src/lib.rs> ;
+    sh:resultSeverity <urn:iki:severity:major> ;
+    ik:annotates <urn:repo:demo:file:src/lib.rs> ;
     ik:repo "demo" ;
     ik:path "src/lib.rs" ;
     ik:contentHash "sha256:planted" ;
@@ -102,15 +123,28 @@ fn page_budget() {
         &graph,
         None,
     );
-    let hub = Arc::new(compose_with(
-        store,
-        Some(Arc::new(wired.space)),
-        vec![],
-        vec![],
-        None,
-        None,
-        None,
-    ));
+    let trigger = ikigai_gonk::trigger::Trigger {
+        space: "reviews".into(),
+        grant: None,
+        root: config.path().to_owned(),
+        arm: false,
+    };
+    ikigai_gonk::trigger::prepare(&trigger).unwrap();
+    let spaces =
+        ikigai_gonk::trigger::space(&trigger, Default::default(), false, Default::default());
+    let clock = Arc::new(ikigai_core::FixedClock::at(1_798_070_400_000)); // 2026-12-24 UTC
+    let hub = Arc::new(
+        compose_with(
+            store,
+            Some(Arc::new(wired.space)),
+            vec![],
+            spaces,
+            None,
+            None,
+            None,
+        )
+        .with_clock(clock.clone()),
+    );
     seed(&hub, &graph);
     let names = ["default".to_string()];
     let mut grants = grants_for_all(&names, Authority::Write).unwrap();
@@ -127,7 +161,7 @@ fn page_budget() {
         passkeys: Arc::clone(&passkeys),
         rules: ikigai_gonk::rules::DEFAULT_RULES.into(),
         queue: ikigai_gonk::config::QueuePolicy::default(),
-        epochs: None,
+        epochs: Some(Arc::new(ikigai_gonk::watch::Epochs::new(["demo".into()]))),
         holder_aliases: Default::default(),
         display: Default::default(),
         page_assets: Default::default(),
@@ -136,9 +170,9 @@ fn page_budget() {
         faces: Vec::new(),
         inquiry: None,
         workspaces: None,
-        revs: Default::default(),
+        revs: web::rev::Revs::with_epoch(0xbe4631dd643c02da),
     });
-    let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
+    let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)).with_clock(clock));
     let door = doors::HttpDoor {
         anonymous: grants,
         bind: addr,
@@ -155,22 +189,294 @@ fn page_budget() {
         doors::edge_config(door),
     ));
 
-    for (name, path) in [
-        ("ledger", "/l/default"),
-        ("item", "/l/default/item/1"),
-        ("queue", "/queue"),
-        ("dashboard", "/dashboard"),
+    let mut results = BTreeMap::new();
+    let mut baseline = BTreeMap::new();
+    let calls = Arc::new(Calls::default());
+    hub.set_tracer(calls.clone());
+    for (name, path, marker) in [
+        ("ledger", "/l/default", "5000 open items"),
+        ("item", "/l/default/item/1", "End of long body"),
+        ("queue", "/queue", "Budget finding"),
+        ("dashboard", "/dashboard", "5000 open"),
     ] {
-        let data = get(addr, path);
-        println!("{name} {} {:?}", data.len(), start.elapsed());
-        assert!(data.starts_with(b"HTTP/1.1 200 "), "{path}");
+        let mut totals = Totals::default();
+        let response = totals.get(addr, path, "", 200);
+        assert!(response.body.contains(marker), "{path}: missing {marker}");
+        match name {
+            "ledger" => assert_eq!(response.body.matches("Budget item ").count(), 50),
+            "item" => assert_eq!(response.body.matches("Progress note ").count(), 100),
+            "queue" => assert_eq!(
+                response.body.matches(marker).count(),
+                ikigai_gonk::rows::ROWS
+            ),
+            _ => (),
+        }
+        let loads = loads(&response.body);
+        assert!(loads.values().any(|kind| *kind == "js"));
+        assert!(loads.values().any(|kind| *kind == "css"));
+        assert!(loads.contains_key("/queue/depth"));
+        if name == "ledger" {
+            assert!(loads
+                .keys()
+                .any(|path| path.starts_with("/l/default/facet?")));
+        }
+        for (url, kind) in loads {
+            let asset = totals.get(addr, &url, if kind == "load" { HX } else { "" }, 200);
+            match kind {
+                "js" => totals.js += asset.body.len(),
+                "css" => totals.css += asset.body.len(),
+                "load" if url == "/queue/depth" => {
+                    baseline.insert("queue_poll", asset.body);
+                }
+                _ => (),
+            }
+        }
+        // web/gonk.js init (localhost with passkeys) and pagePoll.
+        totals.get(addr, "/auth/session", "", 200);
+        if matches!(name, "ledger" | "item") {
+            let key = if name == "ledger" {
+                "ledger_poll"
+            } else {
+                "item_poll"
+            };
+            baseline.insert(key, totals.get(addr, REV, HX, 200).body);
+        }
+        results.insert(name, totals.figures(&response, &calls));
+    }
+    // The Dashboard stores the first chart response's ETag in JS.
+    let chart = Totals::default().get(addr, CHART, HX, 200);
+    assert!(!chart.etag.is_empty());
+    calls.take();
+    for (name, path) in [
+        ("ledger_poll", REV),
+        ("item_poll", REV),
+        ("queue_poll", "/queue/depth"),
+        ("dashboard_poll", CHART),
+        ("instance_poll", "/instance"),
+    ] {
+        let mut totals = Totals::default();
+        let response = if path == CHART {
+            totals.get(
+                addr,
+                path,
+                &format!("{HX}If-None-Match: {}\r\n", chart.etag),
+                304,
+            )
+        } else {
+            totals.get(addr, path, if path == "/instance" { "" } else { HX }, 200)
+        };
+        if let Some(first) = baseline.get(name) {
+            assert_eq!(&response.body, first, "{name} changed without a write");
+        }
+        match path {
+            REV => assert!(response.body.contains("data-rev=")),
+            "/queue/depth" => assert!(response.body.contains("50 serious findings")),
+            "/instance" => assert_eq!(response.body, ikigai_gonk::instance::id()),
+            _ => (),
+        }
+        results.insert(name, totals.figures(&response, &calls));
+    }
+    check(results, start);
+}
+
+const REV: &str = "/l/default/rev";
+const CHART: &str = "/dashboard/chart/default";
+const HX: &str = "HX-Request: true\r\n";
+
+#[derive(Default)]
+struct Calls(AtomicUsize);
+impl ikigai_core::Tracer for Calls {
+    fn record(&self, _: ikigai_core::TraceEvent) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+impl Calls {
+    fn take(&self) -> usize {
+        self.0.swap(0, Ordering::Relaxed)
     }
 }
 
-fn get(addr: SocketAddr, path: &str) -> Vec<u8> {
-    let mut stream = TcpStream::connect(addr).unwrap();
-    write!(stream,"GET {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: text/html\r\nAccept-Encoding: gzip\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n",addr.port()).unwrap();
-    let mut data = vec![];
-    stream.read_to_end(&mut data).unwrap();
-    data
+#[derive(Default)]
+struct Totals {
+    requests: usize,
+    wire: usize,
+    js: usize,
+    css: usize,
+}
+
+struct Response {
+    body: String,
+    etag: String,
+}
+
+impl Totals {
+    fn get(&mut self, addr: SocketAddr, path: &str, extra: &str, status: u16) -> Response {
+        assert!(
+            path.starts_with('/') && !path.starts_with("//"),
+            "unexpected resource {path}"
+        );
+        let mut stream = TcpStream::connect(addr).unwrap_or_else(|err| panic!("{path}: {err}"));
+        let accept = if path == "/auth/session" {
+            "application/json"
+        } else if path.starts_with("/static/") || path == "/instance" || path == REV {
+            "*/*"
+        } else {
+            "text/html"
+        };
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: {accept}\r\n\
+             Accept-Encoding: gzip\r\nSec-Fetch-Site: same-origin\r\n\
+             {extra}Connection: close\r\n\r\n",
+            addr.port()
+        )
+        .unwrap();
+        let mut data = vec![];
+        stream.read_to_end(&mut data).unwrap();
+        self.requests += 1;
+        self.wire += data.len();
+        let (head, body) = std::str::from_utf8(&data)
+            .unwrap()
+            .split_once("\r\n\r\n")
+            .unwrap();
+        assert!(
+            head.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{path}: {head}"
+        );
+        let header = |key: &str| {
+            head.lines()
+                .filter_map(|s| s.split_once(':'))
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v.trim())
+        };
+        assert!(
+            header("Content-Encoding").is_none(),
+            "update the gzip probe for encoded responses"
+        );
+        if status == 200 {
+            assert!(!body.is_empty(), "{path}");
+            let media = header("Content-Type").unwrap_or_default();
+            if path.ends_with(".js") {
+                assert!(media.contains("javascript"), "{path}: {media}");
+            } else if path.ends_with(".css") {
+                assert!(media.starts_with("text/css"), "{path}: {media}");
+            }
+            assert_eq!(
+                header("Content-Length").unwrap().parse::<usize>().unwrap(),
+                body.len(),
+                "{path}"
+            );
+        }
+        Response {
+            body: body.into(),
+            etag: header("etag").unwrap_or_default().into(),
+        }
+    }
+
+    fn figures(&self, response: &Response, calls: &Calls) -> Figures {
+        // The door currently sends identity even when offered gzip. Compress the
+        // delivered body separately, fixing just the random 32-hex restart ID.
+        // Neither the raw count nor the wire total uses the replacement.
+        let body = response.body.replace(
+            ikigai_gonk::instance::id(),
+            "e4969a3448427ebfda9cbe12458e2010",
+        );
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(body.as_bytes()).unwrap();
+        let gzip = if body.is_empty() {
+            0
+        } else {
+            encoder.finish().unwrap().len()
+        };
+        [
+            ("raw", response.body.len()),
+            ("gzip", gzip),
+            ("js", self.js),
+            ("css", self.css),
+            ("wire", self.wire),
+            ("requests", self.requests),
+            ("calls", calls.take()),
+        ]
+    }
+}
+
+type Figures = [(&'static str, usize); 7];
+
+fn check(results: BTreeMap<&str, Figures>, start: Instant) {
+    let mut budgets: BTreeMap<String, BTreeMap<String, [usize; 2]>> =
+        toml::from_str(include_str!("page-budgets.toml")).unwrap();
+    let mut failures = Vec::new();
+    for (page, figures) in results {
+        let mut limits = budgets
+            .remove(page)
+            .unwrap_or_else(|| panic!("missing budget for {page}"));
+        print!("{page}");
+        for (key, actual) in figures {
+            let [last, limit] = limits
+                .remove(key)
+                .unwrap_or_else(|| panic!("missing {page}.{key} budget"));
+            print!(" {key}={actual}/{limit}");
+            if actual > limit {
+                failures.push(format!(
+                    "{page}.{key} measured {actual}, limit {limit}, last {last}"
+                ));
+            }
+        }
+        println!();
+        assert!(
+            limits.is_empty(),
+            "unmeasured figures for {page}: {limits:?}"
+        );
+    }
+    assert!(budgets.is_empty(), "unmeasured pages: {budgets:?}");
+    println!(
+        "Page budget elapsed (informational): {:.2?}",
+        start.elapsed()
+    );
+    assert!(
+        failures.is_empty(),
+        "{}\nIf intentional, update [last, limit] and the reason in tests/page-budgets.toml, \
+         then rerun cargo test --locked --test page_budget -- --nocapture",
+        failures.join("\n")
+    );
+}
+
+type Loads = BTreeMap<String, &'static str>;
+
+#[derive(Default)]
+struct Links(RefCell<Loads>);
+impl TokenSink for Links {
+    type Handle = ();
+    fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
+        if let TagToken(tag) = token {
+            if tag.kind == StartTag {
+                let attr = |name: &str| {
+                    tag.attrs
+                        .iter()
+                        .find(|a| &*a.name.local == name)
+                        .map(|a| a.value.as_ref())
+                        .unwrap_or("")
+                };
+                let (path, kind) = match tag.name.as_ref() {
+                    "script" if !attr("src").is_empty() => (attr("src"), "js"),
+                    "link" if attr("rel") == "stylesheet" => (attr("href"), "css"),
+                    "img" => (attr("src"), "image"),
+                    _ if attr("hx-trigger").starts_with("load") => (attr("hx-get"), "load"),
+                    _ => return TokenSinkResult::Continue,
+                };
+                self.0.borrow_mut().insert(path.into(), kind);
+            }
+        }
+        TokenSinkResult::Continue
+    }
+}
+
+fn loads(html: &str) -> Loads {
+    let input = BufferQueue::default();
+    input.push_back(html.into());
+    let tokenizer = Tokenizer::new(Links::default(), Default::default());
+    let _ = tokenizer.feed(&input);
+    assert!(input.is_empty(), "incomplete HTML scan");
+    tokenizer.end();
+    tokenizer.sink.0.into_inner()
 }
