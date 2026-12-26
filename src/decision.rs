@@ -571,16 +571,12 @@ fn why(rows: &[Row], at: usize) -> String {
             None => "No priority set, as the row above".to_string(),
         };
         return if first {
-            match row.since_is {
-                Since::Awaiting if other.since_is == Since::Awaiting => {
-                    "First because it has waited longest.".to_string()
-                }
-                is => format!(
-                    "First because it was {} before the next row was {}.",
-                    is.verb(),
-                    other.since_is.verb()
-                ),
-            }
+            // Only the next row was compared: one further down, with a lower priority, may be older.
+            format!(
+                "First because it was {} before the next row was {}.",
+                row.since_is.verb(),
+                other.since_is.verb()
+            )
         } else {
             format!(
                 "{same}; it was {} after the row above was {}.",
@@ -1099,7 +1095,7 @@ impl Endpoint for DecisionPage {
                  gonk.decision.label (needs-person by default), then the hand-backs awaiting \
                  their dispatcher, each only where the caller holds close or write on its \
                  ledger. Most urgent first inside each group: blocks more open work, then \
-                 priority, then the longest wait. Each ledger is a part, read or not read; a \
+                 priority, then the earliest date. Each ledger is a part, read or not read; a \
                  ledger the caller may not read is never named or counted. Holds no state.",
             )
             .verb(Verb::Source)
@@ -1411,6 +1407,47 @@ mod tests {
         // 8 is not open (closed, or never filed): it is not counted.
         assert_eq!(first.blocks, Some(3));
         assert_eq!(first.why, "First because it blocks 3 open items.");
+    }
+
+    /// The first of two hand-backs of one priority is older than the next row, and its line says
+    /// only that: a third row, lower because of its priority, has waited longer than both.
+    #[test]
+    fn the_first_row_claims_only_what_was_compared() {
+        let excluded = vec![
+            handback(item(
+                1,
+                "priority 1, older",
+                Some(1),
+                "2026-12-20T00:00:00Z",
+            )),
+            handback(item(
+                2,
+                "priority 1, newer",
+                Some(1),
+                "2026-12-21T00:00:00Z",
+            )),
+            handback(item(
+                3,
+                "priority 2, oldest",
+                Some(2),
+                "2026-12-01T00:00:00Z",
+            )),
+        ];
+        let mut read = input("a", true, vec![], excluded);
+        read.handbacks.as_mut().unwrap().awaiting_at = [
+            (1, "2026-12-22T00:00:00Z".to_string()),
+            (2, "2026-12-23T00:00:00Z".to_string()),
+            (3, "2026-12-02T00:00:00Z".to_string()),
+        ]
+        .into();
+        let decision = signed_in(vec![read]);
+        let order: Vec<i64> = decision.rows.iter().map(|r| r.number).collect();
+        assert_eq!(order, [1, 2, 3]);
+        assert_eq!(
+            decision.rows[0].why,
+            "First because it was handed back before the next row was handed back."
+        );
+        assert!(!decision.to_html().contains("waited longest"));
     }
 
     /// A labeled row is ranked by when it was filed, and says so; never "waited longest".

@@ -115,7 +115,7 @@ The Queue's summary row has no priority of its own. It ranks as priority 0 while
 finding is pending, 1 while a major one is, and 2 otherwise (decision D4).
 
 **Why the first row is first, in words, on the page.** A sentence under the heading says the
-rule: "Most urgent first: what blocks other open work, then priority, then the longest wait."
+rule: "Most urgent first: what blocks other open work, then priority, then the earliest date."
 Each row then ends with a line that says why it is where it is, built from the fact that decided
 its place:
 
