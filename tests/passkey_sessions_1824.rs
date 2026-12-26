@@ -677,3 +677,48 @@ fn the_sign_in_sets_an_http_only_cookie_and_the_page_needs_no_token() {
     );
     assert_eq!(server.session_status(&token), 404, "the session ended");
 }
+
+#[test]
+fn shared_assets_stay_public_with_a_session_cookie() {
+    let server = Server::start();
+    let authenticator = Authenticator::new();
+    server.enroll(
+        &authenticator,
+        "reader",
+        &grants_for("default", Authority::Read).unwrap(),
+    );
+    let token = server.login(&authenticator, 1);
+    let headers = [("Cookie", format!("{}={token}", identity::SESSION_COOKIE))];
+    for path in ["/static/shell.js", "/static/gonk.js"] {
+        let signed = server.raw("GET", path, &headers, "");
+        assert_eq!(signed.status, 200, "{path}");
+        assert_eq!(signed.body, server.raw("GET", path, &[], "").body);
+        assert!(
+            signed.head.contains("Cache-Control: public, no-cache"),
+            "{path}: {}",
+            signed.head
+        );
+    }
+    // The same cookie still grants access to this ledger and identifies the
+    // reader to the session API. Neither response may be stored.
+    for (path, accept) in [
+        ("/l/default", "text/html"),
+        ("/auth/session", "application/json"),
+    ] {
+        let response = server.raw(
+            "GET",
+            path,
+            &[headers[0].clone(), ("Accept", accept.into())],
+            "",
+        );
+        assert_eq!(response.status, 200, "{path}");
+        assert!(
+            response
+                .head
+                .lines()
+                .any(|line| line.starts_with("Cache-Control:") && line.contains("no-store")),
+            "{path}: {}",
+            response.head
+        );
+    }
+}

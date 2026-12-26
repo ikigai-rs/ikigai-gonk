@@ -9,7 +9,7 @@ use ikigai_gonk::identity::Passkeys;
 use ikigai_gonk::{browse, compose_with, doors, quic, web};
 use ikigai_store::DurableStore;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -190,6 +190,12 @@ fn page_budget() {
         doors::edge_config(door),
     ));
 
+    // Also cover the files linked only by a deployment, a face or a workspace.
+    let mut static_files = BTreeSet::from([
+        format!("/static/{}", ikigai_gonk::page_assets::GATE),
+        format!("/static/{}", ikigai_gonk::face_frame::SHEET),
+        "/static/workspace.js".to_string(),
+    ]);
     let mut results = BTreeMap::new();
     let mut baseline = BTreeMap::new();
     let calls = Arc::new(Calls::default());
@@ -222,6 +228,9 @@ fn page_budget() {
                 .any(|path| path.starts_with("/l/default/facet?")));
         }
         for (url, kind) in loads {
+            if url.starts_with("/static/") {
+                static_files.insert(url.clone());
+            }
             let asset = totals.get(addr, &url, if kind == "load" { HX } else { "" }, 200);
             match kind {
                 "js" => totals.js += asset.body.len(),
@@ -233,7 +242,14 @@ fn page_budget() {
             }
         }
         // web/gonk.js init (localhost with passkeys) and pagePoll.
-        totals.get(addr, "/auth/session", "", 200);
+        let session = totals.get(addr, "/auth/session", "", 200);
+        for answer in [&response, &session] {
+            assert!(
+                answer.cache_control.contains("no-store"),
+                "{path}: {}",
+                answer.cache_control
+            );
+        }
         if matches!(name, "ledger" | "item") {
             let key = if name == "ledger" {
                 "ledger_poll"
@@ -278,6 +294,34 @@ fn page_budget() {
         results.insert(name, totals.figures(&response, &calls));
     }
     check(results, start);
+    // Keep repeat requests out of the first-load measurements (ledger #5273).
+    check_static_files(addr, static_files);
+}
+
+fn check_static_files(addr: SocketAddr, paths: BTreeSet<String>) {
+    let mut probe = Totals::default();
+    for path in paths {
+        let first = probe.get(addr, &path, "", 200);
+        assert_eq!(first.cache_control, "public, no-cache", "{path}");
+        assert!(!first.etag.is_empty(), "{path}");
+        let condition = format!("If-None-Match: {}\r\n", first.etag);
+        let repeat = probe.get(addr, &path, &condition, 304);
+        assert!(repeat.body.is_empty(), "{path}");
+        assert_eq!(repeat.etag, first.etag, "{path}");
+        assert_eq!(repeat.cache_control, first.cache_control, "{path}");
+    }
+
+    // Captured by serving web/gonk.js from ec34463 at this same URL. A browser
+    // with that build cached must receive today's complete script and a new tag.
+    let old = r#""9c57948d6e04979dcb732339c44269e30491ca028038202d6bba0c008e605184""#;
+    let updated = probe.get(
+        addr,
+        "/static/gonk.js",
+        &format!("If-None-Match: {old}\r\n"),
+        200,
+    );
+    assert_ne!(updated.etag, old);
+    assert_eq!(updated.body, include_str!("../web/gonk.js"));
 }
 
 const REV: &str = "/l/default/rev";
@@ -308,6 +352,7 @@ struct Totals {
 struct Response {
     body: String,
     etag: String,
+    cache_control: String,
 }
 
 impl Totals {
@@ -370,6 +415,7 @@ impl Totals {
         }
         Response {
             body: body.into(),
+            cache_control: header("Cache-Control").unwrap_or_default().into(),
             etag: header("etag").unwrap_or_default().into(),
         }
     }
