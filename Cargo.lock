@@ -2647,6 +2647,7 @@ dependencies = [
  "futures-timer",
  "getrandom 0.3.4",
  "hmac 0.12.1",
+ "html5ever",
  "ignore",
  "ikigai-a11y",
  "ikigai-browse",

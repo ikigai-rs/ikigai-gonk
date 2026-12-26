@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- CI now checks response sizes, first-load requests and server work for the ledger list,
+  a large item, the review Queue, the Dashboard and their unchanged polls (ledger #5258).
+  See [Page budgets](README.md#page-budgets) to run the check or review a limit.
+
 - **Stored update scripts could delete more than they should; fixed (ikigai-script 0.7.1, ledger #5237).** A stored SPARQL script could run a different query than its author wrote. Three shapes were affected: a FILTER inside a nested group, arithmetic in parentheses such as `10 - (?v - 1)`, and `WITH <g>` together with a `GRAPH <g> { … }` block. Read scripts with these shapes gave wrong answers.
   - **Upgrade:** nothing persisted changes and no script has to be published again; the fix applies the next time a script runs. If you have update scripts of these kinds, check their run records and the graphs they write. A corrected script may answer differently from what you have been seeing. A script that cannot be reproduced exactly is now refused before anything runs, and the message names it.
 

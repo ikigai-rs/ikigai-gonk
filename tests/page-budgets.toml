@@ -1,0 +1,91 @@
+# Each pair is [last measured, maximum]. See README for the measurement and update procedure.
+
+# Default list of 50 rows over 5,000 items, with chart and lazy counts.
+[ledger]
+raw = [90218, 99240]
+gzip = [6501, 7151]
+js = [274264, 301690]
+css = [57041, 62745]
+wire = [436707, 480378]
+requests = [11, 12]
+calls = [26, 29]
+
+# Long Markdown body and 100 comments, including their controls.
+[item]
+raw = [91901, 101091]
+gzip = [4258, 4684]
+js = [274264, 301690]
+css = [57041, 62745]
+wire = [429105, 472016]
+requests = [10, 11]
+calls = [23, 25]
+
+# One full page of 50 serious findings and decision forms.
+[queue]
+raw = [142057, 156263]
+gzip = [5012, 5513]
+js = [274264, 301690]
+css = [57041, 62745]
+wire = [478685, 526554]
+requests = [9, 10]
+calls = [7, 8]
+
+# One ledger's daily chart and accessible data table.
+[dashboard]
+raw = [12898, 14188]
+gzip = [4111, 4522]
+js = [274264, 301690]
+css = [57041, 62745]
+wire = [349525, 384478]
+requests = [9, 10]
+calls = [3, 3]
+
+# List refresh reads the revision only, without a store query.
+[ledger_poll]
+raw = [86, 95]
+gzip = [97, 107]
+js = [0, 0]
+css = [0, 0]
+wire = [577, 635]
+requests = [1, 1]
+calls = [0, 0]
+
+# Item refresh shares the ledger revision and never fetches the card on no change.
+[item_poll]
+raw = [86, 95]
+gzip = [97, 107]
+js = [0, 0]
+css = [0, 0]
+wire = [577, 635]
+requests = [1, 1]
+calls = [0, 0]
+
+# The shared header badge counts findings without fetching the Queue rows.
+[queue_poll]
+raw = [859, 945]
+gzip = [332, 365]
+js = [0, 0]
+css = [0, 0]
+wire = [1351, 1486]
+requests = [1, 1]
+calls = [1, 1]
+
+# A matching chart validator must return 304 with no body.
+[dashboard_poll]
+raw = [0, 0]
+gzip = [0, 0]
+js = [0, 0]
+css = [0, 0]
+wire = [442, 486]
+requests = [1, 1]
+calls = [2, 2]
+
+# The shared restart check returns just the process ID.
+[instance_poll]
+raw = [32, 35]
+gzip = [52, 57]
+js = [0, 0]
+css = [0, 0]
+wire = [524, 576]
+requests = [1, 1]
+calls = [0, 0]

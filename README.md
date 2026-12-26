@@ -6628,6 +6628,38 @@ lookups are cached by full SHA; missing objects can be retried after they arrive
 object types, unreadable clones, invalid IRIs and unresolved objects remain plain text.
 Only a configured clone that is also the same named browse root has a local fallback.
 
+## Page budgets
+
+Run `cargo test --locked --test page_budget -- --nocapture` to see each measurement
+as **actual/limit**. The same test runs in CI with `cargo test`. Elapsed time is
+informational. A missing page, asset, poll or budget fails the test.
+
+The test serves a scratch store on a private loopback port. It renders the default
+50-row list over 5,000 items, one long item with 100 comments, a full review Queue
+and the Dashboard. Each page starts with an empty client cache. The server is
+shared in that order, so later reads can hit the server cache.
+
+- `raw` counts the page or poll body in bytes. The door currently answers
+  `Accept-Encoding: gzip` with identity. For a repeatable compression comparison,
+  `gzip` measures that body with flate2's default gzip level after substituting
+  a fixed value of the same length for the random server instance ID.
+- `js` and `css` count external script and stylesheet body bytes. `wire` totals
+  the actual HTTP responses, including headers and all first-load requests.
+- `requests` counts GETs. The test follows the HTML's resources and htmx load
+  triggers and replays the localhost session check and initial revision read from
+  `web/gonk.js`. Keep the replay in sync when adding JavaScript requests.
+- `calls` counts hub kernel trace events, including cache hits. Each poll row
+  measures one unchanged request. The list and item read the same revision.
+  The Queue badge and instance check are shared across pages. The Dashboard
+  sends the chart's previous ETag and expects a 304 with no body.
+
+For an intentional increase, inspect the extra work first. In
+[`tests/page-budgets.toml`](tests/page-budgets.toml), change only the affected
+`[last measured, maximum]` pairs. Record the new measurement, allow about 10%
+headroom rounded to a whole number, and explain the increase in the section's
+comment. Keep zero limits and one-request polls tight. Rerun the command twice
+and include the matching figures and reason in the pull request.
+
 ## Accessibility
 
 The browser face aims at WCAG 2.2 AA and makes no conformance claim.
