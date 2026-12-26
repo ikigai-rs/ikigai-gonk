@@ -513,9 +513,10 @@ Per check:
 | State in words, never color alone | Pass | Each row names its kind in words; a failed part is a heading and sentences; the one colored border repeats them |
 | Item text shown as text | Pass | `decision::tests::a_title_with_markup_is_text` |
 | Complete with scripts off | Pass | `tests/decision_5268.rs::the_page_is_complete_server_rendered_html`: every row and link is in the server's HTML, no `hx-get`, "Check again" is a plain link |
-| 320 CSS px, no sideways scroll | Blocked | Rows are lists of wrapping text (`overflow-wrap: anywhere`), not a table; no browser measurement was run for this change |
-| CI axe | Blocked until CI runs | `decision.html` added to `examples/axe_site.rs` (the anonymous reader, who may decide nothing, so the page says "Nothing waits for your decision.") |
-| Keyboard, zoom | Blocked | Not run. One link per row, in reading order; no new control |
+| 320 CSS px, no sideways scroll | Pass (local, once) | A scratch run on 2026-12-26 (Chromium 156.0.8078.4, Playwright 1.64.0, Deno 2.9.7): `decision.html` from `examples/axe_site.rs`, a page with four rows (one an unbroken 100-character title) and a partly failed page, at 320 and 1280 px, system light and dark, themes auto, light, dark and high contrast: `scrollWidth` 320 of 320 at every 320 px load (48 loads with scripts, 48 with the page's scripts removed). The scratch program is not committed |
+| axe-core WCAG 2.2 AA | Pass (local, once) | The same run, `@axe-core/playwright` 4.13.0 with tags wcag2a to wcag22aa: no violations on any of the 96 loads. `decision.html` is in `examples/axe_site.rs` for CI's axe as the anonymous reader, who may decide nothing |
+| Keyboard | Pass (local, once, partial) | The same run: Tab from the heading reaches each row's link in reading order, and the first link is at least 24 px tall. No full keyboard walk of the frame |
+| Zoom | Blocked | Not run |
 | Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
 
 ## Restore by name sentences (ledger #4832)
