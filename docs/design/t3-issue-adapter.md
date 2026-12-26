@@ -125,7 +125,7 @@ The ledger resources used are all reads on the QUIC door, as `as=application/jso
 |---|---|---|
 | `allLabels`, `description` | `labels`, `body` | as stored |
 | `team.states` | **no source** (a lifecycle is per ledger, and T3 wants Linear's types) | the fixed set below |
-| `comments(first, orderBy: createdAt)` | `item.comments`, oldest first | `{id, body: text, createdAt: time, url: item url + "#" + id, user: author as above, botActor: null, reactions: []}`. The cursor is the index of the next comment, base64 and opaque. |
+| `comments(first, orderBy: createdAt)` | `item.comments`, the newest page first and the oldest first inside a page | `{id, body: text, createdAt: time, url: item url + "#" + id, user: author as above, botActor: null, reactions: []}`. T3 reads the next page as older comments, so each page is the ones just before the last. The cursor holds how many older comments remain, and is opaque. |
 | `reactions` | **no source** | `[]` |
 | `attachments(first: 50)` | **no source** in v1. `item.about` may name repository files, and T3 keeps only GitHub pull request URLs (`toLinkedPullRequests`, l. 255, v0.1.17). | `[]`. Open decision D6. |
 | `history(first: 100)` | **no source** in the item JSON face | `[]`. T3 then shows no events. Open decision D6. |
@@ -391,7 +391,7 @@ If writes come, they need a second grant (`=write`) and these rules:
 | 4 | QUIC client to gonk with a read grant | An integration test against a real `ikigai-gonk` on loopback with `client add t3-test --ledger default=read` lists `default` as a team. A ledger outside the grant is absent. |
 | 5 | Short codes | `my-app` becomes `MYAPP`. `2026` is left out with the logged sentence. A collision stops startup naming both. A retired code is never reassigned. |
 | 6 | `T3Issues` with filters, sort and paging | Each row of section 5 has a test. Each refused filter answers the named sentence. A cursor reused with another filter is refused. Paging over 120 items with `first: 50` returns 3 pages and `hasNextPage` false at the end. |
-| 7 | `T3Issue` and `T3Comments` | An item with 120 comments returns 50, then 50, then 20. An unknown `CODE-n` answers an error whose message matches `/not found/i`. |
+| 7 | `T3Issue` and `T3Comments` | An item with 120 comments returns 71 to 120, then 21 to 70, then 1 to 20. An unknown `CODE-n` answers an error whose message matches `/not found/i`. |
 | 8 | `T3Team` and the reaction reads | The pickers' read answers with states, labels and empty members. The reaction queries answer `[]`. |
 | 9 | Mutations refused | Each of the 5 v0.1.17 mutations answers HTTP 200 with the read-only sentence and writes nothing (the fake gonk records no call). |
 | 10 | Drift detection | An unknown operation name is refused naming `SUPPORTED_T3`. A changed but valid document is served and logged once. The scheduled job fails when `LinearApi.graphql` at T3's newest tag differs. |
