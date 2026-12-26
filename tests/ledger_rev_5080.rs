@@ -43,6 +43,7 @@ fn face(hub: &Arc<Kernel>, epoch: u64, config: &std::path::Path) -> Arc<web::Web
         inquiry: None,
         workspaces: None,
         revs: Revs::with_epoch(epoch),
+        decision: Default::default(),
     })
 }
 

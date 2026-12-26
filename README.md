@@ -773,6 +773,7 @@ there.
 | `/` | `urn:iki:gonk:page:home` | the first readable ledger |
 | `/l` | `urn:iki:gonk:page:ledgers` | every ledger this grant may read, with its open and total counts: the header menu's "All ledgers" |
 | `/dashboard` · `/dashboard/ledgers` · `/dashboard/agents` | `urn:iki:gonk:page:dashboard` · `…:dashboard:ledgers` · `…:dashboard:agents` | the Dashboard's two tabs, each its own page, for every ledger this grant may read: a chart of open and closed counts over time, or a table of the agents. `/dashboard` is the first tab |
+| `/decision` | `urn:iki:gonk:page:decision` · `urn:iki:gonk:decision` | what waits for your decision across every ledger this grant may read: the open `needs-person` items, then the hand-backs, each where you hold close or write. `as=application/json` (or the second IRI) is the same rows and parts as data (see "Waiting for your decision") |
 | `/workspace/{+iri}` | `urn:iki:gonk:ui:door:page:workspace:{+iri}` | a workspace in ikigai-ui's shell, its panes lenses, read as the caller. A navigation with only the cookie gets the shell and a note; the page's script fetches the workspace signed |
 | `/workspace-region/resource/{+iri}` | `urn:iki:gonk:ui:door:region:workspace:resource:{+iri}` | the workspace's screen alone, what that script fetches (`403` unsigned or for another person's workspace) |
 | `/workspace-sink/resource/{+resource}` | `urn:iki:gonk:ui:door:sink:workspace:resource:{+resource}` | the screen's forms (`…:edit`, `…:revert`, `…:copy`) posted to the store, signed; `404` for any name that is not a workspace's. Saving from the page waits on ikigai-ui's host fetch hook (ledger #4771) |
@@ -995,6 +996,47 @@ and between writes none except the `3A` windowed questions, once a minute.
 `ikigai-ledger`'s own naming (`urn:iki:ledger:{ledger}:{action}`, or `…:item:{id}`), refuses a
 verb the target does not describe, and refuses any field that the verb's contract does not
 name. It runs under the caller's capability, so the ledger's checks decide.
+
+### Waiting for your decision: `/decision` (ledger #5268)
+
+One page of what waits for a person's word, across every ledger your grant may read. It holds no
+state: each load reads, for each of those ledgers in turn and under your own grant, the open items
+labeled `gonk.decision.label` (default `needs-person`), every page of them (`items` answers at
+most 500 at once, so it reads on with `offset=` until it has the answer's `total`);
+`next excluded=all` (the hand-backs, and every open item); and when each hand-back was handed back
+(`ledger:awaitingAt`). The ledgers are read one after another, so one slow ledger delays the page.
+
+- **Two groups.** "Needs a person" (the labeled items) comes first, then "Waiting for review"
+  (the hand-backs). An item that is both is listed once, in the first. An empty group is left out.
+- **Only what you may decide.** A row is shown where you hold `urn:cap:ledger:close:{ledger}` or
+  `write:{ledger}`. A decision waits for that role, never for a named person.
+- **Order inside a group:** blocks more open items first, then priority (unset after 4), then the
+  earliest date, then ledger and number. Each row's line says why, comparing it only with the row
+  next to it. The date is when a hand-back was handed back; for a labeled item, when it was filed
+  (when the label was added is not recorded). A hand-back with no recorded hand-back date is ranked
+  by its filing date, which no comment moves, and says "handed back, date not recorded".
+- **What "blocks" counts.** A row's own `blocks` links to open items of its own ledger, whatever
+  else `next` says of them (claimed, deferred, handed back). ⚠ A `blocks` link to an item in
+  another ledger is not counted, so "blocks no open item in its ledger" says only that.
+- **Each ledger is a part:** read, partly read or not read. A gap is named in words: a read the
+  store refused, one past your time budget, an answer too large, a store that is unavailable, a
+  ledger whose `blocks` links form a cycle (its hand-backs then cannot be read, and its labeled
+  items are still listed), items the answer counted but the page could not list, and items
+  nothing could read. The store's own error text never reaches the page. The page says "Nothing
+  waits for your decision." only when every part was read in full; signed out, it says "Nothing
+  waits for your decision among the ledgers you may read signed out. Sign in to see yours." A
+  reader who may read no ledger is told "There is no ledger you may read". A ledger your grant
+  cannot read is never named or counted.
+- **It counts and ranks work, never people:** no holder, author or per-person figure appears.
+- `/decision?as=application/json`, or `urn:iki:gonk:decision` in the HTTP door, is the same
+  content as `{schema, as_of, label, summary, read, ledgers, parts[], rows[]}`. A part has
+  `outcome` (`read`, `partly read`, `not read`) and, when not read in full, `gaps`. A row's
+  `since_is` is `filed`, `awaiting` or `filed-handback-unrecorded`; its `blocks` is `null` when
+  its ledger's open items could not be read.
+
+```text
+gonk.decision.label = needs-person
+```
 
 ### One loop, one row: `gonk.holder.alias` (ledger #3034)
 

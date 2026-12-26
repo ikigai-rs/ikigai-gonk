@@ -249,6 +249,7 @@ fn served(scene: &Scene) -> Served {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     Served {
         http: Arc::new(doors::http_kernel(

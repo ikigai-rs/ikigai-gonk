@@ -278,6 +278,7 @@ fn failing_door() -> SocketAddr {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let failing = |name: &'static str, error: fn() -> Error| {
         FnEndpoint::new(name, move |_| Err(error()))

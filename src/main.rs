@@ -1248,6 +1248,8 @@ fn serve(flags: &config::Flags) -> ! {
                 homes.data.join("workspaces"),
             )),
             revs: Default::default(),
+            // What `/decision` lists as needing a person (ledger #5268).
+            decision: settings.decision.clone(),
         });
         let pages = web::door_space_with(
             Arc::clone(&face),

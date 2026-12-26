@@ -354,6 +354,7 @@ fn over_http_an_anonymous_plan_and_check_stop_at_the_door_budget() {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
     let door = doors::HttpDoor {

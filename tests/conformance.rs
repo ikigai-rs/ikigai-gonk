@@ -381,7 +381,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 65] = [
+const WEB_IDS: [&str; 67] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",
@@ -393,6 +393,9 @@ const WEB_IDS: [&str; 65] = [
     "gonk-page-home",
     "gonk-page-ledgers",
     "gonk-page-dashboard",
+    // The decision page and its rows as data (ledger #5268).
+    "gonk-page-decision",
+    "gonk-decision",
     "gonk-fragment-dashboard-panel",
     // The operator's two tabs and what they read that needs a ledger's name (ledger #2972).
     "gonk-page-dashboard-cache",
@@ -559,6 +562,7 @@ fn http_door_with_space(hub: Arc<Kernel>, config: &std::path::Path) -> (Kernel, 
         // of the probe's workspace already saved for its Source to read.
         workspaces: Some(probe_workspaces()),
         revs: Default::default(),
+        decision: Default::default(),
     });
     doors::http_kernel_serving_with_space(hub, ikigai_gonk::web::space(face), Vec::new(), None)
 }

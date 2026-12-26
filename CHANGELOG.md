@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **A page of what waits for your decision: `/decision` (ledger #5268).** It lists, across every
+  ledger you may read, the open items labeled `needs-person` (under "Needs a person") and then the
+  hand-backs awaiting their dispatcher (under "Waiting for review"), each only where you hold
+  close or write on its ledger, most urgent first, each with a line saying why. Every labeled item
+  is read, past the 500 one answer holds. A ledger not read in full is named with what was
+  missed and why (a refused read, your time budget, an answer too large, an unavailable store, a
+  `blocks` cycle, items that could not be listed), and then the page never says "Nothing waits".
+  A ledger you may not read is never named or counted. Signed out, and with no ledger to read,
+  the page says so. The same content is JSON at `/decision?as=application/json` and
+  `urn:iki:gonk:decision`. New optional config key `gonk.decision.label` (default
+  `needs-person`).
+  - **Upgrade:** nothing persisted changes and the page writes nothing. If you set
+    `gonk.decision.label`, remove that line before going back to an older gonk, which refuses an
+    unknown config key.
+
 - Browsers can now keep gonk's shared scripts and styles between page loads (ledger #5273).
   They check for changes on each load and download a file again only when it changes.
 

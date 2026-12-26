@@ -1,8 +1,16 @@
 # One page of everything waiting for your decision
 
 Design spike (ledger #5257), from the T3 Code research (ledger #5244,
-[`docs/research/t3-code-2026-12.md`](../research/t3-code-2026-12.md), idea 2). **Nothing here
-changes gonk.** It proposes one page, `/decision`. The page lists what waits for the signed-in
+[`docs/research/t3-code-2026-12.md`](../research/t3-code-2026-12.md), idea 2). It proposes one
+page, `/decision`.
+
+**Status.** Accepted by Brian on 2026-12-26, with two corrections that this document now states
+where they apply: (1) a question waits for a role, never a named person; (2) the page shows two
+groups, "Needs a person" and then "Waiting for review". Build step 1 (ledger #5268) is built:
+`/decision` and `urn:iki:gonk:decision`, with the hand-back and `needs-person` parts, in
+`src/decision.rs`. The Queue row, live updates and question rows are later steps.
+
+The page lists what waits for the signed-in
 reader's decision across every ledger they may read and the review Queue, most urgent first. It
 links each row to the page where that decision is already made, and it adds no way to approve
 anything.
@@ -34,7 +42,7 @@ since its last acknowledged look"). No argument and no cookie names a person.
 | `urn:iki:gonk:page:decision` at `/decision` | HTTP | No | The page: the frame, a summary sentence, a sentence that says how rows are ordered, what was read, a section for each part that could not be read, and the rows. It is complete HTML with scripts off. |
 | `urn:iki:gonk:fragment:decision` at `/decision/rows` | HTTP | No | The same body without the frame. This is what `web/gonk.js` swaps on a live update, as `/l/{L}/items` does for a ledger page. |
 | `urn:iki:gonk:fragment:rev:decision` at `/rev/decision` | HTTP | No | The page's change token: each readable ledger's `/l/{L}/rev` token (an in-memory counter, ledger #5080) joined with the Queue badge's validator. It has the same shape as `/rev/ledgers` and asks the store nothing. |
-| `urn:iki:gonk:decision` | socket, QUIC, HTTP (`as=application/json`) | No | The same rows and parts as data: `{schema, as_of, parts[], rows[]}`. It exists for a later notifier (section 8), and the page renders from the same function. |
+| `urn:iki:gonk:decision` | HTTP (`/decision?as=application/json`, and the IRI in the HTTP door's kernel) as built in step 1; socket and QUIC later | No | The same rows and parts as data: `{schema, as_of, label, summary, ledgers, parts[], rows[]}`. It exists for a later notifier (section 8), and the page renders from the same function. |
 | `urn:iki:gonk:decision:part:ledger:{ledger}` | (internal) | No | One ledger's rows and that ledger's outcome (`read`, or `not read` with a sentence). It is a function, not a route. It is named here so a test can address one part. |
 | `urn:iki:gonk:decision:part:source:queue` | (internal) | No | The Queue's summary row and its outcome (`read`, `counting`, or `not read`). |
 
@@ -49,29 +57,33 @@ gonk keeping any record of what anyone saw.
 | `readable_ledgers` (`src/web.rs:724`), from the configured ledgers and `require_read` | No (composed from config and the grant) | The set of ledgers. A ledger outside the grant is never named, and it is left out of every count. |
 | `urn:iki:ledger:{ledger}:next excluded=all limit=1` | No (composed from the ledger graph) | Items **awaiting the dispatcher**: the exclusion reason `awaiting-dispatcher` (ikigai-ledger `select.rs:621-627`). It also gives **what blocks what**: every `Blocked` / `BlockedAcross` exclusion lists its open blockers by number (`select.rs:187-198`). |
 | `urn:iki:ledger:{ledger}:items labels=needs-person omit=body comments=none limit=0` | No | Items labeled **`needs-person`** (the label is configurable, decision D3). |
-| The item's graph face, `ledger:awaitingAt` | **Yes, in the ledger** (existing) | When a hand-back started waiting (`vocabulary.ttl:707-711`). The JSON face does not carry it (`json.rs:384-390` has `awaiting` only), so the page reads the graph face, as the ledger page reads `ledger:awaiting` (`src/web.rs:1638`). |
+| The item's graph face, `ledger:awaitingAt` | **Yes, in the ledger** (existing) | When a hand-back started waiting (`vocabulary.ttl:707-711`). The JSON face does not carry it (`json.rs:384-390` has `awaiting` only), so the page reads it from the ledger's graph: as built, one `urn:sparql:select` per ledger under the reader's read grant on that graph, for every item with an `awaiting` value. |
 | `urn:iki:gonk:fragment:queue-depth` (`/queue/depth`), the Queue badge's counts | No (it caches the browse findings listing per root, keyed by root epochs) | The Queue's one summary row: the pending serious findings and their severities. |
 | The grant's scopes: `urn:cap:ledger:close:{ledger}`, `urn:cap:ledger:write:{ledger}`, `urn:cap:annotate` | Yes, in `grants.json` (existing) | Whether a waiting thing is the reader's to decide (section 2). |
 
-**What must be held, and why: nothing new for the first build.** Two later additions hold
-state, and both belong in the ledger, not on this page. One is a person as the value of
-`ledger:awaiting` (decision D1, with ledger #5246). The other is the time a label was added
-(decision D5). The page caches nothing itself. The kernel already caches each read per
+**What must be held, and why: nothing new for the first build.** One later addition holds
+state, and it belongs in the ledger, not on this page: the time a label was added (decision
+D5). No person is ever stored as the value of `ledger:awaiting` (correction 1). The page caches nothing itself. The kernel already caches each read per
 principal (README "a principal is part of the cache key at every depth"), and a repeat read of
 an unchanged ledger costs about 0.2 ms for all 20 ledgers (section 5).
 
 ## 2. What counts as waiting for a person
 
-Gonk cannot yet say **which** person a decision waits for. Every source below names a role (a
-grant), not a person. So the page shows what the reader **may** decide, and words each row that
+A decision waits for a **role** (a grant), never a named person (correction 1). Every source
+below names a role. So the page shows what the reader **may** decide, and words each row that
 way. It never claims a decision is the reader's alone.
+
+**One grant rule for every item row, as built.** A row is shown when the reader holds
+`urn:cap:ledger:close:{L}` or `urn:cap:ledger:write:{L}` (which covers close). That holds for a
+hand-back, a `needs-person` item and, later, a question. A `needs-person` item is labeled once it
+is reviewed and only a person's word is missing, and that word is a close.
 
 | Source (exists today?) | How it is read | Waiting for **me** | Waiting for **someone** | What is missing |
 |---|---|---|---|---|
-| **A hand-back awaiting its dispatcher** (yes: `ledger:awaiting` = `urn:iki:ledger:awaiting:dispatcher`, set by `comment handback=true`) | `next excluded=all`, reason `awaiting-dispatcher` | The reader holds `urn:cap:ledger:close:{L}` (or `write:{L}`, which covers it). The dispatcher is "whoever holds close" (ikigai-ledger `lib.rs:101-104`). The row says "You may decide: you can close items in {L}." | Readers who may read L but not close in it. Their rows are **not shown** (decision D2). | Nothing records who dispatched an item. When several people hold close on L, each sees the row. The vocabulary leaves room for this: the value is an IRI "so a later 'awaiting whom' is additive" (`vocabulary.rs:36-40`). A person as the value (D1) would make "for me" exact. |
-| **The label `needs-person`** (in use, but not a documented convention: it appears as the example `gonk.ledger.lapse.label = "default needs-person"`, `src/lapse.rs:44-49`, and in tests) | `items labels=needs-person` | The reader holds `urn:cap:ledger:write:{L}`, so they could act on it, label it or close it. The row says "Anyone who can write to {L} may do it." | Readers without write on L. Not shown (D2). | A label cannot name a person. Gonk also does not record when a label was added, so the row says "filed {date}" rather than "waiting since" (D5). A lapse sweep configured with this label also puts lapsed claims here, which is intended: a person must look. |
+| **A hand-back awaiting its dispatcher** (yes: `ledger:awaiting` = `urn:iki:ledger:awaiting:dispatcher`, set by `comment handback=true`) | `next excluded=all`, reason `awaiting-dispatcher` | The reader holds `urn:cap:ledger:close:{L}` (or `write:{L}`, which covers it). The dispatcher is "whoever holds close" (ikigai-ledger `lib.rs:101-104`). The row says "You may decide: you can close items in {L}." | Readers who may read L but not close in it. Their rows are **not shown** (decision D2). | Nothing records who dispatched an item. When several people hold close on L, each sees the row. That is intended: the hand-back waits for the role, and anyone holding it may decide (correction 1). |
+| **The label `needs-person`** (in use, but not a documented convention: it appears as the example `gonk.ledger.lapse.label = "default needs-person"`, `src/lapse.rs:44-49`, and in tests) | `items labels=needs-person status=open` | The reader holds `urn:cap:ledger:close:{L}` or `write:{L}`, the hand-back's rule. The row says "You may decide: you can close items in {L}." | Readers without close or write on L. Not shown (D2). | A label cannot name a person. Gonk also does not record when a label was added, so the row says "filed {date}" rather than "waiting since" (D5). A lapse sweep configured with this label also puts lapsed claims here, which is intended: a person must look. |
 | **An unanswered Queue entry** (yes: a finding in `state=pending`, `urn:repo:{repo}:findings`) | The Queue badge's counts, as **one** summary row that links to `/queue` | The reader holds `urn:cap:browse:read:*` and `urn:cap:annotate`, the grant the Queue's publish needs (`src/queue.rs:28-31`). | Readers who may read the Queue but not decide in it. The row is shown without a call to act: "12 findings wait; deciding needs the annotate grant." (D2) | No reviewer is assigned to a finding. The Queue is per root and per grant, never per person (`src/queue.rs`). |
-| **A question an agent asked a person** (no: proposed by ledger #5246, not read here) | Not yet | **If** the question names its addressee as a principal, "for me" is exact. **If** it names a role (a grant), it is the same as a hand-back. | As left | The page needs from #5246: who is asked (a principal or a grant), when it was asked, which item it blocks, and where to answer. Recommendation for #5246: carry the question as a `ledger:awaiting` value naming the person, with the question in a comment, so that `next` already stops offering the item (any `awaiting` value excludes it, `select.rs:625-627`) and this page needs no new source. |
+| **A question an agent asked** (no: proposed by ledger #5246, not read here) | Not yet | The question waits for a role, never a named person (correction 1): anyone with a principal and `close:{L}` or `write:{L}` may answer it, the same rule as a hand-back row. | Readers without close or write on L. Not shown (D2). | The page needs from #5246: when it was asked, which item it blocks, and where to answer. There is no `awaiting_principal`: the question names no addressee. |
 
 Not counted as waiting for a person: a claimed item (a worker holds it), a deferred item, an
 item blocked only by other items, a stalled claim (the Dashboard's Stalled tab, unless the lapse
@@ -80,7 +92,13 @@ owner, `src/inquiry.rs`; decision D7).
 
 ## 3. Order
 
-Rows are ranked by three facts each item already states, in this order:
+**Two groups, in this order** (correction 2). First "Needs a person": questions, then items
+labeled `needs-person`. Then "Waiting for review": hand-backs. Each group has its own heading,
+and an empty group is left out when the other has rows. An item that is both labeled and handed
+back is listed once, in the first group. Why: on the hub's own ledger the page would show 47
+hand-backs and one `needs-person` item, and one ranked list would bury the one under the 47.
+
+Inside each group, rows are ranked by three facts each item already states, in this order:
 
 1. **Blocks open work:** more first. For a hand-back or a `needs-person` item, this is the
    number of this ledger's open items that list it as a blocker, counted from the same
@@ -97,7 +115,7 @@ The Queue's summary row has no priority of its own. It ranks as priority 0 while
 finding is pending, 1 while a major one is, and 2 otherwise (decision D4).
 
 **Why the first row is first, in words, on the page.** A sentence under the heading says the
-rule: "Most urgent first: what blocks other open work, then priority, then the longest wait."
+rule: "Most urgent first: what blocks other open work, then priority, then the earliest date."
 Each row then ends with a line that says why it is where it is, built from the fact that decided
 its place:
 
@@ -245,8 +263,15 @@ read":
 - A part that fails is tried again on the next poll whose token moved, and on "Check again".
 - A part whose outcome changes ("ops could be read again") is announced once through `#status`,
   the page's polite live region. Focus does not move.
-- Each part's reads are independent and bounded by the store's own time budget, so one slow
-  ledger does not hold up the others.
+- Each part's reads are bounded by the store's own time budget. **As built in step 1, the
+  ledgers are read one after another**, not at once, so a slow ledger delays the whole page by up
+  to its budget; it does not stop the other ledgers from being read and listed.
+- **As built in step 1**, a part is `read`, `partly read` or `not read`. A gap is a clause in
+  words: a read the store refused, a read past the reader's time budget, an answer too large, a
+  store that is unavailable, a ledger whose `blocks` links form a cycle (its hand-backs are then
+  not read, and its labeled items still are), items an answer counted that the page could not
+  list, and items nothing could read. The store's own error text is never shown. The all-clear is
+  said only when every part was read in full.
 
 ## 7. Overlap
 
@@ -307,6 +332,37 @@ and is not buildable before it.
 | 1280 px | ![The partly failed page at 1280 px in the light theme.](decision-page/partial-light-1280.png) | ![The partly failed page at 1280 px in the dark theme.](decision-page/partial-dark-1280.png) |
 
 ### The same page as text (what a screen reader meets, in order)
+
+⚠ **This is the original proposal**, before the two corrections and before step 1 was built. It
+shows one list and a "may do it" sentence for a named role that the built page does not use. The
+built page (step 1) has two groups, each under its own heading, and its own sentences, listed with
+their tests in `ACCESSIBILITY.md` ("Decision page sentences"); in short:
+
+```text
+  Heading 1: Waiting for your decision
+  3 things wait for you.
+  Most urgent first: what blocks other open work, then priority, then the earliest date.
+  Each row links to the page where you decide.
+  Every part was read: the 2 ledgers you may read, as of Dec 26, 14:02 UTC. · link "Check again"
+  Heading 2: Needs a person
+  Ordered list, 1 item:
+   1. link "Decide ops#4990: Renew the Apple Developer certificate"
+      Labeled needs-person · ledger ops · priority 0 · filed Nov 30, 09:00 UTC (26 days ago),
+      label date not recorded
+      The only row in this group. You may decide: you can close items in ops.
+  Heading 2: Waiting for review
+  Ordered list, 2 items:
+   1. link "Close or send back #812: Seed the T3 adapter repository"
+      Hand-back waiting for its dispatcher · ledger default · priority 1 · blocks 3 open items ·
+      waiting since Dec 22, 09:14 UTC (4 days ago)
+      First because it blocks 3 open items. You may decide: you can close items in default.
+   2. link "Close or send back #5198: Move to ikigai-store 0.7.3"
+      Hand-back waiting for its dispatcher · ledger default · no priority ·
+      handed back, date not recorded; filed Dec 20, 18:02 UTC (6 days ago)
+      Blocks no open item in its ledger, so it comes after the rows that do.
+```
+
+The original proposal:
 
 ```text
 [skip link] Skip to content
@@ -383,7 +439,7 @@ headings, one ordered list of links and sentences, and the existing status regio
 
 | # | Decision | Recommendation | Before #5246? |
 |---|---|---|---|
-| D1 | How does gonk learn **which person** a decision waits for? | ikigai-ledger lets `ledger:awaiting` name a principal, as the vocabulary anticipates (`vocabulary.rs:36-40`). #5246's question uses it. Until then, the page shows what the reader *may* decide and says so on each row. | The page: yes. Exact "for me": no, it comes with #5246. |
+| D1 | How does gonk learn **which person** a decision waits for? | **Decided otherwise (correction 1):** it does not. A question waits for a role, never a named person: anyone with a principal and `close:{ledger}` or `write:{ledger}` may answer it. There is no `awaiting_principal`, and build item 5 is dropped. The page shows what the reader *may* decide and says so on each row. | Yes |
 | D2 | Show things the reader can see but **may not** decide (hand-backs in a ledger they only read)? | No. The page is about the reader's decisions. The one exception is the Queue row, shown without a call to act, because the Queue is the same for everyone who reads it. | Yes |
 | D3 | Which label means "needs a person"? | `needs-person`, as the lapse example already uses it, held in one config key, `gonk.decision.label`, default `needs-person`, so a host that uses another word can say so. A ledger crate convention can come later if a second consumer wants it. | Yes |
 | D4 | How does the Queue rank against items? | As one summary row: priority 0 while a critical finding is pending, 1 for major, 2 otherwise. It is never one row per finding, because the Queue's own page is where findings are read. | Yes |
@@ -395,30 +451,23 @@ headings, one ordered list of links and sentences, and the existing status regio
 | D10 | Save the `needs-person` view now? | Yes, as a stopgap, for the hub's own ledgers only. It names ledgers, so do not share it with readers who hold different grants. | Yes, no build |
 
 **Buildable before #5246:** build items 1 to 4: the page, hand-backs, `needs-person`, the Queue
-row, live updates, and the ledger's `awaiting=` filter. **After #5246:** items 5 and 6: a person
-as the awaiting value, and question rows.
+row, live updates, and the ledger's `awaiting=` filter. **After #5246:** item 6, question rows.
+Item 5 is dropped (correction 1).
 
 ## Upgrade from older versions
 
-This document changes nothing, so there is nothing to upgrade now. When the build items land:
+Step 1 (ledger #5268) is built; for it:
 
 - **Nothing persisted changes.** The page holds no state, writes nothing, and adds no file under
   the data home. A downgrade removes `/decision` (404) and loses nothing.
 - **Config:** `gonk.decision.label` (D3) is optional, with a default of `needs-person`. An older
   gonk refuses an unknown config key ("unknown config key(s)"), so remove the line before a
   downgrade.
-- **ikigai-ledger's `awaiting=` filter and the JSON face's `awaiting_at`** (build item 3) are
-  additions to schema 1, read with `#[serde(default)]`. A client written for 0.28 reads the new
+- **Later, not built yet: ikigai-ledger's `awaiting=` filter and the JSON face's `awaiting_at`**
+  (build item 3) would be additions to schema 1, read with `#[serde(default)]`. A client written for 0.28 reads the new
   document unchanged. A request using `awaiting=` against an older ledger is refused as an
   undeclared argument (ledger #5187's rule), never silently ignored, so it cannot return the
   wrong set.
-- **A person as an `awaiting` value** (build item 5): an older ledger's `next` already excludes
-  any `awaiting` value (`select.rs:625-627`), so such an item is not offered to a worker by either
-  version. An older gonk's ledger page shows the awaiting badge through `awaiting_name`, which
-  shows any value but the dispatcher's as the stored IRI (ikigai-ledger 0.28.1
-  `model.rs:784-794`). That is readable but not friendly, and it names the person's IRI to
-  whoever reads the ledger. That is acceptable only if the principal IRI is already visible to
-  those readers, as a claim's `principal` is. Build item 5's test checks the badge.
 - **Bookmarks:** `/decision` is new, and no existing route moves.
 
 ## 12. Draft build items, in order
@@ -427,12 +476,12 @@ One repository each.
 
 | # | Repository | Item | Acceptance test |
 |---|---|---|---|
-| 1 | ikigai-gonk | `/decision` (`urn:iki:gonk:page:decision`) and `urn:iki:gonk:decision` (JSON), with the hand-back and `needs-person` parts over `readable_ledgers`, the grant checks of section 2, the order and the "why" lines of section 3, the four summaries of section 6, and `gonk.decision.label` | A Rust test with three ledgers: `a` (reader holds close), `b` (read only), `c` (no grant). (1) A hand-back in `a` is listed and one in `b` is not. (2) The body of the HTML and the JSON never contains `c`, and the ledger count says 2. (3) A fixture of four items is listed in the order of section 3, and the first row's line names its reason. (4) When the store refuses reads for `b`, the page lists `a`'s rows and a part naming `b`. When every part fails, the page has no "Nothing waits" sentence. (5) With no rows and every part read, it says "Nothing waits for your decision." (6) No sentence on the page or in the JSON contains a duration per person or a count per person (asserted on the fixture). |
+| 1 (built, ledger #5268) | ikigai-gonk | `/decision` (`urn:iki:gonk:page:decision`) and `urn:iki:gonk:decision` (JSON), with the hand-back and `needs-person` parts over `readable_ledgers`, the grant checks of section 2, the two groups and the order and "why" lines of section 3, the four summaries of section 6, and `gonk.decision.label` | A Rust test with three ledgers: `a` (reader holds close), `b` (read only), `c` (no grant). (1) A hand-back in `a` is listed and one in `b` is not. (2) The body of the HTML and the JSON never contains `c`, and the ledger count says 2. (3) A fixture of four items is listed in the order of section 3, and the first row's line names its reason. (4) When the store refuses reads for `b`, the page lists `a`'s rows and a part naming `b`. When every part fails, the page has no "Nothing waits" sentence. (5) With no rows and every part read, it says "Nothing waits for your decision." (6) No sentence on the page or in the JSON contains a duration per person or a count per person (asserted on the fixture). |
 | 2 | ikigai-gonk | The Queue part from the badge's counts, `/rev/decision`, `/decision/rows`, and the scroll hold in `web/gonk.js`; the page in `examples/axe_site.rs`; ACCESSIBILITY.md and README rows | A browser test `tests/browser/decision_5257.mjs` at 320 and 1280 px, in every theme, with scripts on and off: no sideways scroll; every control is reached by Tab in reading order; after a write to one ledger, the list updates when focus is outside it at the top, and is held and announced (focus unchanged, the read row's position unchanged) when the reader has scrolled; with the Queue cold, the part says "still counting". CI axe passes on the anonymous page. A Rust test shows `/rev/decision` makes no store request. |
 | 3 | ikigai-ledger | `items awaiting=any\|dispatcher\|none`; `awaiting_at` on the JSON face; a `blocking` count (open items in this ledger it blocks) on `items` and `next` rows | Ledger tests: `awaiting=dispatcher` lists exactly the handed-back items, before and after a rejecting comment and a close; `awaiting_at` equals `ledger:awaitingAt`; a claimed item that is also blocked counts toward its blocker's `blocking`; an older client's document still reads (`#[serde(default)]`). |
 | 4 | ikigai-gonk | Move to the ledger release from item 3: the hand-back part reads `items awaiting=dispatcher`, and the blocking count comes from rows | The page's order fixture from item 1 still passes, plus the claimed-and-blocked case. The measurement program from this document's pull request is re-run at 20 × 250 and 20 × 2,500 and its table is put in the pull request. |
-| 5 | ikigai-ledger | (with #5246) `ledger:awaiting` may name a principal; a listing filter `awaiting_principal=` | Ledger tests: an item awaiting a person is excluded from `next`; `awaiting_principal=` lists it only for that IRI; a 0.28 reader (`awaiting_name`) renders the new value without failing. |
-| 6 | ikigai-gonk | (after #5246) Question rows and an exact "for me": a row awaiting the reader's principal says "You were asked"; one awaiting another person is not shown | Rust test: two readers, one question addressed to each; each sees only their own; the question ranks with a blocking count of 1; the row links to the item's comment where the answer is given. |
+| 5 | (dropped) | A question waits for a role, never a named person (correction 1): no `awaiting_principal`. | None |
+| 6 | ikigai-gonk | (after #5246) Question rows, first in the "Needs a person" group, under the hand-back's grant rule (`close:{L}` or `write:{L}`) | Rust test: a reader with close on L sees the question and one with only read does not; the question ranks with a blocking count of 1; the row links to the item's comment where the answer is given. |
 
 ## Rejected
 

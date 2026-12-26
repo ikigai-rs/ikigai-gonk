@@ -98,6 +98,7 @@ fn served(dir: &TempDir) -> Served {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     // The watch, applying what the platform reports, as `main` runs it.
     watch.spawn(Arc::clone(&hub));

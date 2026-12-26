@@ -111,6 +111,7 @@ fn page(hub: &Arc<Kernel>, iri: &str, cap: &Capability) -> String {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let http = doors::http_kernel(Arc::clone(hub), web::space(face));
     let request = Request::new(Verb::Source, Iri::parse(iri).expect("a page IRI"))

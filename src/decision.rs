@@ -1,0 +1,1709 @@
+//! **Waiting for your decision** (ledger [#5268](http://localhost:1062/l/default/item/5268),
+//! the first build step of the design in `docs/design/decision-page.md`): one page that lists,
+//! across every ledger the reader may read, the items labeled `needs-person` and the hand-backs
+//! awaiting their dispatcher that the reader may decide.
+//!
+//! ```text
+//! /decision   urn:iki:gonk:page:decision   Source  the page, or the same rows as JSON (as=application/json)
+//!             urn:iki:gonk:decision        Source  the rows and parts as JSON, from the same function
+//! ```
+//!
+//! # The map, as built
+//!
+//! - **No state of its own.** Every row is composed on each request from these reads per
+//!   readable ledger, each under the READER's capability, one ledger after another:
+//!   `items labels={label} status=open`, every page of it (`items` answers at most 500 at once,
+//!   so it is read again from `offset=` until its `total` is reached); `next excluded=all` (the
+//!   hand-backs, and every open item, which is what a row's `blocks` links are counted
+//!   against); and one SELECT of `ledger:awaitingAt` (when each hand-back began waiting, which
+//!   the JSON face does not carry).
+//! - **The ledgers are `readable_ledgers`**, the set the header and the Dashboard use. A ledger
+//!   the grant cannot read is never asked for, never named and never counted.
+//! - **A row is shown only to a reader who may decide it:** one holding `close:{ledger}` or
+//!   `write:{ledger}` (`write` covers `close`). That rule holds for both kinds, as the accepted
+//!   design's first correction set it for questions.
+//! - **Two groups** (the design's second correction): "Needs a person" (the labeled items), then
+//!   "Waiting for review" (the hand-backs). An item that is both is listed once, in the first.
+//!   Inside each group: blocks more open items of its own ledger first, then priority (unset
+//!   after 4), then the earliest date (handed back, or filed when that is not recorded), then
+//!   ledger name and number.
+//! - **Each ledger is a part**, `read`, `partly read` or `not read`, with a clause for each
+//!   gap: a read that failed (in one of [`Failure`]'s classes), items the answer said match but
+//!   that could not be listed, items nothing could read. The page then says one of four things
+//!   ([`Decision::summary`]), and never "Nothing waits" when any part has a gap.
+//! - **It counts and ranks work, never people.** No holder, author or principal is read into a
+//!   row, and nothing is counted per person.
+//! - **Item text is data.** Every title is escaped on the page ([`html_text`]) and is never read
+//!   as anything but text.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use ikigai_core::{
+    Capability, Description, Endpoint, Error, Invocation, ReprType, Representation, Result, Verb,
+};
+use ikigai_fn::html::{attr, html_text, url_segment};
+use ikigai_ledger::Ledger;
+use serde_json::{json, Value};
+
+use crate::render::{self, envelope};
+use crate::web::{arg, fetch, html, menu_order, nav, readable_ledgers, request, with, Web, HTML};
+
+/// The page's path.
+pub const PAGE_PATH: &str = "/decision";
+/// The page.
+pub const PAGE_IRI: &str = "urn:iki:gonk:page:decision";
+/// The same rows and parts as data.
+pub const DATA_IRI: &str = "urn:iki:gonk:decision";
+/// The config key naming the label that means "needs a person".
+pub const LABEL_KEY: &str = "gonk.decision.label";
+/// [`LABEL_KEY`]'s default.
+pub const DEFAULT_LABEL: &str = "needs-person";
+/// The JSON document's schema.
+pub const SCHEMA: u32 = 1;
+
+const JSON: &str = "application/json";
+const SLOT: &str = "decision";
+const RESULTS_JSON: &str = "application/sparql-results+json";
+const AWAITING_AT: &str = "\
+PREFIX ledger: <https://ikigai-rs.dev/ns/ledger#>
+SELECT ?number ?at WHERE {
+  ?item a ledger:Item ; ledger:number ?number ; ledger:awaiting ?who ; ledger:awaitingAt ?at .
+}";
+
+/// What `gonk.decision.label` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// The label that marks an item as needing a person's word.
+    pub label: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            label: DEFAULT_LABEL.to_string(),
+        }
+    }
+}
+
+impl Settings {
+    /// [`LABEL_KEY`]'s value, or the default when the line is absent.
+    ///
+    /// ```
+    /// use ikigai_gonk::decision::Settings;
+    /// assert_eq!(Settings::parse(None).unwrap().label, "needs-person");
+    /// assert_eq!(Settings::parse(Some("decide")).unwrap().label, "decide");
+    /// assert!(Settings::parse(Some("needs person")).is_err());
+    /// assert!(Settings::parse(Some("")).is_err());
+    /// ```
+    pub fn parse(value: Option<&str>) -> std::result::Result<Settings, String> {
+        let Some(value) = value else {
+            return Ok(Settings::default());
+        };
+        let label = value.trim();
+        if label.is_empty()
+            || !label
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+        {
+            return Err(format!(
+                "{LABEL_KEY}: `{value}` is not a label: letters, digits and `. _ : -` only"
+            ));
+        }
+        Ok(Settings {
+            label: label.to_string(),
+        })
+    }
+}
+
+/// Which group a row is in, in the page's order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// "Needs a person": items labeled with [`Settings::label`].
+    NeedsPerson,
+    /// "Waiting for review": hand-backs awaiting their dispatcher.
+    Review,
+}
+
+impl Group {
+    const ALL: [Group; 2] = [Group::NeedsPerson, Group::Review];
+
+    fn key(self) -> &'static str {
+        match self {
+            Group::NeedsPerson => "needs-person",
+            Group::Review => "review",
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Group::NeedsPerson => "Needs a person",
+            Group::Review => "Waiting for review",
+        }
+    }
+}
+
+/// Which date a row is ranked by, and what that date is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Since {
+    /// A labeled item: when it was filed. When the label was added is not recorded.
+    Filed,
+    /// A hand-back: when it was handed back (`ledger:awaitingAt`).
+    Awaiting,
+    /// A hand-back whose `ledger:awaitingAt` is missing: when it was filed, which no comment
+    /// moves. It is never shown as the start of a wait.
+    FiledHandbackUnrecorded,
+}
+
+impl Since {
+    fn key(self) -> &'static str {
+        match self {
+            Since::Filed => "filed",
+            Since::Awaiting => "awaiting",
+            Since::FiledHandbackUnrecorded => "filed-handback-unrecorded",
+        }
+    }
+
+    /// The past tense of the event the date records.
+    fn verb(self) -> &'static str {
+        match self {
+            Since::Awaiting => "handed back",
+            Since::Filed | Since::FiledHandbackUnrecorded => "filed",
+        }
+    }
+}
+
+/// One thing waiting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub group: Group,
+    pub ledger: Ledger,
+    pub number: i64,
+    pub display: String,
+    pub iri: String,
+    pub title: String,
+    pub priority: Option<i64>,
+    /// How many open items of its own ledger it blocks, by its own `blocks` links; `None` when
+    /// its ledger's open items could not be read.
+    pub blocks: Option<usize>,
+    /// The date it is ranked by; [`Row::since_is`] says which.
+    pub since: DateTime<Utc>,
+    pub since_is: Since,
+    /// Whether it is also handed back (a labeled item that is both is listed once).
+    pub handed_back: bool,
+    /// Why it is where it is, in words. Set by [`compose`].
+    pub why: String,
+}
+
+impl Row {
+    fn href(&self) -> String {
+        format!(
+            "/l/{}/item/{}",
+            url_segment(self.ledger.name()),
+            self.number
+        )
+    }
+
+    fn key(&self) -> String {
+        format!(
+            "{}:{}:{}",
+            self.group.key(),
+            self.iri,
+            self.since
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        )
+    }
+}
+
+/// Why a read did not answer, in a class a person can act on. The store's own words stay out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// The reader's grant does not reach the graph.
+    Refused,
+    /// The read ran past the reader's time budget.
+    TimeBudget,
+    /// The answer was larger than the store gives at once.
+    TooLarge,
+    /// The store is unavailable for now.
+    Unavailable,
+    /// The ledger refused to rank its open items: its `blocks` links form a cycle.
+    Cycle,
+    /// Anything else.
+    Failed,
+}
+
+impl Failure {
+    /// The class of `error`.
+    pub fn of(error: &Error) -> Failure {
+        match error {
+            Error::Denied(_) => Failure::Refused,
+            error if crate::dashboard::past_time_budget(error) => Failure::TimeBudget,
+            Error::Timeout(_) => Failure::TimeBudget,
+            Error::OverBudget { .. } => Failure::TooLarge,
+            Error::Unavailable(_) | Error::RetryAfter { .. } => Failure::Unavailable,
+            // ⚠ By the ledger's words, as `dashboard::from_the_counts` goes: a cycle is
+            // `Endpoint`, which the store's internal failures are too.
+            Error::Endpoint(reason)
+                if reason.contains("graph has a cycle")
+                    || reason.contains("because of a cycle") =>
+            {
+                Failure::Cycle
+            }
+            _ => Failure::Failed,
+        }
+    }
+
+    /// Why, in words for a person.
+    pub fn sentence(self) -> &'static str {
+        match self {
+            Failure::Refused => "the store refused the read: your grant does not reach it",
+            Failure::TimeBudget => {
+                "the read took longer than your time budget (an operator can raise it with a \
+                 urn:cap:store:budget:<ms> grant)"
+            }
+            Failure::TooLarge => "the answer was larger than the store will give at once",
+            Failure::Unavailable => "the store is unavailable right now; try again shortly",
+            Failure::Cycle => {
+                "its blocks links form a cycle, so the ledger refused to rank its open items \
+                 (its own page names the cycle)"
+            }
+            Failure::Failed => "this server failed while reading it",
+        }
+    }
+}
+
+/// The items labeled [`Settings::label`], every page read.
+#[derive(Debug, Clone, Default)]
+pub struct Labeled {
+    /// The items, each once.
+    pub items: Vec<Value>,
+    /// How many items the ledger says match (`total`).
+    pub total: usize,
+    /// How many items of the ledger nothing could read (`unreadable`).
+    pub unreadable: usize,
+}
+
+/// The hand-backs' reads.
+#[derive(Debug, Clone, Default)]
+pub struct Handbacks {
+    /// `next excluded=all as=application/json`: every open item it does not offer, and why.
+    pub next: Value,
+    /// Each handed-back item's `ledger:awaitingAt`, by number.
+    pub awaiting_at: BTreeMap<i64, String>,
+}
+
+/// One ledger's outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub ledger: Ledger,
+    /// Whether anything of it was read.
+    pub read_any: bool,
+    /// What was not read, each a clause; empty when the ledger was read in full.
+    pub gaps: Vec<String>,
+}
+
+impl Part {
+    fn complete(&self) -> bool {
+        self.gaps.is_empty()
+    }
+
+    fn outcome(&self) -> &'static str {
+        if self.complete() {
+            "read"
+        } else if self.read_any {
+            "partly read"
+        } else {
+            "not read"
+        }
+    }
+}
+
+/// The page's content, as the HTML and the JSON both draw it.
+#[derive(Debug, Clone)]
+pub struct Decision {
+    pub as_of: DateTime<Utc>,
+    pub label: String,
+    /// Whether the reader is signed in (holds a principal).
+    pub signed_in: bool,
+    pub parts: Vec<Part>,
+    pub rows: Vec<Row>,
+}
+
+/// One readable ledger's input to [`compose`].
+pub struct Input {
+    pub ledger: Ledger,
+    /// Whether the reader holds `close:{ledger}` or `write:{ledger}`.
+    pub may_decide: bool,
+    pub labeled: std::result::Result<Labeled, Failure>,
+    pub handbacks: std::result::Result<Handbacks, Failure>,
+}
+
+/// Whether `capability` may decide what waits in `ledger`.
+pub fn may_decide(capability: &Capability, ledger: &Ledger) -> bool {
+    capability.allows(&ledger.cap_close()) || capability.allows(&ledger.cap_write())
+}
+
+fn instant(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text.trim())
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+fn items_words(n: usize) -> String {
+    if n == 1 {
+        "1 item".to_string()
+    } else {
+        format!("{n} items")
+    }
+}
+
+/// How many of `open`'s items `item` blocks, by its own outbound `blocks` links to its own
+/// ledger. `next` excludes every open item an open item blocks, whatever else it says of it
+/// (claimed, deferred, handed back), so `open` holds them all.
+fn blocked_by_links(item: &Value, open: &BTreeSet<i64>) -> usize {
+    item["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|link| link["type"].as_str() == Some("blocks"))
+        .filter(|link| link["target"]["ledger"].is_null())
+        .filter_map(|link| link["target"]["number"].as_i64())
+        .filter(|n| open.contains(n))
+        .count()
+}
+
+/// One ledger's rows, before any ordering, and its part.
+fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
+    let ledger = &input.ledger;
+    let mut gaps = Vec::new();
+    let open: Option<BTreeSet<i64>> = input.handbacks.as_ref().ok().map(|h| {
+        h.next["excluded"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e["item"]["number"].as_i64())
+            .collect()
+    });
+    let row = |group: Group, item: &Value, since: Option<(&str, Since)>| -> Option<Row> {
+        let number = item["number"].as_i64()?;
+        let (since, since_is) = match since {
+            Some((text, is)) => (instant(text)?, is),
+            None => (item["created"].as_str().and_then(instant)?, Since::Filed),
+        };
+        Some(Row {
+            group,
+            ledger: ledger.clone(),
+            number,
+            display: item["display"]
+                .as_str()
+                .map_or_else(|| format!("{}#{number}", ledger.name()), str::to_string),
+            iri: item["iri"].as_str().unwrap_or_default().to_string(),
+            title: item["title"].as_str().unwrap_or_default().to_string(),
+            priority: item["priority"].as_i64(),
+            blocks: open.as_ref().map(|open| blocked_by_links(item, open)),
+            since,
+            since_is,
+            handed_back: false,
+            why: String::new(),
+        })
+    };
+    let mut handed_back: BTreeMap<i64, &Value> = BTreeMap::new();
+    if let Ok(h) = &input.handbacks {
+        for excluded in h.next["excluded"].as_array().into_iter().flatten() {
+            if excluded["why"].as_str() == Some("awaiting-dispatcher") {
+                if let Some(n) = excluded["item"]["number"].as_i64() {
+                    handed_back.insert(n, &excluded["item"]);
+                }
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    let mut listed = BTreeSet::new();
+    match (&input.labeled, &input.handbacks) {
+        (Err(a), Err(b)) if a == b => gaps.push(a.sentence().to_string()),
+        (labeled, handbacks) => {
+            if let Err(failure) = labeled {
+                gaps.push(format!(
+                    "its items labeled {label} could not be read: {}",
+                    failure.sentence()
+                ));
+            }
+            if let Err(failure) = handbacks {
+                gaps.push(format!(
+                    "its hand-backs could not be read: {}",
+                    failure.sentence()
+                ));
+            }
+        }
+    }
+    if let Ok(labeled) = &input.labeled {
+        let mut skipped = 0;
+        for item in &labeled.items {
+            if item["status"].as_str().is_some_and(|s| s != "open") {
+                continue;
+            }
+            match row(Group::NeedsPerson, item, None) {
+                Some(mut row) => {
+                    row.handed_back = handed_back.contains_key(&row.number);
+                    listed.insert(row.number);
+                    rows.push(row);
+                }
+                None => skipped += 1,
+            }
+        }
+        let missing = labeled.total.saturating_sub(labeled.items.len()) + skipped;
+        if missing > 0 {
+            gaps.push(format!(
+                "{} labeled {label} could not be listed",
+                items_words(missing)
+            ));
+        }
+        if labeled.unreadable > 0 {
+            gaps.push(format!(
+                "{} in it could not be read at all, so rows may be missing",
+                items_words(labeled.unreadable)
+            ));
+        }
+    }
+    if let Ok(h) = &input.handbacks {
+        let mut skipped = 0;
+        for (number, item) in &handed_back {
+            if listed.contains(number) {
+                continue;
+            }
+            let since = match h.awaiting_at.get(number) {
+                Some(at) => (at.as_str(), Since::Awaiting),
+                None => (
+                    item["created"].as_str().unwrap_or_default(),
+                    Since::FiledHandbackUnrecorded,
+                ),
+            };
+            match row(Group::Review, item, Some(since)) {
+                Some(mut row) => {
+                    row.handed_back = true;
+                    rows.push(row);
+                }
+                None => skipped += 1,
+            }
+        }
+        if skipped > 0 {
+            gaps.push(format!(
+                "{} handed back could not be listed",
+                items_words(skipped)
+            ));
+        }
+    }
+    let part = Part {
+        ledger: ledger.clone(),
+        read_any: input.labeled.is_ok() || input.handbacks.is_ok(),
+        gaps,
+    };
+    (rows, part)
+}
+
+fn rank(row: &Row) -> (std::cmp::Reverse<usize>, i64, DateTime<Utc>, String, i64) {
+    (
+        std::cmp::Reverse(row.blocks.unwrap_or(0)),
+        row.priority.unwrap_or(5),
+        row.since,
+        row.ledger.name().to_string(),
+        row.number,
+    )
+}
+
+fn open_items(n: usize) -> String {
+    if n == 1 {
+        "1 open item".to_string()
+    } else {
+        format!("{n} open items")
+    }
+}
+
+/// The line that says why `rows[at]` is where it is: from the first fact that sets it apart from
+/// the row before it (the row after it, for the first). Each line says only what was compared.
+fn why(rows: &[Row], at: usize) -> String {
+    let row = &rows[at];
+    let other = if at == 0 {
+        rows.get(1)
+    } else {
+        rows.get(at - 1)
+    };
+    let Some(other) = other else {
+        return match row.blocks {
+            Some(n) if n > 0 => format!("The only row in this group. It blocks {}.", open_items(n)),
+            _ => "The only row in this group.".to_string(),
+        };
+    };
+    let first = at == 0;
+    let (mine, theirs) = (row.blocks.unwrap_or(0), other.blocks.unwrap_or(0));
+    if mine != theirs {
+        return if first {
+            format!("First because it blocks {}.", open_items(mine))
+        } else if row.blocks.is_none() {
+            "What it blocks is not known, because its ledger's open items could not be read, so \
+             it comes after the rows that block open work."
+                .to_string()
+        } else if mine == 0 {
+            "Blocks no open item in its ledger, so it comes after the rows that do.".to_string()
+        } else {
+            format!(
+                "Blocks {} in its ledger, fewer than the row above.",
+                open_items(mine)
+            )
+        };
+    }
+    if row.priority != other.priority {
+        return match (first, row.priority) {
+            (true, Some(p)) => format!("First because it has priority {p}."),
+            (true, None) => "First: no row near it has a priority set.".to_string(),
+            (false, Some(p)) => format!("Priority {p}, after the higher priority above."),
+            (false, None) => {
+                "No priority set, so it comes after rows that block as much and have one."
+                    .to_string()
+            }
+        };
+    }
+    if row.since != other.since {
+        let same = match row.priority {
+            Some(p) => format!("Priority {p}, as the row above"),
+            None => "No priority set, as the row above".to_string(),
+        };
+        return if first {
+            // Only the next row was compared: one further down, with a lower priority, may be older.
+            format!(
+                "First because it was {} before the next row was {}.",
+                row.since_is.verb(),
+                other.since_is.verb()
+            )
+        } else {
+            format!(
+                "{same}; it was {} after the row above was {}.",
+                row.since_is.verb(),
+                other.since_is.verb()
+            )
+        };
+    }
+    "Nothing else sets it apart, so it is ordered by ledger name and number.".to_string()
+}
+
+/// The page's content from each readable ledger's reads: the pure half, which the tests drive.
+pub fn compose(as_of: DateTime<Utc>, label: &str, signed_in: bool, inputs: Vec<Input>) -> Decision {
+    let mut parts = Vec::new();
+    let mut rows = Vec::new();
+    for input in &inputs {
+        let (found, part) = ledger_rows(label, input);
+        if input.may_decide {
+            rows.extend(found);
+        }
+        parts.push(part);
+    }
+    rows.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| rank(a).cmp(&rank(b))));
+    let mut ordered = Vec::new();
+    for group in Group::ALL {
+        let mut in_group: Vec<Row> = rows.iter().filter(|r| r.group == group).cloned().collect();
+        for at in 0..in_group.len() {
+            in_group[at].why = why(&in_group, at);
+        }
+        ordered.extend(in_group);
+    }
+    Decision {
+        as_of,
+        label: label.to_string(),
+        signed_in,
+        parts,
+        rows: ordered,
+    }
+}
+
+async fn json_of(inv: &Invocation<'_>, read: ikigai_core::Request) -> Result<Value> {
+    serde_json::from_slice(&fetch(inv, read).await?)
+        .map_err(|e| Error::Endpoint(format!("an answer that is not JSON: {e}")))
+}
+
+/// At most this many pages of labeled items (500 each) are read; past it, the rest are counted
+/// as not listed.
+const MAX_PAGES: usize = 200;
+
+/// The labeled items, every page of them: `items` answers at most 500 at once.
+async fn read_labeled(inv: &Invocation<'_>, ledger: &Ledger, label: &str) -> Result<Labeled> {
+    let prefix = ledger.prefix();
+    let mut out = Labeled::default();
+    let mut seen = BTreeSet::new();
+    let mut offset = 0usize;
+    for _ in 0..MAX_PAGES {
+        let mut read = request(Verb::Source, &format!("{prefix}items"))?;
+        for (name, value) in [
+            ("labels", label),
+            ("status", "open"),
+            ("limit", "0"),
+            ("offset", &offset.to_string()),
+            ("as", JSON),
+            ("omit", "body"),
+            ("comments", "none"),
+        ] {
+            read = with(read, name, value);
+        }
+        let page = json_of(inv, read).await?;
+        let items = page["items"].as_array().cloned().unwrap_or_default();
+        out.unreadable = page["unreadable"].as_array().map_or(0, Vec::len);
+        out.total = page["total"]
+            .as_u64()
+            .map_or(offset + items.len(), |t| t as usize);
+        if items.is_empty() {
+            break;
+        }
+        offset += items.len();
+        for item in items {
+            if let Some(n) = item["number"].as_i64() {
+                if seen.insert(n) {
+                    out.items.push(item);
+                }
+            }
+        }
+        if offset >= out.total {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// `next excluded=all`, and each hand-back's `ledger:awaitingAt`.
+async fn read_handbacks(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Handbacks> {
+    let prefix = ledger.prefix();
+    let mut next = request(Verb::Source, &format!("{prefix}next"))?;
+    for (name, value) in [
+        ("excluded", "all"),
+        ("limit", "1"),
+        ("as", JSON),
+        ("omit", "body"),
+        ("comments", "none"),
+    ] {
+        next = with(next, name, value);
+    }
+    let next = json_of(inv, next).await?;
+    let select = with(
+        with(
+            with(
+                request(Verb::Source, "urn:sparql:select")?,
+                "query",
+                AWAITING_AT,
+            ),
+            "as",
+            RESULTS_JSON,
+        ),
+        "graph",
+        &ledger.graph(),
+    );
+    let results = json_of(inv, select).await?;
+    let mut awaiting_at = BTreeMap::new();
+    for binding in results["results"]["bindings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let number = binding["number"]["value"]
+            .as_str()
+            .and_then(|n| n.parse::<i64>().ok());
+        if let (Some(number), Some(at)) = (number, binding["at"]["value"].as_str()) {
+            awaiting_at.insert(number, at.to_string());
+        }
+    }
+    Ok(Handbacks { next, awaiting_at })
+}
+
+/// Read every ledger `inv`'s capability may read, one after another, and compose.
+pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
+    let ledgers = readable_ledgers(web, inv.capability);
+    let label = &web.decision.label;
+    let mut inputs = Vec::new();
+    for ledger in menu_order(&ledgers) {
+        let labeled = read_labeled(inv, ledger, label)
+            .await
+            .map_err(|e| Failure::of(&e));
+        let handbacks = read_handbacks(inv, ledger)
+            .await
+            .map_err(|e| Failure::of(&e));
+        inputs.push(Input {
+            ledger: ledger.clone(),
+            may_decide: may_decide(inv.capability, ledger),
+            labeled,
+            handbacks,
+        });
+    }
+    compose(
+        Utc::now(),
+        label,
+        inv.capability.principal().is_some(),
+        inputs,
+    )
+}
+
+fn things(n: usize) -> String {
+    if n == 1 {
+        "1 thing waits for you".to_string()
+    } else {
+        format!("{n} things wait for you")
+    }
+}
+
+fn ledgers_words(n: usize) -> String {
+    if n == 1 {
+        "the 1 ledger you may read".to_string()
+    } else {
+        format!("the {n} ledgers you may read")
+    }
+}
+
+fn clock(at: &DateTime<Utc>) -> String {
+    at.format("%b %-d, %H:%M UTC").to_string()
+}
+
+/// The sentence when the reader may read no ledger, as `/l` says it.
+pub const NO_LEDGER_SIGNED_OUT: &str =
+    "There is no ledger you may read signed out. Sign in to read the ledgers.";
+/// The same, signed in.
+pub const NO_LEDGER_SIGNED_IN: &str =
+    "There is no ledger you may read: your passkey's grant doesn't include any ledger.";
+/// Every part read, nothing waits, signed in.
+pub const NOTHING_WAITS: &str = "Nothing waits for your decision.";
+/// The same, signed out (the design's section 10).
+pub const NOTHING_WAITS_SIGNED_OUT: &str = "Nothing waits for your decision among the ledgers \
+     you may read signed out. Sign in to see yours.";
+
+impl Decision {
+    fn incomplete(&self) -> Vec<&Part> {
+        self.parts.iter().filter(|p| !p.complete()).collect()
+    }
+
+    /// The summary sentence: one of the design's four (section 6), the signed-out all-clear
+    /// (section 10), or that there is no ledger to read.
+    pub fn summary(&self) -> String {
+        if self.parts.is_empty() {
+            return if self.signed_in {
+                NO_LEDGER_SIGNED_IN
+            } else {
+                NO_LEDGER_SIGNED_OUT
+            }
+            .to_string();
+        }
+        let incomplete = self.incomplete().len();
+        if self.parts.iter().all(|p| !p.read_any) {
+            "Nothing could be read, so this page cannot say whether anything waits for you."
+                .to_string()
+        } else if incomplete > 0 && self.rows.is_empty() {
+            "Nothing was found waiting in the parts that could be read.".to_string()
+        } else if incomplete > 0 {
+            format!(
+                "{}, from the parts that could be read.",
+                things(self.rows.len())
+            )
+        } else if self.rows.is_empty() {
+            if self.signed_in {
+                NOTHING_WAITS
+            } else {
+                NOTHING_WAITS_SIGNED_OUT
+            }
+            .to_string()
+        } else {
+            format!("{}.", things(self.rows.len()))
+        }
+    }
+
+    /// What was read, in words; `None` when there is no ledger to read.
+    pub fn read_sentence(&self) -> Option<String> {
+        let total = self.parts.len();
+        if total == 0 {
+            return None;
+        }
+        let incomplete = self.incomplete().len();
+        let unread = self.parts.iter().filter(|p| !p.read_any).count();
+        let as_of = clock(&self.as_of);
+        Some(if incomplete == 0 {
+            format!(
+                "Every part was read: {}, as of {as_of}.",
+                ledgers_words(total)
+            )
+        } else if unread == total && total == 1 {
+            format!("The 1 ledger you may read could not be read, as of {as_of}.")
+        } else if unread == total {
+            format!("None of the {total} ledgers you may read could be read, as of {as_of}.")
+        } else {
+            format!(
+                "Read {} of {} in full, as of {as_of}.",
+                total - incomplete,
+                ledgers_words(total)
+            )
+        })
+    }
+
+    /// The JSON face.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "schema": SCHEMA,
+            "as_of": self.as_of.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "label": self.label,
+            "summary": self.summary(),
+            "read": self.read_sentence(),
+            "ledgers": self.parts.len(),
+            "parts": self.parts.iter().map(|part| {
+                let mut out = json!({
+                    "part": format!("{DATA_IRI}:part:ledger:{}", part.ledger.name()),
+                    "ledger": part.ledger.name(),
+                    "outcome": part.outcome(),
+                });
+                if !part.complete() {
+                    out["gaps"] = json!(part.gaps);
+                }
+                out
+            }).collect::<Vec<_>>(),
+            "rows": self.rows.iter().map(|row| json!({
+                "key": row.key(),
+                "group": row.group.key(),
+                "kind": if row.group == Group::NeedsPerson { "label" } else { "hand-back" },
+                "ledger": row.ledger.name(),
+                "number": row.number,
+                "display": row.display,
+                "item": row.iri,
+                "href": row.href(),
+                "title": row.title,
+                "priority": row.priority,
+                "blocks": row.blocks,
+                "since": row.since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                "since_is": row.since_is.key(),
+                "handed_back": row.handed_back,
+                "why": row.why,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The page's body, which the frame's slot takes.
+    pub fn to_html(&self) -> String {
+        let mut out = String::from("<h1 id=\"decision-title\">Waiting for your decision</h1>");
+        out.push_str(&format!(
+            "<p class=\"decision-summary\">{}</p>",
+            html_text(&self.summary())
+        ));
+        if !self.rows.is_empty() {
+            out.push_str(
+                "<p class=\"note\">Most urgent first: what blocks other open work, then \
+                 priority, then the earliest date. Each row links to the page where you \
+                 decide.</p>",
+            );
+        }
+        if let Some(read) = self.read_sentence() {
+            out.push_str(&format!(
+                "<p class=\"note decision-read\">{} <a href=\"{PAGE_PATH}\">Check again</a></p>",
+                html_text(&read)
+            ));
+        }
+        let incomplete = self.incomplete();
+        if !incomplete.is_empty() {
+            let heading = if incomplete.len() == 1 {
+                "1 part was not read in full".to_string()
+            } else {
+                format!("{} parts were not read in full", incomplete.len())
+            };
+            out.push_str(&format!(
+                "<section class=\"decision-unread\" aria-labelledby=\"decision-unread-title\">\
+                 <h2 id=\"decision-unread-title\">{heading}</h2>\
+                 <p>The list may be missing rows from {}.</p><ul>",
+                if incomplete.len() == 1 { "it" } else { "them" }
+            ));
+            for part in incomplete {
+                out.push_str(&format!(
+                    "<li>Ledger <a href=\"{}\">{}</a> was {}: {}.</li>",
+                    attr(&crate::web::ledger_href(&part.ledger)),
+                    html_text(part.ledger.name()),
+                    if part.read_any {
+                        "not read in full"
+                    } else {
+                        "not read"
+                    },
+                    html_text(&part.gaps.join("; "))
+                ));
+            }
+            out.push_str("</ul></section>");
+        }
+        for group in Group::ALL {
+            let rows: Vec<&Row> = self.rows.iter().filter(|r| r.group == group).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let id = format!("decision-{}", group.key());
+            out.push_str(&format!(
+                "<section class=\"decision-group\" aria-labelledby=\"{id}\">\
+                 <h2 id=\"{id}\">{}</h2><ol class=\"decision-rows\">",
+                group.heading()
+            ));
+            for row in rows {
+                out.push_str(&self.row_html(row));
+            }
+            out.push_str("</ol></section>");
+        }
+        out
+    }
+
+    fn row_html(&self, row: &Row) -> String {
+        let (verb, kind) = match row.group {
+            Group::NeedsPerson => ("Decide", format!("Labeled {}", self.label)),
+            Group::Review => (
+                "Close or send back",
+                "Hand-back waiting for its dispatcher".to_string(),
+            ),
+        };
+        let mut facts = vec![
+            html_text(&kind).to_string(),
+            format!("ledger {}", html_text(row.ledger.name())),
+            match row.priority {
+                Some(p) => format!("priority {p}"),
+                None => "no priority".to_string(),
+            },
+        ];
+        match row.blocks {
+            Some(n) if n > 0 => facts.push(format!("blocks {}", open_items(n))),
+            None => facts.push("what it blocks could not be read".to_string()),
+            Some(_) => {}
+        }
+        if row.group == Group::NeedsPerson && row.handed_back {
+            facts.push("also handed back".to_string());
+        }
+        let at = |words: &str| {
+            format!(
+                "{words} <time datetime=\"{}\">{}</time> ({})",
+                attr(&row.since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                html_text(&clock(&row.since)),
+                html_text(&ago(&self.as_of, &row.since))
+            )
+        };
+        facts.push(match row.since_is {
+            Since::Filed => format!("{}, label date not recorded", at("filed")),
+            Since::Awaiting => at("waiting since"),
+            Since::FiledHandbackUnrecorded => {
+                format!("handed back, date not recorded; {}", at("filed"))
+            }
+        });
+        format!(
+            "<li class=\"decision-row\"><a href=\"{}\">{verb} {}: {}</a>\
+             <p class=\"decision-facts\">{}</p>\
+             <p class=\"decision-why\">{} You may decide: you can close items in {}.</p></li>",
+            attr(&row.href()),
+            html_text(&row.display),
+            html_text(&row.title),
+            facts.join(" · "),
+            html_text(&row.why),
+            html_text(row.ledger.name())
+        )
+    }
+}
+
+/// How long ago `since` was, in words, as a fact about the item.
+fn ago(now: &DateTime<Utc>, since: &DateTime<Utc>) -> String {
+    let minutes = (*now - *since).num_minutes().max(0);
+    let plural = |n: i64, unit: &str| {
+        if n == 1 {
+            format!("1 {unit} ago")
+        } else {
+            format!("{n} {unit}s ago")
+        }
+    };
+    if minutes < 60 {
+        "under an hour ago".to_string()
+    } else if minutes < 48 * 60 {
+        plural(minutes / 60, "hour")
+    } else {
+        plural(minutes / (24 * 60), "day")
+    }
+}
+
+fn json_repr(value: &Value) -> Representation {
+    Representation::new(
+        ReprType::new(JSON).with_param("charset", "utf-8"),
+        serde_json::to_vec_pretty(value).unwrap_or_default(),
+    )
+}
+
+/// Which face `inv` asks for.
+fn face(inv: &Invocation<'_>, default: &'static str) -> Result<&'static str> {
+    match inv
+        .optional_str("as")?
+        .map(|a| a.split(';').next().unwrap_or("").trim())
+    {
+        None | Some("") => Ok(default),
+        Some(HTML) => Ok(HTML),
+        Some(JSON) => Ok(JSON),
+        Some(other) => Err(Error::InvalidArgument {
+            name: "as".to_string(),
+            detail: format!("`{other}` is not a face this resource serves: {HTML}, {JSON}"),
+        }),
+    }
+}
+
+/// [`PAGE_IRI`] (HTML, or JSON with `as=application/json`) and [`DATA_IRI`] (JSON).
+pub struct DecisionPage {
+    pub web: Arc<Web>,
+    /// `true` for [`DATA_IRI`], whose face is JSON by default.
+    pub data: bool,
+}
+
+#[async_trait]
+impl Endpoint for DecisionPage {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        let want = face(inv, if self.data { JSON } else { HTML })?;
+        let decision = gather(&self.web, inv).await;
+        if want == JSON {
+            return Ok(json_repr(&decision.to_json()));
+        }
+        let ledgers = readable_ledgers(&self.web, inv.capability);
+        let mut children = nav(&self.web, inv.capability, &ledgers, None);
+        children.push_str(&render::slot(SLOT));
+        let doc = envelope(
+            "page",
+            &[
+                ("view", "decision"),
+                ("full", "true"),
+                ("ui-theme", render::theme_of(inv)),
+                (
+                    "safe",
+                    crate::page_assets::flag(crate::page_assets::safe_of(inv)),
+                ),
+                ("title", "Waiting for your decision"),
+            ],
+            &children,
+        );
+        let shell = render::render(&doc, true).map_err(crate::web::render_err)?;
+        Ok(html(
+            render::splice(shell, &[(SLOT.to_string(), decision.to_html())])
+                .map_err(crate::web::render_err)?,
+        ))
+    }
+
+    fn name(&self) -> &str {
+        if self.data {
+            "gonk-decision"
+        } else {
+            "gonk-page-decision"
+        }
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("Waiting for your decision")
+            .summary(
+                "Across every ledger this caller may read: the open items labeled with \
+                 gonk.decision.label (needs-person by default), then the hand-backs awaiting \
+                 their dispatcher, each only where the caller holds close or write on its \
+                 ledger. Most urgent first inside each group: blocks more open work, then \
+                 priority, then the earliest date. Each ledger is a part, read or not read; a \
+                 ledger the caller may not read is never named or counted. Holds no state.",
+            )
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .input(
+                arg(
+                    "as",
+                    "The face: text/html for the page, or application/json for the same rows \
+                     and parts as a document.",
+                )
+                .one_of([HTML, JSON])
+                .default_value(if self.data { JSON } else { HTML })
+                .optional(),
+            )
+            .output(if self.data { JSON } else { HTML })
+            .output(if self.data { HTML } else { JSON })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        instant(text).unwrap()
+    }
+
+    fn ledger(name: &str) -> Ledger {
+        Ledger::parse(name).unwrap()
+    }
+
+    fn item(number: i64, title: &str, priority: Option<i64>, created: &str) -> Value {
+        json!({
+            "number": number, "display": format!("#{number}"),
+            "iri": format!("urn:iki:ledger:x:item:{number}"), "title": title,
+            "priority": priority, "status": "open", "created": created, "modified": created,
+            "links": [],
+        })
+    }
+
+    /// `item` with a `blocks` link to each of `targets`.
+    fn blocking(mut item: Value, targets: &[i64]) -> Value {
+        item["links"] = json!(targets
+            .iter()
+            .map(
+                |n| json!({"type": "blocks", "target": {"number": n, "iri": format!("urn:x:{n}")}})
+            )
+            .collect::<Vec<_>>());
+        item
+    }
+
+    fn handback(item: Value) -> Value {
+        json!({"why": "awaiting-dispatcher", "blocked_by": [], "item": item})
+    }
+
+    fn excluded(item: Value, why: &str) -> Value {
+        json!({"why": why, "blocked_by": [], "item": item})
+    }
+
+    fn labeled(items: Vec<Value>) -> Labeled {
+        Labeled {
+            total: items.len(),
+            items,
+            unreadable: 0,
+        }
+    }
+
+    fn handbacks(excluded: Vec<Value>) -> Handbacks {
+        Handbacks {
+            next: json!({"excluded": excluded}),
+            awaiting_at: BTreeMap::new(),
+        }
+    }
+
+    fn input(name: &str, may_decide: bool, l: Vec<Value>, x: Vec<Value>) -> Input {
+        Input {
+            ledger: ledger(name),
+            may_decide,
+            labeled: Ok(labeled(l)),
+            handbacks: Ok(handbacks(x)),
+        }
+    }
+
+    fn failed(name: &str, failure: Failure) -> Input {
+        Input {
+            ledger: ledger(name),
+            may_decide: false,
+            labeled: Err(failure),
+            handbacks: Err(failure),
+        }
+    }
+
+    fn signed_in(inputs: Vec<Input>) -> Decision {
+        compose(at(NOW), DEFAULT_LABEL, true, inputs)
+    }
+
+    const NOW: &str = "2026-12-26T12:00:00Z";
+
+    #[test]
+    fn a_failed_part_is_named_and_the_others_still_list_their_rows() {
+        let a = vec![handback(item(
+            1,
+            "a hand-back",
+            Some(1),
+            "2026-12-20T00:00:00Z",
+        ))];
+        let decision = signed_in(vec![
+            input("a", true, vec![], a),
+            failed("b", Failure::Unavailable),
+        ]);
+        let html = decision.to_html();
+        assert_eq!(decision.rows.len(), 1);
+        assert!(html.contains("a hand-back"), "{html}");
+        assert!(html.contains("1 part was not read in full"), "{html}");
+        assert!(
+            html.contains(
+                ">b</a> was not read: the store is unavailable right now; try again shortly."
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("1 thing waits for you, from the parts that could be read."),
+            "{html}"
+        );
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(
+            html.contains("Read 1 of the 2 ledgers you may read in full"),
+            "{html}"
+        );
+        let data = decision.to_json();
+        assert_eq!(data["parts"][1]["outcome"], "not read");
+        assert_eq!(data["parts"][0]["outcome"], "read");
+    }
+
+    #[test]
+    fn a_failed_part_with_no_rows_elsewhere_claims_no_all_clear() {
+        let decision = signed_in(vec![
+            input("a", true, vec![], vec![]),
+            failed("b", Failure::Failed),
+        ]);
+        let html = decision.to_html();
+        assert!(
+            html.contains("Nothing was found waiting in the parts that could be read."),
+            "{html}"
+        );
+        assert!(!html.contains("Nothing waits"), "{html}");
+    }
+
+    #[test]
+    fn when_every_part_fails_nothing_claims_that_nothing_waits() {
+        let decision = signed_in(vec![
+            failed("a", Failure::TimeBudget),
+            failed("b", Failure::Refused),
+        ]);
+        let html = decision.to_html();
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(html.contains(
+            "Nothing could be read, so this page cannot say whether anything waits for you."
+        ));
+        assert!(html.contains("2 parts were not read in full"), "{html}");
+        assert!(
+            html.contains("None of the 2 ledgers you may read could be read"),
+            "{html}"
+        );
+        assert!(!decision.to_json().to_string().contains("Nothing waits"));
+        let one = signed_in(vec![failed("a", Failure::TimeBudget)]);
+        assert!(
+            one.to_html()
+                .contains("The 1 ledger you may read could not be read"),
+            "{}",
+            one.to_html()
+        );
+    }
+
+    #[test]
+    fn with_no_rows_and_every_part_read_nothing_waits() {
+        let decision = signed_in(vec![
+            input("a", true, vec![], vec![]),
+            input("b", false, vec![], vec![]),
+        ]);
+        let html = decision.to_html();
+        assert!(
+            html.contains("<p class=\"decision-summary\">Nothing waits for your decision.</p>"),
+            "{html}"
+        );
+        assert!(html.contains("Every part was read: the 2 ledgers you may read"));
+        assert!(!html.contains("<h2"), "no group and no failed part: {html}");
+    }
+
+    /// Section 10: signed out, the all-clear says it covers only what a signed-out reader may
+    /// read; with no ledger at all it says so, in the HTML and the JSON alike.
+    #[test]
+    fn signed_out_and_no_ledger_have_their_own_sentences() {
+        let out = compose(
+            at(NOW),
+            DEFAULT_LABEL,
+            false,
+            vec![input("a", false, vec![], vec![])],
+        );
+        assert_eq!(out.summary(), NOTHING_WAITS_SIGNED_OUT);
+        assert!(out.to_html().contains(NOTHING_WAITS_SIGNED_OUT));
+        assert_eq!(out.to_json()["summary"], NOTHING_WAITS_SIGNED_OUT);
+        for (signed_in, sentence) in [(false, NO_LEDGER_SIGNED_OUT), (true, NO_LEDGER_SIGNED_IN)] {
+            let none = compose(at(NOW), DEFAULT_LABEL, signed_in, vec![]);
+            let html = none.to_html();
+            assert!(html.contains(&*html_text(sentence)), "{html}");
+            assert_eq!(none.to_json()["summary"], sentence);
+            for wrong in ["Nothing waits", "0 ledgers", "Every part"] {
+                assert!(!html.contains(wrong), "{wrong}: {html}");
+                assert!(!none.to_json().to_string().contains(wrong), "{wrong}");
+            }
+        }
+    }
+
+    /// Four items in one group, in section 3's order: blocking first, then priority (unset
+    /// after 4), then the earliest date.
+    #[test]
+    fn a_group_is_ordered_by_blocking_then_priority_then_date() {
+        let excluded = vec![
+            handback(item(1, "old, no priority", None, "2026-11-01T00:00:00Z")),
+            handback(item(2, "priority 0, new", Some(0), "2026-12-25T00:00:00Z")),
+            handback(item(3, "priority 4", Some(4), "2026-12-01T00:00:00Z")),
+            handback(blocking(
+                item(4, "blocks two", Some(3), "2026-12-24T00:00:00Z"),
+                &[5, 6],
+            )),
+            excluded(
+                item(5, "blocked", Some(1), "2026-12-01T00:00:00Z"),
+                "blocked",
+            ),
+            excluded(
+                item(6, "blocked too", Some(1), "2026-12-01T00:00:00Z"),
+                "blocked",
+            ),
+        ];
+        let decision = signed_in(vec![input("a", true, vec![], excluded)]);
+        let order: Vec<i64> = decision.rows.iter().map(|r| r.number).collect();
+        assert_eq!(order, [4, 2, 3, 1]);
+        assert_eq!(
+            decision.rows[0].why,
+            "First because it blocks 2 open items."
+        );
+        assert_eq!(
+            decision.rows[1].why,
+            "Blocks no open item in its ledger, so it comes after the rows that do."
+        );
+        assert_eq!(
+            decision.rows[3].why,
+            "No priority set, so it comes after rows that block as much and have one."
+        );
+        let html = decision.to_html();
+        assert!(
+            html.contains("First because it blocks 2 open items."),
+            "{html}"
+        );
+    }
+
+    /// A row that blocks work and has no priority is above a row with one that blocks less:
+    /// its line does not say it is ranked after every item with a priority.
+    #[test]
+    fn no_priority_is_compared_only_with_rows_that_block_as_much() {
+        let excluded = vec![
+            handback(blocking(
+                item(1, "blocks, no priority", None, "2026-12-01T00:00:00Z"),
+                &[9],
+            )),
+            handback(blocking(
+                item(2, "blocks, priority 2", Some(2), "2026-12-02T00:00:00Z"),
+                &[9],
+            )),
+            handback(item(
+                3,
+                "priority 0, blocks nothing",
+                Some(0),
+                "2026-12-01T00:00:00Z",
+            )),
+            excluded(item(9, "blocked", None, "2026-12-01T00:00:00Z"), "blocked"),
+        ];
+        let decision = signed_in(vec![input("a", true, vec![], excluded)]);
+        let order: Vec<i64> = decision.rows.iter().map(|r| r.number).collect();
+        assert_eq!(order, [2, 1, 3]);
+        assert_eq!(
+            decision.rows[1].why,
+            "No priority set, so it comes after rows that block as much and have one."
+        );
+        assert!(!decision.rows[1].why.contains("every item"));
+    }
+
+    /// An item the row blocks that `next` says is claimed, deferred or handed back is still
+    /// blocked by it: the count comes from the row's own `blocks` links.
+    #[test]
+    fn a_blocked_item_with_another_reason_still_counts() {
+        let excluded = vec![
+            handback(blocking(
+                item(1, "blocks three", None, "2026-12-01T00:00:00Z"),
+                &[5, 6, 7, 8],
+            )),
+            handback(item(2, "blocks nothing", None, "2026-11-01T00:00:00Z")),
+            excluded(item(5, "claimed", None, "2026-12-01T00:00:00Z"), "claimed"),
+            excluded(
+                item(6, "deferred", None, "2026-12-01T00:00:00Z"),
+                "deferred",
+            ),
+            handback(item(7, "handed back", None, "2026-12-01T00:00:00Z")),
+        ];
+        let decision = signed_in(vec![input("a", true, vec![], excluded)]);
+        let first = &decision.rows[0];
+        assert_eq!(first.number, 1, "{:?}", decision.rows);
+        // 8 is not open (closed, or never filed): it is not counted.
+        assert_eq!(first.blocks, Some(3));
+        assert_eq!(first.why, "First because it blocks 3 open items.");
+    }
+
+    /// The first of two hand-backs of one priority is older than the next row, and its line says
+    /// only that: a third row, lower because of its priority, has waited longer than both.
+    #[test]
+    fn the_first_row_claims_only_what_was_compared() {
+        let excluded = vec![
+            handback(item(
+                1,
+                "priority 1, older",
+                Some(1),
+                "2026-12-20T00:00:00Z",
+            )),
+            handback(item(
+                2,
+                "priority 1, newer",
+                Some(1),
+                "2026-12-21T00:00:00Z",
+            )),
+            handback(item(
+                3,
+                "priority 2, oldest",
+                Some(2),
+                "2026-12-01T00:00:00Z",
+            )),
+        ];
+        let mut read = input("a", true, vec![], excluded);
+        read.handbacks.as_mut().unwrap().awaiting_at = [
+            (1, "2026-12-22T00:00:00Z".to_string()),
+            (2, "2026-12-23T00:00:00Z".to_string()),
+            (3, "2026-12-02T00:00:00Z".to_string()),
+        ]
+        .into();
+        let decision = signed_in(vec![read]);
+        let order: Vec<i64> = decision.rows.iter().map(|r| r.number).collect();
+        assert_eq!(order, [1, 2, 3]);
+        assert_eq!(
+            decision.rows[0].why,
+            "First because it was handed back before the next row was handed back."
+        );
+        assert!(!decision.to_html().contains("waited longest"));
+    }
+
+    /// A labeled row is ranked by when it was filed, and says so; never "waited longest".
+    #[test]
+    fn a_labeled_row_says_filed_earliest() {
+        let labeled = vec![
+            item(1, "newer", None, "2026-12-20T00:00:00Z"),
+            item(2, "older", None, "2026-12-01T00:00:00Z"),
+        ];
+        let decision = signed_in(vec![input("a", true, labeled, vec![])]);
+        assert_eq!(decision.rows[0].number, 2);
+        assert_eq!(
+            decision.rows[0].why,
+            "First because it was filed before the next row was filed."
+        );
+        assert_eq!(
+            decision.rows[1].why,
+            "No priority set, as the row above; it was filed after the row above was filed."
+        );
+        let text = decision.to_json().to_string() + &decision.to_html();
+        assert!(!text.contains("waited"), "{text}");
+    }
+
+    #[test]
+    fn a_labeled_item_comes_first_under_its_own_heading_and_once() {
+        let excluded = vec![
+            handback(item(
+                1,
+                "older, higher priority hand-back",
+                Some(0),
+                "2026-10-01T00:00:00Z",
+            )),
+            handback(item(
+                2,
+                "both labeled and handed back",
+                Some(2),
+                "2026-12-20T00:00:00Z",
+            )),
+        ];
+        let labeled = vec![
+            item(3, "labeled", Some(3), "2026-12-25T00:00:00Z"),
+            item(
+                2,
+                "both labeled and handed back",
+                Some(2),
+                "2026-12-20T00:00:00Z",
+            ),
+        ];
+        let decision = signed_in(vec![input("a", true, labeled, excluded)]);
+        let order: Vec<(Group, i64)> = decision.rows.iter().map(|r| (r.group, r.number)).collect();
+        assert_eq!(
+            order,
+            [
+                (Group::NeedsPerson, 2),
+                (Group::NeedsPerson, 3),
+                (Group::Review, 1)
+            ]
+        );
+        let html = decision.to_html();
+        let needs = html
+            .find("<h2 id=\"decision-needs-person\">Needs a person</h2>")
+            .unwrap();
+        let review = html
+            .find("<h2 id=\"decision-review\">Waiting for review</h2>")
+            .unwrap();
+        let labeled_at = html.find("#3: labeled").unwrap();
+        let older = html.find("older, higher priority hand-back").unwrap();
+        assert!(
+            needs < labeled_at && labeled_at < review && review < older,
+            "{html}"
+        );
+        assert_eq!(
+            html.matches("both labeled and handed back").count(),
+            1,
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn an_empty_group_is_left_out_when_the_other_has_rows() {
+        let decision = signed_in(vec![input(
+            "a",
+            true,
+            vec![],
+            vec![handback(item(1, "x", None, "2026-12-20T00:00:00Z"))],
+        )]);
+        let html = decision.to_html();
+        assert!(!html.contains("Needs a person"), "{html}");
+        assert!(html.contains("Waiting for review"), "{html}");
+    }
+
+    #[test]
+    fn a_title_with_markup_is_text() {
+        let decision = signed_in(vec![input(
+            "a",
+            true,
+            vec![item(
+                1,
+                "<script>alert(1)</script><b>bold</b>",
+                None,
+                "2026-12-20T00:00:00Z",
+            )],
+            vec![],
+        )]);
+        let html = decision.to_html();
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(!html.contains("<b>"), "{html}");
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;&lt;b&gt;bold&lt;/b&gt;"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_hand_back_waits_since_its_awaiting_at() {
+        let mut h = handbacks(vec![handback(item(7, "x", None, "2026-12-01T00:00:00Z"))]);
+        h.awaiting_at
+            .insert(7, "2026-12-24T12:00:00.000Z".to_string());
+        let decision = signed_in(vec![Input {
+            ledger: ledger("a"),
+            may_decide: true,
+            labeled: Ok(Labeled::default()),
+            handbacks: Ok(h),
+        }]);
+        assert_eq!(decision.rows[0].since, at("2026-12-24T12:00:00Z"));
+        let html = decision.to_html();
+        assert!(
+            html.contains("waiting since <time datetime=\"2026-12-24T12:00:00Z\">Dec 24, 12:00 UTC</time> (2 days ago)"),
+            "{html}"
+        );
+        assert_eq!(decision.to_json()["rows"][0]["since_is"], "awaiting");
+    }
+
+    /// Without `ledger:awaitingAt` a hand-back is ranked by its filing date, which a comment does
+    /// not move, and the page claims no wait.
+    #[test]
+    fn a_hand_back_without_its_date_says_so_and_ranks_by_filing() {
+        let mut commented = item(7, "x", None, "2026-12-01T00:00:00Z");
+        commented["modified"] = json!("2026-12-26T11:00:00Z");
+        let decision = signed_in(vec![input("a", true, vec![], vec![handback(commented)])]);
+        let row = &decision.rows[0];
+        assert_eq!(row.since, at("2026-12-01T00:00:00Z"));
+        assert_eq!(row.since_is, Since::FiledHandbackUnrecorded);
+        let html = decision.to_html();
+        assert!(
+            html.contains("handed back, date not recorded; filed <time"),
+            "{html}"
+        );
+        assert!(!html.contains("waiting since"), "{html}");
+        assert_eq!(
+            decision.to_json()["rows"][0]["since_is"],
+            "filed-handback-unrecorded"
+        );
+    }
+
+    /// Fewer items than `total` were listed, or some could not be read, or one has no date that
+    /// reads: the ledger is not read in full, and there is no all-clear.
+    #[test]
+    fn missing_items_are_counted_and_no_all_clear_is_given() {
+        let mut short = labeled(vec![]);
+        short.total = 5;
+        let mut undated = item(1, "undated", None, "yesterday");
+        undated["modified"] = json!("yesterday");
+        let mut broken = labeled(vec![undated]);
+        broken.unreadable = 1;
+        let decision = signed_in(vec![
+            Input {
+                ledger: ledger("a"),
+                may_decide: true,
+                labeled: Ok(short),
+                handbacks: Ok(handbacks(vec![])),
+            },
+            Input {
+                ledger: ledger("b"),
+                may_decide: true,
+                labeled: Ok(broken),
+                handbacks: Ok(handbacks(vec![])),
+            },
+        ]);
+        let html = decision.to_html();
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(
+            html.contains(
+                ">a</a> was not read in full: 5 items labeled needs-person could not be listed."
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains(">b</a> was not read in full: 1 item labeled needs-person could not be listed; 1 item in it could not be read at all, so rows may be missing."),
+            "{html}"
+        );
+        assert_eq!(decision.to_json()["parts"][0]["outcome"], "partly read");
+    }
+
+    /// `next` failing leaves the labeled items listed, and names the part.
+    #[test]
+    fn a_failed_next_keeps_the_labeled_rows() {
+        let decision = signed_in(vec![Input {
+            ledger: ledger("a"),
+            may_decide: true,
+            labeled: Ok(labeled(vec![item(
+                1,
+                "labeled",
+                None,
+                "2026-12-01T00:00:00Z",
+            )])),
+            handbacks: Err(Failure::Cycle),
+        }]);
+        let html = decision.to_html();
+        assert!(html.contains("labeled"), "{html}");
+        assert_eq!(decision.rows.len(), 1);
+        assert_eq!(decision.rows[0].blocks, None);
+        assert!(
+            html.contains(
+                ">a</a> was not read in full: its hand-backs could not be read: its blocks links \
+                 form a cycle"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("Nothing waits"), "{html}");
+    }
+
+    #[test]
+    fn each_failure_class_has_its_own_words() {
+        use ikigai_core::Error;
+        let cases = [
+            (Error::Timeout("t".into()), Failure::TimeBudget),
+            (Error::Unavailable("u".into()), Failure::Unavailable),
+            (
+                Error::OverBudget {
+                    detail: "the answer is 9 MB".into(),
+                },
+                Failure::TooLarge,
+            ),
+            (
+                Error::Endpoint(
+                    "the `blocks` graph has a cycle and the ready set cannot be computed".into(),
+                ),
+                Failure::Cycle,
+            ),
+            (Error::Endpoint("store: disk".into()), Failure::Failed),
+        ];
+        for (error, want) in cases {
+            assert_eq!(Failure::of(&error), want, "{error}");
+        }
+        let sentences: BTreeSet<&str> = [
+            Failure::Refused,
+            Failure::TimeBudget,
+            Failure::TooLarge,
+            Failure::Unavailable,
+            Failure::Cycle,
+            Failure::Failed,
+        ]
+        .iter()
+        .map(|f| f.sentence())
+        .collect();
+        assert_eq!(sentences.len(), 6);
+    }
+}
