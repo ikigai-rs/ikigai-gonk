@@ -533,6 +533,85 @@ fn outage(face: &web::Web) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Ledger #5269: the decision page as a reader who may decide sees it, drawn by the page's own
+/// `compose_with_queue` and `to_html` from a fixture, inside the frame the anonymous page was
+/// served in (a static site has no sign-in). `rows`: two groups, one unbroken 100-character
+/// title, a hand-back that blocks work and the Queue's row; otherwise a gap: one ledger not
+/// read and the Queue still counting.
+fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
+    use ikigai_gonk::decision::{
+        compose_with_queue, Failure, Handbacks, Input, Labeled, QueueInput,
+    };
+    use serde_json::json;
+    let at = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let item = |n: i64, title: &str, priority: Option<i64>, links: Vec<i64>| {
+        json!({
+            "number": n, "display": format!("#{n}"),
+            "iri": format!("urn:iki:ledger:default:item:{n}"), "title": title,
+            "priority": priority, "status": "open", "created": "2026-12-01T09:00:00Z",
+            "links": links.iter().map(|t| json!({"type": "blocks", "target": {"number": t}})).collect::<Vec<_>>(),
+        })
+    };
+    let long = "a".repeat(100);
+    let default = Input {
+        ledger: ikigai_ledger::Ledger::parse("default").unwrap(),
+        may_decide: true,
+        labeled: Ok(Labeled {
+            items: vec![item(4, "Renew the signing certificate", Some(0), vec![])],
+            total: 1,
+            unreadable: 0,
+        }),
+        handbacks: Ok(Handbacks {
+            next: json!({"excluded": [
+                {"why": "awaiting-dispatcher", "item": item(1, "Seed the adapter repository", Some(1), vec![3])},
+                {"why": "awaiting-dispatcher", "item": item(2, &long, None, vec![])},
+                {"why": "blocked", "item": item(3, "Blocked work", None, vec![])},
+            ]}),
+            awaiting_at: [(1, "2026-12-22T09:14:00Z".to_string())].into(),
+        }),
+    };
+    let (inputs, queue) = if rows {
+        (
+            vec![default],
+            QueueInput::Read {
+                findings: 12,
+                ranks: vec![("first".to_string(), 0), ("second".to_string(), 9)],
+                roots: 1,
+                refused: 0,
+            },
+        )
+    } else {
+        let crew = Input {
+            ledger: ikigai_ledger::Ledger::parse("crew").unwrap(),
+            may_decide: true,
+            labeled: Err(Failure::Unavailable),
+            handbacks: Err(Failure::Unavailable),
+        };
+        (vec![default, crew], QueueInput::Counting)
+    };
+    let decision = compose_with_queue(
+        at("2026-12-26T14:02:00Z"),
+        "needs-person",
+        true,
+        inputs,
+        Some(queue),
+    );
+    let page = String::from_utf8(shell.to_vec()).expect("the page is text");
+    let start = page
+        .find("<section id='decision'")
+        .expect("the decision section");
+    let open = start + page[start..].find('>').expect("its tag ends") + 1;
+    let main = page.find("</main>").expect("the main region");
+    let close = page[..main]
+        .rfind("</section>")
+        .expect("the section closes");
+    format!("{}{}{}", &page[..open], decision.to_html(), &page[close..]).into_bytes()
+}
+
 fn appended_iri(bytes: &[u8], ledger: &str) -> String {
     let text = String::from_utf8_lossy(bytes);
     let prefix = format!("urn:iki:ledger:{ledger}:item:");
@@ -1097,6 +1176,16 @@ fn main() {
         "text/html; charset=utf-8",
         unconfigured_inquiry(&face),
     ));
+    // Ledger #5269: the decision page with rows and the Queue's row, and with a gap.
+    let (status, shell) = get(addr, "/decision");
+    assert_eq!(status, 200, "/decision");
+    for (name, rows) in [("decision-rows.html", true), ("decision-gap.html", false)] {
+        bodies.push((
+            name.to_string(),
+            "text/html; charset=utf-8",
+            decision_fixture(&shell, rows),
+        ));
+    }
     bodies.extend(tabbed_layers(&face));
     bodies.push((
         "outage.html".to_string(),

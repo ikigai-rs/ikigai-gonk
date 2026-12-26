@@ -197,7 +197,7 @@ pub const STALLED_PATH: &str = "/rev/stalled";
 /// capability, so a reader's token moves only for ledgers it may read, and a ledger gaining or
 /// losing a reader (a grant) changes the join itself. A ledger whose token cannot be read just
 /// now contributes `name=?`, so the failure and its recovery are each news.
-async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
+pub(crate) async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
     let mut parts = Vec::new();
     for ledger in readable_ledgers(web, inv.capability) {
         match ledger_rev(web, &ledger).await {

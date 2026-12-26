@@ -205,6 +205,12 @@ fn page_budget() {
         ("item", "/l/default/item/1", "End of long body"),
         ("queue", "/queue", "Budget finding"),
         ("dashboard", "/dashboard", "5000 open"),
+        // Ledger #5269: after the Queue, so the Queue's part reads the counts it left.
+        (
+            "decision",
+            "/decision",
+            "Decide 50 findings in the review Queue",
+        ),
     ] {
         let mut totals = Totals::default();
         let response = totals.get(addr, path, "", 200);
@@ -258,6 +264,12 @@ fn page_budget() {
             };
             baseline.insert(key, totals.get(addr, REV, HX, 200).body);
         }
+        if name == "decision" {
+            baseline.insert(
+                "decision_poll",
+                totals.get(addr, DECISION_REV, HX, 200).body,
+            );
+        }
         results.insert(name, totals.figures(&response, &calls));
     }
     // The Dashboard stores the first chart response's ETag in JS.
@@ -270,6 +282,7 @@ fn page_budget() {
         ("queue_poll", "/queue/depth"),
         ("dashboard_poll", CHART),
         ("instance_poll", "/instance"),
+        ("decision_poll", DECISION_REV),
     ] {
         let mut totals = Totals::default();
         let response = if path == CHART {
@@ -286,7 +299,7 @@ fn page_budget() {
             assert_eq!(&response.body, first, "{name} changed without a write");
         }
         match path {
-            REV => assert!(response.body.contains("data-rev=")),
+            REV | DECISION_REV => assert!(response.body.contains("data-rev=")),
             "/queue/depth" => assert!(response.body.contains("50 serious findings")),
             "/instance" => assert_eq!(response.body, ikigai_gonk::instance::id()),
             _ => (),
@@ -325,6 +338,7 @@ fn check_static_files(addr: SocketAddr, paths: BTreeSet<String>) {
 }
 
 const REV: &str = "/l/default/rev";
+const DECISION_REV: &str = "/rev/decision";
 const CHART: &str = "/dashboard/chart/default";
 const HX: &str = "HX-Request: true\r\n";
 

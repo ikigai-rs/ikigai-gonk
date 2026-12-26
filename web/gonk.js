@@ -397,6 +397,13 @@
   // and spam views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
   // The Layers pages have their own, faster watcher (`/layers/~/wait`, every 3 s) and stay on it.
   const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
+  // Ledger #5269: the decision page (`/decision`, part `#decision`, token `/rev/decision`: every
+  // readable ledger's token, where the reader may decide, and the Queue's root epochs, all from
+  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (`scrollHold`): when
+  // the reader has scrolled past the first row, a change is held and announced, never swapped
+  // in, so a row inserted above never pushes the one being read. It shows on its own only at
+  // the top, with focus outside the list; otherwise "Check again" (a plain link) brings it.
+  const DECISION_ROUTE = /^\/decision\/?$/;
   let pageRev = null;
   // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
   // skipped, and says nothing.
@@ -406,6 +413,11 @@
   let pageGen = 0;
 
   function pagePart() {
+    if (DECISION_ROUTE.test(location.pathname)) {
+      const elt = $("decision");
+      if (!elt) return null;
+      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows", scrollHold: true };
+    }
     const l = LAYER_ROUTE.exec(location.pathname);
     if (l) {
       const id = l[1] === "feed" ? "feeds" : "inquiry";
@@ -493,7 +505,15 @@
     };
   }
 
+  // Whether the reader has scrolled past the first row of a `scrollHold` part.
+  function scrolledPast(part) {
+    if (!part.scrollHold) return false;
+    const first = part.elt.querySelector(".decision-row") || part.elt;
+    return first.getBoundingClientRect().top < 0;
+  }
+
   function pageBusy(part) {
+    if (scrolledPast(part)) return true;
     if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
     if (midDecision(part.elt)) return true;
     const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
@@ -504,7 +524,13 @@
     const part = pagePart();
     if (!part) return;
     if (pageBusy(part)) {
-      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
+      if (!pageHeld) {
+        announce(
+          scrolledPast(part)
+            ? "The list changed. Check again to see it, or go back to the top."
+            : "New changes to this page are waiting. They show when you finish what you are doing."
+        );
+      }
       pageHeld = true;
       return;
     }
@@ -536,7 +562,10 @@
         const now = pagePart();
         // Checked again: the person may have started something while the answer was on its way.
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
-          if (now && next) pageHeld = true;
+          if (now && next) {
+            if (!pageHeld && scrolledPast(now)) announce("The list changed. Check again to see it, or go back to the top.");
+            pageHeld = true;
+          }
           return;
         }
         const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
@@ -676,6 +705,10 @@
     }, 0);
   };
   document.addEventListener("focusout", pageRetry);
+  // Back at the top of the decision page, a held change shows (ledger #5269).
+  window.addEventListener("scroll", () => {
+    if (pageHeld && DECISION_ROUTE.test(location.pathname)) pageRetry();
+  }, { passive: true });
   document.addEventListener("change", pageRetry);
   document.addEventListener("input", pageRetry);
   // A swap of the page's own part (a search, a filing) is fresh: what is held is delivered by it.

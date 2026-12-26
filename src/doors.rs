@@ -1762,6 +1762,9 @@ fn routes() -> Vec<Route> {
         route(crate::dashboard::PAGE_PATH, crate::dashboard::PAGE_IRI),
         // Ledger #5268: what waits for the reader's decision, across every readable ledger.
         route(crate::decision::PAGE_PATH, crate::decision::PAGE_IRI),
+        // Ledger #5269: its body without the frame, and its change token.
+        route(crate::decision::ROWS_PATH, crate::decision::ROWS_IRI),
+        route(crate::decision::REV_PATH, crate::decision::REV_IRI),
         // Ledger #2971: a URL per tab, and the panel a switch fetches. Literal, and neither
         // `ledgers` nor `agents` is `agents/{ledger}`.
         route("/dashboard/ledgers", crate::dashboard::LEDGERS_PAGE_IRI),

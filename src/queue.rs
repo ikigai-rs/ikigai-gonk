@@ -1205,6 +1205,119 @@ async fn pending_counts(web: &Web, inv: &Invocation<'_>) -> Counts {
     counts
 }
 
+// ------------------------------------------------ the decision page's Queue part (ledger #5269)
+
+/// How long the decision page waits for a root the Queue has never counted under this grant.
+pub(crate) const DECISION_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The Queue as the decision page reads it (ledger [#5269](http://localhost:1062/l/default/item/5269)):
+/// the badge's own counts, from the same memo ([`Reads`]), and never waited for.
+///
+/// ★ **A cold root is waited for [`DECISION_WAIT`] at most.** Where the memo holds no answer for
+/// a root this capability may read (after a restart, or a root never read under this grant), its
+/// read runs on a task of its own; past the wait the part says it is still counting, and the
+/// page is not held for ~0.85 s a root. A read that fails inside the wait is counted as a root
+/// not read, so a root that cannot be read never reads as "still counting" for ever. A root that moved since its last answer is answered from that
+/// answer while a recount runs, as the badge does ([`read_answers_or_last`]).
+///
+/// With no [`crate::watch::Epochs`] (an unwatched server) or no runtime to count on, nothing
+/// says a held answer is current and nothing would run a background count, so every root is
+/// read now, as [`read_answers`] does.
+///
+/// The severity words are the finding contract's own, in its order ([`one_of`]); none is
+/// written here. `ranks` holds the first two words (the most serious) with the number of the
+/// rows the page asks about that carry each.
+pub(crate) async fn decision_input(web: &Web, inv: &Invocation<'_>) -> crate::decision::QueueInput {
+    use crate::decision::QueueInput;
+    let roots = crate::k::readable_roots(web, inv.capability);
+    let arg = ("state", "pending");
+    let answers = match (web.epochs.clone(), tokio::runtime::Handle::try_current()) {
+        (Some(epochs), Ok(_)) => {
+            let key = scopes_key(inv);
+            let narrowed = format!("{}={}", arg.0, arg.1);
+            let cold = roots.iter().any(|root| {
+                let slot = (root.clone(), key.clone(), narrowed.clone());
+                epochs.reads.last(&slot).is_none()
+            });
+            let read = read_answers_or_last(web, inv, &roots, arg);
+            if cold {
+                // The cold roots' reads are spawned, one task each ([`read_slots`]): past the
+                // wait, the page answers without them and they go on filling the memo.
+                let deadline = std::time::Instant::now() + DECISION_WAIT;
+                match crate::agents::within(deadline, read).await {
+                    Some((answers, _)) => answers,
+                    None => return QueueInput::Counting,
+                }
+            } else {
+                read.await.0
+            }
+        }
+        _ => read_answers(web, inv, &roots, arg).await,
+    };
+    let words =
+        one_of(&web.hub, &finding_iri(PROBE_ID), Verb::Sink, "severity").unwrap_or_default();
+    let mut ranks: Vec<(String, usize)> = words.into_iter().take(2).map(|w| (w, 0)).collect();
+    let (mut serious, mut refused) = (0, 0);
+    for (_, answer) in &answers {
+        let Some(rows) = answer.as_deref().ok().and_then(Value::as_array) else {
+            refused += 1;
+            continue;
+        };
+        for row in rows {
+            if !web.queue.queues(rated(row)) || crate::verdict::hidden_by_default(row, decided(row))
+            {
+                continue;
+            }
+            serious += 1;
+            if let Some((_, n)) = ranks
+                .iter_mut()
+                .find(|(w, _)| Some(w.as_str()) == rated(row))
+            {
+                *n += 1;
+            }
+        }
+    }
+    QueueInput::Read {
+        findings: serious,
+        ranks,
+        roots: roots.len(),
+        refused,
+    }
+}
+
+/// The Queue's half of the decision page's change token (`/rev/decision`): per root this
+/// caller may read, its epoch and whether the memo holds an answer read at that epoch. Memory
+/// only: it asks the store nothing. A root's epoch moves on every event that can change its
+/// findings, and a background count landing moves the second half, so "still counting" turns
+/// into the row on the next poll. Empty for a caller the Queue is not offered to.
+pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
+    if !offers_queue(web, inv.capability) {
+        return String::new();
+    }
+    let Some(epochs) = web.epochs.as_deref() else {
+        return "queue=unwatched".to_string();
+    };
+    let key = scopes_key(inv);
+    let mut out = String::from("queue=");
+    for root in crate::k::readable_roots(web, inv.capability) {
+        let slot = (root.clone(), key.clone(), "state=pending".to_string());
+        match epochs.stamp(&root) {
+            Some(stamp) => {
+                let held = if epochs.reads.hit(&slot, stamp).is_some() {
+                    "+"
+                } else if epochs.reads.last(&slot).is_some() {
+                    "~"
+                } else {
+                    "-"
+                };
+                out.push_str(&format!("{root}:{stamp}{held},"));
+            }
+            None => out.push_str(&format!("{root}:?,")),
+        }
+    }
+    out
+}
+
 /// `a`, `a or b`, `a, b or c`.
 pub fn join_or(words: &[String]) -> String {
     match words {

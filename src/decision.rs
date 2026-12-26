@@ -4,8 +4,10 @@
 //! awaiting their dispatcher that the reader may decide.
 //!
 //! ```text
-//! /decision   urn:iki:gonk:page:decision   Source  the page, or the same rows as JSON (as=application/json)
-//!             urn:iki:gonk:decision        Source  the rows and parts as JSON, from the same function
+//! /decision       urn:iki:gonk:page:decision          Source  the page, or the same rows as JSON (as=application/json)
+//!                 urn:iki:gonk:decision               Source  the rows and parts as JSON, from the same function
+//! /decision/rows  urn:iki:gonk:fragment:decision      Source  the page's body without the frame, which web/gonk.js swaps
+//! /rev/decision   urn:iki:gonk:fragment:rev:decision  Source  the page's change token: asks the store nothing
 //! ```
 //!
 //! # The map, as built
@@ -33,6 +35,18 @@
 //!   ([`Decision::summary`]), and never "Nothing waits" when any part has a gap.
 //! - **It counts and ranks work, never people.** No holder, author or principal is read into a
 //!   row, and nothing is counted per person.
+//! - **The review Queue is one more part, and one row** (ledger
+//!   [#5269](http://localhost:1062/l/default/item/5269), the design's decision D4), only for a
+//!   reader the header offers the Queue to (`queue::offers_queue`: it may read a repository and
+//!   decide findings). For anyone else it leaves no trace, not even a part. The row is the
+//!   badge's counts, under "Waiting for review", ranked as priority 0 while a finding of the
+//!   contract's most serious severity is pending, 1 for the next, and 2 otherwise. Its part is
+//!   `counting` while the badge has not counted a root yet ("still counting"), which is a gap:
+//!   the all-clear is never said over it.
+//! - **It updates itself without moving the reader.** `/rev/decision` joins `/rev/ledgers`'s
+//!   tokens, each ledger's grant to decide, and the Queue's root epochs, all from memory.
+//!   `web/gonk.js` polls it and swaps `/decision/rows` in only at the top of the page with focus
+//!   outside the list; otherwise the change is held and announced.
 //! - **Item text is data.** Every title is escaped on the page ([`html_text`]) and is never read
 //!   as anything but text.
 
@@ -63,6 +77,18 @@ pub const LABEL_KEY: &str = "gonk.decision.label";
 pub const DEFAULT_LABEL: &str = "needs-person";
 /// The JSON document's schema.
 pub const SCHEMA: u32 = 1;
+/// The page's body without the frame (ledger #5269).
+pub const ROWS_IRI: &str = "urn:iki:gonk:fragment:decision";
+/// Where [`ROWS_IRI`] is served.
+pub const ROWS_PATH: &str = "/decision/rows";
+/// The page's change token (ledger #5269).
+pub const REV_IRI: &str = "urn:iki:gonk:fragment:rev:decision";
+/// Where [`REV_IRI`] is served.
+pub const REV_PATH: &str = "/rev/decision";
+/// The Queue's part, as the JSON names it.
+pub const QUEUE_PART: &str = "urn:iki:gonk:decision:part:source:queue";
+/// Where the Queue is.
+const QUEUE_HREF: &str = "/queue";
 
 const JSON: &str = "application/json";
 const SLOT: &str = "decision";
@@ -155,6 +181,9 @@ pub enum Since {
     /// A hand-back whose `ledger:awaitingAt` is missing: when it was filed, which no comment
     /// moves. It is never shown as the start of a wait.
     FiledHandbackUnrecorded,
+    /// The Queue's row: the badge's counts carry no date, so it ranks after every dated row of
+    /// its priority and blocking, and says so.
+    Undated,
 }
 
 impl Since {
@@ -163,6 +192,7 @@ impl Since {
             Since::Filed => "filed",
             Since::Awaiting => "awaiting",
             Since::FiledHandbackUnrecorded => "filed-handback-unrecorded",
+            Since::Undated => "undated",
         }
     }
 
@@ -171,6 +201,7 @@ impl Since {
         match self {
             Since::Awaiting => "handed back",
             Since::Filed | Since::FiledHandbackUnrecorded => "filed",
+            Since::Undated => "listed",
         }
     }
 }
@@ -179,7 +210,8 @@ impl Since {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub group: Group,
-    pub ledger: Ledger,
+    /// The item's ledger; `None` for the Queue's row.
+    pub ledger: Option<Ledger>,
     pub number: i64,
     pub display: String,
     pub iri: String,
@@ -195,18 +227,67 @@ pub struct Row {
     pub handed_back: bool,
     /// Why it is where it is, in words. Set by [`compose`].
     pub why: String,
+    /// The Queue's counts, on the Queue's row only.
+    pub queue: Option<QueueRow>,
+}
+
+/// What the Queue's row says: how many findings the Queue asks about, and how many of them
+/// carry each of the contract's two most serious severity words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueueRow {
+    pub findings: usize,
+    /// The contract's words, most serious first, each with its count.
+    pub ranks: Vec<(String, usize)>,
+}
+
+/// The Queue's input to [`compose`]: the badge's counts, or that they are not ready.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QueueInput {
+    /// A root the reader may read has not been counted yet; the count is running.
+    Counting,
+    /// The counts.
+    Read {
+        /// Findings the Queue asks about (serious or unrated, not hidden by a verdict).
+        findings: usize,
+        /// The contract's two most serious severity words, each with its count.
+        ranks: Vec<(String, usize)>,
+        /// The roots the reader may read.
+        roots: usize,
+        /// Of them, how many could not be read.
+        refused: usize,
+    },
+}
+
+impl QueueRow {
+    /// D4: 0 while a finding of the most serious word waits, 1 for the next word, else 2.
+    fn priority(&self) -> i64 {
+        self.ranks
+            .iter()
+            .position(|(_, n)| *n > 0)
+            .map_or(2, |at| at as i64)
+    }
 }
 
 impl Row {
+    fn ledger_name(&self) -> &str {
+        self.ledger.as_ref().map_or("", Ledger::name)
+    }
+
     fn href(&self) -> String {
+        if self.queue.is_some() {
+            return QUEUE_HREF.to_string();
+        }
         format!(
             "/l/{}/item/{}",
-            url_segment(self.ledger.name()),
+            url_segment(self.ledger_name()),
             self.number
         )
     }
 
     fn key(&self) -> String {
+        if self.queue.is_some() {
+            return format!("{}:queue", self.group.key());
+        }
         format!(
             "{}:{}:{}",
             self.group.key(),
@@ -297,7 +378,10 @@ pub struct Handbacks {
 /// One ledger's outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Part {
-    pub ledger: Ledger,
+    /// The ledger; `None` for the review Queue's part.
+    pub ledger: Option<Ledger>,
+    /// The Queue's part only: its counts are not ready yet.
+    pub counting: bool,
     /// Whether anything of it was read.
     pub read_any: bool,
     /// What was not read, each a clause; empty when the ledger was read in full.
@@ -310,7 +394,9 @@ impl Part {
     }
 
     fn outcome(&self) -> &'static str {
-        if self.complete() {
+        if self.counting {
+            "counting"
+        } else if self.complete() {
             "read"
         } else if self.read_any {
             "partly read"
@@ -330,6 +416,9 @@ pub struct Decision {
     pub parts: Vec<Part>,
     pub rows: Vec<Row>,
 }
+
+/// The sentence a part says while its counts are not ready.
+pub const STILL_COUNTING: &str = "still counting";
 
 /// One readable ledger's input to [`compose`].
 pub struct Input {
@@ -394,7 +483,7 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
         };
         Some(Row {
             group,
-            ledger: ledger.clone(),
+            ledger: Some(ledger.clone()),
             number,
             display: item["display"]
                 .as_str()
@@ -407,6 +496,7 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
             since_is,
             handed_back: false,
             why: String::new(),
+            queue: None,
         })
     };
     let mut handed_back: BTreeMap<i64, &Value> = BTreeMap::new();
@@ -496,19 +586,30 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
         }
     }
     let part = Part {
-        ledger: ledger.clone(),
+        ledger: Some(ledger.clone()),
+        counting: false,
         read_any: input.labeled.is_ok() || input.handbacks.is_ok(),
         gaps,
     };
     (rows, part)
 }
 
-fn rank(row: &Row) -> (std::cmp::Reverse<usize>, i64, DateTime<Utc>, String, i64) {
+fn rank(
+    row: &Row,
+) -> (
+    std::cmp::Reverse<usize>,
+    i64,
+    bool,
+    DateTime<Utc>,
+    String,
+    i64,
+) {
     (
         std::cmp::Reverse(row.blocks.unwrap_or(0)),
         row.priority.unwrap_or(5),
+        row.since_is == Since::Undated,
         row.since,
-        row.ledger.name().to_string(),
+        row.ledger_name().to_string(),
         row.number,
     )
 }
@@ -565,6 +666,19 @@ fn why(rows: &[Row], at: usize) -> String {
             }
         };
     }
+    if (row.since_is == Since::Undated) != (other.since_is == Since::Undated) {
+        let same = match row.priority {
+            Some(p) => format!("Priority {p}, as the row above"),
+            None => "No priority set, as the row above".to_string(),
+        };
+        return if row.since_is == Since::Undated {
+            format!("{same}; the Queue's count has no date, so it comes after the dated rows.")
+        } else if first {
+            "First because it has a date and the Queue's count next to it has none.".to_string()
+        } else {
+            format!("{same}, which is the Queue's count; it has a date and the count has none.")
+        };
+    }
     if row.since != other.since {
         let same = match row.priority {
             Some(p) => format!("Priority {p}, as the row above"),
@@ -590,6 +704,70 @@ fn why(rows: &[Row], at: usize) -> String {
 
 /// The page's content from each readable ledger's reads: the pure half, which the tests drive.
 pub fn compose(as_of: DateTime<Utc>, label: &str, signed_in: bool, inputs: Vec<Input>) -> Decision {
+    compose_with_queue(as_of, label, signed_in, inputs, None)
+}
+
+/// The Queue's row (when anything waits in it) and its part.
+fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
+    let mut part = Part {
+        ledger: None,
+        counting: false,
+        read_any: true,
+        gaps: Vec::new(),
+    };
+    let QueueInput::Read {
+        findings,
+        ranks,
+        roots,
+        refused,
+    } = input
+    else {
+        part.counting = true;
+        part.read_any = false;
+        part.gaps.push(STILL_COUNTING.to_string());
+        return (None, part);
+    };
+    if *refused > 0 {
+        part.read_any = refused < roots;
+        part.gaps.push(if refused == roots {
+            "its findings could not be read".to_string()
+        } else {
+            format!("the findings of {refused} of its {roots} repositories could not be read")
+        });
+    }
+    if *findings == 0 {
+        return (None, part);
+    }
+    let queue = QueueRow {
+        findings: *findings,
+        ranks: ranks.clone(),
+    };
+    let row = Row {
+        group: Group::Review,
+        ledger: None,
+        number: 0,
+        display: "the review Queue".to_string(),
+        iri: QUEUE_PART.to_string(),
+        title: String::new(),
+        priority: Some(queue.priority()),
+        blocks: Some(0),
+        since: as_of,
+        since_is: Since::Undated,
+        handed_back: false,
+        why: String::new(),
+        queue: Some(queue),
+    };
+    (Some(row), part)
+}
+
+/// [`compose`], with the review Queue's part when the reader may open the Queue.
+pub fn compose_with_queue(
+    as_of: DateTime<Utc>,
+    label: &str,
+    signed_in: bool,
+    inputs: Vec<Input>,
+    queue: Option<QueueInput>,
+) -> Decision {
     let mut parts = Vec::new();
     let mut rows = Vec::new();
     for input in &inputs {
@@ -597,6 +775,11 @@ pub fn compose(as_of: DateTime<Utc>, label: &str, signed_in: bool, inputs: Vec<I
         if input.may_decide {
             rows.extend(found);
         }
+        parts.push(part);
+    }
+    if let Some(queue) = &queue {
+        let (row, part) = queue_row(queue, as_of);
+        rows.extend(row);
         parts.push(part);
     }
     rows.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| rank(a).cmp(&rank(b))));
@@ -713,7 +896,8 @@ async fn read_handbacks(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Handbac
     Ok(Handbacks { next, awaiting_at })
 }
 
-/// Read every ledger `inv`'s capability may read, one after another, and compose.
+/// Read every ledger `inv`'s capability may read, one after another, and the Queue's counts
+/// when the reader may open the Queue, and compose.
 pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
     let ledgers = readable_ledgers(web, inv.capability);
     let label = &web.decision.label;
@@ -732,11 +916,17 @@ pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
             handbacks,
         });
     }
-    compose(
+    let queue = if crate::queue::offers_queue(web, inv.capability) {
+        Some(crate::queue::decision_input(web, inv).await)
+    } else {
+        None
+    };
+    compose_with_queue(
         Utc::now(),
         label,
         inv.capability.principal().is_some(),
         inputs,
+        queue,
     )
 }
 
@@ -775,6 +965,14 @@ pub const NOTHING_WAITS_SIGNED_OUT: &str = "Nothing waits for your decision amon
 impl Decision {
     fn incomplete(&self) -> Vec<&Part> {
         self.parts.iter().filter(|p| !p.complete()).collect()
+    }
+
+    fn ledger_parts(&self) -> usize {
+        self.parts.iter().filter(|p| p.ledger.is_some()).count()
+    }
+
+    fn has_queue(&self) -> bool {
+        self.parts.iter().any(|p| p.ledger.is_none())
     }
 
     /// The summary sentence: one of the design's four (section 6), the signed-out all-clear
@@ -820,6 +1018,22 @@ impl Decision {
         let incomplete = self.incomplete().len();
         let unread = self.parts.iter().filter(|p| !p.read_any).count();
         let as_of = clock(&self.as_of);
+        if self.has_queue() {
+            let what = match self.ledger_parts() {
+                0 => "the review Queue".to_string(),
+                n => format!("{} and the review Queue", ledgers_words(n)),
+            };
+            return Some(if incomplete == 0 {
+                format!("Every part was read: {what}, as of {as_of}.")
+            } else if unread == total {
+                format!("None of the {total} parts could be read in full: {what}, as of {as_of}.")
+            } else {
+                format!(
+                    "Read {} of the {total} parts in full: {what}, as of {as_of}.",
+                    total - incomplete
+                )
+            });
+        }
         Some(if incomplete == 0 {
             format!(
                 "Every part was read: {}, as of {as_of}.",
@@ -846,23 +1060,42 @@ impl Decision {
             "label": self.label,
             "summary": self.summary(),
             "read": self.read_sentence(),
-            "ledgers": self.parts.len(),
+            "ledgers": self.ledger_parts(),
             "parts": self.parts.iter().map(|part| {
-                let mut out = json!({
-                    "part": format!("{DATA_IRI}:part:ledger:{}", part.ledger.name()),
-                    "ledger": part.ledger.name(),
-                    "outcome": part.outcome(),
-                });
+                let mut out = match &part.ledger {
+                    Some(ledger) => json!({
+                        "part": format!("{DATA_IRI}:part:ledger:{}", ledger.name()),
+                        "ledger": ledger.name(),
+                        "outcome": part.outcome(),
+                    }),
+                    None => json!({
+                        "part": QUEUE_PART,
+                        "source": "queue",
+                        "outcome": part.outcome(),
+                    }),
+                };
                 if !part.complete() {
                     out["gaps"] = json!(part.gaps);
                 }
                 out
             }).collect::<Vec<_>>(),
-            "rows": self.rows.iter().map(|row| json!({
+            "rows": self.rows.iter().map(|row| if let Some(queue) = &row.queue { json!({
+                "key": row.key(),
+                "group": row.group.key(),
+                "kind": "queue",
+                "href": row.href(),
+                "findings": queue.findings,
+                "severities": queue.ranks.iter().map(|(word, n)| json!({"severity": word, "count": n})).collect::<Vec<_>>(),
+                "priority": row.priority,
+                "blocks": row.blocks,
+                "since": null,
+                "since_is": row.since_is.key(),
+                "why": row.why,
+            }) } else { json!({
                 "key": row.key(),
                 "group": row.group.key(),
                 "kind": if row.group == Group::NeedsPerson { "label" } else { "hand-back" },
-                "ledger": row.ledger.name(),
+                "ledger": row.ledger_name(),
                 "number": row.number,
                 "display": row.display,
                 "item": row.iri,
@@ -874,7 +1107,7 @@ impl Decision {
                 "since_is": row.since_is.key(),
                 "handed_back": row.handed_back,
                 "why": row.why,
-            })).collect::<Vec<_>>(),
+            }) }).collect::<Vec<_>>(),
         })
     }
 
@@ -912,10 +1145,30 @@ impl Decision {
                 if incomplete.len() == 1 { "it" } else { "them" }
             ));
             for part in incomplete {
+                let Some(ledger) = &part.ledger else {
+                    out.push_str(&if part.counting {
+                        format!(
+                            "<li>The <a href=\"{QUEUE_HREF}\">review Queue</a> was not read in \
+                             full: {STILL_COUNTING} its findings. Its row shows here when the \
+                             count is ready.</li>"
+                        )
+                    } else {
+                        format!(
+                            "<li>The <a href=\"{QUEUE_HREF}\">review Queue</a> was {}: {}.</li>",
+                            if part.read_any {
+                                "not read in full"
+                            } else {
+                                "not read"
+                            },
+                            html_text(&part.gaps.join("; "))
+                        )
+                    });
+                    continue;
+                };
                 out.push_str(&format!(
                     "<li>Ledger <a href=\"{}\">{}</a> was {}: {}.</li>",
-                    attr(&crate::web::ledger_href(&part.ledger)),
-                    html_text(part.ledger.name()),
+                    attr(&crate::web::ledger_href(ledger)),
+                    html_text(ledger.name()),
                     if part.read_any {
                         "not read in full"
                     } else {
@@ -945,7 +1198,51 @@ impl Decision {
         out
     }
 
+    fn queue_row_html(&self, row: &Row, queue: &QueueRow) -> String {
+        let mut facts = vec!["Review Queue".to_string()];
+        let priority = queue.priority();
+        facts.push(match queue.ranks.get(priority as usize) {
+            Some((word, _)) => format!(
+                "ranked as priority {priority}: a finding rated {} is pending",
+                html_text(word)
+            ),
+            None => format!("ranked as priority {priority}"),
+        });
+        let mut counted = 0;
+        let mut split: Vec<String> = queue
+            .ranks
+            .iter()
+            .filter(|(_, n)| *n > 0)
+            .map(|(word, n)| {
+                counted += n;
+                format!("{n} {}", html_text(word))
+            })
+            .collect();
+        if queue.findings > counted {
+            split.push(format!("{} other", queue.findings - counted));
+        }
+        facts.push(split.join(", "));
+        facts.push("its findings carry no date here".to_string());
+        let findings = if queue.findings == 1 {
+            "1 finding".to_string()
+        } else {
+            format!("{} findings", queue.findings)
+        };
+        format!(
+            "<li class=\"decision-row\"><a href=\"{QUEUE_HREF}\">Decide {findings} in the review \
+             Queue</a>\
+             <p class=\"decision-facts\">{}</p>\
+             <p class=\"decision-why\">{} You may decide: your grant may decide findings in \
+             the review Queue.</p></li>",
+            facts.join(" · "),
+            html_text(&row.why),
+        )
+    }
+
     fn row_html(&self, row: &Row) -> String {
+        if let Some(queue) = &row.queue {
+            return self.queue_row_html(row, queue);
+        }
         let (verb, kind) = match row.group {
             Group::NeedsPerson => ("Decide", format!("Labeled {}", self.label)),
             Group::Review => (
@@ -955,7 +1252,7 @@ impl Decision {
         };
         let mut facts = vec![
             html_text(&kind).to_string(),
-            format!("ledger {}", html_text(row.ledger.name())),
+            format!("ledger {}", html_text(row.ledger_name())),
             match row.priority {
                 Some(p) => format!("priority {p}"),
                 None => "no priority".to_string(),
@@ -983,6 +1280,7 @@ impl Decision {
             Since::FiledHandbackUnrecorded => {
                 format!("handed back, date not recorded; {}", at("filed"))
             }
+            Since::Undated => "date not recorded".to_string(),
         });
         format!(
             "<li class=\"decision-row\"><a href=\"{}\">{verb} {}: {}</a>\
@@ -993,7 +1291,7 @@ impl Decision {
             html_text(&row.title),
             facts.join(" · "),
             html_text(&row.why),
-            html_text(row.ledger.name())
+            html_text(row.ledger_name())
         )
     }
 }
@@ -1112,6 +1410,101 @@ impl Endpoint for DecisionPage {
             )
             .output(if self.data { JSON } else { HTML })
             .output(if self.data { HTML } else { JSON })
+    }
+}
+
+/// The section the page's body sits in, as `web/gonk.xsl` draws it around the slot: what
+/// [`ROWS_IRI`] answers, and what `web/gonk.js` replaces.
+pub fn section(body: &str) -> String {
+    format!(
+        "<section id=\"decision\" class=\"decision-page\" aria-labelledby=\"decision-title\" \
+         data-rev-src=\"{REV_PATH}\">{body}</section>"
+    )
+}
+
+/// [`ROWS_IRI`]: the page's body in its section, without the frame (ledger #5269).
+pub struct DecisionRows {
+    pub web: Arc<Web>,
+}
+
+#[async_trait]
+impl Endpoint for DecisionRows {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "the decision rows answer Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        let decision = gather(&self.web, inv).await;
+        Ok(html(section(&decision.to_html())))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-decision"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("Waiting for your decision, without the frame")
+            .summary(
+                "The decision page's body in its section, as the page draws it: what the page \
+                 swaps in when its change token moves. Holds no state.",
+            )
+            .verb(Verb::Source)
+            .output(HTML)
+    }
+}
+
+/// The page's change token: `/rev/ledgers`'s join of each readable ledger's token, whether the
+/// reader may decide in each, and the Queue's root epochs (`queue::decision_token`). Read from
+/// memory only: it asks the store nothing.
+pub async fn token(web: &Web, inv: &Invocation<'_>) -> String {
+    let mut out = crate::web::rev::index_rev(inv, web).await;
+    out.push('|');
+    for ledger in readable_ledgers(web, inv.capability) {
+        if may_decide(inv.capability, &ledger) {
+            out.push_str(ledger.name());
+            out.push(',');
+        }
+    }
+    out.push('|');
+    out.push_str(&crate::queue::decision_token(web, inv));
+    out
+}
+
+/// [`REV_IRI`].
+pub struct DecisionRev {
+    pub web: Arc<Web>,
+}
+
+#[async_trait]
+impl Endpoint for DecisionRev {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!(
+                "a revision answers Source, not {:?}",
+                inv.request.verb
+            )));
+        }
+        Ok(crate::web::rev::token(&token(&self.web, inv).await))
+    }
+
+    fn name(&self) -> &str {
+        "gonk-fragment-rev-decision"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("The decision page's revision token")
+            .summary(
+                "One token for what the decision page shows this caller: every readable \
+                 ledger's revision, where the caller may decide, and the review Queue's root \
+                 epochs, all from memory, and how often a page should ask. A page redraws only \
+                 when it changes.",
+            )
+            .verb(Verb::Source)
+            .output(HTML)
     }
 }
 
@@ -1705,5 +2098,160 @@ mod tests {
         .map(|f| f.sentence())
         .collect();
         assert_eq!(sentences.len(), 6);
+    }
+
+    fn queue(findings: usize, first: usize, second: usize) -> QueueInput {
+        QueueInput::Read {
+            findings,
+            ranks: vec![("worst".to_string(), first), ("bad".to_string(), second)],
+            roots: 2,
+            refused: 0,
+        }
+    }
+
+    fn with_queue(inputs: Vec<Input>, queue: QueueInput) -> Decision {
+        compose_with_queue(at(NOW), DEFAULT_LABEL, true, inputs, Some(queue))
+    }
+
+    /// D4: the Queue's one row ranks as priority 0 with a finding of the contract's most serious
+    /// word pending, 1 with the next, 2 otherwise, under "Waiting for review", in the JSON too.
+    #[test]
+    fn the_queue_row_ranks_by_its_most_serious_pending_finding() {
+        for (first, second, want) in [(1, 3, 0), (0, 3, 1), (0, 0, 2)] {
+            let decision = with_queue(vec![], queue(5, first, second));
+            let row = decision.rows.iter().find(|r| r.queue.is_some()).unwrap();
+            assert_eq!(row.priority, Some(want), "{first} {second}");
+            assert_eq!(row.group, Group::Review);
+            let data = decision.to_json();
+            assert_eq!(data["rows"][0]["kind"], "queue");
+            assert_eq!(data["rows"][0]["priority"], want);
+            assert_eq!(data["rows"][0]["findings"], 5);
+            assert_eq!(data["parts"][0]["part"], QUEUE_PART);
+            assert_eq!(data["parts"][0]["outcome"], "read");
+        }
+        let html = with_queue(vec![], queue(12, 3, 9)).to_html();
+        assert!(
+            html.contains("<a href=\"/queue\">Decide 12 findings in the review Queue</a>"),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "Review Queue · ranked as priority 0: a finding rated worst is pending · 3 worst, \
+                 9 bad · its findings carry no date here"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("Every part was read: the review Queue, as of"),
+            "{html}"
+        );
+    }
+
+    /// The Queue row's line says only what was compared with the row next to it: a hand-back
+    /// of the same priority and blocking is dated, the Queue's count is not.
+    #[test]
+    fn the_queue_rows_line_says_only_what_was_compared() {
+        let excluded = vec![
+            handback(blocking(
+                item(1, "blocks one", Some(3), "2026-12-20T00:00:00Z"),
+                &[9],
+            )),
+            handback(item(2, "priority 0", Some(0), "2026-12-20T00:00:00Z")),
+            handback(item(3, "priority 2", Some(2), "2026-12-20T00:00:00Z")),
+            excluded(item(9, "blocked", None, "2026-12-01T00:00:00Z"), "blocked"),
+        ];
+        let decision = with_queue(vec![input("a", true, vec![], excluded)], queue(4, 0, 0));
+        let order: Vec<Option<i64>> = decision
+            .rows
+            .iter()
+            .map(|r| r.queue.as_ref().map_or(Some(r.number), |_| None))
+            .collect();
+        assert_eq!(order, [Some(1), Some(2), Some(3), None]);
+        let row = decision.rows.last().unwrap();
+        assert_eq!(
+            row.why,
+            "Priority 2, as the row above; the Queue's count has no date, so it comes after the \
+             dated rows."
+        );
+        let at_top = with_queue(vec![], queue(4, 4, 0));
+        assert_eq!(at_top.rows[0].why, "The only row in this group.");
+    }
+
+    /// With the Queue's counts not ready its part says "still counting", in words, and the page
+    /// claims no all-clear.
+    #[test]
+    fn a_queue_still_counting_says_so_and_gives_no_all_clear() {
+        let decision = with_queue(vec![input("a", true, vec![], vec![])], QueueInput::Counting);
+        let html = decision.to_html();
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(
+            html.contains(
+                "<li>The <a href=\"/queue\">review Queue</a> was not read in full: still \
+                 counting its findings. Its row shows here when the count is ready.</li>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("Nothing was found waiting in the parts that could be read."),
+            "{html}"
+        );
+        assert!(
+            html.contains(
+                "Read 1 of the 2 parts in full: the 1 ledger you may read and the review Queue"
+            ),
+            "{html}"
+        );
+        let data = decision.to_json();
+        assert_eq!(data["parts"][1]["outcome"], "counting");
+        assert_eq!(data["parts"][1]["gaps"][0], STILL_COUNTING);
+        assert_eq!(data["ledgers"], 1);
+    }
+
+    /// A root whose findings could not be read is a gap, by count, never by name.
+    #[test]
+    fn a_queue_with_an_unread_root_is_partly_read() {
+        let decision = with_queue(
+            vec![],
+            QueueInput::Read {
+                findings: 0,
+                ranks: vec![],
+                roots: 3,
+                refused: 1,
+            },
+        );
+        let html = decision.to_html();
+        assert!(
+            html.contains(
+                "review Queue</a> was not read in full: the findings of 1 of its 3 repositories \
+                 could not be read."
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert_eq!(decision.to_json()["parts"][0]["outcome"], "partly read");
+    }
+
+    /// No Queue input (a reader the Queue is not offered to): no part, no row, no word of it.
+    #[test]
+    fn without_the_queue_there_is_no_trace_of_it() {
+        let decision = signed_in(vec![input("a", true, vec![], vec![])]);
+        let text = decision.to_html() + &decision.to_json().to_string();
+        for word in ["Queue", "queue"] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+    }
+
+    #[test]
+    fn the_rows_fragment_is_the_section_the_page_draws() {
+        let section = section("<h1>x</h1>");
+        assert!(section.starts_with(
+            "<section id=\"decision\" class=\"decision-page\" \
+             aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\">"
+        ));
+        let xsl = include_str!("../web/gonk.xsl");
+        assert!(xsl.contains(
+            "<section id=\"decision\" class=\"decision-page\" \
+             aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\">"
+        ));
     }
 }
