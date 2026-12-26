@@ -616,6 +616,14 @@ fn the_http_door_conforms() {
             "content",
             "_ledger=default&_action=append&_then=items&content=Filed+by+the+walk",
         ))
+        // The mark is for the browser, which may keep a static file and revalidate it (ledger
+        // #5273). `tests/page_budget.rs` checks that over HTTP.
+        .opt_out_check(
+            "gonk-asset",
+            Check::Cacheable,
+            "the HTTP door's kernel stores nothing by design, so a second read always \
+             recomputes; the bytes are compiled in, and only a new build changes them",
+        )
         // ★ The `/k/` adapter, walked through a target this composition actually binds. Its
         // command grammar is `ikigai-browse`'s, so a fixture is the only way the walk can
         // resolve it at all — the IRI it reads is inside an argument, not in its own name.

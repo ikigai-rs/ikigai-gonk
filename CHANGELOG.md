@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Browsers can now keep gonk's shared scripts and styles between page loads (ledger #5273).
+  They check for changes on each load and download a file again only when it changes.
+
 - CI now checks response sizes, first-load requests and server work for the ledger list,
   a large item, the review Queue, the Dashboard and their unchanged polls (ledger #5258).
   See [Page budgets](README.md#page-budgets) to run the check or review a limit.
