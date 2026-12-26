@@ -531,6 +531,8 @@ impl Decision {
         if !self.parts.is_empty() && read == 0 {
             "Nothing could be read, so this page cannot say whether anything waits for you."
                 .to_string()
+        } else if unread > 0 && self.rows.is_empty() {
+            "Nothing was found waiting in the parts that could be read.".to_string()
         } else if unread > 0 {
             format!(
                 "{}, from the parts that could be read.",
@@ -914,6 +916,24 @@ mod tests {
         let data = decision.to_json();
         assert_eq!(data["parts"][1]["outcome"], "not read");
         assert_eq!(data["parts"][0]["outcome"], "read");
+    }
+
+    #[test]
+    fn a_failed_part_with_no_rows_elsewhere_claims_no_all_clear() {
+        let decision = compose(
+            at(NOW),
+            DEFAULT_LABEL,
+            vec![
+                input("a", true, Ok(read(vec![], vec![]))),
+                input("b", false, Err("the store did not answer the read".into())),
+            ],
+        );
+        let html = decision.to_html();
+        assert!(
+            html.contains("Nothing was found waiting in the parts that could be read."),
+            "{html}"
+        );
+        assert!(!html.contains("Nothing waits"), "{html}");
     }
 
     #[test]

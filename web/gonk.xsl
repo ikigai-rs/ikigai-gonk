@@ -438,7 +438,7 @@
       <!-- Ledger #5268: the decision page. src/decision.rs writes its body, every item text
            escaped there, into this one slot. -->
       <xsl:when test="@view = 'decision'">
-        <section id="decision" class="decision" aria-labelledby="decision-title">
+        <section id="decision" class="decision-page" aria-labelledby="decision-title">
           <xsl:apply-templates select="view:slot[@name = 'decision']"/>
         </section>
       </xsl:when>
