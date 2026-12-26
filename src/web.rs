@@ -5946,10 +5946,13 @@ impl Endpoint for Asset {
         let name = binding(inv, "name")?;
         let (media, body) =
             asset(&name).ok_or_else(|| Error::NotFound(format!("no asset called `{name}`")))?;
+        // Only compiled files and the fixed palette sheet reach here. Let browsers
+        // keep them and revalidate against the content ETag across builds (#5273).
         Ok(Representation::new(
             ReprType::new(media).with_param("charset", "utf-8"),
             body.as_bytes().to_vec(),
-        ))
+        )
+        .cacheable())
     }
 
     fn name(&self) -> &str {

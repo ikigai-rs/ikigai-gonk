@@ -947,6 +947,11 @@ fn has_saved(door: &HttpDoor, person: &str) -> bool {
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
+    // Static files need no grant. A principal would make even these identical
+    // bytes private at the HTTP edge, so read them anonymously (#5273).
+    if matches!(request.method.as_str(), "GET" | "HEAD") && request.path.starts_with("/static/") {
+        return None;
+    }
     let passkeys = door.passkeys.as_ref()?;
     let token = session_token(request)?;
     passkeys.identity(&token, now)
