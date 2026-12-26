@@ -115,6 +115,7 @@ fn run(dir: &Path, rotation: &Path, target: &str, restore: Option<(&str, &str)>)
                 every: None,
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),
