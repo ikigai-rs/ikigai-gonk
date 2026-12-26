@@ -31,13 +31,15 @@ mod inquiry_host;
 #[path = "../tests/kinds_host/mod.rs"]
 mod kinds_host;
 
-const PAGES: [(&str, &str); 44] = [
+const PAGES: [(&str, &str); 45] = [
     ("home.html", "/"),
     ("ledgers.html", "/l"),
     ("dashboard.html", "/dashboard"),
     ("dashboard-system.html", "/dashboard/system"),
     // Ledger #3717: the Stalled claims tab.
     ("dashboard-stalled.html", "/dashboard/stalled"),
+    // Ledger #5268: the decision page, as the anonymous reader (who may decide nothing) sees it.
+    ("decision.html", "/decision"),
     ("ledger.html", "/l/default"),
     (
         "display-group.html",
@@ -321,6 +323,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
     let http = Arc::new(doors::http_kernel_serving(
@@ -392,6 +395,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel_serving(
@@ -477,6 +481,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let down = ikigai_core::FnEndpoint::new("down", |_| {
         Err(ikigai_core::Error::Unavailable(
@@ -971,6 +976,7 @@ fn main() {
         // Ledger #4577: a workspace to draw as a page (`workspace.html` below), in memory.
         workspaces: Some(ikigai_gonk::workspace_store::Versions::in_memory()),
         revs: Default::default(),
+        decision: Default::default(),
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [

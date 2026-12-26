@@ -60,6 +60,7 @@ fn gonk() -> Gonk {
         inquiry: None,
         workspaces: Some(Versions::at(data.path().join("workspaces"))),
         revs: Default::default(),
+        decision: Default::default(),
     });
     let door = doors::HttpDoor {
         anonymous: grants_for("default", Authority::Write).unwrap(),

@@ -559,6 +559,7 @@ fn http_door_with_space(hub: Arc<Kernel>, config: &std::path::Path) -> (Kernel, 
         // of the probe's workspace already saved for its Source to read.
         workspaces: Some(probe_workspaces()),
         revs: Default::default(),
+        decision: Default::default(),
     });
     doors::http_kernel_serving_with_space(hub, ikigai_gonk::web::space(face), Vec::new(), None)
 }

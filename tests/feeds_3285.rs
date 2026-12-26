@@ -476,6 +476,7 @@ impl Gonk {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         });
         let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view);
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), pages));

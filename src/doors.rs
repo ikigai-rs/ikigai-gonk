@@ -1755,6 +1755,8 @@ fn routes() -> Vec<Route> {
         route(crate::web::LEDGERS_PATH, crate::web::LEDGERS_IRI),
         // Ledger #2542: a chart per readable ledger.
         route(crate::dashboard::PAGE_PATH, crate::dashboard::PAGE_IRI),
+        // Ledger #5268: what waits for the reader's decision, across every readable ledger.
+        route(crate::decision::PAGE_PATH, crate::decision::PAGE_IRI),
         // Ledger #2971: a URL per tab, and the panel a switch fetches. Literal, and neither
         // `ledgers` nor `agents` is `agents/{ledger}`.
         route("/dashboard/ledgers", crate::dashboard::LEDGERS_PAGE_IRI),
@@ -2023,10 +2025,11 @@ fn routes() -> Vec<Route> {
 /// It exists for [`crate::render::rehome`]: a stored link at gonk's old origin is rewritten only
 /// when its path is one of these, so a link to anything else on that port is left alone. `tests/doors.rs` holds it to the route table, so a route added there and
 /// forgotten here fails a test rather than leaving its old links pointing at the old port.
-pub const GONK_PATHS: [&str; 33] = [
+pub const GONK_PATHS: [&str; 34] = [
     "/",
     "/l",
     crate::dashboard::PAGE_PATH,
+    crate::decision::PAGE_PATH,
     "/act",
     "/sparql",
     "/render-rules",

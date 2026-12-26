@@ -171,6 +171,7 @@ fn page_budget() {
         inquiry: None,
         workspaces: None,
         revs: web::rev::Revs::with_epoch(0xbe4631dd643c02da),
+        decision: Default::default(),
     });
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)).with_clock(clock));
     let door = doors::HttpDoor {

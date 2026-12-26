@@ -74,6 +74,7 @@ impl Served {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         });
         let http = doors::http_kernel(Arc::clone(&hub), web::space(face));
         let reader = Capability::scoped(grants_for_all(ledgers, Authority::Read).unwrap());

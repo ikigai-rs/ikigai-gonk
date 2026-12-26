@@ -17,6 +17,7 @@
 //! /l/{ledger}/lifecycle      urn:iki:gonk:page:lifecycle:{ledger}   Source  ordered states and item counts
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
 //! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
+//! /decision                  urn:iki:gonk:page:decision             Source  what waits for the reader's decision, every readable ledger
 //! /rev/ledgers              urn:iki:gonk:fragment:rev:ledgers      Source  /l's token: every readable ledger's, joined
 //! /rev/stalled              urn:iki:gonk:fragment:rev:stalled      Source  /dashboard/stalled's token
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
@@ -196,6 +197,9 @@ pub struct Web {
     pub workspaces: Option<crate::workspace_store::Versions>,
     /// The per-ledger revision counters and this process's epoch (ledger #5080, [`rev::Revs`]).
     pub revs: rev::Revs,
+    /// What the decision page treats as needing a person (`gonk.decision.label`, ledger #5268,
+    /// [`crate::decision`]).
+    pub decision: crate::decision::Settings,
 }
 
 /// Bind the face.
@@ -546,6 +550,22 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
         .bind(
             Exact::new(crate::queue::BADGE_IRI),
             crate::queue::Badge::new(Arc::clone(&web)),
+        )
+        // The decision page (ledger #5268) — see [`crate::decision`]. Every read under the
+        // CALLER's capability; it holds no state.
+        .bind(
+            Exact::new(crate::decision::PAGE_IRI),
+            crate::decision::DecisionPage {
+                web: Arc::clone(&web),
+                data: false,
+            },
+        )
+        .bind(
+            Exact::new(crate::decision::DATA_IRI),
+            crate::decision::DecisionPage {
+                web: Arc::clone(&web),
+                data: true,
+            },
         )
         // The Views page (ledger #2099) — see [`crate::views_page`]. It reads the views'
         // status and declaration and writes the declaration under the CALLER's capability.
@@ -6123,6 +6143,7 @@ mod tests {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         };
         let root = Capability::root();
         let ledgers = readable_ledgers(&web, &root);

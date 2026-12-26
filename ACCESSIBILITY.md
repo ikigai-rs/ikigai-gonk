@@ -353,6 +353,7 @@ before any conformance claim.
 
 | Date | Change | Evidence |
 |---|---|---|
+| 2026-12-26 | The decision page `/decision` (ledger #5268): an `h1`, a summary sentence, the order sentence, what was read with a "Check again" link, an `h2` section per ledger that could not be read, and an `h2` per group ("Needs a person", "Waiting for review") over an ordered list of rows, each a link and two sentences. No new color, token or control; the failed-part border uses the existing `--danger` | See "Decision page sentences (ledger #5268)" below |
 | 2026-12-11 | ikigai-inquiry 0.4.0 in the inquiry client (ledger #4909). The pending view gains the crate's "Not yet judged" section (an `h2`, a sentence with the count, an `h3` per site, an `h4` per held inquiry, a reply link and two native buttons, Not spam and Spam, each a form `POST`), and a spam row shows its full message in a `<details>` disclosure. The spam view's previous and next day links (a `nav` labeled "Days") now name the view's own path, so they lead to the view on the page an action answers with too. gonk splices the crate's markup as served; gonk's chrome, `#status` and stylesheet are unchanged, and no new color, token or control kind | `tests/inquiry_3695.rs` (`the_pending_view_lists_the_held_inquiries_with_their_two_buttons`, `a_day_link_after_an_action_points_at_the_view_path`, the held actions' refusal and status-region sentences, no inline style), and a held inquiry in `examples/axe_site.rs` so `inquiry-pending.html` carries the held section for CI axe. No keyboard walk, zoom, 320 px measurement or assistive technology run |
 | 2026-12-11 | Where gonk keeps its secrets (ledger #4506). New start-up sentences on stderr, none on a page (the terminal is not in scope above): a `secrets` line in `serve`'s summary saying which store holds gonk's keys and invite codes; for an install from before, ikigai-secret's own notice as one more `secrets` line; for an age-file store sealed only to the key file, one line naming that file, that the store has no recovery recipient yet and that losing the file loses the secrets (also printed once by `onboard init`); and refusals that name the missing or reachable key file. Plain words, one line each, no color or escape sequences | `tests/secret_upgrade_4506.rs` (each line printed once, only where it applies, by the built binary) and `tests/secret_section_4506.rs` (the sentences' text). No screen reader, magnifier, speech-input or switch-access run |
 | 2026-12-09 | Restore by name (ledger #4832). Five new plain-text sentences, none on a page: (1) the backup's answer and (2) the backup status (text, and JSON `pipe`) say, for an archive past the 67108864-byte frame, its name, its size in bytes, that the piped restore cannot carry it, and the by-name command; (3) `urn:iki:gonk:system:store` carries the same sentence as `backup.pipe` (JSON; the Dashboard's Store panel does not render it, `src/operator.rs` `store_html` is unchanged); (4) and (5) a restore given both `content` and `archive`, or neither, is refused in one sentence naming the two. No page, template, stylesheet or script changed | See "Restore by name sentences (ledger #4832)" below |
@@ -485,6 +486,36 @@ Current rework results are recorded in the pull request. This is not a conforman
 | Speech input | Blocked | Not run. |
 | Switch access | Blocked | Not run. |
 | Braille display | Blocked | Not run. |
+
+## Decision page sentences (ledger #5268)
+
+`/decision` is headings, sentences and ordered lists of links, server-rendered, with no new
+control or widget. Each new kind of sentence, and the test that pins it:
+
+| Sentence | Says | Test |
+|---|---|---|
+| Summary: all read, no rows | "Nothing waits for your decision." | `decision::tests::with_no_rows_and_every_part_read_nothing_waits`, `tests/decision_5268.rs::with_nothing_waiting_and_every_ledger_read_it_says_nothing_waits` |
+| Summary: all read, rows | "{n} things wait for you." ("1 thing waits for you.") | `tests/decision_5268.rs::a_needs_person_item_comes_first_under_its_own_heading_and_once` |
+| Summary: some parts not read | "{n} things wait for you, from the parts that could be read." | `decision::tests::a_failed_part_is_named_and_the_others_still_list_their_rows` |
+| Summary: nothing read | "Nothing could be read, so this page cannot say whether anything waits for you." No "Nothing waits" sentence anywhere | `decision::tests::when_every_part_fails_nothing_claims_that_nothing_waits` |
+| What was read | "Every part was read: the {n} ledgers you may read, as of {time}." / "Read {k} of the {n} ledgers you may read, …" / "None of the {n} ledgers you may read could be read, …", then a "Check again" link | `tests/decision_5268.rs::a_hand_back_is_listed_only_where_the_reader_may_decide_and_an_unreadable_ledger_leaves_no_trace`, `decision::tests::a_failed_part_is_named_and_the_others_still_list_their_rows` |
+| A failed part | An `h2` "{n} parts could not be read", "The list may be missing rows from them.", and "Ledger {name} was not read: {reason}." The border repeats the words in the danger color; it never carries the meaning alone | `decision::tests::a_failed_part_is_named_and_the_others_still_list_their_rows` |
+| Order | "Most urgent first: what blocks other open work, then priority, then the longest wait. Each row links to the page where you decide." | `tests/decision_5268.rs::four_items_are_in_order_and_the_first_says_why` |
+| A row's kind, in words | "Labeled needs-person" or "Hand-back waiting for its dispatcher", with the ledger, the priority, "blocks {n} open items" and "filed {time}, label date not recorded" or "waiting since {time}" (a `<time datetime>` and a duration in words) | `decision::tests::a_hand_back_waits_since_its_awaiting_at` |
+| A row's reason | "First because it blocks {n} open items.", "Priority {p}, after the higher priority above.", "No priority set; …", then "You may decide: you can close items in {ledger}." | `decision::tests::a_group_is_ordered_by_blocking_then_priority_then_wait`, `tests/decision_5268.rs::four_items_are_in_order_and_the_first_says_why` |
+
+Per check:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Every sentence pinned by a test (`cargo test`) | Pass (locally; CI running on the pull request) | The table above |
+| State in words, never color alone | Pass | Each row names its kind in words; a failed part is a heading and sentences; the one colored border repeats them |
+| Item text shown as text | Pass | `decision::tests::a_title_with_markup_is_text` |
+| Complete with scripts off | Pass | `tests/decision_5268.rs::the_page_is_complete_server_rendered_html`: every row and link is in the server's HTML, no `hx-get`, "Check again" is a plain link |
+| 320 CSS px, no sideways scroll | Blocked | Rows are lists of wrapping text (`overflow-wrap: anywhere`), not a table; no browser measurement was run for this change |
+| CI axe | Blocked until CI runs | `decision.html` added to `examples/axe_site.rs` (the anonymous reader, who may decide nothing, so the page says "Nothing waits for your decision.") |
+| Keyboard, zoom | Blocked | Not run. One link per row, in reading order; no new control |
+| Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
 
 ## Restore by name sentences (ledger #4832)
 

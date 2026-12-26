@@ -50,6 +50,7 @@ pub mod checkout;
 pub mod config;
 pub mod constraint;
 pub mod dashboard;
+pub mod decision;
 pub mod dispatch;
 pub mod display;
 pub mod doors;

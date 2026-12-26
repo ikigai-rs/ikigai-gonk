@@ -76,6 +76,7 @@ fn main() {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         })
     };
     let anonymous = Capability::scoped(grants_for("default", Authority::Write).unwrap());

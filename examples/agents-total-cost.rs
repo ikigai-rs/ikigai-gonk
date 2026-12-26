@@ -76,6 +76,7 @@ fn main() {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
 
