@@ -154,8 +154,6 @@ summary { cursor: pointer; color: var(--accent); }
 .readout-table th[scope="row"] { font-weight: normal; }
 .chart-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: var(--gap); }
 .chart-grid .chart { margin: 0; min-width: 0; }
-/* The Dashboard's tabs (ledger #2971): links with no script, the ARIA pattern with one. The bar and
- * the weight say which is shown, not the color alone; the ring is the global :focus-visible. */
 /* Ledger #5268: the decision page. Rows are blocks of wrapping text, not a table, so 320 CSS px
    never scrolls sideways; a failed part says so in words, and its border only repeats them. */
 .decision-rows { padding-left: 1.5rem; }
@@ -163,6 +161,8 @@ summary { cursor: pointer; color: var(--accent); }
 .decision-row > a { display: block; min-height: 24px; }
 .decision-facts, .decision-why { margin: 0.25rem 0 0; color: var(--muted); }
 .decision-unread { border-left: 4px solid var(--danger); padding-left: var(--gap); overflow-wrap: anywhere; }
+/* The Dashboard's tabs (ledger #2971): links with no script, the ARIA pattern with one. The bar and
+ * the weight say which is shown, not the color alone; the ring is the global :focus-visible. */
 .dashboard-tabs { display: flex; flex-wrap: wrap; gap: 0 var(--gap); border-bottom: 1px solid var(--rule); margin-bottom: var(--gap); }
 .dashboard-tab { padding: 0.5rem 0.75rem; border-bottom: 3px solid transparent; }
 .dashboard-tab[aria-current="page"], .dashboard-tab[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; text-decoration: none; }

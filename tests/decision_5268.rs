@@ -33,9 +33,13 @@ fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
 
 impl Server {
     fn start(configured: &[&str], label: Option<&str>) -> Server {
+        Server::over(DurableStore::in_memory().unwrap(), configured, label)
+    }
+
+    fn over(store: DurableStore, configured: &[&str], label: Option<&str>) -> Server {
         let config = tempfile::tempdir().unwrap();
         let layout = quic::Layout::in_config_home(config.path());
-        let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+        let hub = Arc::new(compose(store));
         let passkeys = Arc::new(Passkeys::new(layout, 1062));
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
@@ -72,6 +76,26 @@ impl Server {
             &Capability::root(),
         ))
         .unwrap_or_else(|e| panic!("{ledger} {action}: {e}"));
+    }
+
+    /// A SPARQL update of `ledger`'s graph, as root: a hand edit no ledger Sink made.
+    fn update(&self, ledger: &str, body: &str) {
+        let graph = Ledger::parse(ledger).unwrap().graph();
+        let update = format!(
+            "PREFIX ledger: <https://ikigai-rs.dev/ns/ledger#>\n\
+             PREFIX dcterms: <http://purl.org/dc/terms/>\n\
+             WITH <{graph}> {body}"
+        );
+        futures::executor::block_on(Kernel::issue(
+            &self.hub,
+            request(
+                Verb::Sink,
+                "urn:iki:store:graph-update",
+                &[("graph", graph.as_str()), ("content", &update)],
+            ),
+            &Capability::root(),
+        ))
+        .unwrap_or_else(|e| panic!("update {ledger}: {e}"));
     }
 
     fn file(&self, ledger: &str, title: &str, extra: &[(&str, &str)]) {
@@ -147,6 +171,8 @@ fn reader() -> Capability {
     scopes.push(a.cap_close());
     scopes.extend(grants_for("bee", Authority::Read).unwrap());
     Capability::scoped(scopes)
+        .with_principal("urn:test:reader")
+        .unwrap()
 }
 
 fn three_ledgers() -> Server {
@@ -366,4 +392,224 @@ fn the_page_is_complete_server_rendered_html() {
     assert!(!page.contains("<table"), "{page}");
     assert!(!page.contains("hx-get=\"/decision"), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
+}
+
+fn decision_section(page: &str) -> &str {
+    let start = page.find("id='decision'").expect(page);
+    &page[start..page.find("</main>").unwrap()]
+}
+
+/// A real refusal, from the kernel: the page reads only ledgers the header lists, which already
+/// requires both of a ledger's read grants, so through the page a store refusal cannot be
+/// produced from a grant. The class is checked on the kernel's own refusal of the same read the
+/// page makes, and the page's handling of a refused part in `src/decision.rs`'s unit tests
+/// (`a_failed_part_is_named_and_the_others_still_list_their_rows`).
+#[test]
+fn a_refused_read_is_classed_as_refused_with_its_own_sentence() {
+    let server = three_ledgers();
+    let bee = Ledger::parse("bee").unwrap();
+    // Holds `read:bee` but not its graph's store read token.
+    let cap = Capability::scoped([bee.cap_read()]);
+    for (iri, args) in [
+        (
+            format!("{}items", bee.prefix()),
+            vec![("labels", "needs-person"), ("as", "application/json")],
+        ),
+        (
+            format!("{}next", bee.prefix()),
+            vec![("excluded", "all"), ("as", "application/json")],
+        ),
+    ] {
+        let error = futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, &iri, &args),
+            &cap,
+        ))
+        .expect_err("refused");
+        assert_eq!(
+            ikigai_gonk::decision::Failure::of(&error),
+            ikigai_gonk::decision::Failure::Refused,
+            "{iri}: {error}"
+        );
+    }
+    assert_eq!(
+        ikigai_gonk::decision::Failure::Refused.sentence(),
+        "the store refused the read: your grant does not reach it"
+    );
+}
+
+/// A real time-budget refusal, from the store's own clock: a base of zero runs out before any
+/// read answers, for every caller but root, who seeds. Every part fails; nothing says "Nothing
+/// waits", and none of the store's own words reach the page.
+#[test]
+fn a_read_over_its_time_budget_says_so_and_claims_no_all_clear() {
+    use ikigai_store::budget::TimeBudget;
+    let store = DurableStore::in_memory()
+        .unwrap()
+        .with_time_budget(TimeBudget::new(std::time::Duration::ZERO).with_max_overdue(64));
+    let server = Server::over(store, &["a", "bee"], None);
+    server.file("a", "Something", &[]);
+    let page = server.page(&reader());
+    let section = decision_section(&page);
+    assert!(!section.contains("Nothing waits"), "{section}");
+    assert!(
+        section.contains(
+            "Nothing could be read, so this page cannot say whether anything waits for you."
+        ),
+        "{section}"
+    );
+    assert!(
+        section.contains(">a</a> was not read: the read took longer than your time budget"),
+        "{section}"
+    );
+    for internal in ["ran past", "SPARQL", "ledger #964", "timeout:"] {
+        assert!(!section.contains(internal), "{internal}: {section}");
+    }
+}
+
+/// A real cycle in `a`'s `blocks` links: `next` refuses, so the hand-backs are not read, and the
+/// labeled items still are, listed, with the part named for the cycle.
+#[test]
+fn a_blocks_cycle_names_the_part_and_keeps_the_labeled_rows() {
+    let server = Server::start(&["a"], None);
+    server.file("a", "Labeled and listed", &[("labels", "needs-person")]);
+    server.file("a", "Second", &[]);
+    server.act(
+        "a",
+        "link",
+        &[("item", "1"), ("type", "blocks"), ("content", "2")],
+    );
+    server.update(
+        "a",
+        "INSERT { ?b ledger:blocks ?a } WHERE { ?a ledger:blocks ?b }",
+    );
+    let page = server.page(&reader());
+    let section = decision_section(&page);
+    assert!(section.contains("Labeled and listed"), "{section}");
+    assert!(
+        section.contains(
+            ">a</a> was not read in full: its hand-backs could not be read: its blocks links \
+             form a cycle"
+        ),
+        "{section}"
+    );
+    assert!(!section.contains("Nothing waits"), "{section}");
+    assert!(!section.contains("ready set"), "{section}");
+}
+
+/// `items` answers at most 500 at once: 501 labeled items are all listed, and every part read.
+#[test]
+fn more_labeled_items_than_one_page_are_all_listed() {
+    let server = Server::start(&["a"], None);
+    for n in 1..=501 {
+        server.file(
+            "a",
+            &format!("Labeled number {n}."),
+            &[("labels", "needs-person")],
+        );
+    }
+    let data = server.data(&reader());
+    assert_eq!(data["rows"].as_array().unwrap().len(), 501);
+    assert_eq!(data["parts"][0]["outcome"], "read", "{}", data["parts"]);
+    let page = server.page(&reader());
+    assert!(page.contains("501 things wait for you."), "{page}");
+    assert!(page.contains("Labeled number 1."), "the oldest is listed");
+}
+
+/// A labeled item whose title triple a hand edit removed: whatever the ledger makes of it, the
+/// page does not say that nothing waits.
+#[test]
+fn a_labeled_item_with_its_title_removed_gives_no_all_clear() {
+    let server = Server::start(&["a"], None);
+    server.file("a", "Losing its title", &[("labels", "needs-person")]);
+    server.update(
+        "a",
+        "DELETE { ?item dcterms:title ?t } WHERE { ?item dcterms:title ?t }",
+    );
+    let page = server.page(&reader());
+    let section = decision_section(&page);
+    assert!(!section.contains("Nothing waits"), "{section}");
+    let data = server.data(&reader());
+    assert!(
+        data["rows"].as_array().unwrap().len() == 1 || data["parts"][0]["outcome"] != "read",
+        "{data}"
+    );
+}
+
+/// A hand-back without `ledger:awaitingAt` is ranked by its filing date: a later comment moves
+/// neither its place nor its key, and the page claims no wait for it.
+#[test]
+fn a_hand_back_without_its_date_keeps_its_place_and_key_after_a_comment() {
+    let server = Server::start(&["a"], None);
+    server.file("a", "Filed first, date lost", &[]);
+    server.file("a", "Filed second", &[]);
+    server.hand_back("a", "2");
+    server.hand_back("a", "1");
+    server.update(
+        "a",
+        "DELETE { ?item ledger:awaitingAt ?at } WHERE { ?item ledger:number 1 ; ledger:awaitingAt ?at }",
+    );
+    let rows = |data: &Value| -> Vec<(String, String)> {
+        data["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["key"].as_str().unwrap().to_string(),
+                    r["since_is"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let before = rows(&server.data(&reader()));
+    assert_eq!(before.len(), 2, "{before:?}");
+    assert_eq!(before[0].1, "filed-handback-unrecorded", "{before:?}");
+    // From a worker, who holds no close grant: a comment that leaves the hand-back standing.
+    let worker = Capability::scoped(grants_for("a", Authority::Worker).unwrap());
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(
+            Verb::Sink,
+            &format!("{}comment", Ledger::parse("a").unwrap().prefix()),
+            &[("item", "1"), ("content", "A later word on it.")],
+        ),
+        &worker,
+    ))
+    .expect("a worker's comment");
+    let data = server.data(&reader());
+    assert_eq!(rows(&data), before, "{data}");
+    let page = server.page(&reader());
+    assert!(
+        page.contains("handed back, date not recorded; filed <time"),
+        "{page}"
+    );
+}
+
+/// Signed out, the all-clear says it covers only the ledgers a signed-out reader may read; a
+/// reader who may read no ledger is told so, and never that nothing waits.
+#[test]
+fn signed_out_and_no_ledger_sentences() {
+    let server = Server::start(&["a"], None);
+    let signed_out = Capability::scoped(grants_for("a", Authority::Read).unwrap());
+    let page = server.page(&signed_out);
+    assert!(
+        page.contains(
+            "Nothing waits for your decision among the ledgers you may read signed out. Sign in \
+             to see yours."
+        ),
+        "{page}"
+    );
+    let nobody = Capability::scoped(Vec::<String>::new());
+    let page = server.page(&nobody);
+    let section = decision_section(&page);
+    assert!(
+        section.contains("There is no ledger you may read signed out."),
+        "{section}"
+    );
+    for wrong in ["Nothing waits", "0 ledgers"] {
+        assert!(!section.contains(wrong), "{wrong}: {section}");
+    }
+    let data = server.data(&nobody);
+    assert_eq!(data["summary"], ikigai_gonk::decision::NO_LEDGER_SIGNED_OUT);
 }

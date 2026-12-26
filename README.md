@@ -1000,22 +1000,39 @@ name. It runs under the caller's capability, so the ledger's checks decide.
 ### Waiting for your decision: `/decision` (ledger #5268)
 
 One page of what waits for a person's word, across every ledger your grant may read. It holds no
-state: each load reads, for each of those ledgers and under your own grant, `next excluded=all`
-(the hand-backs, and what blocks what), the open items labeled `gonk.decision.label` (default
-`needs-person`), and when each hand-back began waiting (`ledger:awaitingAt`).
+state: each load reads, for each of those ledgers in turn and under your own grant, the open items
+labeled `gonk.decision.label` (default `needs-person`), every page of them (`items` answers at
+most 500 at once, so it reads on with `offset=` until it has the answer's `total`);
+`next excluded=all` (the hand-backs, and every open item); and when each hand-back was handed back
+(`ledger:awaitingAt`). The ledgers are read one after another, so one slow ledger delays the page.
 
 - **Two groups.** "Needs a person" (the labeled items) comes first, then "Waiting for review"
   (the hand-backs). An item that is both is listed once, in the first. An empty group is left out.
 - **Only what you may decide.** A row is shown where you hold `urn:cap:ledger:close:{ledger}` or
   `write:{ledger}`. A decision waits for that role, never for a named person.
-- **Order inside a group:** blocks more open work first, then priority (unset after 4), then the
-  longest wait. Each row says why it is where it is.
-- **Each ledger is a part,** read or not read. A ledger that could not be read is named with a
-  sentence, and the page never says "Nothing waits for your decision." unless every ledger was
-  read. A ledger your grant cannot read is never named or counted.
+- **Order inside a group:** blocks more open items first, then priority (unset after 4), then the
+  earliest date, then ledger and number. Each row's line says why, comparing it only with the row
+  next to it. The date is when a hand-back was handed back; for a labeled item, when it was filed
+  (when the label was added is not recorded). A hand-back with no recorded hand-back date is ranked
+  by its filing date, which no comment moves, and says "handed back, date not recorded".
+- **What "blocks" counts.** A row's own `blocks` links to open items of its own ledger, whatever
+  else `next` says of them (claimed, deferred, handed back). ⚠ A `blocks` link to an item in
+  another ledger is not counted, so "blocks no open item in its ledger" says only that.
+- **Each ledger is a part:** read, partly read or not read. A gap is named in words: a read the
+  store refused, one past your time budget, an answer too large, a store that is unavailable, a
+  ledger whose `blocks` links form a cycle (its hand-backs then cannot be read, and its labeled
+  items are still listed), items the answer counted but the page could not list, and items
+  nothing could read. The store's own error text never reaches the page. The page says "Nothing
+  waits for your decision." only when every part was read in full; signed out, it says "Nothing
+  waits for your decision among the ledgers you may read signed out. Sign in to see yours." A
+  reader who may read no ledger is told "There is no ledger you may read". A ledger your grant
+  cannot read is never named or counted.
 - **It counts and ranks work, never people:** no holder, author or per-person figure appears.
 - `/decision?as=application/json`, or `urn:iki:gonk:decision` in the HTTP door, is the same
-  content as `{schema, as_of, label, summary, ledgers, parts[], rows[]}`.
+  content as `{schema, as_of, label, summary, read, ledgers, parts[], rows[]}`. A part has
+  `outcome` (`read`, `partly read`, `not read`) and, when not read in full, `gaps`. A row's
+  `since_is` is `filed`, `awaiting` or `filed-handback-unrecorded`; its `blocks` is `null` when
+  its ledger's open items could not be read.
 
 ```text
 gonk.decision.label = needs-person

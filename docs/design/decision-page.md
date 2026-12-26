@@ -10,7 +10,7 @@ groups, "Needs a person" and then "Waiting for review". Build step 1 (ledger #52
 `/decision` and `urn:iki:gonk:decision`, with the hand-back and `needs-person` parts, in
 `src/decision.rs`. The Queue row, live updates and question rows are later steps.
 
-The page The page lists what waits for the signed-in
+The page lists what waits for the signed-in
 reader's decision across every ledger they may read and the review Queue, most urgent first. It
 links each row to the page where that decision is already made, and it adds no way to approve
 anything.
@@ -263,8 +263,15 @@ read":
 - A part that fails is tried again on the next poll whose token moved, and on "Check again".
 - A part whose outcome changes ("ops could be read again") is announced once through `#status`,
   the page's polite live region. Focus does not move.
-- Each part's reads are independent and bounded by the store's own time budget, so one slow
-  ledger does not hold up the others.
+- Each part's reads are bounded by the store's own time budget. **As built in step 1, the
+  ledgers are read one after another**, not at once, so a slow ledger delays the whole page by up
+  to its budget; it does not stop the other ledgers from being read and listed.
+- **As built in step 1**, a part is `read`, `partly read` or `not read`. A gap is a clause in
+  words: a read the store refused, a read past the reader's time budget, an answer too large, a
+  store that is unavailable, a ledger whose `blocks` links form a cycle (its hand-backs are then
+  not read, and its labeled items still are), items an answer counted that the page could not
+  list, and items nothing could read. The store's own error text is never shown. The all-clear is
+  said only when every part was read in full.
 
 ## 7. Overlap
 
@@ -325,6 +332,37 @@ and is not buildable before it.
 | 1280 px | ![The partly failed page at 1280 px in the light theme.](decision-page/partial-light-1280.png) | ![The partly failed page at 1280 px in the dark theme.](decision-page/partial-dark-1280.png) |
 
 ### The same page as text (what a screen reader meets, in order)
+
+⚠ **This is the original proposal**, before the two corrections and before step 1 was built. It
+shows one list and a "may do it" sentence for a named role that the built page does not use. The
+built page (step 1) has two groups, each under its own heading, and its own sentences, listed with
+their tests in `ACCESSIBILITY.md` ("Decision page sentences"); in short:
+
+```text
+  Heading 1: Waiting for your decision
+  3 things wait for you.
+  Most urgent first: what blocks other open work, then priority, then the earliest date.
+  Each row links to the page where you decide.
+  Every part was read: the 2 ledgers you may read, as of Dec 26, 14:02 UTC. · link "Check again"
+  Heading 2: Needs a person
+  Ordered list, 1 item:
+   1. link "Decide ops#4990: Renew the Apple Developer certificate"
+      Labeled needs-person · ledger ops · priority 0 · filed Nov 30, 09:00 UTC (26 days ago),
+      label date not recorded
+      The only row in this group. You may decide: you can close items in ops.
+  Heading 2: Waiting for review
+  Ordered list, 2 items:
+   1. link "Close or send back #812: Seed the T3 adapter repository"
+      Hand-back waiting for its dispatcher · ledger default · priority 1 · blocks 3 open items ·
+      waiting since Dec 22, 09:14 UTC (4 days ago)
+      First because it blocks 3 open items. You may decide: you can close items in default.
+   2. link "Close or send back #5198: Move to ikigai-store 0.7.3"
+      Hand-back waiting for its dispatcher · ledger default · no priority ·
+      handed back, date not recorded; filed Dec 20, 18:02 UTC (6 days ago)
+      Blocks no open item in its ledger, so it comes after the rows that do.
+```
+
+The original proposal:
 
 ```text
 [skip link] Skip to content
@@ -418,15 +456,15 @@ Item 5 is dropped (correction 1).
 
 ## Upgrade from older versions
 
-This document changes nothing, so there is nothing to upgrade now. When the build items land:
+Step 1 (ledger #5268) is built; for it:
 
 - **Nothing persisted changes.** The page holds no state, writes nothing, and adds no file under
   the data home. A downgrade removes `/decision` (404) and loses nothing.
 - **Config:** `gonk.decision.label` (D3) is optional, with a default of `needs-person`. An older
   gonk refuses an unknown config key ("unknown config key(s)"), so remove the line before a
   downgrade.
-- **ikigai-ledger's `awaiting=` filter and the JSON face's `awaiting_at`** (build item 3) are
-  additions to schema 1, read with `#[serde(default)]`. A client written for 0.28 reads the new
+- **Later, not built yet: ikigai-ledger's `awaiting=` filter and the JSON face's `awaiting_at`**
+  (build item 3) would be additions to schema 1, read with `#[serde(default)]`. A client written for 0.28 reads the new
   document unchanged. A request using `awaiting=` against an older ledger is refused as an
   undeclared argument (ledger #5187's rule), never silently ignored, so it cannot return the
   wrong set.
