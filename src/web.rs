@@ -6230,34 +6230,33 @@ mod tests {
         }
         assert!(!header.contains("<view:withheld"));
         assert_eq!(header, nav_for(&web, &root));
-        let groups: Vec<_> = ["work", "outside", "tool"]
-            .into_iter()
-            .map(|name| {
-                let start = header
-                    .find(&format!("<view:nav-group name=\"{name}\">"))
-                    .unwrap();
-                let end = start + header[start..].find("</view:nav-group>").unwrap();
-                &header[start..end]
-            })
-            .collect();
-        for (group, keys) in groups.iter().zip([
-            &[
+        fn group_keys<'a>(header: &'a str, name: &str) -> Vec<&'a str> {
+            let marker = format!("<view:nav-group name=\"{name}\">");
+            let Some((_, rest)) = header.split_once(&marker) else {
+                return Vec::new();
+            };
+            let group = rest.split_once("</view:nav-group>").unwrap().0;
+            group
+                .split("<view:")
+                .skip(1)
+                .map(|part| part.split_once(' ').unwrap().0)
+                .collect()
+        }
+        assert_eq!(
+            group_keys(&header, "work"),
+            [
                 "dashboard-link",
                 "decision-link",
                 "browse",
                 "harness-link",
-                "queue",
-            ][..],
-            &["layers-link", "feeds-link"][..],
-            &["views-link", "sparql-link"][..],
-        ]) {
-            let mut previous = 0;
-            for key in keys {
-                let at = group.find(&format!("<view:{key} ")).unwrap();
-                assert!(at >= previous, "{group}");
-                previous = at;
-            }
-        }
+                "queue"
+            ]
+        );
+        assert_eq!(
+            group_keys(&header, "outside"),
+            ["layers-link", "feeds-link"]
+        );
+        assert_eq!(group_keys(&header, "tool"), ["views-link", "sparql-link"]);
         for group in ["work", "outside", "tool"] {
             assert!(HEADER_LINKS.iter().filter(|link| link.1 == group).count() <= 6);
         }
@@ -6266,6 +6265,51 @@ mod tests {
                 .iter()
                 .any(|other| other.0 == link.0 || other.3 == link.3));
         }
+
+        let reader = Capability::scoped(
+            crate::grants::grants_for("default", crate::grants::Authority::Read)
+                .unwrap()
+                .into_iter()
+                .chain(["urn:cap:browse:read:repo".to_string()]),
+        );
+        let reader_header = nav_for(&web, &reader);
+        assert_eq!(
+            group_keys(&reader_header, "work"),
+            ["dashboard-link", "browse", "harness-link"]
+        );
+        assert!(group_keys(&reader_header, "outside").is_empty());
+        assert_eq!(group_keys(&reader_header, "tool"), ["sparql-link"]);
+        for key in ["dashboard-link", "browse", "harness-link", "sparql-link"] {
+            assert!(
+                reader_header.contains(&format!("<view:{key} ")),
+                "{reader_header}"
+            );
+        }
+        for key in ["decision-link", "queue", "layers-link"] {
+            assert!(
+                !reader_header.contains(&format!("<view:{key} ")),
+                "{reader_header}"
+            );
+        }
+        assert!(!reader_header.contains("<view:nav-group name=\"outside\""));
+        assert_eq!(
+            reader_header.contains("<view:withheld"),
+            withholds(&web, &reader, true, false)
+        );
+        let anonymous =
+            Capability::scoped(crate::grants::anonymous_http_grants(&web.ledgers).unwrap());
+        let anonymous_header = nav_for(&web, &anonymous);
+        assert_eq!(group_keys(&anonymous_header, "work"), ["dashboard-link"]);
+        assert!(group_keys(&anonymous_header, "outside").is_empty());
+        assert_eq!(group_keys(&anonymous_header, "tool"), ["sparql-link"]);
+        assert!(anonymous_header.contains("<view:dashboard-link "));
+        assert!(anonymous_header.contains("<view:sparql-link "));
+        assert!(!anonymous_header.contains("<view:nav-group name=\"outside\""));
+        assert!(!anonymous_header.contains("<view:browse "));
+        assert_eq!(
+            anonymous_header.contains("<view:withheld"),
+            withholds(&web, &anonymous, false, false)
+        );
 
         // A ledger token alone lacks the graph read: it must not offer that ledger.
         let partial = Capability::scoped(["urn:cap:ledger:read:default"]);
@@ -6276,6 +6320,7 @@ mod tests {
             assert!(!header.contains(&format!("<view:{section}")), "{header}");
         }
         assert!(header.contains("<view:withheld"));
+        assert!(!header.contains("<view:nav-group name=\"work\""));
         assert_eq!(header, nav_for(&web, &partial));
     }
 

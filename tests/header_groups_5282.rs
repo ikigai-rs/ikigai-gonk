@@ -8,14 +8,22 @@ fn groups_render_as_named_lists_and_the_notice_follows_them() {
         &[("name", "work")],
         &element(
             "dashboard-link",
-            &[("href", "/dashboard"), ("current", "true")],
+            &[
+                ("href", "/dashboard"),
+                ("label", "Dashboard"),
+                ("current", "true"),
+            ],
             "",
         ),
     );
     let tools = wrap(
         "nav-group",
         &[("name", "tool")],
-        &element("sparql-link", &[("href", "/sparql")], ""),
+        &element(
+            "sparql-link",
+            &[("href", "/sparql"), ("label", "SPARQL")],
+            "",
+        ),
     );
     let notice = element(
         "withheld",
@@ -52,4 +60,36 @@ fn groups_render_as_named_lists_and_the_notice_follows_them() {
     );
     assert!(html.find("data-group=\"work\"") < html.find("data-group=\"tool\""));
     assert!(html.find("data-group=\"tool\"") < html.find("data-withheld-notice"));
+}
+
+#[test]
+fn each_header_page_marks_its_own_link_current() {
+    for (view, key, path) in [
+        ("browse", "browse", "/browse"),
+        ("roots", "browse", "/browse"),
+        ("harness", "harness-link", "/harness"),
+        ("queue", "queue", "/queue"),
+        ("layers", "layers-link", "/layers"),
+        ("onboard", "onboard-link", "/onboard"),
+        ("sparql", "sparql-link", "/sparql"),
+        ("toolbox", "toolbox-link", "/toolbox"),
+    ] {
+        let group = wrap(
+            "nav-group",
+            &[("name", "work")],
+            &element(key, &[("href", path), ("label", view)], ""),
+        );
+        let html = render(
+            &envelope("page", &[("view", view), ("full", "true")], &group),
+            true,
+        )
+        .unwrap()
+        .replace('\'', "\"");
+        assert!(
+            html.contains(&format!(
+                "aria-current=\"page\" class=\"navlink\" href=\"{path}\""
+            )),
+            "{view}: {html}"
+        );
+    }
 }

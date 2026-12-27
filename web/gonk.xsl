@@ -276,18 +276,18 @@
   </xsl:template>
 
   <xsl:template match="view:sparql-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'sparql'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>SPARQL</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'sparql'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The browse family's entry point, present only when this caller may read a root
        (src/web.rs::nav). A link into a refusal is worse than no link. -->
   <xsl:template match="view:browse">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'browse'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Browse</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'browse' or ../../@view = 'roots'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The Harness page (ledger #3721, src/harness.rs), offered beside Browse on its rule. -->
   <xsl:template match="view:harness-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'harness'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Harness</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'harness'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The review queue, present only when this caller may read a root AND may decide
@@ -307,7 +307,7 @@
        slower than the interval ran back to back forever, and every one of them was work the
        server did again. -->
   <xsl:template match="view:queue">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'queue'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:if test="@depth-url"><xsl:attribute name="aria-describedby">queue-state</xsl:attribute></xsl:if>Queue<xsl:if test="@depth-url">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'queue'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:if test="@depth-url"><xsl:attribute name="aria-describedby">queue-state</xsl:attribute></xsl:if><xsl:value-of select="@label"/><xsl:if test="@depth-url">
       <span class="count-slot"><span class="queue-badge" data-ui-quiet="" hx-swap="innerHTML" hx-sync="this:drop">
         <xsl:attribute name="hx-get"><xsl:value-of select="@depth-url"/></xsl:attribute>
         <xsl:attribute name="hx-trigger">load, every <xsl:value-of select="@every"/></xsl:attribute>
@@ -596,7 +596,7 @@
        ★ The sentence goes to #status, OUTSIDE the link, so it never becomes part of the link's
        name; the count's answer adds it (out of band) only when the count rose. -->
   <xsl:template match="view:layers-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'layers'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Layers<xsl:if test="@count-url">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'layers'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/><xsl:if test="@count-url">
       <span class="count-slot"><span class="layers-badge" data-ui-quiet="" hx-swap="outerHTML" hx-sync="this:drop">
         <xsl:attribute name="hx-get"><xsl:value-of select="@count-url"/></xsl:attribute>
         <xsl:attribute name="hx-trigger">load, every <xsl:value-of select="@every"/></xsl:attribute>
@@ -638,32 +638,32 @@
   </xsl:template>
 
   <xsl:template match="view:toolbox-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'toolbox'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Toolbox</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'toolbox'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The Views page (ledger #2099, src/views_page.rs), offered only to a caller whose grant
        reads the views declaration (src/web.rs::nav_with). An ordinary link, beside Layers. -->
   <xsl:template match="view:dashboard-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Dashboard</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- What waits for the caller's decision (ledger #5283, src/web.rs::nav_with). -->
   <xsl:template match="view:decision-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Decisions</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- Feeds (ledger #3285, src/layers_view.rs), on the Layers link's rule (src/web.rs::nav_with). -->
   <xsl:template match="view:feeds-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Feeds</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The inquiry client (ledger #3695, src/inquiry.rs), offered to a holder of its read token. -->
   <xsl:template match="view:inquiry-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Inquiries</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <xsl:template match="view:views-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Views</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <xsl:template name="layers-count">
@@ -700,7 +700,7 @@
   <!-- Onboarding (ledger #2009, src/onboard.rs): offered only when this server onboards nodes
        and the caller's grant reads the page (src/onboard.rs::offers_page). -->
   <xsl:template match="view:onboard-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'onboard'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Onboard</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'onboard'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:value-of select="@label"/></a>
   </xsl:template>
 
   <!-- The Onboard page: read-only. An approval is a command on the owner's socket, never a

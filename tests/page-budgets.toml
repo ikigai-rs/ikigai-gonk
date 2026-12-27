@@ -91,9 +91,10 @@ requests = [1, 1]
 calls = [0, 0]
 
 # Ledger #5269: what waits for a decision over the 5,000-item ledger, with the Queue's row.
+# Grouped header adds named lists and reserved count slots (ledger #5297).
 [decision]
-raw = [5837, 6233]
-gzip = [2456, 2564]
+raw = [6416, 6600]
+gzip = [2590, 2650]
 js = [278183, 301690]
 css = [57588, 62745]
 wire = [347571, 379679]

@@ -617,8 +617,9 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 
 | Check | Result | Evidence |
 |---|---|---|
-| Server-rendered groups and links | Blocked | Pending pull request CI. |
-| Keyboard, reflow, text scaling and target size | Blocked | Browser assessment pending. |
+| Server-rendered groups and links | Pass | `tests/header_groups_5282.rs` and `web::tests::the_header_needs_only_the_callers_capability`; CI pending. |
+| Keyboard order, reflow, 100% and 200% text, target size, badge placement and baselines | Pass | `tests/browser/header_groups_5282.mjs`, Deno 2.9.7, Playwright 1.64.0, Chromium 156.0.8078.4: 48 owner-header configurations, three widths, four themes and scripts on and off. Automated assessment only. |
+| Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0: no violations on the header in the 24 scripted configurations above. CI axe over the complete fixtures is pending. |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
 ## References

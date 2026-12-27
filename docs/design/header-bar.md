@@ -262,6 +262,13 @@ passkey labels (`laptop`, `phone`), grants (`owner`, `reader`, `release-signer`,
 the add-on (`intake`) are invented. Each image is the header, the add-on row when there is one,
 and the top of the page. "Height" is the header plus the add-on row.
 
+### Built header, item 1
+
+The before images immediately below use invented names. The corresponding item 1 owner-header
+fixtures after the change are [320 px](header-bar/built-owner-light-320.png),
+[768 px](header-bar/built-owner-light-768.png), and [1280 px](header-bar/built-owner-light-1280.png).
+The browser fixture answers the existing session request with the invented label `laptop` and grant `owner`; its server does not mount Onboard or Toolbox.
+
 ### Today, signed in as an owner, for comparison
 
 | | Light | Dark | Height |
