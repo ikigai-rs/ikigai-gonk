@@ -601,9 +601,11 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
         Some(queue),
     );
     let page = String::from_utf8(shell.to_vec()).expect("the page is text");
-    let start = page
-        .find("<section id='decision'")
+    let id = page
+        .find("id='decision'")
+        .or_else(|| page.find("id=\"decision\""))
         .expect("the decision section");
+    let start = page[..id].rfind("<section").expect("its tag");
     let open = start + page[start..].find('>').expect("its tag ends") + 1;
     let main = page.find("</main>").expect("the main region");
     let close = page[..main]
