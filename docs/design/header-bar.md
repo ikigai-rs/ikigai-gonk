@@ -5,7 +5,7 @@ of links instead of one flat row, a short signed-in block that still shows the n
 grants, and a rule for where the next page's link goes. It changes no code, and it changes no
 page's URL.
 
-**Status.** A proposal, waiting for Brian's decisions (section 10). Nothing in it is built.
+**Status.** Accepted by Brian on 2026-12-27, all twelve decisions as recommended. Build item 1 (the grouped header) is built; the short signed-in block and workspace bar remain separate work.
 
 The brief, from Brian on 2026-12-27: group gonk's own pages (Dashboard, Decisions, Browse,
 Harness, Queue), the pages that are not gonk's (Layers, Feeds, Inquiries), and the tools (SPARQL,
@@ -261,6 +261,13 @@ Rendered as described in "How this was read". The ledger names (`default`, `gard
 passkey labels (`laptop`, `phone`), grants (`owner`, `reader`, `release-signer`, `reviewer`) and
 the add-on (`intake`) are invented. Each image is the header, the add-on row when there is one,
 and the top of the page. "Height" is the header plus the add-on row.
+
+### Built header, item 1
+
+The before images immediately below use invented names. The corresponding item 1 owner-header
+fixtures after the change are [320 px](header-bar/built-owner-light-320.png),
+[768 px](header-bar/built-owner-light-768.png), and [1280 px](header-bar/built-owner-light-1280.png).
+The browser fixture answers the existing session request with the invented label `laptop` and grant `owner`; its server does not mount Onboard or Toolbox.
 
 ### Today, signed in as an owner, for comparison
 

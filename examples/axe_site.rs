@@ -1279,8 +1279,82 @@ fn main() {
     for (name, path) in PAGES {
         let (status, body) = get(addr, path);
         assert_eq!(status, 200, "{path}");
+        if name == "dashboard.html" {
+            let page = std::str::from_utf8(&body).expect("header fixture is UTF-8");
+            for group in ["work", "outside", "tool"] {
+                assert!(
+                    page.contains(&format!("data-group='{group}'")),
+                    "missing {group}: {page}"
+                );
+            }
+        }
         bodies.push((name.to_string(), "text/html; charset=utf-8", body));
     }
+    // Ledger #5297: the same Dashboard drawn for an owner, so axe sees the Queue badge and
+    // all three named groups as well as the anonymous header. The static count answers
+    // stand in for the two existing polls; no new request is added to the page.
+    let owner_page = block_on(drawn.0.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse(ikigai_gonk::dashboard::PAGE_IRI).unwrap(),
+        ),
+        &Capability::root(),
+    ))
+    .expect("the owner's Dashboard");
+    let mut owner_html = String::from_utf8(owner_page.bytes.to_vec()).unwrap();
+    // Keep this fixture focused on the shell: the chart has its own axe fixture and may be
+    // wider than a phone at 200% text, unrelated to the header's reflow.
+    let main = owner_html.find("<main id='main'>").unwrap();
+    let end = owner_html[main..].find("</main>").unwrap() + main + "</main>".len();
+    owner_html.replace_range(main..end, "<main id='main'><h1>Dashboard</h1></main>");
+    for expected in [
+        "data-group='work'",
+        "data-group='outside'",
+        "data-group='tool'",
+        "queue-badge",
+        "layers-badge",
+    ] {
+        assert!(
+            owner_html.contains(expected),
+            "owner header missing {expected}: {owner_html}"
+        );
+    }
+    bodies.push((
+        "header-owner.html".to_string(),
+        "text/html; charset=utf-8",
+        owner_html.into_bytes(),
+    ));
+    let queue_page = block_on(drawn.0.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse(ikigai_gonk::queue::QUEUE_IRI).unwrap(),
+        ),
+        &Capability::root(),
+    ))
+    .expect("the owner's Queue");
+    let mut queue_html = String::from_utf8(queue_page.bytes.to_vec()).unwrap();
+    let main = queue_html.find("<main id='main'>").unwrap();
+    let end = queue_html[main..].find("</main>").unwrap() + main + "</main>".len();
+    queue_html.replace_range(main..end, "<main id='main'><h1>Queue</h1></main>");
+    let queue_link = queue_html
+        .split("href='/queue'")
+        .next()
+        .expect("Queue link");
+    let queue_link = queue_link.rsplit("<a ").next().expect("Queue anchor");
+    assert!(
+        queue_link.contains("aria-current='page'"),
+        "Queue link: {queue_link}"
+    );
+    bodies.push((
+        "header-owner-queue.html".to_string(),
+        "text/html; charset=utf-8",
+        queue_html.into_bytes(),
+    ));
+    bodies.push((
+        "queue/depth".to_string(),
+        "text/html; charset=utf-8",
+        b"<span class='badge-depth count'>12</span>".to_vec(),
+    ));
     // Ledger #3695: an action's answer (the view again, the crate's sentence in the status
     // region), then the same press again, answered with the Conflict naming who took it.
     for name in ["inquiry-action.html", "inquiry-conflict.html"] {

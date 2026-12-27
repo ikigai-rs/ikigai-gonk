@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools,
+  with current-page marks and reserved count slots.
+  - **Upgrade:** page links are no longer direct children of `header.top`. Check deployment
+    stylesheets for selectors such as `header.top > a.navlink` and use `header.top .navlink` instead.
+
 - **Read inquiries from Layers (ledger #5295).** Readers of the owner's Inquiries page can
   follow links from the overview, kind tabs and individual layers to pending or spam
   inquiries. The examples and intents pages explain what they hold. Messages, names and

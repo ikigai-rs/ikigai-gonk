@@ -3750,7 +3750,7 @@ fn the_doctor_says_what_it_judged_against_on_one_line() {
 /// A signed-in caller's editor keeps its query ledger selection, regardless of configuration
 /// order or whether default is readable. The header links are not the current page (#1894).
 #[test]
-fn a_multi_ledger_passkey_selects_its_query_ledger_without_a_current_header_link() {
+fn a_multi_ledger_passkey_selects_its_query_ledger_without_a_current_ledger_link() {
     for (readable, expected_default) in [
         (vec!["alpha", "default", "zeta"], "default"),
         (vec!["alpha", "zeta"], "zeta"),
@@ -3790,7 +3790,15 @@ fn a_multi_ledger_passkey_selects_its_query_ledger_without_a_current_header_link
                 "{path}: header ledger"
             );
             let header = body.split("</header>").next().unwrap();
-            assert!(!header.contains("aria-current"), "{path}: {header}");
+            assert_eq!(
+                header.matches("aria-current").count(),
+                1,
+                "{path}: {header}"
+            );
+            assert!(
+                header.contains("aria-current=\"page\" class=\"navlink\" href=\"/sparql\""),
+                "{path}: {header}"
+            );
             if expected_default != "default" {
                 assert!(!select.contains("value=\"default\""), "{select}");
             }

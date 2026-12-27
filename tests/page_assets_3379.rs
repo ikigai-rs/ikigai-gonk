@@ -521,7 +521,10 @@ fn the_stable_hooks_are_on_the_item_page() {
     server.item_with_comments();
     let page = server.navigate("/l/default/item/1").body;
     for hook in STABLE_HOOKS {
-        let found = if let Some(id) = hook.strip_prefix('#') {
+        let found = if hook == ".nav-group[data-group]" {
+            page.contains("class=\"nav-group\" data-group=")
+                || page.contains("data-group=\"work\" class=\"nav-group\"")
+        } else if let Some(id) = hook.strip_prefix('#') {
             page.contains(&format!("id=\"{id}\""))
         } else if let Some((element, class)) = hook.split_once('.') {
             let classed = |at: usize| {
