@@ -267,7 +267,7 @@ fn no_person_is_named_counted_or_timed() {
         }
     }
     // The decision section, not the frame around it (whose sign-in form has a placeholder).
-    let start = page.find("id='decision'").expect(&page);
+    let start = page.find("id=\"decision\"").expect(&page);
     let section = &page[start..page.find("</main>").unwrap()];
     for word in person_words {
         assert!(!section.to_lowercase().contains(word), "{word}: {section}");
@@ -395,7 +395,7 @@ fn the_page_is_complete_server_rendered_html() {
 }
 
 fn decision_section(page: &str) -> &str {
-    let start = page.find("id='decision'").expect(page);
+    let start = page.find("id=\"decision\"").expect(page);
     &page[start..page.find("</main>").unwrap()]
 }
 

@@ -435,12 +435,11 @@
       <xsl:when test="@view = 'github'"><xsl:call-template name="github"/></xsl:when>
       <xsl:when test="@view = 'ledgers'"><xsl:call-template name="ledgers"/></xsl:when>
       <xsl:when test="@view = 'dashboard'"><xsl:call-template name="dashboard"/></xsl:when>
-      <!-- Ledger #5268: the decision page. src/decision.rs writes its body, every item text
-           escaped there, into this one slot. -->
+      <!-- Ledger #5268: the decision page. src/decision.rs writes its section and body, every
+           item text escaped there, into this one slot (`decision::section`, ledger #5269: the
+           same markup /decision/rows answers). -->
       <xsl:when test="@view = 'decision'">
-        <section id="decision" class="decision-page" aria-labelledby="decision-title">
-          <xsl:apply-templates select="view:slot[@name = 'decision']"/>
-        </section>
+        <xsl:apply-templates select="view:slot[@name = 'decision']"/>
       </xsl:when>
       <xsl:when test="@view = 'queue'"><xsl:call-template name="queue"/></xsl:when>
       <xsl:when test="@view = 'queue-badge'"><xsl:call-template name="queue-badge"/></xsl:when>

@@ -8,7 +8,9 @@ page, `/decision`.
 where they apply: (1) a question waits for a role, never a named person; (2) the page shows two
 groups, "Needs a person" and then "Waiting for review". Build step 1 (ledger #5268) is built:
 `/decision` and `urn:iki:gonk:decision`, with the hand-back and `needs-person` parts, in
-`src/decision.rs`. The Queue row, live updates and question rows are later steps.
+`src/decision.rs`. Build step 2 (ledger #5269) is built: the Queue row and part,
+`/decision/rows`, `/rev/decision` and the scroll hold in `web/gonk.js`. Question rows are a later
+step.
 
 The page lists what waits for the signed-in
 reader's decision across every ledger they may read and the review Queue, most urgent first. It

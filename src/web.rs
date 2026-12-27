@@ -18,6 +18,8 @@
 //! /l/{ledger}/items          urn:iki:gonk:fragment:items:{ledger}   Source  the same, as a fragment
 //! /l/{ledger}/rev            urn:iki:gonk:fragment:rev:ledger:{ledger}   Source  the ledger's revision token, polled
 //! /decision                  urn:iki:gonk:page:decision             Source  what waits for the reader's decision, every readable ledger
+//! /decision/rows             urn:iki:gonk:fragment:decision         Source  its body without the frame, for the live update
+//! /rev/decision              urn:iki:gonk:fragment:rev:decision     Source  its change token, from memory
 //! /rev/ledgers              urn:iki:gonk:fragment:rev:ledgers      Source  /l's token: every readable ledger's, joined
 //! /rev/stalled              urn:iki:gonk:fragment:rev:stalled      Source  /dashboard/stalled's token
 //! /l/{ledger}/facet          urn:iki:gonk:fragment:facet:ledger:{ledger} Source  whole-match label/priority counts, HTML or JSON
@@ -565,6 +567,19 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
             crate::decision::DecisionPage {
                 web: Arc::clone(&web),
                 data: true,
+            },
+        )
+        // Its body without the frame, and its change token (ledger #5269).
+        .bind(
+            Exact::new(crate::decision::ROWS_IRI),
+            crate::decision::DecisionRows {
+                web: Arc::clone(&web),
+            },
+        )
+        .bind(
+            Exact::new(crate::decision::REV_IRI),
+            crate::decision::DecisionRev {
+                web: Arc::clone(&web),
             },
         )
         // The Views page (ledger #2099) — see [`crate::views_page`]. It reads the views'

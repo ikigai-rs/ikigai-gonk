@@ -699,6 +699,63 @@ pub struct Reads {
     /// The slots a background recount is reading now ([`read_answers_or_last`]), so a poll
     /// that arrives during one starts no second.
     refreshing: Mutex<HashSet<Slot>>,
+    /// The decision page's own background reads ([`decision_input`], ledger #5269).
+    decision: Mutex<DecisionReads>,
+    /// What bounds those reads to [`PARALLEL_READS`] at once, however many loads ask.
+    decision_permits: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
+}
+
+/// The decision page's reads of roots the memo cannot answer: a root never read under a grant,
+/// a root the platform watch refused (no epoch), and a root whose last read failed.
+#[derive(Default)]
+struct DecisionReads {
+    /// Each slot being read now, and where its answer lands: one read per slot at a time,
+    /// whichever load started it.
+    running: HashMap<Slot, tokio::sync::watch::Receiver<Option<Answer>>>,
+    /// What a read the memo does not keep ended with (a failure, or any answer for a root with
+    /// no epoch).
+    ///
+    /// ★ What bounds it: an entry older than [`DECISION_SETTLED_FOR`] is dropped when any read
+    /// ends ([`DecisionReads::prune`]) unless its slot is being read now or the memo still holds
+    /// the slot's last answer (a root counted once whose later read failed: the entry is what
+    /// says that count is old). So it never holds more slots than the memo holds, plus those
+    /// whose read ended within the last [`DECISION_SETTLED_FOR`], plus those running (at most
+    /// one per slot); slots of sessions and grants that are gone leave with time.
+    ended: HashMap<Slot, Ended>,
+    /// Moves every time a read ends.
+    generation: u64,
+}
+
+/// How the decision page's last read of a slot ended, when the memo does not keep it.
+#[derive(Clone)]
+struct Ended {
+    at: std::time::Instant,
+    answer: Answer,
+    /// Moves each time a read ends: what the change token says of it.
+    generation: u64,
+    /// The root's epoch when that read started: a read that failed is tried again once the
+    /// epoch has moved past it.
+    epoch: Option<u64>,
+}
+
+impl Ended {
+    /// Whether this ending still answers for the root, now at `epoch`: younger than
+    /// [`DECISION_SETTLED_FOR`], and read at the epoch the root still has.
+    fn settles(&self, epoch: Option<u64>) -> bool {
+        self.at.elapsed() < DECISION_SETTLED_FOR && self.epoch == epoch
+    }
+}
+
+impl DecisionReads {
+    /// Drop the endings that no longer matter (see [`DecisionReads::ended`]).
+    fn prune(&mut self, memo: &Reads) {
+        let running = &self.running;
+        self.ended.retain(|slot, ended| {
+            ended.at.elapsed() < DECISION_SETTLED_FOR
+                || running.contains_key(slot)
+                || memo.last(slot).is_some()
+        });
+    }
 }
 
 impl std::fmt::Debug for Reads {
@@ -1203,6 +1260,351 @@ async fn pending_counts(web: &Web, inv: &Invocation<'_>) -> Counts {
         counts.verdicts += rows.iter().map(crate::verdict::verdicts_on).sum::<usize>();
     }
     counts
+}
+
+// ------------------------------------------------ the decision page's Queue part (ledger #5269)
+
+/// How long the decision page waits for a root the memo cannot answer yet.
+pub(crate) const DECISION_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// How long the decision page answers a root from how its last read ended, when the memo does
+/// not keep that answer (a failure, or a root with no epoch), before it reads the root again.
+pub(crate) const DECISION_SETTLED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What one root gives the decision page.
+enum RootState {
+    /// An answer: the rows, or why they could not be read.
+    Answered(Answer),
+    /// Its first read is still running.
+    Counting,
+    /// It was counted once, and its later read failed: its last count, which is old.
+    Stale(Arc<Value>),
+}
+
+/// Start the decision page's background read of `slot`, unless one is running; either way, the
+/// receiver its answer lands in.
+///
+/// ★ **The read belongs to no load.** It runs on a task of its own, holding one of
+/// [`PARALLEL_READS`] permits shared by every load, so a load that stops waiting stops nothing:
+/// every root asked for is read, at most [`PARALLEL_READS`] at once, and once however many
+/// loads ask.
+fn decision_read(
+    web: &Web,
+    capability: &Capability,
+    epochs: &Arc<crate::watch::Epochs>,
+    runtime: &tokio::runtime::Handle,
+    slot: &Slot,
+    arg: (&str, &str),
+) -> tokio::sync::watch::Receiver<Option<Answer>> {
+    let mut reads = epochs
+        .reads
+        .decision
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(running) = reads.running.get(slot) {
+        return running.clone();
+    }
+    let (send, receive) = tokio::sync::watch::channel(None);
+    reads.running.insert(slot.clone(), receive.clone());
+    drop(reads);
+    let permits = Arc::clone(
+        epochs
+            .reads
+            .decision_permits
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(PARALLEL_READS))),
+    );
+    let (hub, capability, held, slot, request) = (
+        Arc::clone(&web.hub),
+        capability.clone(),
+        Arc::clone(epochs),
+        slot.clone(),
+        findings_request(&slot.0, arg),
+    );
+    runtime.spawn(async move {
+        // ★ Released however the read ends, a panic included: the slot is never left running,
+        // and a read that stopped before it answered is remembered as a failed read, so the
+        // root reaches "could not be read" and is not read again by every load.
+        struct Running {
+            held: Arc<crate::watch::Epochs>,
+            slot: Slot,
+            send: tokio::sync::watch::Sender<Option<Answer>>,
+            epoch: Option<u64>,
+            answer: Option<Answer>,
+        }
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let answer = self
+                    .answer
+                    .take()
+                    .unwrap_or_else(|| Err("the read stopped before it answered".to_string()));
+                let mut reads = self
+                    .held
+                    .reads
+                    .decision
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                reads.running.remove(&self.slot);
+                reads.generation += 1;
+                let generation = reads.generation;
+                // A good answer for a root with an epoch is in the memo now; anything else is
+                // remembered here, for [`DECISION_SETTLED_FOR`].
+                if answer.is_err() || self.held.stamp(&self.slot.0).is_none() {
+                    reads.ended.insert(
+                        self.slot.clone(),
+                        Ended {
+                            at: std::time::Instant::now(),
+                            answer: answer.clone(),
+                            generation,
+                            epoch: self.epoch,
+                        },
+                    );
+                } else {
+                    reads.ended.remove(&self.slot);
+                }
+                reads.prune(&self.held.reads);
+                drop(reads);
+                let _ = self.send.send(Some(answer));
+            }
+        }
+        let mut running = Running {
+            held: Arc::clone(&held),
+            slot: slot.clone(),
+            send,
+            epoch: None,
+            answer: None,
+        };
+        let _permit = permits.acquire_owned().await;
+        running.epoch = held.stamp(&slot.0);
+        running.answer = Some(read_through(hub, capability, Some(held), slot, request).await);
+    });
+    receive
+}
+
+/// The Queue as the decision page reads it (ledger [#5269](http://localhost:1062/l/default/item/5269)):
+/// the badge's counts, from the same memo ([`Reads`]), never waited for past [`DECISION_WAIT`],
+/// and always reaching an answer.
+///
+/// Each root this capability may read is one of:
+///
+/// - **current or moved**: the memo holds an answer. A moved root is answered from its last
+///   answer while a read runs in the background, as the badge does ([`read_answers_or_last`]).
+///   If that read fails, the root is **stale**: the row still counts its last answer, and the
+///   part names the gap ("could not be read again", by count), so no all-clear is given while
+///   it holds. It is not read again until the failure is older than [`DECISION_SETTLED_FOR`] or
+///   its epoch has moved since the failed read started, so the change token stands still in
+///   between.
+/// - **remembered**: its last read failed, or it has no epoch (the platform watch refused it),
+///   so the memo keeps nothing. How that read ended is answered for [`DECISION_SETTLED_FOR`];
+///   a failure counts as a root not read. Past that time a new read starts and the old ending
+///   answers until it lands.
+/// - **cold**: never read under this grant. Its read starts ([`decision_read`]) and the load
+///   waits for it until the deadline.
+///
+/// ★ Past the deadline the page answers from the roots that are ready and counts the rest as
+/// still being counted. Their reads go on (each on a task of its own, [`PARALLEL_READS`] at
+/// once), so a root that keeps taking longer than the wait, or keeps failing, reaches an answer
+/// on a later load: its count, or "could not be read". No load starts a second read of a root
+/// while one is running.
+///
+/// With no [`crate::watch::Epochs`] at all (an unwatched server) or no runtime to read on,
+/// nothing would keep or run a background read, so every root is read now and waited for, as
+/// [`read_answers`] does.
+///
+/// The severity words are the finding contract's own, in its order ([`one_of`]); none is
+/// written here. `ranks` holds the first two words (the most serious) with the number of the
+/// rows the page asks about that carry each.
+pub(crate) async fn decision_input(web: &Web, inv: &Invocation<'_>) -> crate::decision::QueueInput {
+    let roots = crate::k::readable_roots(web, inv.capability);
+    let arg = ("state", "pending");
+    let states: Vec<RootState> = match (web.epochs.clone(), tokio::runtime::Handle::try_current()) {
+        (Some(epochs), Ok(runtime)) => {
+            decision_states(web, inv, &epochs, &runtime, &roots, arg).await
+        }
+        _ => read_answers(web, inv, &roots, arg)
+            .await
+            .into_iter()
+            .map(|(_, answer)| RootState::Answered(answer))
+            .collect(),
+    };
+    decision_counts(web, &states)
+}
+
+/// Each root's [`RootState`], waiting for cold ones until [`DECISION_WAIT`] has passed.
+async fn decision_states(
+    web: &Web,
+    inv: &Invocation<'_>,
+    epochs: &Arc<crate::watch::Epochs>,
+    runtime: &tokio::runtime::Handle,
+    roots: &[String],
+    arg: (&str, &str),
+) -> Vec<RootState> {
+    let key = scopes_key(inv);
+    let narrowed = format!("{}={}", arg.0, arg.1);
+    let deadline = std::time::Instant::now() + DECISION_WAIT;
+    let mut out: Vec<Option<RootState>> = Vec::with_capacity(roots.len());
+    // A root with no answer in hand yet: the receiver its read lands in, and how its last
+    // read ended, if anything says.
+    let mut waits = Vec::new();
+    for (at, root) in roots.iter().enumerate() {
+        let slot = (root.clone(), key.clone(), narrowed.clone());
+        let stamp = epochs.stamp(root);
+        if let Some(stamp) = stamp {
+            if let Some(answer) = epochs.reads.hit(&slot, stamp) {
+                out.push(Some(RootState::Answered(Ok(answer))));
+                continue;
+            }
+            if let Some((answer, _)) = epochs.reads.last(&slot) {
+                // ★ Counted once: its last count answers. If a later read of it failed, that
+                // count is old and the part says so; the root is not read again until the
+                // failure is older than [`DECISION_SETTLED_FOR`] or its epoch has moved.
+                let failed = epochs
+                    .reads
+                    .decision
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .ended
+                    .get(&slot)
+                    .filter(|ended| ended.answer.is_err())
+                    .cloned();
+                if !failed.as_ref().is_some_and(|f| f.settles(Some(stamp))) {
+                    decision_read(web, inv.capability, epochs, runtime, &slot, arg);
+                }
+                out.push(Some(match failed {
+                    Some(_) => RootState::Stale(answer),
+                    None => RootState::Answered(Ok(answer)),
+                }));
+                continue;
+            }
+        }
+        let ended = epochs
+            .reads
+            .decision
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ended
+            .get(&slot)
+            .cloned();
+        match ended {
+            Some(ended) if ended.settles(stamp) => {
+                out.push(Some(RootState::Answered(ended.answer)));
+            }
+            ended => {
+                let receive = decision_read(web, inv.capability, epochs, runtime, &slot, arg);
+                waits.push((at, receive, ended.map(|ended| ended.answer)));
+                out.push(None);
+            }
+        }
+    }
+    for (at, mut receive, ended) in waits {
+        let landed = crate::agents::within(deadline, receive.wait_for(Option::is_some))
+            .await
+            .and_then(|landed| landed.ok().and_then(|answer| answer.clone()));
+        out[at] = landed.or(ended).map(RootState::Answered);
+    }
+    out.into_iter()
+        .map(|state| state.unwrap_or(RootState::Counting))
+        .collect()
+}
+
+/// When a finding row was found (`created`), if it says so readably.
+fn found_at(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let text = row.get("created").and_then(Value::as_str)?;
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&chrono::Utc))
+}
+
+/// The Queue's counts from each root's state.
+fn decision_counts(web: &Web, states: &[RootState]) -> crate::decision::QueueInput {
+    let words =
+        one_of(&web.hub, &finding_iri(PROBE_ID), Verb::Sink, "severity").unwrap_or_default();
+    let mut input = crate::decision::QueueInput {
+        ranks: words.into_iter().take(2).map(|w| (w, 0)).collect(),
+        roots: states.len(),
+        ..Default::default()
+    };
+    for state in states {
+        let rows = match state {
+            RootState::Counting => {
+                input.counting += 1;
+                continue;
+            }
+            RootState::Stale(rows) => {
+                input.stale += 1;
+                rows.as_array()
+            }
+            RootState::Answered(answer) => answer.as_deref().ok().and_then(Value::as_array),
+        };
+        let Some(rows) = rows else {
+            input.refused += 1;
+            continue;
+        };
+        for row in rows {
+            if !web.queue.queues(rated(row)) || crate::verdict::hidden_by_default(row, decided(row))
+            {
+                continue;
+            }
+            input.findings += 1;
+            match found_at(row) {
+                Some(at) => input.oldest = Some(input.oldest.map_or(at, |o| o.min(at))),
+                None => input.undated += 1,
+            }
+            if let Some((_, n)) = input
+                .ranks
+                .iter_mut()
+                .find(|(w, _)| Some(w.as_str()) == rated(row))
+            {
+                *n += 1;
+            }
+        }
+    }
+    input
+}
+
+/// The Queue's half of the decision page's change token (`/rev/decision`): per root this
+/// caller may read, its epoch and whether the memo holds an answer read at that epoch, and
+/// whether the decision page's own read of it is running or how its last one ended. Memory
+/// only: it asks the store nothing. A root's epoch moves on every event that can change its
+/// findings, and a read landing moves the rest, so "still counting" turns into the row (or
+/// "could not be read") on the next poll. Empty for a caller the Queue is not offered to.
+pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
+    if !offers_queue(web, inv.capability) {
+        return String::new();
+    }
+    let Some(epochs) = web.epochs.as_deref() else {
+        return "queue=unwatched".to_string();
+    };
+    let key = scopes_key(inv);
+    let reads = epochs
+        .reads
+        .decision
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut out = String::from("queue=");
+    for root in crate::k::readable_roots(web, inv.capability) {
+        let slot = (root.clone(), key.clone(), "state=pending".to_string());
+        match epochs.stamp(&root) {
+            Some(stamp) => {
+                let held = if epochs.reads.hit(&slot, stamp).is_some() {
+                    "+"
+                } else if epochs.reads.last(&slot).is_some() {
+                    "~"
+                } else {
+                    "-"
+                };
+                out.push_str(&format!("{root}:{stamp}{held}"));
+            }
+            None => out.push_str(&format!("{root}:?")),
+        }
+        if reads.running.contains_key(&slot) {
+            out.push('r');
+        }
+        if let Some(ended) = reads.ended.get(&slot) {
+            out.push_str(&format!("e{}", ended.generation));
+        }
+        out.push(',');
+    }
+    out
 }
 
 /// `a`, `a or b`, `a, b or c`.

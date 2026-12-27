@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **The decision page shows the review Queue and updates itself (ledger #5269).** If you may
+  decide findings, `/decision` has one row for the review Queue under "Waiting for review":
+  "Decide {n} findings in the review Queue", ranked as priority 0 while a finding of the most
+  serious severity is pending, 1 for the next, 2 otherwise. While the Queue has not counted yet,
+  its part says "still counting" and the page never says "Nothing waits". If you may not decide
+  findings, the page shows no trace of the Queue. The page now updates itself: it asks
+  `/rev/decision` every 15 s (no store read) and swaps in `/decision/rows` when something changed,
+  but only when you are at the top with focus outside the list. When you have scrolled down, the
+  change is held and announced, and nothing you are reading moves. A write that changes nothing
+  the page lists (a lease renewal, a comment on an unlisted item) is not announced, and a change
+  that lands before the page's first poll is still shown. The Queue's row ranks by its oldest
+  pending finding ("oldest found Dec 20"). A repository slower than half a second no longer
+  hides the rest: the row is drawn from the repositories that are ready and the part says how
+  many are still being counted; one that cannot be read becomes "could not be read" and is not
+  read again for a minute. One counted once whose later read fails keeps its last count, and
+  the part says that count is old ("could not be read again, so their last count is shown"),
+  never "Nothing waits"; it is read again after a minute or once it changes. A held change is
+  announced once per hold, however many writes follow. Opened from a link on another site, the page says it cannot tell what
+  waits for you and offers "Check again", never "Nothing waits".
+  - **Upgrade:** nothing persisted changes. The JSON face gains a Queue part and row for readers
+    who may decide findings (`kind: "queue"`, `outcome: "counting"`, `since_is:
+    "oldest-finding"`, `undated_findings`) and `opened_from_another_site` at the top; a client
+    that read only ledger rows should skip a row without `ledger`. Downgrading removes `/decision/rows` and
+    `/rev/decision` (404) and loses nothing.
+
 - **A page of what waits for your decision: `/decision` (ledger #5268).** It lists, across every
   ledger you may read, the open items labeled `needs-person` (under "Needs a person") and then the
   hand-backs awaiting their dispatcher (under "Waiting for review"), each only where you hold

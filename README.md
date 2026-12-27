@@ -773,7 +773,8 @@ there.
 | `/` | `urn:iki:gonk:page:home` | the first readable ledger |
 | `/l` | `urn:iki:gonk:page:ledgers` | every ledger this grant may read, with its open and total counts: the header menu's "All ledgers" |
 | `/dashboard` · `/dashboard/ledgers` · `/dashboard/agents` | `urn:iki:gonk:page:dashboard` · `…:dashboard:ledgers` · `…:dashboard:agents` | the Dashboard's two tabs, each its own page, for every ledger this grant may read: a chart of open and closed counts over time, or a table of the agents. `/dashboard` is the first tab |
-| `/decision` | `urn:iki:gonk:page:decision` · `urn:iki:gonk:decision` | what waits for your decision across every ledger this grant may read: the open `needs-person` items, then the hand-backs, each where you hold close or write. `as=application/json` (or the second IRI) is the same rows and parts as data (see "Waiting for your decision") |
+| `/decision` | `urn:iki:gonk:page:decision` · `urn:iki:gonk:decision` | what waits for your decision across every ledger this grant may read: the open `needs-person` items, then the hand-backs (and the review Queue's row), each where you may decide. `as=application/json` (or the second IRI) is the same rows and parts as data (see "Waiting for your decision") |
+| `/decision/rows` · `/rev/decision` | `urn:iki:gonk:fragment:decision` · `urn:iki:gonk:fragment:rev:decision` | the decision page's body without the frame, and its change token (from memory, no store read), which the page polls every 15 s |
 | `/workspace/{+iri}` | `urn:iki:gonk:ui:door:page:workspace:{+iri}` | a workspace in ikigai-ui's shell, its panes lenses, read as the caller. A navigation with only the cookie gets the shell and a note; the page's script fetches the workspace signed |
 | `/workspace-region/resource/{+iri}` | `urn:iki:gonk:ui:door:region:workspace:resource:{+iri}` | the workspace's screen alone, what that script fetches (`403` unsigned or for another person's workspace) |
 | `/workspace-sink/resource/{+resource}` | `urn:iki:gonk:ui:door:sink:workspace:resource:{+resource}` | the screen's forms (`…:edit`, `…:revert`, `…:copy`) posted to the store, signed; `404` for any name that is not a workspace's. Saving from the page waits on ikigai-ui's host fetch hook (ledger #4771) |
@@ -1033,6 +1034,52 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
   `outcome` (`read`, `partly read`, `not read`) and, when not read in full, `gaps`. A row's
   `since_is` is `filed`, `awaiting` or `filed-handback-unrecorded`; its `blocks` is `null` when
   its ledger's open items could not be read.
+- **The review Queue is one more part, and one row** (ledger #5269), for a reader the header
+  offers the Queue to (one who may read a repository and holds `urn:cap:annotate`). For anyone
+  else the page has no trace of it. The row, "Decide {n} findings in the review Queue", is the
+  badge's counts, under "Waiting for review", ranked as priority 0 while a finding of the finding
+  contract's most serious severity is pending, 1 for the next, 2 otherwise. Inside that, it
+  ranks by its oldest pending finding (when the finding was found, `created`), as a hand-back
+  ranks by when it was handed back; its facts say "oldest found Dec 20", and a finding with no
+  readable date is said ("2 findings carry no readable date") and takes no part in the order.
+  With no dated finding at all it comes after the dated rows of the same blocking and priority,
+  and its line says so. A repository the Queue has never counted under your grant is waited for
+  half a second; past that the row is drawn from the repositories that are ready, and the part
+  says how many are still being counted ("still counting the findings of 2 of its 5
+  repositories", `partly read`) or, when none is ready, "still counting" (`counting`). Those
+  reads go on, at most 8 at once, one per repository however many pages ask, and land for the
+  next update or "Check again". A repository whose read failed counts as not read ("the findings
+  of 1 of its 5 repositories could not be read") and is not read again for a minute; a
+  repository counted once whose later read fails keeps its last count in the row, and the part
+  says so ("the findings of 1 of its 5 repositories could not be read again, so their last count
+  is shown", `partly read`, never "Nothing waits"); it is read again after a minute or once it
+  changes. A read that stops before it answers counts as failed. One the
+  platform watch refused is read the same way and its answer kept for a minute. Repositories are
+  counted, never named. In the JSON the Queue's part is `{part:
+  "urn:iki:gonk:decision:part:source:queue", source: "queue", outcome}` and its row has `kind:
+  "queue"`, `findings`, `severities` (`[{severity, count}]`, the contract's two most serious
+  words), `since` (the oldest finding's date, or `null`), `since_is` (`oldest-finding`, or
+  `undated` with no dated finding) and `undated_findings`.
+- **Opened from another site, it says it cannot tell** (ledger #5269). A link on another site
+  keeps only the read half of your session's authority, which drops what lets the page offer a
+  row, so the page says "This page was opened from another site, so it cannot tell what waits
+  for you. Check again to see it." with a "Check again" link, and never "Nothing waits". The JSON
+  says the same in `summary`, with `opened_from_another_site: true`.
+- **It updates itself without moving you** (ledger #5269). `/rev/decision`
+  (`urn:iki:gonk:fragment:rev:decision`) is the page's change token: every readable ledger's
+  `/l/{L}/rev` token, the ledgers where you may decide, and each repository's epoch and whether the
+  Queue's count of it is current, all read from memory, so a poll asks the store nothing. When it
+  moves, the page fetches `/decision/rows` (`urn:iki:gonk:fragment:decision`, the body without the
+  frame) and compares what the list says, without its times (the section's `data-digest`): a
+  write that changes no row and no part (a lease renewal, a comment on an unlisted item) swaps
+  nothing and says nothing. A real change is swapped in only when you are at the top with focus
+  outside the list. When you have scrolled past the first row, it is held and announced in the
+  status region ("The list changed. Check again to see it, or go back to the top."), once per
+  hold, however many more writes come before it is shown; focus does
+  not move and the row you are reading does not move. Back at the top, the held change shows. The
+  page carries the token taken before its reads (`data-rev-at`), so a change that lands before
+  the first poll is shown too. A named view (`/view/{name}`) of the page holds the same way. With
+  scripts off the page is as of its load, and "Check again" reloads it.
 
 ```text
 gonk.decision.label = needs-person
@@ -6677,8 +6724,9 @@ as **actual/limit**. The same test runs in CI with `cargo test`. Elapsed time is
 informational. A missing page, asset, poll or budget fails the test.
 
 The test serves a scratch store on a private loopback port. It renders the default
-50-row list over 5,000 items, one long item with 100 comments, a full review Queue
-and the Dashboard. Each page starts with an empty client cache. The server is
+50-row list over 5,000 items, one long item with 100 comments, a full review Queue,
+the Dashboard, and the decision page over the same ledger with the Queue's row (after the Queue,
+so its counts are in the Queue's memo). Each page starts with an empty client cache. The server is
 shared in that order, so later reads can hit the server cache.
 
 - `raw` counts the page or poll body in bytes. The door currently answers
@@ -6692,7 +6740,7 @@ shared in that order, so later reads can hit the server cache.
   `web/gonk.js`. Keep the replay in sync when adding JavaScript requests.
 - `calls` counts hub kernel trace events, including cache hits. Each poll row
   measures one unchanged request. The list and item read the same revision.
-  The Queue badge and instance check are shared across pages. The Dashboard
+  The Queue badge and instance check are shared across pages. The decision page's poll (`/rev/decision`) reads only memory: zero calls. The Dashboard
   sends the chart's previous ETag and expects a 304 with no body.
 
 For an intentional increase, inspect the extra work first. In
