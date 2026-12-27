@@ -109,22 +109,11 @@
           <body>
             <a class="skip" href="#main">Skip to content</a>
             <header class="top">
-              <a class="brand" href="/">gonk</a>
-              <xsl:apply-templates select="view:ledger-menu"/>
-              <xsl:apply-templates select="view:dashboard-link"/>
-              <xsl:apply-templates select="view:decision-link"/>
-              <xsl:apply-templates select="view:browse"/>
-              <xsl:apply-templates select="view:harness-link"/>
-              <xsl:apply-templates select="view:queue"/>
-              <xsl:apply-templates select="view:layers-link"/>
-              <xsl:apply-templates select="view:feeds-link"/>
-              <xsl:apply-templates select="view:inquiry-link"/>
-              <xsl:apply-templates select="view:views-link"/>
-              <xsl:apply-templates select="view:onboard-link"/>
-              <a class="navlink" href="/sparql">SPARQL</a>
-              <xsl:apply-templates select="view:toolbox-link"/>
+              <div class="bar-where">
+                <a class="brand" href="/">gonk</a>
+                <xsl:apply-templates select="view:ledger-menu"/>
+              </div>
               <div id="auth" class="auth">
-                <xsl:apply-templates select="view:withheld"/>
                 <span id="auth-who" class="who" hidden="hidden"></span>
                 <button id="auth-login" type="button" class="quiet" hidden="hidden">Sign in with passkey</button>
                 <button id="auth-reassert" type="button" class="quiet" hidden="hidden">Reopen writes with passkey</button>
@@ -133,6 +122,10 @@
               </div>
               <!-- ikigai-ui's theme chooser: src/render.rs::render puts its markup here. -->
               <xsl:comment>theme-chooser</xsl:comment>
+              <nav class="bar-pages" aria-label="Pages">
+                <xsl:apply-templates select="view:nav-group"/>
+                <xsl:apply-templates select="view:withheld"/>
+              </nav>
             </header>
             <!-- A deployment's own pages (ledger #3279), quieter than gonk's navigation and named
                  as add-ons in words. A face's page shows the same row in gonk's bar
@@ -274,15 +267,27 @@
     </a>
   </xsl:template>
 
+  <xsl:template match="view:nav-group">
+    <div class="nav-group">
+      <xsl:attribute name="data-group"><xsl:value-of select="@name"/></xsl:attribute>
+      <span class="nav-group-label"><xsl:attribute name="id">nav-group-<xsl:value-of select="@name"/></xsl:attribute><xsl:choose><xsl:when test="@name = 'work'">Work</xsl:when><xsl:when test="@name = 'outside'">Outside</xsl:when><xsl:otherwise>Tools</xsl:otherwise></xsl:choose></span>
+      <ul class="nav-group-list"><xsl:attribute name="aria-labelledby">nav-group-<xsl:value-of select="@name"/></xsl:attribute><xsl:for-each select="*"><li><xsl:apply-templates select="."/></li></xsl:for-each></ul>
+    </div>
+  </xsl:template>
+
+  <xsl:template match="view:sparql-link">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'sparql'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>SPARQL</a>
+  </xsl:template>
+
   <!-- The browse family's entry point, present only when this caller may read a root
        (src/web.rs::nav). A link into a refusal is worse than no link. -->
   <xsl:template match="view:browse">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>Browse</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'browse'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Browse</a>
   </xsl:template>
 
   <!-- The Harness page (ledger #3721, src/harness.rs), offered beside Browse on its rule. -->
   <xsl:template match="view:harness-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>Harness</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'harness'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Harness</a>
   </xsl:template>
 
   <!-- The review queue, present only when this caller may read a root AND may decide
@@ -302,12 +307,12 @@
        slower than the interval ran back to back forever, and every one of them was work the
        server did again. -->
   <xsl:template match="view:queue">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@depth-url"><xsl:attribute name="aria-describedby">queue-state</xsl:attribute></xsl:if>Queue<xsl:if test="@depth-url">
-      <span class="queue-badge" data-ui-quiet="" hx-swap="innerHTML" hx-sync="this:drop">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'queue'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if><xsl:if test="@depth-url"><xsl:attribute name="aria-describedby">queue-state</xsl:attribute></xsl:if>Queue<xsl:if test="@depth-url">
+      <span class="count-slot"><span class="queue-badge" data-ui-quiet="" hx-swap="innerHTML" hx-sync="this:drop">
         <xsl:attribute name="hx-get"><xsl:value-of select="@depth-url"/></xsl:attribute>
         <xsl:attribute name="hx-trigger">load, every <xsl:value-of select="@every"/></xsl:attribute>
       </span>
-      <span id="queue-state" hidden="hidden"></span>
+      </span><span id="queue-state" hidden="hidden"></span>
     </xsl:if></a>
   </xsl:template>
 
@@ -591,11 +596,11 @@
        ★ The sentence goes to #status, OUTSIDE the link, so it never becomes part of the link's
        name; the count's answer adds it (out of band) only when the count rose. -->
   <xsl:template match="view:layers-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>Layers<xsl:if test="@count-url">
-      <span class="layers-badge" data-ui-quiet="" hx-swap="outerHTML" hx-sync="this:drop">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'layers'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Layers<xsl:if test="@count-url">
+      <span class="count-slot"><span class="layers-badge" data-ui-quiet="" hx-swap="outerHTML" hx-sync="this:drop">
         <xsl:attribute name="hx-get"><xsl:value-of select="@count-url"/></xsl:attribute>
         <xsl:attribute name="hx-trigger">load, every <xsl:value-of select="@every"/></xsl:attribute>
-      </span>
+      </span></span>
     </xsl:if></a>
   </xsl:template>
 
@@ -633,7 +638,7 @@
   </xsl:template>
 
   <xsl:template match="view:toolbox-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>Toolbox</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'toolbox'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Toolbox</a>
   </xsl:template>
 
   <!-- The Views page (ledger #2099, src/views_page.rs), offered only to a caller whose grant
@@ -695,7 +700,7 @@
   <!-- Onboarding (ledger #2009, src/onboard.rs): offered only when this server onboards nodes
        and the caller's grant reads the page (src/onboard.rs::offers_page). -->
   <xsl:template match="view:onboard-link">
-    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute>Onboard</a>
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true' or ../../@view = 'onboard'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Onboard</a>
   </xsl:template>
 
   <!-- The Onboard page: read-only. An approval is a command on the owner's socket, never a

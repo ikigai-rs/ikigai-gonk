@@ -1,6 +1,9 @@
 # Changelog
 
+
 ## Unreleased
+
+- **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools, with current-page marks and reserved count slots.
 
 - **Read inquiries from Layers (ledger #5295).** Readers of the owner's Inquiries page can
   follow links from the overview, kind tabs and individual layers to pending or spam

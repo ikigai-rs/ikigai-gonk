@@ -859,6 +859,110 @@ impl<'a> From<Option<&'a str>> for Here<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum HeaderGate {
+    Ledger,
+    Decision,
+    Root,
+    Queue,
+    Layers,
+    Inquiry,
+    Views,
+    Onboard,
+    Always,
+    Toolbox,
+}
+
+/// Header link? Only if people open it on purpose from anywhere. Its group is whose it is:
+/// gonk's work, someone else's, or a tool acting on gonk. At most six per group.
+/// Deployment pages go in Add-ons; put the gate beside the link and count withheld grants.
+const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
+    (
+        "dashboard-link",
+        "work",
+        "Dashboard",
+        crate::dashboard::PAGE_PATH,
+        HeaderGate::Ledger,
+    ),
+    (
+        "decision-link",
+        "work",
+        "Decisions",
+        crate::decision::PAGE_PATH,
+        HeaderGate::Decision,
+    ),
+    (
+        "browse",
+        "work",
+        "Browse",
+        crate::k::ROOTS_PATH,
+        HeaderGate::Root,
+    ),
+    (
+        "harness-link",
+        "work",
+        "Harness",
+        crate::harness::PAGE_PATH,
+        HeaderGate::Root,
+    ),
+    (
+        "queue",
+        "work",
+        "Queue",
+        crate::queue::QUEUE_PATH,
+        HeaderGate::Queue,
+    ),
+    (
+        "layers-link",
+        "outside",
+        "Layers",
+        crate::layers_view::PAGE_PATH,
+        HeaderGate::Layers,
+    ),
+    (
+        "feeds-link",
+        "outside",
+        "Feeds",
+        crate::layers_view::FEEDS_PATH,
+        HeaderGate::Layers,
+    ),
+    (
+        "inquiry-link",
+        "outside",
+        "Inquiries",
+        crate::inquiry::PENDING_PATH,
+        HeaderGate::Inquiry,
+    ),
+    (
+        "views-link",
+        "tool",
+        "Views",
+        crate::views_page::PAGE_PATH,
+        HeaderGate::Views,
+    ),
+    (
+        "onboard-link",
+        "tool",
+        "Onboard",
+        crate::onboard::PAGE_PATH,
+        HeaderGate::Onboard,
+    ),
+    (
+        "sparql-link",
+        "tool",
+        "SPARQL",
+        "/sparql",
+        HeaderGate::Always,
+    ),
+    (
+        "toolbox-link",
+        "tool",
+        "Toolbox",
+        crate::toolbox::PATH,
+        HeaderGate::Toolbox,
+    ),
+];
+
 fn nav_with(
     web: &Web,
     capability: &Capability,
@@ -874,154 +978,88 @@ fn nav_with(
     // per ledger used to be. The `view:ledger` elements below stay for the SPARQL page's
     // `<select>`, which is a form value and keeps its own order.
     let mut out = ledger_menu(ledgers, here, &web.projects);
-    // ★ The Dashboard (ledger #2542), on the browse rule: a chart per readable ledger, so it is
-    // offered to a caller who reads one.
-    if !ledgers.is_empty() {
-        let mut attributes = vec![("href", crate::dashboard::PAGE_PATH)];
-        if here == Here::Dashboard {
-            attributes.push(("current", "true"));
-        }
-        out.push_str(&element("dashboard-link", &attributes, ""));
-    }
     let offers_queue = crate::queue::offers_queue(web, capability);
-    // ★ What waits for the caller's decision (ledger #5283), on the Queue's rule: offered only to
-    // a caller who may decide something, in a ledger or in the Queue, since a link to a page of
-    // things you cannot decide is worse than no link (ledger #444). Always on the page itself,
-    // which a navigation from another site reaches without the session's scopes. No count: it
-    // would be one more poll on every page.
+    let reads_a_root = !crate::k::readable_roots(web, capability).is_empty();
     let may_decide = offers_queue
         || ledgers
             .iter()
             .any(|ledger| crate::decision::may_decide(capability, ledger));
-    if may_decide || here == Here::Decision {
-        let mut attributes = vec![("href", crate::decision::PAGE_PATH)];
-        if here == Here::Decision {
-            attributes.push(("current", "true"));
-        }
-        out.push_str(&element("decision-link", &attributes, ""));
-    }
-    out += &ledgers
-        .iter()
-        .map(|l| {
-            element(
-                "ledger",
-                &[
-                    ("name", l.name()),
-                    ("href", &ledger_href(l)),
-                    (
-                        "current",
-                        if Some(l.name()) == current {
-                            "true"
-                        } else {
-                            "false"
-                        },
-                    ),
-                ],
-                "",
-            )
-        })
-        .collect::<String>();
-    let reads_a_root = !crate::k::readable_roots(web, capability).is_empty();
-    if reads_a_root {
-        out.push_str(&element("browse", &[("href", crate::k::ROOTS_PATH)], ""));
-        // ★ The Harness page (ledger #3721), on the browse rule: it reads a repository.
+    let reads_layers = capability.allows(crate::layers_view::CAP_READ);
+    let reads_inquiry = web
+        .inquiry
+        .as_ref()
+        .is_some_and(|owner| capability.allows(&crate::inquiry::Token::Read.iri(owner)));
+    let count_url = match count_query {
+        Some(query) => format!("{}?{query}", crate::layers_view::COUNT_PATH),
+        None => crate::layers_view::COUNT_PATH.to_string(),
+    };
+    // Ledger elements are also used by the SPARQL form, independently of navigation.
+    for ledger in ledgers {
         out.push_str(&element(
-            "harness-link",
-            &[("href", crate::harness::PAGE_PATH)],
-            "",
-        ));
-    }
-    // ★ And the Queue, on the same rule one step stronger: a caller is offered it only when
-    // it may read a repository AND may DECIDE. Ledger #444 settled the label and the gate —
-    // "a link to a page of things you cannot decide is worse than no link" — so the token
-    // this one keys on is `urn:cap:annotate`, not a browse read.
-    // ★ And it carries a LIVE badge. `depth-url` + `every` are what the stylesheet turns
-    // into `hx-get` + `hx-trigger="load, every Ns"` — the web-demo nav-clock shape, and the
-    // only liveness signal the armed review trigger has: a queue depth that stops falling is
-    // the visible symptom of a watcher thread that died while this server lived
-    // ([#466](http://localhost:1060/l/default/item/466)). The badge is on the nav rather
-    // than the Queue page because the page is where you go once you already suspect
-    // something.
-    if offers_queue {
-        out.push_str(&element(
-            "queue",
+            "ledger",
             &[
-                ("href", crate::queue::QUEUE_PATH),
-                ("depth-url", crate::queue::BADGE_PATH),
-                ("every", crate::queue::BADGE_EVERY),
+                ("name", ledger.name()),
+                ("href", &ledger_href(ledger)),
+                (
+                    "current",
+                    if Some(ledger.name()) == current {
+                        "true"
+                    } else {
+                        "false"
+                    },
+                ),
             ],
             "",
         ));
     }
-    // ★ The Layers page (ledger #1675), on the browse rule: offered only to a caller whose grant
-    // reads it, so nobody is shown a door that answers a sign-in notice. ★ And its unread count
-    // (ledger #1700): `count-url` is what the stylesheet turns into the badge's first poll, one
-    // per page whatever the number of layers; each answer carries the next. `every` re-asks the
-    // first one too, so a first poll that fails (gonk restarting) is not the badge's last
-    // (ledger #1705).
-    if capability.allows(crate::layers_view::CAP_READ) {
-        let count_url = match count_query {
-            Some(query) => format!("{}?{query}", crate::layers_view::COUNT_PATH),
-            None => crate::layers_view::COUNT_PATH.to_string(),
-        };
-        out.push_str(&element(
-            "layers-link",
-            &[
-                ("href", crate::layers_view::PAGE_PATH),
-                ("count-url", &count_url),
-                ("every", crate::queue::BADGE_EVERY),
-            ],
-            "",
-        ));
-        // ★ Feeds (ledger #3285), on the Layers rule: they are layers a person subscribes to.
-        let mut feeds = vec![("href", crate::layers_view::FEEDS_PATH)];
-        if here == Here::Feeds {
-            feeds.push(("current", "true"));
-        }
-        out.push_str(&element("feeds-link", &feeds, ""));
-    }
-    // ★ The inquiry client (ledger [#3695](http://localhost:1062/l/default/item/3695)), beside
-    // Layers: offered only when this server mounts it, and only to a caller holding the owner's
-    // read token, which no anonymous caller holds.
-    if let Some(owner) = &web.inquiry {
-        if capability.allows(&crate::inquiry::Token::Read.iri(owner)) {
-            let mut attributes = vec![("href", crate::inquiry::PENDING_PATH)];
-            if here == Here::Inquiry {
+    for group in ["work", "outside", "tool"] {
+        let mut children = String::new();
+        for (key, link_group, label, path, gate) in HEADER_LINKS {
+            let allowed = match gate {
+                HeaderGate::Ledger => !ledgers.is_empty(),
+                HeaderGate::Decision => may_decide || here == Here::Decision,
+                HeaderGate::Root => reads_a_root,
+                HeaderGate::Queue => offers_queue,
+                HeaderGate::Layers => reads_layers,
+                HeaderGate::Inquiry => reads_inquiry,
+                HeaderGate::Views => capability.allows(&crate::views::read_grant()),
+                HeaderGate::Onboard => crate::onboard::offers_page(web, capability),
+                HeaderGate::Always => true,
+                HeaderGate::Toolbox => web.toolbox,
+            };
+            if group != link_group || !allowed {
+                continue;
+            }
+            let mut attributes = vec![("href", path), ("label", label)];
+            let current = match key {
+                "dashboard-link" => here == Here::Dashboard,
+                "decision-link" => here == Here::Decision,
+                "layers-link" => count_query.is_some(),
+                "feeds-link" => here == Here::Feeds,
+                "inquiry-link" => here == Here::Inquiry,
+                "views-link" => here == Here::Views,
+                "sparql-link" => matches!(here, Here::Sparql(_)),
+                _ => false,
+            };
+            if current {
                 attributes.push(("current", "true"));
             }
-            out.push_str(&element("inquiry-link", &attributes, ""));
+            if key == "queue" {
+                attributes.push(("depth-url", crate::queue::BADGE_PATH));
+                attributes.push(("every", crate::queue::BADGE_EVERY));
+            } else if key == "layers-link" {
+                attributes.push(("count-url", &count_url));
+                attributes.push(("every", crate::queue::BADGE_EVERY));
+            }
+            children.push_str(&element(key, &attributes, ""));
         }
-    }
-    // ★ The Views page (ledger [#2099](http://localhost:1062/l/default/item/2099)), beside
-    // Layers, on the browse rule: offered only to a caller whose grant reads the views
-    // declaration, so nobody is shown a door that answers a 403.
-    if capability.allows(&crate::views::read_grant()) {
-        let mut attributes = vec![("href", crate::views_page::PAGE_PATH)];
-        if here == Here::Views {
-            attributes.push(("current", "true"));
+        if !children.is_empty() {
+            out.push_str(&crate::render::wrap(
+                "nav-group",
+                &[("name", group)],
+                &children,
+            ));
         }
-        out.push_str(&element("views-link", &attributes, ""));
-    }
-    // ★ Onboarding (ledger [#2009](http://localhost:1062/l/default/item/2009)), when this server
-    // onboards nodes and the caller's grant reads the page (`urn:cap:gonk:onboard:read`).
-    if crate::onboard::offers_page(web, capability) {
-        out.push_str(&element(
-            "onboard-link",
-            &[("href", crate::onboard::PAGE_PATH)],
-            "",
-        ));
-    }
-    // ★ The RDF Toolbox (ledger [#2021](http://localhost:1062/l/default/item/2021)), when this
-    // server serves one. No grant gates it: the toolbox's file reads are among the door's public
-    // reads whenever the build is configured (`main`, `Toolbox::grants`, `HttpDoor::public`),
-    // which the anonymous loopback caller and every live passkey session hold from any peer
-    // (ledger #3202), so every caller this server serves at all may open it.
-    if web.toolbox {
-        out.push_str(&element(
-            "toolbox-link",
-            &[("href", crate::toolbox::PATH)],
-            "",
-        ));
     }
     // ★ A deployment's own pages (ledger [#3199](http://localhost:1062/l/default/item/3199)),
     // in the add-on row under the header (ledger #3279). Ungated on the toolbox's rule: each face's read is one of the
@@ -6192,6 +6230,42 @@ mod tests {
         }
         assert!(!header.contains("<view:withheld"));
         assert_eq!(header, nav_for(&web, &root));
+        let groups: Vec<_> = ["work", "outside", "tool"]
+            .into_iter()
+            .map(|name| {
+                let start = header
+                    .find(&format!("<view:nav-group name=\"{name}\">"))
+                    .unwrap();
+                let end = start + header[start..].find("</view:nav-group>").unwrap();
+                &header[start..end]
+            })
+            .collect();
+        for (group, keys) in groups.iter().zip([
+            &[
+                "dashboard-link",
+                "decision-link",
+                "browse",
+                "harness-link",
+                "queue",
+            ][..],
+            &["layers-link", "feeds-link"][..],
+            &["views-link", "sparql-link"][..],
+        ]) {
+            let mut previous = 0;
+            for key in keys {
+                let at = group.find(&format!("<view:{key} ")).unwrap();
+                assert!(at >= previous, "{group}");
+                previous = at;
+            }
+        }
+        for group in ["work", "outside", "tool"] {
+            assert!(HEADER_LINKS.iter().filter(|link| link.1 == group).count() <= 6);
+        }
+        for (index, link) in HEADER_LINKS.iter().enumerate() {
+            assert!(!HEADER_LINKS[index + 1..]
+                .iter()
+                .any(|other| other.0 == link.0 || other.3 == link.3));
+        }
 
         // A ledger token alone lacks the graph read: it must not offer that ledger.
         let partial = Capability::scoped(["urn:cap:ledger:read:default"]);

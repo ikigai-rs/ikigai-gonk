@@ -1279,8 +1279,51 @@ fn main() {
     for (name, path) in PAGES {
         let (status, body) = get(addr, path);
         assert_eq!(status, 200, "{path}");
+        if name == "dashboard.html" {
+            let page = std::str::from_utf8(&body).expect("header fixture is UTF-8");
+            for group in ["work", "outside", "tool"] {
+                assert!(
+                    page.contains(&format!("data-group='{group}'")),
+                    "missing {group}: {page}"
+                );
+            }
+        }
         bodies.push((name.to_string(), "text/html; charset=utf-8", body));
     }
+    // Ledger #5297: the same Dashboard drawn for an owner, so axe sees the Queue badge and
+    // all three named groups as well as the anonymous header. The static count answers
+    // stand in for the two existing polls; no new request is added to the page.
+    let owner_page = block_on(drawn.0.issue(
+        Request::new(
+            Verb::Source,
+            Iri::parse(ikigai_gonk::dashboard::PAGE_IRI).unwrap(),
+        ),
+        &Capability::root(),
+    ))
+    .expect("the owner's Dashboard");
+    let owner_html = String::from_utf8(owner_page.bytes.to_vec()).unwrap();
+    for expected in [
+        "data-group='work'",
+        "data-group='outside'",
+        "data-group='tool'",
+        "queue-badge",
+        "layers-badge",
+    ] {
+        assert!(
+            owner_html.contains(expected),
+            "owner header missing {expected}: {owner_html}"
+        );
+    }
+    bodies.push((
+        "header-owner.html".to_string(),
+        "text/html; charset=utf-8",
+        owner_html.into_bytes(),
+    ));
+    bodies.push((
+        "queue/depth".to_string(),
+        "text/html; charset=utf-8",
+        b"<span class='badge-depth count'>12</span>".to_vec(),
+    ));
     // Ledger #3695: an action's answer (the view again, the crate's sentence in the status
     // region), then the same press again, answered with the Conflict naming who took it.
     for name in ["inquiry-action.html", "inquiry-conflict.html"] {

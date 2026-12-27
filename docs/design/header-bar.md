@@ -5,7 +5,7 @@ of links instead of one flat row, a short signed-in block that still shows the n
 grants, and a rule for where the next page's link goes. It changes no code, and it changes no
 page's URL.
 
-**Status.** A proposal, waiting for Brian's decisions (section 10). Nothing in it is built.
+**Status.** Accepted by Brian on 2026-12-27, all twelve decisions as recommended. Build item 1 (the grouped header) is built; the short signed-in block and workspace bar remain separate work.
 
 The brief, from Brian on 2026-12-27: group gonk's own pages (Dashboard, Decisions, Browse,
 Harness, Queue), the pages that are not gonk's (Layers, Feeds, Inquiries), and the tools (SPARQL,

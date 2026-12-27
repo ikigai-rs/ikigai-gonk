@@ -49,9 +49,10 @@ pub const GATE: &str = "gonk-safe.js";
 /// The ids and classes gonk keeps stable across releases for a deployment's stylesheet and
 /// script, beside `ikigai-ui`'s tokens. Everything else may change at any pin move.
 /// `tests/page_assets_3379.rs` pins that each still appears where the README says.
-pub const STABLE_HOOKS: [&str; 10] = [
+pub const STABLE_HOOKS: [&str; 11] = [
     "#main",
     "header.top",
+    ".nav-group[data-group]",
     "#status",
     "#item",
     ".item-title",

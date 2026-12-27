@@ -1240,7 +1240,7 @@ working.
 **What a deployment may rely on.** `ikigai-ui`'s tokens (`--bg`, `--fg`, `--muted`, `--accent`,
 `--surface`, `--rule`, `--line`, `--focus` and the rest of `tokens.css`), `[data-theme]` on
 `<html>`, and these ids and classes, which gonk keeps stable across releases
-(`page_assets::STABLE_HOOKS`, pinned by the tests): `#main`, `header.top`, `#status`, `#item`,
+(`page_assets::STABLE_HOOKS`, pinned by the tests): `#main`, `header.top`, `.nav-group[data-group]`, `#status`, `#item`,
 `.item-title`, `.comment-list`, `.comment`, `.comment-meta`, `#comment-order` and
 `#deployment-note`. Everything else in gonk's markup, its classes and `gonk.js` may change at
 any pin move. A stylesheet that hides or restyles gonk's text is held to the same accessibility

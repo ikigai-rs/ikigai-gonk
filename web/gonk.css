@@ -34,8 +34,8 @@ h2 { font-size: 1.1rem; margin: 0 0 var(--gap); }
 .foreign-ref { text-decoration: underline dotted; cursor: help; }
 
 .top {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem;
-  padding: 0.6rem 1rem; border-bottom: 1px solid var(--rule); background: var(--surface);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 1rem;
+  padding: 0.4rem 1rem 0.3rem; border-bottom: 1px solid var(--rule); background: var(--surface);
 }
 .brand { font-weight: 700; color: var(--fg); text-decoration: none; font-size: 1.1rem; }
 .ledgers { position: relative; }
@@ -736,3 +736,28 @@ a.cell-link:hover { text-decoration-thickness: 2px; }
 .inquiry a { display: inline-block; min-height: 24px; }
 .inquiry-views ul { list-style: none; display: flex; flex-wrap: wrap; gap: 0 var(--gap); margin: 0 0 var(--gap); padding: 0; }
 .inquiry-views a[aria-current="page"] { font-weight: 700; }
+
+/* The identity line and the three named groups of pages (ledger #5297). */
+.bar-where { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.ledger-only a { display: inline-flex; align-items: center; min-height: 24px; }
+.top .auth { margin-left: auto; gap: 0.25rem 0.75rem; }
+.top .ui-theme { margin: 0; }
+.top .ui-theme label { font-size: 0.9rem; color: var(--muted); }
+.bar-pages { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 2rem; border-top: 1px solid var(--rule); padding-top: 0.3rem; }
+.nav-group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; }
+.nav-group-label { color: var(--muted); font-size: 0.85rem; }
+.nav-group-list { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.85rem; list-style: none; margin: 0; padding: 0; }
+.bar-pages .navlink { min-height: 24px; align-items: baseline; gap: 0; }
+.bar-pages .navlink[aria-current="page"] { color: var(--fg); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
+.bar-pages .withheld { margin: 0; }
+.count-slot { display: inline-block; min-inline-size: 2.4em; margin-inline-start: 0.3rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 40rem) {
+  .top .auth { margin-left: 0; flex: 1 1 100%; }
+  .bar-pages { display: block; }
+  .nav-group { display: block; padding: 0.1rem 0; }
+  .nav-group + .nav-group { border-top: 1px solid var(--rule); }
+  .nav-group-label { display: inline-block; min-inline-size: 4rem; }
+  .nav-group-list, .nav-group-list > li { display: inline; }
+  .nav-group-list > li { margin-inline-end: 0.7rem; }
+  .nav-group-list .navlink { overflow-wrap: anywhere; }
+}
