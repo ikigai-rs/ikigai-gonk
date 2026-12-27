@@ -446,7 +446,7 @@ impl Run {
     pub fn per_minute(&self, now: u64) -> Option<f64> {
         let started = self.started_ms?;
         let elapsed = self.ended_ms.unwrap_or(now).saturating_sub(started);
-        (elapsed > 0 && self.done > 0).then(|| self.done as f64 * 60_000.0 / elapsed as f64)
+        (elapsed > 0 && self.done > 0).then_some(self.done as f64 * 60_000.0 / elapsed as f64)
     }
 
     /// The mean time one model call took.

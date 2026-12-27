@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+- **The decision page shows the review Queue and updates itself (ledger #5269).** If you may
+  decide findings, `/decision` has one row for the review Queue under "Waiting for review":
+  "Decide {n} findings in the review Queue", ranked as priority 0 while a finding of the most
+  serious severity is pending, 1 for the next, 2 otherwise. While the Queue has not counted yet,
+  its part says "still counting" and the page never says "Nothing waits". If you may not decide
+  findings, the page shows no trace of the Queue. The page now updates itself: it asks
+  `/rev/decision` every 15 s (no store read) and swaps in `/decision/rows` when something changed,
+  but only when you are at the top with focus outside the list. When you have scrolled down, the
+  change is held and announced, and nothing you are reading moves. A write that changes nothing
+  the page lists (a lease renewal, a comment on an unlisted item) is not announced, and a change
+  that lands before the page's first poll is still shown. The Queue's row ranks by its oldest
+  pending finding ("oldest found Dec 20"). A repository slower than half a second no longer
+  hides the rest: the row is drawn from the repositories that are ready and the part says how
+  many are still being counted; one that cannot be read becomes "could not be read" and is not
+  read again for a minute. One counted once whose later read fails keeps its last count, and
+  the part says that count is old ("could not be read again, so their last count is shown"),
+  never "Nothing waits"; it is read again after a minute or once it changes. A held change is
+  announced once per hold, however many writes follow. Opened from a link on another site, the page says it cannot tell what
+  waits for you and offers "Check again", never "Nothing waits".
+  - **Upgrade:** nothing persisted changes. The JSON face gains a Queue part and row for readers
+    who may decide findings (`kind: "queue"`, `outcome: "counting"`, `since_is:
+    "oldest-finding"`, `undated_findings`) and `opened_from_another_site` at the top; a client
+    that read only ledger rows should skip a row without `ledger`. Downgrading removes `/decision/rows` and
+    `/rev/decision` (404) and loses nothing.
+
+- **A page of what waits for your decision: `/decision` (ledger #5268).** It lists, across every
+  ledger you may read, the open items labeled `needs-person` (under "Needs a person") and then the
+  hand-backs awaiting their dispatcher (under "Waiting for review"), each only where you hold
+  close or write on its ledger, most urgent first, each with a line saying why. Every labeled item
+  is read, past the 500 one answer holds. A ledger not read in full is named with what was
+  missed and why (a refused read, your time budget, an answer too large, an unavailable store, a
+  `blocks` cycle, items that could not be listed), and then the page never says "Nothing waits".
+  A ledger you may not read is never named or counted. Signed out, and with no ledger to read,
+  the page says so. The same content is JSON at `/decision?as=application/json` and
+  `urn:iki:gonk:decision`. New optional config key `gonk.decision.label` (default
+  `needs-person`).
+  - **Upgrade:** nothing persisted changes and the page writes nothing. If you set
+    `gonk.decision.label`, remove that line before going back to an older gonk, which refuses an
+    unknown config key.
+
+- Browsers can now keep gonk's shared scripts and styles between page loads (ledger #5273).
+  They check for changes on each load and download a file again only when it changes.
+
+- CI now checks response sizes, first-load requests and server work for the ledger list,
+  a large item, the review Queue, the Dashboard and their unchanged polls (ledger #5258).
+  See [Page budgets](README.md#page-budgets) to run the check or review a limit.
+
+- **Stored update scripts could delete more than they should; fixed (ikigai-script 0.7.1, ledger #5237).** A stored SPARQL script could run a different query than its author wrote. Three shapes were affected: a FILTER inside a nested group, arithmetic in parentheses such as `10 - (?v - 1)`, and `WITH <g>` together with a `GRAPH <g> { … }` block. Read scripts with these shapes gave wrong answers.
+  - **Upgrade:** nothing persisted changes and no script has to be published again; the fix applies the next time a script runs. If you have update scripts of these kinds, check their run records and the graphs they write. A corrected script may answer differently from what you have been seeing. A script that cannot be reproduced exactly is now refused before anything runs, and the message names it.
+
 - Rehearse the restore of each scheduled backup, opt-in (ledger #4837). With `gonk.backup.rehearse = "every"` (or `"every 7"`, or `"once per 7d"`; off by default), the scheduled job restores the archive it has just written into a fresh private directory under the backup directory (the gzip decompressed directly, then the restore's own staging, load and verification), checks the counts against the sidecar, records the result and removes the directory. Both formats, and the scripts archive with its own restore. The record is a `rehearsal` object in the sidecar (a chunked snapshot's is `rehearsal.json` beside its manifest): result (`passed`, `failed` or `not run`), the class of failure, when, how long, and a sentence naming the archive, what failed and what to do. The cadence is kept in `.rehearsal-state.json` in the backup directory, so pruning does not shorten it; after a failed or not-run rehearsal the next scheduled backup is rehearsed whatever the cadence says. `urn:iki:gonk:backup:status` says it for the newest archive, for each archive in the rotation, and for a failure no rehearsal has passed since. The System tab's backup lines gain a Rehearsal row, and a failed rehearsal needs attention until a later one passes; that tab and `urn:iki:gonk:system:store` carry the result, times and kind of failure, never the sentence (which can name graphs and paths). A rehearsal runs only in the scheduled job, in the timer's thread, so the next backup waits for it; it waits for a backup that outlives the job's deadline; a panic in it is a recorded failure and the schedule goes on; one without the disk it needs is recorded as not run and does not fail the backup; a directory left by a crash is removed at the next start. The key set with no backup scheduled stops the start. A chunked snapshot's restore now names the piece it refuses.
   - **Upgrade:** nothing to do. Sidecars written by every older release read as "never rehearsed". Turning the key on rehearses only the backups taken from then on. A config without the key behaves as before. `.rehearsal-state.json` is new: a host without it (every host on its first rehearsal) rehearses the next scheduled backup, whatever the cadence. An older gonk ignores the new sidecar key, `rehearsal.json` and the state file, and refuses a config with `gonk.backup.rehearse` ("unknown config key(s)"), so remove the key before a downgrade. Turning the key off (removing it or setting it to `"off"`) drops the standing failure kept in the state file, whose archive may be pruned: it asks for no attention and the status says it as history. It does not drop the newest archive's own failed record, which keeps "Needs attention" on the System tab (saying that rehearsal is off and no later backup will be checked) until a newer backup replaces it. The state file is kept, so turning the key back on rehearses the next scheduled backup.
 - Deleting an item from the command line works again (ikigai-ledger 0.28.1, ledger #5212). The release `ledger-v0.28.0` refused every `delete urn:iki:ledger:item:{id}` sent by the `ikigai` command line, with a sentence about an undeclared argument `content`, because the command line sends that argument empty. An empty one is accepted now. A delete that carries text, or any other argument it does not declare, is still refused.

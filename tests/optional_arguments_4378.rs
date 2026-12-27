@@ -80,6 +80,7 @@ impl Fixture {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         });
         let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&web)), &web, None);
         let depth = EndpointSpace::new().bind(

@@ -1,0 +1,46 @@
+challenge HyAhIiMkJSYnKCkqKywtLnIAAAAAdzWVLK4BVqhFkej0jg9jRkvnrLBXYNEqmzEbHzhRTpLxT-TR
+code AAECAwQFBgcICQoLDA0ODxAREhMUFRYX
+register at now+3600: that challenge has expired or was issued for another ceremony
+the same challenge in time: enrolled true
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{}

@@ -31,13 +31,15 @@ mod inquiry_host;
 #[path = "../tests/kinds_host/mod.rs"]
 mod kinds_host;
 
-const PAGES: [(&str, &str); 44] = [
+const PAGES: [(&str, &str); 45] = [
     ("home.html", "/"),
     ("ledgers.html", "/l"),
     ("dashboard.html", "/dashboard"),
     ("dashboard-system.html", "/dashboard/system"),
     // Ledger #3717: the Stalled claims tab.
     ("dashboard-stalled.html", "/dashboard/stalled"),
+    // Ledger #5268: the decision page, as the anonymous reader (who may decide nothing) sees it.
+    ("decision.html", "/decision"),
     ("ledger.html", "/l/default"),
     (
         "display-group.html",
@@ -321,6 +323,7 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
     let http = Arc::new(doors::http_kernel_serving(
@@ -392,6 +395,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
     let http = Arc::new(doors::http_kernel_serving(
@@ -477,6 +481,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let down = ikigai_core::FnEndpoint::new("down", |_| {
         Err(ikigai_core::Error::Unavailable(
@@ -524,6 +529,100 @@ fn outage(face: &web::Web) -> Vec<u8> {
         "data-ui-retry-limit='90000'",
         "data-ui-retry-limit='3600000'",
         1,
+    )
+    .into_bytes()
+}
+
+/// Ledger #5269: the decision page as a reader who may decide sees it, drawn by the page's own
+/// `compose_with_queue` and `to_html` from a fixture, inside the frame the anonymous page was
+/// served in (a static site has no sign-in). `rows`: two groups, one unbroken 100-character
+/// title, a hand-back that blocks work and the Queue's row; otherwise a gap: one ledger not
+/// read and the Queue still counting.
+fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
+    use ikigai_gonk::decision::{
+        compose_with_queue, Failure, Handbacks, Input, Labeled, QueueInput,
+    };
+    use serde_json::json;
+    let at = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    };
+    let item = |n: i64, title: &str, priority: Option<i64>, links: Vec<i64>| {
+        json!({
+            "number": n, "display": format!("#{n}"),
+            "iri": format!("urn:iki:ledger:default:item:{n}"), "title": title,
+            "priority": priority, "status": "open", "created": "2026-12-01T09:00:00Z",
+            "links": links.iter().map(|t| json!({"type": "blocks", "target": {"number": t}})).collect::<Vec<_>>(),
+        })
+    };
+    let long = "a".repeat(100);
+    let default = Input {
+        ledger: ikigai_ledger::Ledger::parse("default").unwrap(),
+        may_decide: true,
+        labeled: Ok(Labeled {
+            items: vec![item(4, "Renew the signing certificate", Some(0), vec![])],
+            total: 1,
+            unreadable: 0,
+        }),
+        handbacks: Ok(Handbacks {
+            next: json!({"excluded": [
+                {"why": "awaiting-dispatcher", "item": item(1, "Seed the adapter repository", Some(1), vec![3])},
+                {"why": "awaiting-dispatcher", "item": item(2, &long, None, vec![])},
+                {"why": "blocked", "item": item(3, "Blocked work", None, vec![])},
+            ]}),
+            awaiting_at: [(1, "2026-12-22T09:14:00Z".to_string())].into(),
+        }),
+    };
+    let (inputs, queue) = if rows {
+        (
+            vec![default],
+            QueueInput {
+                findings: 12,
+                ranks: vec![("first".to_string(), 0), ("second".to_string(), 9)],
+                oldest: Some(at("2026-12-20T08:00:00Z")),
+                undated: 1,
+                roots: 1,
+                ..Default::default()
+            },
+        )
+    } else {
+        let crew = Input {
+            ledger: ikigai_ledger::Ledger::parse("crew").unwrap(),
+            may_decide: true,
+            labeled: Err(Failure::Unavailable),
+            handbacks: Err(Failure::Unavailable),
+        };
+        let counting = QueueInput {
+            roots: 1,
+            counting: 1,
+            ..Default::default()
+        };
+        (vec![default, crew], counting)
+    };
+    let decision = compose_with_queue(
+        at("2026-12-26T14:02:00Z"),
+        "needs-person",
+        true,
+        inputs,
+        Some(queue),
+    );
+    let page = String::from_utf8(shell.to_vec()).expect("the page is text");
+    let id = page
+        .find("id='decision'")
+        .or_else(|| page.find("id=\"decision\""))
+        .expect("the decision section");
+    let start = page[..id].rfind("<section").expect("its tag");
+    let main = page.find("</main>").expect("the main region");
+    let close = page[..main]
+        .rfind("</section>")
+        .expect("the section closes")
+        + "</section>".len();
+    format!(
+        "{}{}{}",
+        &page[..start],
+        ikigai_gonk::decision::section(&decision, "fixture"),
+        &page[close..]
     )
     .into_bytes()
 }
@@ -1007,6 +1106,7 @@ fn main() {
         // Ledger #4577: a workspace to draw as a page (`workspace.html` below), in memory.
         workspaces: Some(ikigai_gonk::workspace_store::Versions::in_memory()),
         revs: Default::default(),
+        decision: Default::default(),
     });
     let inquiry_host = inquiry_host::Host::open();
     for (layer, id, site, text, received) in [
@@ -1127,6 +1227,16 @@ fn main() {
         "text/html; charset=utf-8",
         unconfigured_inquiry(&face),
     ));
+    // Ledger #5269: the decision page with rows and the Queue's row, and with a gap.
+    let (status, shell) = get(addr, "/decision");
+    assert_eq!(status, 200, "/decision");
+    for (name, rows) in [("decision-rows.html", true), ("decision-gap.html", false)] {
+        bodies.push((
+            name.to_string(),
+            "text/html; charset=utf-8",
+            decision_fixture(&shell, rows),
+        ));
+    }
     bodies.extend(tabbed_layers(&face));
     bodies.push((
         "outage.html".to_string(),

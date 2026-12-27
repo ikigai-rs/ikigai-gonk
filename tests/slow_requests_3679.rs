@@ -120,6 +120,7 @@ fn start() -> (SocketAddr, tempfile::TempDir) {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let slow: Arc<dyn Space> = Arc::new(EndpointSpace::new().bind(Exact::new(SLOW_IRI), Slow));
     let http = Arc::new(doors::http_kernel_serving(

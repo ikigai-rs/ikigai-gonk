@@ -68,6 +68,7 @@ impl Server {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         });
         let public: Vec<String> = faces.iter().flat_map(Face::grants).collect();
         let http = Arc::new(doors::http_kernel_serving(

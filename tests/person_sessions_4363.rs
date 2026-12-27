@@ -69,6 +69,7 @@ fn gonk(idle_seconds: Option<u64>) -> Gonk {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let door = doors::HttpDoor {
         anonymous: Vec::new(),

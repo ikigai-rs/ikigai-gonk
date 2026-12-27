@@ -451,7 +451,7 @@ impl Limit {
         // below it. At zero free space even the inverse ratio has no finite value.
         let fraction_used = current.ok().and_then(|value| {
             if self.metric.is_floor() {
-                (value != 0).then(|| self.value as f64 / value as f64)
+                (value != 0).then_some(self.value as f64 / value as f64)
             } else {
                 Some(value as f64 / self.value as f64)
             }

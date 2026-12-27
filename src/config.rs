@@ -227,6 +227,7 @@ const KEYS: [&str; 85] = [
     crate::sensor::LEDGER_KEY,
     crate::lapse::EVERY_KEY,
     crate::lapse::LABEL_KEY,
+    crate::decision::LABEL_KEY,
     "gonk.nl.ask",
     "gonk.review.space",
     "gonk.review.grant",
@@ -1016,6 +1017,9 @@ pub struct Settings {
     /// Each ledger's lapse label (`gonk.ledger.lapse.label = "ledger label"`, ledger #3717):
     /// the label the lapse Sink adds to an item whose lapse it records. Empty by default: off.
     pub lapse_labels: std::collections::BTreeMap<String, String>,
+    /// The label the decision page lists as needing a person (`gonk.decision.label`, default
+    /// `needs-person`, ledger #5268) — see [`crate::decision`].
+    pub decision: crate::decision::Settings,
     /// The model door `urn:nl:sparql` drafts through (`gonk.nl.ask`, default
     /// [`crate::nl::DEFAULT_ASK`]) — a provider under `urn:llm:`, like every one here.
     pub nl_ask: String,
@@ -2750,6 +2754,9 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
             &values_for(text, crate::constraint::DENY_KEY),
         )?,
         lapse_labels: crate::lapse::labels(&values_for(text, crate::lapse::LABEL_KEY))?,
+        decision: crate::decision::Settings::parse(
+            value_for(text, crate::decision::LABEL_KEY).as_deref(),
+        )?,
         nl_ask: nl_ask(text)?,
         model_calls_per_hour: crate::budget::model_calls_per_hour(
             value_for(text, "gonk.mount.calls_per_hour").as_deref(),

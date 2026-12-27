@@ -397,15 +397,34 @@
   // and spam views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
   // The Layers pages have their own, faster watcher (`/layers/~/wait`, every 3 s) and stay on it.
   const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
+  // Ledger #5269: the decision page (`/decision`, part `#decision`, token `/rev/decision`: every
+  // readable ledger's token, where the reader may decide, and the Queue's root epochs, all from
+  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (the part's
+  // `data-scroll-hold`, so a named view of the page holds too): when the reader has
+  // scrolled past the first row, a change is held and announced, never swapped in, so a row
+  // inserted above never pushes the one being read. It shows on its own only at the top, with
+  // focus outside the list; otherwise "Check again" (a plain link) brings it. Such a part also
+  // carries `data-rev-at`, the token taken before its reads (the poll's baseline, so a change
+  // that lands before the first poll is news), and `data-digest`, what its list says without
+  // its times: a new token whose list says the same swaps nothing and says nothing.
+  const DECISION_ROUTE = /^\/decision\/?$/;
   let pageRev = null;
   // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
   // skipped, and says nothing.
   let pageSeen = null;
   let pageHeld = false;
+  // A redraw's fetch is on its way: a held change's retry (on scroll, focus or input) waits for
+  // it rather than asking again.
+  let pageAsking = false;
   let pageTimer = null;
   let pageGen = 0;
 
   function pagePart() {
+    if (DECISION_ROUTE.test(location.pathname)) {
+      const elt = $("decision");
+      if (!elt) return null;
+      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows" };
+    }
     const l = LAYER_ROUTE.exec(location.pathname);
     if (l) {
       const id = l[1] === "feed" ? "feeds" : "inquiry";
@@ -493,27 +512,49 @@
     };
   }
 
+  // Whether the part holds a change while the reader has scrolled (`data-scroll-hold`).
+  const holdsScroll = (part) => part.elt.hasAttribute("data-scroll-hold");
+
+  // Whether the reader has scrolled past the first row of such a part.
+  function scrolledPast(part) {
+    if (!holdsScroll(part)) return false;
+    const first = part.elt.querySelector(".decision-row") || part.elt;
+    return first.getBoundingClientRect().top < 0;
+  }
+
   function pageBusy(part) {
+    if (scrolledPast(part)) return true;
     if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
     if (midDecision(part.elt)) return true;
     const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
     return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
   }
 
+  // The list a `data-digest` part says, without its times.
+  const digestOf = (elt) => (elt && elt.getAttribute ? elt.getAttribute("data-digest") : null);
+
   function pageRedraw() {
     const part = pagePart();
     if (!part) return;
-    if (pageBusy(part)) {
+    // A part that says what its list says (`data-digest`) is fetched first and compared: only a
+    // real change is held, announced or swapped in. ★ Its hold lasts through the fetch (ledger
+    // #5269): it ends only when the held change is shown or the list says again what is drawn,
+    // so the sentence is said once per hold, a second change during it stays silent, and a
+    // fetch that fails leaves the change held.
+    const digested = !!digestOf(part.elt);
+    if (!digested && pageBusy(part)) {
       if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
       pageHeld = true;
       return;
     }
-    pageHeld = false;
+    if (!digested) pageHeld = false;
     // `Accept` names HTML: a Harness resource answers a browser its page by it (ledger #3777).
     const headers = { "HX-Request": "true", Accept: "text/html" };
+    pageAsking = true;
     fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
+        pageAsking = false;
         if (text === null) return;
         const holder = document.createElement("template");
         holder.innerHTML = text;
@@ -534,12 +575,28 @@
           }
         }
         const now = pagePart();
+        // The same list with other times (or a write that touched nothing listed): nothing to
+        // show, hold or say.
+        if (next && now && digestOf(now.elt) && digestOf(next) === digestOf(now.elt)) {
+          pageHeld = false;
+          return;
+        }
         // Checked again: the person may have started something while the answer was on its way.
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
-          if (now && next) pageHeld = true;
+          if (now && next) {
+            if (!pageHeld) {
+              announce(
+                scrolledPast(now)
+                  ? "The list changed. Check again to see it, or go back to the top."
+                  : "New changes to this page are waiting. They show when you finish what you are doing."
+              );
+            }
+            pageHeld = true;
+          }
           return;
         }
         const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
+        pageHeld = false;
         if (fresh !== null && fresh === pageSeen) return;
         pageSeen = fresh;
         // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
@@ -564,7 +621,9 @@
         window.scrollTo(x, y);
         announce("This page was updated.");
       })
-      .catch(() => {});
+      .catch(() => {
+        pageAsking = false;
+      });
   }
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
@@ -655,10 +714,16 @@
         later(Number(mark.getAttribute("data-every")));
         const rev = mark.getAttribute("data-rev");
         if (pageRev === null) {
-          pageRev = rev;
+          // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
+          // a change between its reads and this first poll is not lost.
+          const at = part.elt.getAttribute("data-rev-at");
           if (part.inner) browseBaseline(part, gen);
           else pageSeen = part.elt.outerHTML;
-          return;
+          if (at === null) {
+            pageRev = rev;
+            return;
+          }
+          pageRev = at;
         }
         if (rev === pageRev) return;
         pageRev = rev;
@@ -669,13 +734,19 @@
 
   // A held redraw, let through the moment the decision is over (on a tick, as `retry` above).
   const pageRetry = () => {
-    if (!pageHeld) return;
+    if (!pageHeld || pageAsking) return;
     window.setTimeout(() => {
       const part = pagePart();
-      if (pageHeld && part && !pageBusy(part)) pageRedraw();
+      if (pageHeld && !pageAsking && part && !pageBusy(part)) pageRedraw();
     }, 0);
   };
   document.addEventListener("focusout", pageRetry);
+  // Back at the top of the decision page, a held change shows (ledger #5269).
+  window.addEventListener("scroll", () => {
+    if (!pageHeld) return;
+    const part = pagePart();
+    if (part && holdsScroll(part)) pageRetry();
+  }, { passive: true });
   document.addEventListener("change", pageRetry);
   document.addEventListener("input", pageRetry);
   // A swap of the page's own part (a search, a filing) is fresh: what is held is delivered by it.

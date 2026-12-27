@@ -167,6 +167,7 @@ fn main() {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
         holder_aliases: Default::default(),
         display: Default::default(),
         page_assets: Default::default(),

@@ -152,6 +152,7 @@ fn door_and_hub(
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     (
         doors::http_kernel(Arc::clone(&hub), web::space(face)),
@@ -2201,6 +2202,7 @@ fn door_counting(dir: &TempDir, review: Trigger) -> Counting {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     Counting {
         door: doors::http_kernel(Arc::clone(&hub), web::space(face)),

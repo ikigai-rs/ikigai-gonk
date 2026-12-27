@@ -533,9 +533,9 @@ fn migrated_person_id(credential_id: &str) -> String {
     URL_SAFE_NO_PAD.encode(&digest[..9])
 }
 
-/// A fresh person id: 9 random bytes, base64url (12 characters).
-fn new_person_id() -> Result<String, String> {
-    random_b64(9)
+/// A fresh person id: 9 random bytes from `random`, base64url (12 characters).
+fn new_person_id(random: &Random) -> Result<String, String> {
+    random_b64_from(random, 9)
 }
 
 /// The credential id a [`passkey_iri`] names, or `None` for any other text — a plain-name
@@ -1622,8 +1622,23 @@ pub fn invite(
     minutes: u64,
     now: u64,
 ) -> Result<String, String> {
+    invite_with_random(layout, grant, scopes, force, minutes, now, &os_random())
+}
+
+/// [`invite`], with the code's bytes drawn from `random` instead of the operating system: a
+/// seam for snapshot tests (ledger #5011), not an interface.
+#[doc(hidden)]
+pub fn invite_with_random(
+    layout: &Layout,
+    grant: &str,
+    scopes: &[String],
+    force: bool,
+    minutes: u64,
+    now: u64,
+    random: &Random,
+) -> Result<String, String> {
     quic::put_grant(layout, grant, scopes, force)?;
-    let code = random_b64(24)?;
+    let code = random_b64_from(random, 24)?;
     // Held from the read to the rename, so a redeem landing in between is not undone (#2777).
     let _lock = layout.lock_invites()?;
     let mut doc = quic::read_object(&layout.invites_json())?;
@@ -1648,8 +1663,21 @@ pub fn invite_person(
     minutes: u64,
     now: u64,
 ) -> Result<(String, String, Person), String> {
+    invite_person_with_random(layout, person, minutes, now, &os_random())
+}
+
+/// [`invite_person`], with the code's bytes drawn from `random` instead of the operating
+/// system: a seam for snapshot tests (ledger #5011), not an interface.
+#[doc(hidden)]
+pub fn invite_person_with_random(
+    layout: &Layout,
+    person: &str,
+    minutes: u64,
+    now: u64,
+    random: &Random,
+) -> Result<(String, String, Person), String> {
     let (iri, who) = resolve_person(layout, person)?;
-    let code = random_b64(24)?;
+    let code = random_b64_from(random, 24)?;
     let _lock = layout.lock_invites()?;
     let mut doc = quic::read_object(&layout.invites_json())?;
     doc.retain(|_, entry| entry.get("expires").and_then(Value::as_u64).unwrap_or(0) > now);
@@ -2166,6 +2194,9 @@ pub struct Passkeys {
     /// [`Passkeys::write_seconds`].
     max_seconds: u64,
     audit: Option<std::sync::Arc<crate::access::Record>>,
+    /// Where the seal key, a challenge's nonce, a session token and a new person's id come
+    /// from: the operating system, except in a snapshot test ([`Passkeys::with_random`]).
+    random: Random,
     state: Mutex<State>,
 }
 
@@ -2266,6 +2297,13 @@ impl Passkeys {
     /// written while no server ran still ends what it names. (A log now shorter than that was
     /// replaced, and is read from its start, which can only end sessions.)
     pub fn new_at(layout: Layout, port: u16, now: u64) -> Passkeys {
+        Passkeys::with_random(layout, port, now, os_random())
+    }
+
+    /// [`Passkeys::new_at`], drawing every random byte its methods use from `random` instead
+    /// of the operating system: a seam for snapshot tests (ledger #5011), not an interface.
+    #[doc(hidden)]
+    pub fn with_random(layout: Layout, port: u16, now: u64, random: Random) -> Passkeys {
         // ★ Enrollments from before people get theirs now (ledger #4305). A file this cannot
         // migrate is read as it is (`parse_passkeys` reads the old form) and reported here.
         match migrate(&layout) {
@@ -2298,6 +2336,7 @@ impl Passkeys {
             idle_seconds: DEFAULT_IDLE_SECONDS,
             max_seconds: SESSION_SECONDS,
             audit: None,
+            random,
             state: Mutex::new(state),
         };
         if let Ok(mut state) = passkeys.state.lock() {
@@ -2572,14 +2611,13 @@ impl Passkeys {
                 Some(key) => key,
                 None => {
                     let mut key = [0u8; 32];
-                    getrandom::fill(&mut key)
-                        .map_err(|e| format!("the OS random source failed: {e}"))?;
+                    fill(&self.random, &mut key)?;
                     *state.seal_key.insert(key)
                 }
             }
         };
         let mut sealed = vec![0u8; NONCE_BYTES];
-        getrandom::fill(&mut sealed).map_err(|e| format!("the OS random source failed: {e}"))?;
+        fill(&self.random, &mut sealed)?;
         sealed.push(purpose.tag());
         sealed.extend_from_slice(&(now + CHALLENGE_SECONDS).to_be_bytes());
         let mac = seal(&key, &sealed).finalize().into_bytes();
@@ -2698,7 +2736,7 @@ impl Passkeys {
         self.answer_challenge(&challenge, expires, now)?;
         let (person, grants) = match person {
             Some((iri, who)) => (iri, who.grants),
-            None => (person_iri(&new_person_id()?), vec![grant]),
+            None => (person_iri(&new_person_id(&self.random)?), vec![grant]),
         };
         let entry = Enrolled {
             credential_id: id,
@@ -2844,7 +2882,7 @@ impl Passkeys {
         now: u64,
     ) -> Result<(String, Identity), String> {
         let scopes = scopes_of_all(&self.layout, &enrolled.grants)?;
-        let token = random_b64(32)?;
+        let token = random_b64_from(&self.random, 32)?;
         let expires = now + self.lifetime(&scopes);
         let write_expires = expires.min(now + self.write_seconds());
         let mut state = self.state.lock().map_err(|_| "passkey state poisoned")?;
@@ -3698,10 +3736,32 @@ fn seal(key: &[u8; 32], body: &[u8]) -> Hmac<Sha256> {
     mac
 }
 
-fn random_b64(bytes: usize) -> Result<String, String> {
+/// A source of random bytes: it fills the buffer it is given. The operating system's
+/// ([`os_random`]) everywhere but a snapshot test, which passes fixed bytes (ledger #5011).
+#[doc(hidden)]
+pub type Random = std::sync::Arc<dyn Fn(&mut [u8]) -> Result<(), String> + Send + Sync>;
+
+/// The operating system's random source, failing with the sentence gonk has always given.
+#[doc(hidden)]
+pub fn os_random() -> Random {
+    std::sync::Arc::new(|buf: &mut [u8]| {
+        getrandom::fill(buf).map_err(|e| format!("the OS random source failed: {e}"))
+    })
+}
+
+fn fill(random: &Random, buf: &mut [u8]) -> Result<(), String> {
+    random(buf)
+}
+
+fn random_b64_from(random: &Random, bytes: usize) -> Result<String, String> {
     let mut buf = vec![0u8; bytes];
-    getrandom::fill(&mut buf).map_err(|e| format!("the OS random source failed: {e}"))?;
+    fill(random, &mut buf)?;
     Ok(URL_SAFE_NO_PAD.encode(&buf))
+}
+
+#[cfg(test)]
+fn random_b64(bytes: usize) -> Result<String, String> {
+    random_b64_from(&os_random(), bytes)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {

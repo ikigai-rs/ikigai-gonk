@@ -132,6 +132,7 @@ fn main() {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let door = doors::http_kernel(Arc::clone(&hub), web::space(face));
 

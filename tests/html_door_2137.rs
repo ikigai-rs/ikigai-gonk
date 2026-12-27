@@ -95,6 +95,7 @@ impl Server {
             inquiry: None,
             workspaces: None,
             revs: Default::default(),
+            decision: Default::default(),
         });
         let toolbox = Toolbox::at(dist.path().to_path_buf()).unwrap();
         let anonymous = anonymous_http_grants(&["default".to_string()]).unwrap();

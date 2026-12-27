@@ -149,6 +149,7 @@ fn door(root: &str, path: &Path) -> Kernel {
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     // ⚠ The watcher is dropped with this function, so the previewed pages are a SNAPSHOT.
     // That is what a file on disk is anyway.

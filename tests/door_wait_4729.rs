@@ -136,6 +136,7 @@ fn http_door(
         inquiry: None,
         workspaces: None,
         revs: Default::default(),
+        decision: Default::default(),
     });
     let http = Arc::new(doors::http_kernel_with(
         Arc::clone(hub),

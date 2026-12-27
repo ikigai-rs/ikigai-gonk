@@ -947,6 +947,11 @@ fn has_saved(door: &HttpDoor, person: &str) -> bool {
 }
 
 fn http_identity(door: &HttpDoor, request: &HttpRequest, now: u64) -> Option<identity::Identity> {
+    // Static files need no grant. A principal would make even these identical
+    // bytes private at the HTTP edge, so read them anonymously (#5273).
+    if matches!(request.method.as_str(), "GET" | "HEAD") && request.path.starts_with("/static/") {
+        return None;
+    }
     let passkeys = door.passkeys.as_ref()?;
     let token = session_token(request)?;
     passkeys.identity(&token, now)
@@ -1755,6 +1760,11 @@ fn routes() -> Vec<Route> {
         route(crate::web::LEDGERS_PATH, crate::web::LEDGERS_IRI),
         // Ledger #2542: a chart per readable ledger.
         route(crate::dashboard::PAGE_PATH, crate::dashboard::PAGE_IRI),
+        // Ledger #5268: what waits for the reader's decision, across every readable ledger.
+        route(crate::decision::PAGE_PATH, crate::decision::PAGE_IRI),
+        // Ledger #5269: its body without the frame, and its change token.
+        route(crate::decision::ROWS_PATH, crate::decision::ROWS_IRI),
+        route(crate::decision::REV_PATH, crate::decision::REV_IRI),
         // Ledger #2971: a URL per tab, and the panel a switch fetches. Literal, and neither
         // `ledgers` nor `agents` is `agents/{ledger}`.
         route("/dashboard/ledgers", crate::dashboard::LEDGERS_PAGE_IRI),
@@ -2023,10 +2033,11 @@ fn routes() -> Vec<Route> {
 /// It exists for [`crate::render::rehome`]: a stored link at gonk's old origin is rewritten only
 /// when its path is one of these, so a link to anything else on that port is left alone. `tests/doors.rs` holds it to the route table, so a route added there and
 /// forgotten here fails a test rather than leaving its old links pointing at the old port.
-pub const GONK_PATHS: [&str; 33] = [
+pub const GONK_PATHS: [&str; 34] = [
     "/",
     "/l",
     crate::dashboard::PAGE_PATH,
+    crate::decision::PAGE_PATH,
     "/act",
     "/sparql",
     "/render-rules",

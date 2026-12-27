@@ -381,7 +381,7 @@ fn a_door_kernel_conforms_like_the_hub() {
 }
 
 /// The HTTP door's own resources: bound only in [`doors::http_kernel`].
-const WEB_IDS: [&str; 65] = [
+const WEB_IDS: [&str; 69] = [
     "gonk-k",
     "gonk-browse-page",
     "gonk-browse-roots",
@@ -393,6 +393,12 @@ const WEB_IDS: [&str; 65] = [
     "gonk-page-home",
     "gonk-page-ledgers",
     "gonk-page-dashboard",
+    // The decision page and its rows as data (ledger #5268).
+    "gonk-page-decision",
+    "gonk-decision",
+    // Its body without the frame, and its change token (ledger #5269).
+    "gonk-fragment-decision",
+    "gonk-fragment-rev-decision",
     "gonk-fragment-dashboard-panel",
     // The operator's two tabs and what they read that needs a ledger's name (ledger #2972).
     "gonk-page-dashboard-cache",
@@ -559,6 +565,7 @@ fn http_door_with_space(hub: Arc<Kernel>, config: &std::path::Path) -> (Kernel, 
         // of the probe's workspace already saved for its Source to read.
         workspaces: Some(probe_workspaces()),
         revs: Default::default(),
+        decision: Default::default(),
     });
     doors::http_kernel_serving_with_space(hub, ikigai_gonk::web::space(face), Vec::new(), None)
 }
@@ -616,6 +623,14 @@ fn the_http_door_conforms() {
             "content",
             "_ledger=default&_action=append&_then=items&content=Filed+by+the+walk",
         ))
+        // The mark is for the browser, which may keep a static file and revalidate it (ledger
+        // #5273). `tests/page_budget.rs` checks that over HTTP.
+        .opt_out_check(
+            "gonk-asset",
+            Check::Cacheable,
+            "the HTTP door's kernel stores nothing by design, so a second read always \
+             recomputes; the bytes are compiled in, and only a new build changes them",
+        )
         // ★ The `/k/` adapter, walked through a target this composition actually binds. Its
         // command grammar is `ikigai-browse`'s, so a fixture is the only way the walk can
         // resolve it at all — the IRI it reads is inside an argument, not in its own name.
