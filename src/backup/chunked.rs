@@ -74,14 +74,38 @@ pub(super) fn newest(dir: &Path) -> Option<Latest> {
         let quads = total(&manifest.graphs).ok()?;
         let name = path.file_name()?.to_str()?.to_string();
         let sha256 = digest(&bytes);
-        let text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len());
+        // The rehearsal's record (ledger #4837) lives beside the manifest, never in it: the
+        // manifest is digested, and a snapshot without the file was never rehearsed.
+        let rehearsal = rehearse::chunked_record(&path);
+        let text = format!("    taken_at       {}\n    quads          {quads}\n    graphs         {}\n    pieces         {}\n    manifest_sha256 {sha256}\n{}", stamp_iso(manifest.taken_at_ms), manifest.graphs.len(), manifest.pieces.len(), rehearse::status_line(rehearsal.as_ref()));
         let json = serde_json::json!({
             "format": FORMAT, "archive": name, "taken_at": stamp_iso(manifest.taken_at_ms),
             "taken_at_ms": manifest.taken_at_ms, "quads": quads,
             "graphs": manifest.graphs, "pieces": manifest.pieces.len(), "manifest_sha256": sha256,
+            "rehearsal": rehearsal,
         });
         Some(Latest { name, taken_at_ms: manifest.taken_at_ms, text, json })
     })
+}
+
+/// What a rehearsal of the snapshot at `path` needs to know before it starts (ledger #4837):
+/// its recorded time, the N-Quads bytes its pieces expand to, and whether it holds a scripts
+/// archive. `None` for a snapshot whose manifest does not read.
+pub(super) fn rehearsal_facts(path: &Path) -> Option<(u64, u64, bool)> {
+    let bytes = read_archive_bytes(&path.join("manifest.json"), MANIFEST_BYTES).ok()?;
+    let manifest: Manifest = serde_json::from_slice(&bytes).ok()?;
+    if manifest.format != FORMAT {
+        return None;
+    }
+    let nquads = manifest
+        .pieces
+        .iter()
+        .fold(0_u64, |sum, piece| sum.saturating_add(piece.bytes));
+    Some((
+        manifest.taken_at_ms,
+        nquads,
+        manifest.scripts_sha256.is_some(),
+    ))
 }
 
 /// A headroom read needs only scalar metadata from the latest published manifest.
@@ -258,6 +282,33 @@ fn sync_dir(path: &Path) -> Result<()> {
         .map_err(|e| Error::Endpoint(format!("syncing {}: {e}", path.display())))
 }
 
+/// `error`, saying which piece it met: every kind, a missing piece's `NotFound` included, keeps
+/// its kind and gains the piece's name. A kind with no sentence of its own is said as one.
+fn in_piece(piece: &str, error: Error) -> Error {
+    let named = |detail: String| format!("piece {piece}: {detail}");
+    match error {
+        Error::InvalidArgument { name, detail } => Error::InvalidArgument {
+            name,
+            detail: named(detail),
+        },
+        Error::Endpoint(detail) => Error::Endpoint(named(detail)),
+        Error::OverBudget { detail } => Error::OverBudget {
+            detail: named(detail),
+        },
+        Error::NotFound(detail) => Error::NotFound(named(detail)),
+        Error::Gone(detail) => Error::Gone(named(detail)),
+        Error::Conflict(detail) => Error::Conflict(named(detail)),
+        Error::Timeout(detail) => Error::Timeout(named(detail)),
+        Error::Unavailable(detail) => Error::Unavailable(named(detail)),
+        Error::MissingArgument(detail) => Error::MissingArgument(named(detail)),
+        Error::RetryAfter { delay, detail } => Error::RetryAfter {
+            delay,
+            detail: named(detail),
+        },
+        other => Error::Endpoint(named(other.to_string())),
+    }
+}
+
 fn invalid(detail: &str) -> Error {
     Error::InvalidArgument {
         name: "snapshot".into(),
@@ -308,7 +359,12 @@ fn private_staging(into: &Path) -> Result<Staging> {
     Ok(staging)
 }
 
-fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Result<String> {
+pub(super) fn take(
+    dataset: &Dataset,
+    settings: &Settings,
+    bounds: Bounds,
+    now: u64,
+) -> Result<String> {
     create_private_dir(&settings.dir).map_err(|e| Error::Endpoint(e.to_string()))?;
     let name = format!("{PREFIX}{}-{:03}", stamp_compact(now), now % 1000);
     let into = settings.dir.join(&name);
@@ -359,7 +415,7 @@ fn take(dataset: &Dataset, settings: &Settings, bounds: Bounds, now: u64) -> Res
     ))
 }
 
-fn snapshots(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn snapshots(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -481,7 +537,7 @@ fn finish_piece(
     Ok(())
 }
 
-fn restore(from: &Path, into: &Path) -> Result<String> {
+pub(super) fn restore(from: &Path, into: &Path) -> Result<String> {
     if std::fs::symlink_metadata(from)
         .map_err(|e| Error::Endpoint(e.to_string()))?
         .file_type()
@@ -521,28 +577,33 @@ fn restore(from: &Path, into: &Path) -> Result<String> {
         .with_num_threads(2)
         .with_max_memory_size_in_megabytes(128);
     for (index, piece) in manifest.pieces.iter().enumerate() {
-        let archive = read_archive_bytes(&from.join(piece_name(index)), 2 * CHUNK_BYTES)?;
-        if digest(&archive) != piece.sha256 {
-            return Err(invalid("snapshot piece digest mismatch"));
-        }
-        // A gzip bomb cannot exceed one piece, regardless of untrusted manifest lengths.
-        let decoder = flate2::read::MultiGzDecoder::new(archive.as_slice());
-        let bytes = read_archive_input(decoder, piece.bytes)?;
-        if bytes.len() as u64 != piece.bytes {
-            return Err(invalid("snapshot piece length mismatch"));
-        }
-        // Independent parser/count path, bounded to one piece rather than the whole dataset.
-        if counts_in_nquads(&bytes)? != piece.graphs {
-            return Err(invalid("snapshot piece graph counts mismatch"));
-        }
-        let quads: std::result::Result<Vec<_>, _> = RdfParser::from_format(RdfFormat::NQuads)
-            .for_reader(bytes.as_slice())
-            .collect();
-        // load_quads preserves labels. load_from_reader renames them independently per call,
-        // which would split one blank node shared by two chunks into two distinct nodes.
-        loader
-            .load_quads(quads.map_err(|e| invalid(&format!("parsing piece: {e}")))?)
-            .map_err(|e| Error::Endpoint(format!("loading piece: {e}")))?;
+        // Every refusal names the piece it met (ledger #4837): "piece 00000003.nq.gz: …".
+        let name = piece_name(index);
+        let mut one = || -> Result<()> {
+            let archive = read_archive_bytes(&from.join(&name), 2 * CHUNK_BYTES)?;
+            if digest(&archive) != piece.sha256 {
+                return Err(invalid("snapshot piece digest mismatch"));
+            }
+            // A gzip bomb cannot exceed one piece, regardless of untrusted manifest lengths.
+            let decoder = flate2::read::MultiGzDecoder::new(archive.as_slice());
+            let bytes = read_archive_input(decoder, piece.bytes)?;
+            if bytes.len() as u64 != piece.bytes {
+                return Err(invalid("snapshot piece length mismatch"));
+            }
+            // Independent parser/count path, bounded to one piece rather than the whole dataset.
+            if counts_in_nquads(&bytes)? != piece.graphs {
+                return Err(invalid("snapshot piece graph counts mismatch"));
+            }
+            let quads: std::result::Result<Vec<_>, _> = RdfParser::from_format(RdfFormat::NQuads)
+                .for_reader(bytes.as_slice())
+                .collect();
+            // load_quads preserves labels. load_from_reader renames them independently per
+            // call, which would split one blank node shared by two chunks into two nodes.
+            loader
+                .load_quads(quads.map_err(|e| invalid(&format!("parsing piece: {e}")))?)
+                .map_err(|e| Error::Endpoint(format!("loading piece: {e}")))
+        };
+        one().map_err(|error| in_piece(&name, error))?;
     }
     loader
         .commit()
@@ -730,6 +791,7 @@ mod tests {
             every: None,
             store_path: scratch.path().join("live"),
             scripts: Some(scripts.path().to_path_buf()),
+            rehearse: None,
         };
         assert!(take(
             &source,

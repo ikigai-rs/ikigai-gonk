@@ -64,6 +64,7 @@ impl Hub {
                     every: Some(every),
                     store_path: "/nonexistent/live/store".into(),
                     scripts: None,
+                    rehearse: None,
                 }),
                 jobs: None,
                 next: Default::default(),
