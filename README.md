@@ -1038,24 +1038,43 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
   offers the Queue to (one who may read a repository and holds `urn:cap:annotate`). For anyone
   else the page has no trace of it. The row, "Decide {n} findings in the review Queue", is the
   badge's counts, under "Waiting for review", ranked as priority 0 while a finding of the finding
-  contract's most serious severity is pending, 1 for the next, 2 otherwise. Its counts carry no
-  date, so it comes after the dated rows of the same blocking and priority, and its line says so.
-  The part is `counting` ("still counting") while a repository the Queue has never counted under
-  your grant has not been read after half a second (the read goes on, and the row shows on the
-  next update); a repository whose findings cannot be read makes the part `partly read` or `not
-  read`, by count. In the JSON the Queue's part is `{part: "urn:iki:gonk:decision:part:source:queue",
-  source: "queue", outcome}` and its row has `kind: "queue"`, `findings`, `severities`
-  (`[{severity, count}]`, the contract's two most serious words) and `since: null`.
+  contract's most serious severity is pending, 1 for the next, 2 otherwise. Inside that, it
+  ranks by its oldest pending finding (when the finding was found, `created`), as a hand-back
+  ranks by when it was handed back; its facts say "oldest found Dec 20", and a finding with no
+  readable date is said ("2 findings carry no readable date") and takes no part in the order.
+  With no dated finding at all it comes after the dated rows of the same blocking and priority,
+  and its line says so. A repository the Queue has never counted under your grant is waited for
+  half a second; past that the row is drawn from the repositories that are ready, and the part
+  says how many are still being counted ("still counting the findings of 2 of its 5
+  repositories", `partly read`) or, when none is ready, "still counting" (`counting`). Those
+  reads go on, at most 8 at once, one per repository however many pages ask, and land for the
+  next update or "Check again". A repository whose read failed counts as not read ("the findings
+  of 1 of its 5 repositories could not be read") and is not read again for a minute; one the
+  platform watch refused is read the same way and its answer kept for a minute. Repositories are
+  counted, never named. In the JSON the Queue's part is `{part:
+  "urn:iki:gonk:decision:part:source:queue", source: "queue", outcome}` and its row has `kind:
+  "queue"`, `findings`, `severities` (`[{severity, count}]`, the contract's two most serious
+  words), `since` (the oldest finding's date, or `null`), `since_is` (`oldest-finding`, or
+  `undated` with no dated finding) and `undated_findings`.
+- **Opened from another site, it says it cannot tell** (ledger #5269). A link on another site
+  keeps only the read half of your session's authority, which drops what lets the page offer a
+  row, so the page says "This page was opened from another site, so it cannot tell what waits
+  for you. Check again to see it." with a "Check again" link, and never "Nothing waits". The JSON
+  says the same in `summary`, with `opened_from_another_site: true`.
 - **It updates itself without moving you** (ledger #5269). `/rev/decision`
   (`urn:iki:gonk:fragment:rev:decision`) is the page's change token: every readable ledger's
   `/l/{L}/rev` token, the ledgers where you may decide, and each repository's epoch and whether the
   Queue's count of it is current, all read from memory, so a poll asks the store nothing. When it
   moves, the page fetches `/decision/rows` (`urn:iki:gonk:fragment:decision`, the body without the
-  frame) and swaps it in, but only when you are at the top with focus outside the list. When you
-  have scrolled past the first row, the change is held and announced in the status region ("The
-  list changed. Check again to see it, or go back to the top."); focus does not move and the row
-  you are reading does not move. Back at the top, the held change shows. With scripts off the page
-  is as of its load, and "Check again" reloads it.
+  frame) and compares what the list says, without its times (the section's `data-digest`): a
+  write that changes no row and no part (a lease renewal, a comment on an unlisted item) swaps
+  nothing and says nothing. A real change is swapped in only when you are at the top with focus
+  outside the list. When you have scrolled past the first row, it is held and announced in the
+  status region ("The list changed. Check again to see it, or go back to the top."); focus does
+  not move and the row you are reading does not move. Back at the top, the held change shows. The
+  page carries the token taken before its reads (`data-rev-at`), so a change that lands before
+  the first poll is shown too. A named view (`/view/{name}`) of the page holds the same way. With
+  scripts off the page is as of its load, and "Check again" reloads it.
 
 ```text
 gonk.decision.label = needs-person

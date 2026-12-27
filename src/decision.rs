@@ -181,9 +181,11 @@ pub enum Since {
     /// A hand-back whose `ledger:awaitingAt` is missing: when it was filed, which no comment
     /// moves. It is never shown as the start of a wait.
     FiledHandbackUnrecorded,
-    /// The Queue's row: the badge's counts carry no date, so it ranks after every dated row of
-    /// its priority and blocking, and says so.
+    /// The Queue's row when none of its findings carries a readable date: it ranks after every
+    /// dated row of its priority and blocking, and says so.
     Undated,
+    /// The Queue's row: when its oldest pending finding was found (`created`).
+    OldestFinding,
 }
 
 impl Since {
@@ -193,15 +195,18 @@ impl Since {
             Since::Awaiting => "awaiting",
             Since::FiledHandbackUnrecorded => "filed-handback-unrecorded",
             Since::Undated => "undated",
+            Since::OldestFinding => "oldest-finding",
         }
     }
 
-    /// The past tense of the event the date records.
-    fn verb(self) -> &'static str {
+    /// The event the date records, said of `who` ("it", "the row above", "the next row").
+    fn event(self, who: &str) -> String {
         match self {
-            Since::Awaiting => "handed back",
-            Since::Filed | Since::FiledHandbackUnrecorded => "filed",
-            Since::Undated => "listed",
+            Since::Awaiting => format!("{who} was handed back"),
+            Since::Filed | Since::FiledHandbackUnrecorded => format!("{who} was filed"),
+            Since::Undated => format!("{who} was listed"),
+            Since::OldestFinding if who == "it" => "its oldest finding was found".to_string(),
+            Since::OldestFinding => format!("{who}'s oldest finding was found"),
         }
     }
 }
@@ -238,24 +243,29 @@ pub struct QueueRow {
     pub findings: usize,
     /// The contract's words, most serious first, each with its count.
     pub ranks: Vec<(String, usize)>,
+    /// Of the findings, how many carry no readable date, so take no part in its date.
+    pub undated: usize,
 }
 
-/// The Queue's input to [`compose`]: the badge's counts, or that they are not ready.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum QueueInput {
-    /// A root the reader may read has not been counted yet; the count is running.
-    Counting,
-    /// The counts.
-    Read {
-        /// Findings the Queue asks about (serious or unrated, not hidden by a verdict).
-        findings: usize,
-        /// The contract's two most serious severity words, each with its count.
-        ranks: Vec<(String, usize)>,
-        /// The roots the reader may read.
-        roots: usize,
-        /// Of them, how many could not be read.
-        refused: usize,
-    },
+/// The Queue's input to [`compose`]: the badge's counts from the roots that are ready, and how
+/// many are not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QueueInput {
+    /// Findings the Queue asks about (serious or unrated, not hidden by a verdict), in the
+    /// roots that were read.
+    pub findings: usize,
+    /// The contract's two most serious severity words, each with its count.
+    pub ranks: Vec<(String, usize)>,
+    /// When the oldest of those findings was found, of those that say so readably.
+    pub oldest: Option<DateTime<Utc>>,
+    /// Of the findings, how many carry no readable date.
+    pub undated: usize,
+    /// The roots the reader may read.
+    pub roots: usize,
+    /// Of them, how many could not be read.
+    pub refused: usize,
+    /// Of them, how many are still being counted: their first read is running.
+    pub counting: usize,
 }
 
 impl QueueRow {
@@ -415,6 +425,9 @@ pub struct Decision {
     pub signed_in: bool,
     pub parts: Vec<Part>,
     pub rows: Vec<Row>,
+    /// Whether the request came from a page that is not this server's own, which drops the
+    /// session's unproven scopes (`admit::FOREIGN_PAGE`): the page cannot tell what waits.
+    pub foreign: bool,
 }
 
 /// The sentence a part says while its counts are not ready.
@@ -622,6 +635,15 @@ fn rank(
     )
 }
 
+/// That `n` of the Queue's findings were left out of its date.
+fn undated_words(n: usize) -> String {
+    if n == 1 {
+        "1 of the Queue's findings carries no readable date, so it was not compared.".to_string()
+    } else {
+        format!("{n} of the Queue's findings carry no readable date, so they were not compared.")
+    }
+}
+
 fn open_items(n: usize) -> String {
     if n == 1 {
         "1 open item".to_string()
@@ -653,6 +675,10 @@ fn why(rows: &[Row], at: usize) -> String {
         } else if row.blocks.is_none() {
             "What it blocks is not known, because its ledger's open items could not be read, so \
              it comes after the rows that block open work."
+                .to_string()
+        } else if mine == 0 && row.queue.is_some() {
+            // The Queue has no ledger: its findings block no item.
+            "The review Queue's findings block no open item, so it comes after the rows that do."
                 .to_string()
         } else if mine == 0 {
             "Blocks no open item in its ledger, so it comes after the rows that do.".to_string()
@@ -696,19 +722,26 @@ fn why(rows: &[Row], at: usize) -> String {
             Some(p) => format!("Priority {p}, as the row above"),
             None => "No priority set, as the row above".to_string(),
         };
-        return if first {
+        let line = if first {
             // Only the next row was compared: one further down, with a lower priority, may be older.
             format!(
-                "First because it was {} before the next row was {}.",
-                row.since_is.verb(),
-                other.since_is.verb()
+                "First because {} before {}.",
+                row.since_is.event("it"),
+                other.since_is.event("the next row")
             )
         } else {
             format!(
-                "{same}; it was {} after the row above was {}.",
-                row.since_is.verb(),
-                other.since_is.verb()
+                "{same}; {} after {}.",
+                row.since_is.event("it"),
+                other.since_is.event("the row above")
             )
+        };
+        // A Queue finding with no readable date took no part in the comparison: said, not hidden.
+        return match (&row.queue, &other.queue) {
+            (Some(q), _) | (_, Some(q)) if q.undated > 0 => {
+                format!("{line} {}", undated_words(q.undated))
+            }
+            _ => line,
         };
     }
     "Nothing else sets it apart, so it is ordered by ledger name and number.".to_string()
@@ -727,32 +760,40 @@ fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
         read_any: true,
         gaps: Vec::new(),
     };
-    let QueueInput::Read {
+    let QueueInput {
         findings,
-        ranks,
         roots,
         refused,
-    } = input
-    else {
+        counting,
+        ..
+    } = *input;
+    if counting > 0 && counting == roots {
         part.counting = true;
         part.read_any = false;
         part.gaps.push(STILL_COUNTING.to_string());
         return (None, part);
-    };
-    if *refused > 0 {
-        part.read_any = refused < roots;
+    }
+    part.read_any = refused + counting < roots;
+    if counting > 0 {
+        // Counts, never names: which repositories is the Queue's to say.
+        part.gaps.push(format!(
+            "{STILL_COUNTING} the findings of {counting} of its {roots} repositories"
+        ));
+    }
+    if refused > 0 {
         part.gaps.push(if refused == roots {
             "its findings could not be read".to_string()
         } else {
             format!("the findings of {refused} of its {roots} repositories could not be read")
         });
     }
-    if *findings == 0 {
+    if findings == 0 {
         return (None, part);
     }
     let queue = QueueRow {
-        findings: *findings,
-        ranks: ranks.clone(),
+        findings,
+        ranks: input.ranks.clone(),
+        undated: input.undated,
     };
     let row = Row {
         group: Group::Review,
@@ -763,8 +804,12 @@ fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
         title: String::new(),
         priority: Some(queue.priority()),
         blocks: Some(0),
-        since: as_of,
-        since_is: Since::Undated,
+        since: input.oldest.unwrap_or(as_of),
+        since_is: if input.oldest.is_some() {
+            Since::OldestFinding
+        } else {
+            Since::Undated
+        },
         handed_back: false,
         why: String::new(),
         queue: Some(queue),
@@ -809,6 +854,7 @@ pub fn compose_with_queue(
         signed_in,
         parts,
         rows: ordered,
+        foreign: false,
     }
 }
 
@@ -933,13 +979,25 @@ pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
     } else {
         None
     };
-    compose_with_queue(
+    let mut decision = compose_with_queue(
         Utc::now(),
         label,
         inv.capability.principal().is_some(),
         inputs,
         queue,
-    )
+    );
+    decision.foreign = scopes_dropped(inv.capability);
+    decision
+}
+
+/// Whether this request's capability lost scopes the caller holds, rather than never holding
+/// them: a navigation from a page that is not this server's own keeps only
+/// `admit::FOREIGN_PAGE_KEEPS` and is marked `admit::FOREIGN_PAGE`, which drops the session's
+/// unproven close and write markers. Such a page cannot tell what waits for the reader.
+fn scopes_dropped(capability: &Capability) -> bool {
+    capability
+        .scopes()
+        .is_some_and(|scopes| scopes.iter().any(|s| s == crate::admit::FOREIGN_PAGE))
 }
 
 fn things(n: usize) -> String {
@@ -973,6 +1031,10 @@ pub const NOTHING_WAITS: &str = "Nothing waits for your decision.";
 /// The same, signed out (the design's section 10).
 pub const NOTHING_WAITS_SIGNED_OUT: &str = "Nothing waits for your decision among the ledgers \
      you may read signed out. Sign in to see yours.";
+/// Opened from another site's page, which keeps only part of the session's authority: never an
+/// all-clear (ledger #5269).
+pub const OPENED_FROM_ANOTHER_SITE: &str = "This page was opened from another site, so it \
+     cannot tell what waits for you. Check again to see it.";
 
 impl Decision {
     fn incomplete(&self) -> Vec<&Part> {
@@ -990,6 +1052,9 @@ impl Decision {
     /// The summary sentence: one of the design's four (section 6), the signed-out all-clear
     /// (section 10), or that there is no ledger to read.
     pub fn summary(&self) -> String {
+        if self.foreign {
+            return OPENED_FROM_ANOTHER_SITE.to_string();
+        }
         if self.parts.is_empty() {
             return if self.signed_in {
                 NO_LEDGER_SIGNED_IN
@@ -1064,6 +1129,20 @@ impl Decision {
         })
     }
 
+    /// A digest of what the list says, its times left out: the JSON face without `as_of` and
+    /// the `read` sentence (which says "as of"). The HTML's "3 hours ago" is drawn from the
+    /// same rows' dates, which are in it. Two pages with the same digest list the same thing.
+    pub fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut said = self.to_json();
+        if let Some(said) = said.as_object_mut() {
+            said.remove("as_of");
+            said.remove("read");
+        }
+        let hash = Sha256::digest(said.to_string().as_bytes());
+        hash.iter().take(12).map(|b| format!("{b:02x}")).collect()
+    }
+
     /// The JSON face.
     pub fn to_json(&self) -> Value {
         json!({
@@ -1071,6 +1150,7 @@ impl Decision {
             "as_of": self.as_of.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             "label": self.label,
             "summary": self.summary(),
+            "opened_from_another_site": self.foreign,
             "read": self.read_sentence(),
             "ledgers": self.ledger_parts(),
             "parts": self.parts.iter().map(|part| {
@@ -1100,8 +1180,10 @@ impl Decision {
                 "severities": queue.ranks.iter().map(|(word, n)| json!({"severity": word, "count": n})).collect::<Vec<_>>(),
                 "priority": row.priority,
                 "blocks": row.blocks,
-                "since": null,
+                "since": (row.since_is == Since::OldestFinding)
+                    .then(|| row.since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
                 "since_is": row.since_is.key(),
+                "undated_findings": queue.undated,
                 "why": row.why,
             }) } else { json!({
                 "key": row.key(),
@@ -1126,10 +1208,18 @@ impl Decision {
     /// The page's body, which the frame's slot takes.
     pub fn to_html(&self) -> String {
         let mut out = String::from("<h1 id=\"decision-title\">Waiting for your decision</h1>");
-        out.push_str(&format!(
-            "<p class=\"decision-summary\">{}</p>",
-            html_text(&self.summary())
-        ));
+        if self.foreign {
+            out.push_str(&format!(
+                "<p class=\"decision-summary\">This page was opened from another site, so it \
+                 cannot tell what waits for you. <a href=\"{PAGE_PATH}\">Check again</a> to see \
+                 it.</p>"
+            ));
+        } else {
+            out.push_str(&format!(
+                "<p class=\"decision-summary\">{}</p>",
+                html_text(&self.summary())
+            ));
+        }
         if !self.rows.is_empty() {
             out.push_str(
                 "<p class=\"note\">Most urgent first: what blocks other open work, then \
@@ -1161,8 +1251,10 @@ impl Decision {
                     out.push_str(&if part.counting {
                         format!(
                             "<li>The <a href=\"{QUEUE_HREF}\">review Queue</a> was not read in \
-                             full: {STILL_COUNTING} its findings. Its row shows here when the \
-                             count is ready.</li>"
+                             full: {STILL_COUNTING} its findings. When the count is ready, a row \
+                             shows here if any finding waits: <a href=\"{PAGE_PATH}\">Check \
+                             again</a>, or with scripts on this page brings it when you are at \
+                             the top.</li>"
                         )
                     } else {
                         format!(
@@ -1234,7 +1326,20 @@ impl Decision {
             split.push(format!("{} other", queue.findings - counted));
         }
         facts.push(split.join(", "));
-        facts.push("its findings carry no date here".to_string());
+        if row.since_is == Since::OldestFinding {
+            facts.push(format!(
+                "oldest found <time datetime=\"{}\">{}</time> ({})",
+                attr(&row.since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                html_text(&row.since.format("%b %-d").to_string()),
+                html_text(&ago(&self.as_of, &row.since))
+            ));
+        }
+        match (row.since_is, queue.undated) {
+            (Since::Undated, _) => facts.push("its findings carry no readable date".to_string()),
+            (_, 0) => {}
+            (_, 1) => facts.push("1 finding carries no readable date".to_string()),
+            (_, n) => facts.push(format!("{n} findings carry no readable date")),
+        }
         let findings = if queue.findings == 1 {
             "1 finding".to_string()
         } else {
@@ -1292,7 +1397,7 @@ impl Decision {
             Since::FiledHandbackUnrecorded => {
                 format!("handed back, date not recorded; {}", at("filed"))
             }
-            Since::Undated => "date not recorded".to_string(),
+            Since::Undated | Since::OldestFinding => "date not recorded".to_string(),
         });
         format!(
             "<li class=\"decision-row\"><a href=\"{}\">{verb} {}: {}</a>\
@@ -1361,6 +1466,8 @@ pub struct DecisionPage {
 impl Endpoint for DecisionPage {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
         let want = face(inv, if self.data { JSON } else { HTML })?;
+        // ★ Taken before the reads start, so whatever lands during them moves it (ledger #5269).
+        let rev = token(&self.web, inv).await;
         let decision = gather(&self.web, inv).await;
         if want == JSON {
             return Ok(json_repr(&decision.to_json()));
@@ -1384,7 +1491,7 @@ impl Endpoint for DecisionPage {
         );
         let shell = render::render(&doc, true).map_err(crate::web::render_err)?;
         Ok(html(
-            render::splice(shell, &[(SLOT.to_string(), decision.to_html())])
+            render::splice(shell, &[(SLOT.to_string(), section(&decision, &rev))])
                 .map_err(crate::web::render_err)?,
         ))
     }
@@ -1425,12 +1532,22 @@ impl Endpoint for DecisionPage {
     }
 }
 
-/// The section the page's body sits in, as `web/gonk.xsl` draws it around the slot: what
-/// [`ROWS_IRI`] answers, and what `web/gonk.js` replaces.
-pub fn section(body: &str) -> String {
+/// The section the page's body sits in, in the page and in [`ROWS_IRI`] alike: what
+/// `web/gonk.js` replaces.
+///
+/// - `data-rev-at`: the change token ([`token`]) taken BEFORE the reads started, the page's
+///   baseline: a change that lands between the reads and the page's first poll is still news.
+/// - `data-digest`: what the list says without its times ([`Decision::digest`]): a new token
+///   whose list says the same is swapped in and announced never.
+/// - `data-scroll-hold`: a change is held while the reader has scrolled past the first row.
+pub fn section(decision: &Decision, rev: &str) -> String {
     format!(
         "<section id=\"decision\" class=\"decision-page\" aria-labelledby=\"decision-title\" \
-         data-rev-src=\"{REV_PATH}\">{body}</section>"
+         data-rev-src=\"{REV_PATH}\" data-rev-at=\"{}\" data-digest=\"{}\" \
+         data-scroll-hold=\"\">{}</section>",
+        attr(rev),
+        decision.digest(),
+        decision.to_html()
     )
 }
 
@@ -1448,8 +1565,9 @@ impl Endpoint for DecisionRows {
                 inv.request.verb
             )));
         }
+        let rev = token(&self.web, inv).await;
         let decision = gather(&self.web, inv).await;
-        Ok(html(section(&decision.to_html())))
+        Ok(html(section(&decision, &rev)))
     }
 
     fn name(&self) -> &str {
@@ -2113,12 +2231,19 @@ mod tests {
     }
 
     fn queue(findings: usize, first: usize, second: usize) -> QueueInput {
-        QueueInput::Read {
+        QueueInput {
             findings,
             ranks: vec![("worst".to_string(), first), ("bad".to_string(), second)],
+            undated: findings,
             roots: 2,
-            refused: 0,
+            ..Default::default()
         }
+    }
+
+    fn found(mut queue: QueueInput, oldest: &str, undated: usize) -> QueueInput {
+        queue.oldest = Some(at(oldest));
+        queue.undated = undated;
+        queue
     }
 
     fn with_queue(inputs: Vec<Input>, queue: QueueInput) -> Decision {
@@ -2149,7 +2274,7 @@ mod tests {
         assert!(
             html.contains(
                 "Review Queue · ranked as priority 0: a finding rated worst is pending · 3 worst, \
-                 9 bad · its findings carry no date here"
+                 9 bad · its findings carry no readable date"
             ),
             "{html}"
         );
@@ -2193,13 +2318,20 @@ mod tests {
     /// claims no all-clear.
     #[test]
     fn a_queue_still_counting_says_so_and_gives_no_all_clear() {
-        let decision = with_queue(vec![input("a", true, vec![], vec![])], QueueInput::Counting);
+        let counting = QueueInput {
+            roots: 2,
+            counting: 2,
+            ..Default::default()
+        };
+        let decision = with_queue(vec![input("a", true, vec![], vec![])], counting);
         let html = decision.to_html();
         assert!(!html.contains("Nothing waits"), "{html}");
         assert!(
             html.contains(
                 "<li>The <a href=\"/queue\">review Queue</a> was not read in full: still \
-                 counting its findings. Its row shows here when the count is ready.</li>"
+                 counting its findings. When the count is ready, a row shows here if any \
+                 finding waits: <a href=\"/decision\">Check again</a>, or with scripts on this \
+                 page brings it when you are at the top.</li>"
             ),
             "{html}"
         );
@@ -2224,11 +2356,10 @@ mod tests {
     fn a_queue_with_an_unread_root_is_partly_read() {
         let decision = with_queue(
             vec![],
-            QueueInput::Read {
-                findings: 0,
-                ranks: vec![],
+            QueueInput {
                 roots: 3,
                 refused: 1,
+                ..Default::default()
             },
         );
         let html = decision.to_html();
@@ -2255,16 +2386,166 @@ mod tests {
 
     #[test]
     fn the_rows_fragment_is_the_section_the_page_draws() {
-        let section = section("<h1>x</h1>");
-        assert!(section.starts_with(
+        let decision = signed_in(vec![input("a", true, vec![], vec![])]);
+        let section = section(&decision, "a=1&b");
+        assert!(section.starts_with(&format!(
             "<section id=\"decision\" class=\"decision-page\" \
-             aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\">"
-        ));
+             aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\" \
+             data-rev-at=\"a=1&amp;b\" data-digest=\"{}\" data-scroll-hold=\"\"><h1",
+            decision.digest()
+        )));
+        // The page's frame draws no section of its own: the slot holds this one.
         let xsl = include_str!("../web/gonk.xsl");
-        assert!(xsl.contains(
-            "<section id=\"decision\" class=\"decision-page\" \
-             aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\">"
-        ));
+        assert!(!xsl.contains("<section id=\"decision\""));
+    }
+
+    /// ★ Point 2 of the rework: the digest leaves the times out, so a page drawn a minute later
+    /// with the same list has the same digest; a list that says something else has another.
+    #[test]
+    fn the_digest_leaves_the_times_out_and_follows_the_list() {
+        let rows = || {
+            vec![input(
+                "a",
+                true,
+                vec![],
+                vec![handback(item(1, "one", Some(1), "2026-12-20T00:00:00Z"))],
+            )]
+        };
+        let now = signed_in(rows());
+        let later = compose(at("2026-12-26T15:07:00Z"), DEFAULT_LABEL, true, rows());
+        assert_ne!(now.to_html(), later.to_html(), "the times differ");
+        assert_eq!(now.digest(), later.digest());
+        let other = signed_in(vec![input(
+            "a",
+            true,
+            vec![],
+            vec![handback(item(
+                1,
+                "one, retitled",
+                Some(1),
+                "2026-12-20T00:00:00Z",
+            ))],
+        )]);
+        assert_ne!(now.digest(), other.digest());
+    }
+
+    /// ★ Point 1 of the rework: with some roots still counting, the Queue's row is drawn from the
+    /// roots that are ready, and the part says how many are still counted and how many could
+    /// not be read, by count.
+    #[test]
+    fn a_queue_partly_counted_draws_its_row_from_the_roots_that_are_ready() {
+        let decision = with_queue(
+            vec![],
+            QueueInput {
+                findings: 2,
+                ranks: vec![("worst".to_string(), 1), ("bad".to_string(), 0)],
+                undated: 2,
+                roots: 4,
+                refused: 1,
+                counting: 2,
+                ..Default::default()
+            },
+        );
+        assert_eq!(decision.rows.len(), 1);
+        assert_eq!(decision.rows[0].priority, Some(0));
+        let data = decision.to_json();
+        assert_eq!(data["parts"][0]["outcome"], "partly read");
+        assert_eq!(
+            data["parts"][0]["gaps"],
+            json!([
+                "still counting the findings of 2 of its 4 repositories",
+                "the findings of 1 of its 4 repositories could not be read"
+            ])
+        );
+        let html = decision.to_html();
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(
+            html.contains("1 thing waits for you, from the parts"),
+            "{html}"
+        );
+    }
+
+    /// ★ Point 5 of the rework: the Queue's row ranks by its oldest pending finding, says so in
+    /// its facts, its "why" line and its JSON, and a finding with no readable date is said.
+    #[test]
+    fn the_queue_row_ranks_by_its_oldest_pending_finding() {
+        let excluded = vec![handback(item(1, "handed", Some(2), "2026-12-20T00:00:00Z"))];
+        let older = with_queue(
+            vec![input("a", true, vec![], excluded.clone())],
+            found(queue(3, 0, 0), "2026-12-01T00:00:00Z", 1),
+        );
+        assert!(older.rows[0].queue.is_some(), "older first");
+        assert_eq!(
+            older.rows[0].why,
+            "First because its oldest finding was found before the next row was filed. 1 of \
+             the Queue's findings carries no readable date, so it was not compared."
+        );
+        let data = older.to_json();
+        assert_eq!(data["rows"][0]["since"], "2026-12-01T00:00:00.000Z");
+        assert_eq!(data["rows"][0]["since_is"], "oldest-finding");
+        assert_eq!(data["rows"][0]["undated_findings"], 1);
+        let html = older.to_html();
+        assert!(
+            html.contains(
+                "oldest found <time datetime=\"2026-12-01T00:00:00Z\">Dec 1</time> (25 days \
+                 ago) · 1 finding carries no readable date"
+            ),
+            "{html}"
+        );
+        let newer = with_queue(
+            vec![input("a", true, vec![], excluded)],
+            found(queue(3, 0, 0), "2026-12-24T00:00:00Z", 0),
+        );
+        assert!(newer.rows[1].queue.is_some(), "newer second");
+        assert_eq!(
+            newer.rows[1].why,
+            "Priority 2, as the row above; its oldest finding was found after the row above \
+             was filed."
+        );
+    }
+
+    /// ★ Point 6 of the rework: after a row that blocks work, the Queue's line says what is true
+    /// of the Queue, which has no ledger.
+    #[test]
+    fn the_queue_rows_line_after_a_blocking_row_names_no_ledger() {
+        let excluded = vec![
+            handback(blocking(
+                item(1, "blocks", Some(3), "2026-12-20T00:00:00Z"),
+                &[9],
+            )),
+            excluded(item(9, "blocked", None, "2026-12-01T00:00:00Z"), "blocked"),
+        ];
+        let decision = with_queue(vec![input("a", true, vec![], excluded)], queue(1, 1, 0));
+        let row = decision.rows.last().unwrap();
+        assert!(row.queue.is_some());
+        assert_eq!(
+            row.why,
+            "The review Queue's findings block no open item, so it comes after the rows that do."
+        );
+    }
+
+    /// ★ Point 3 of the rework: opened from another site's page, the page says it cannot tell,
+    /// offers "Check again", and never gives the all-clear, in either face.
+    #[test]
+    fn opened_from_another_site_it_gives_no_all_clear() {
+        let mut decision = signed_in(vec![input("a", false, vec![], vec![])]);
+        decision.foreign = true;
+        let html = decision.to_html();
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert!(
+            html.contains(
+                "This page was opened from another site, so it cannot tell what waits for you. \
+                 <a href=\"/decision\">Check again</a> to see it."
+            ),
+            "{html}"
+        );
+        let data = decision.to_json();
+        assert_eq!(data["summary"], OPENED_FROM_ANOTHER_SITE);
+        assert_eq!(data["opened_from_another_site"], true);
+        assert!(scopes_dropped(&Capability::scoped(vec![
+            crate::admit::FOREIGN_PAGE.to_string()
+        ])));
+        assert!(!scopes_dropped(&Capability::scoped(Vec::<String>::new())));
     }
 
     /// A browser's navigation carries no proof of possession, so a session's close scope reaches

@@ -399,10 +399,14 @@
   const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
   // Ledger #5269: the decision page (`/decision`, part `#decision`, token `/rev/decision`: every
   // readable ledger's token, where the reader may decide, and the Queue's root epochs, all from
-  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (`scrollHold`): when
-  // the reader has scrolled past the first row, a change is held and announced, never swapped
-  // in, so a row inserted above never pushes the one being read. It shows on its own only at
-  // the top, with focus outside the list; otherwise "Check again" (a plain link) brings it.
+  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (`scrollHold`, the
+  // part's `data-scroll-hold`, so a named view of the page holds too): when the reader has
+  // scrolled past the first row, a change is held and announced, never swapped in, so a row
+  // inserted above never pushes the one being read. It shows on its own only at the top, with
+  // focus outside the list; otherwise "Check again" (a plain link) brings it. Such a part also
+  // carries `data-rev-at`, the token taken before its reads (the poll's baseline, so a change
+  // that lands before the first poll is news), and `data-digest`, what its list says without
+  // its times: a new token whose list says the same swaps nothing and says nothing.
   const DECISION_ROUTE = /^\/decision\/?$/;
   let pageRev = null;
   // What the part showed when it was last drawn, as markup: a redraw that would draw the same is
@@ -416,7 +420,7 @@
     if (DECISION_ROUTE.test(location.pathname)) {
       const elt = $("decision");
       if (!elt) return null;
-      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows", scrollHold: true };
+      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows", scrollHold: elt.hasAttribute("data-scroll-hold") };
     }
     const l = LAYER_ROUTE.exec(location.pathname);
     if (l) {
@@ -482,7 +486,7 @@
       const elt = document.querySelector("[data-rev-src][id]");
       const src = elt ? elt.getAttribute("data-rev-src") : "";
       if (!/^\/[a-z]/.test(src)) return null;
-      return { elt, id: elt.id, rev: src, url: location.pathname + location.search };
+      return { elt, id: elt.id, rev: src, url: location.pathname + location.search, scrollHold: elt.hasAttribute("data-scroll-hold") };
     }
     const v = VIEW_ROUTE.exec(location.pathname);
     if (v) {
@@ -520,10 +524,15 @@
     return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
   }
 
+  // The list a `data-digest` part says, without its times.
+  const digestOf = (elt) => (elt && elt.getAttribute ? elt.getAttribute("data-digest") : null);
+
   function pageRedraw() {
     const part = pagePart();
     if (!part) return;
-    if (pageBusy(part)) {
+    // A part that says what its list says (`data-digest`) is fetched first and compared: only a
+    // real change is held, announced or swapped in.
+    if (!digestOf(part.elt) && pageBusy(part)) {
       if (!pageHeld) {
         announce(
           scrolledPast(part)
@@ -560,10 +569,22 @@
           }
         }
         const now = pagePart();
+        // The same list with other times (or a write that touched nothing listed): nothing to
+        // show, hold or say.
+        if (next && now && digestOf(now.elt) && digestOf(next) === digestOf(now.elt)) {
+          pageHeld = false;
+          return;
+        }
         // Checked again: the person may have started something while the answer was on its way.
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
           if (now && next) {
-            if (!pageHeld && scrolledPast(now)) announce("The list changed. Check again to see it, or go back to the top.");
+            if (!pageHeld) {
+              announce(
+                scrolledPast(now)
+                  ? "The list changed. Check again to see it, or go back to the top."
+                  : "New changes to this page are waiting. They show when you finish what you are doing."
+              );
+            }
             pageHeld = true;
           }
           return;
@@ -684,10 +705,16 @@
         later(Number(mark.getAttribute("data-every")));
         const rev = mark.getAttribute("data-rev");
         if (pageRev === null) {
-          pageRev = rev;
+          // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
+          // a change between its reads and this first poll is not lost.
+          const at = part.elt.getAttribute("data-rev-at");
           if (part.inner) browseBaseline(part, gen);
           else pageSeen = part.elt.outerHTML;
-          return;
+          if (at === null) {
+            pageRev = rev;
+            return;
+          }
+          pageRev = at;
         }
         if (rev === pageRev) return;
         pageRev = rev;
@@ -707,7 +734,9 @@
   document.addEventListener("focusout", pageRetry);
   // Back at the top of the decision page, a held change shows (ledger #5269).
   window.addEventListener("scroll", () => {
-    if (pageHeld && DECISION_ROUTE.test(location.pathname)) pageRetry();
+    if (!pageHeld) return;
+    const part = pagePart();
+    if (part && part.scrollHold) pageRetry();
   }, { passive: true });
   document.addEventListener("change", pageRetry);
   document.addEventListener("input", pageRetry);

@@ -220,7 +220,7 @@ fn the_rows_are_the_page_body_without_the_frame() {
     assert!(
         rows.starts_with(
             "<section id=\"decision\" class=\"decision-page\" aria-labelledby=\"decision-title\" \
-             data-rev-src=\"/rev/decision\"><h1 id=\"decision-title\">"
+             data-rev-src=\"/rev/decision\" data-rev-at=\""
         ),
         "{rows}"
     );
@@ -233,5 +233,15 @@ fn the_rows_are_the_page_body_without_the_frame() {
         assert!(!rows.contains(frame), "{frame}: {rows}");
     }
     let page = server.get(&reader(), ikigai_gonk::decision::PAGE_IRI);
-    assert!(page.contains("data-rev-src='/rev/decision'"), "{page}");
+    assert!(
+        page.contains(
+            "<section id=\"decision\" class=\"decision-page\" aria-labelledby=\"decision-title\" \
+             data-rev-src=\"/rev/decision\" data-rev-at=\""
+        ),
+        "{page}"
+    );
+    assert!(
+        rows.contains("data-scroll-hold=\"\"><h1 id=\"decision-title\">"),
+        "{rows}"
+    );
 }

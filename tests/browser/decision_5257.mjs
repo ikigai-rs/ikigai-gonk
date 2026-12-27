@@ -12,6 +12,9 @@
 // 3. scrolled past the first row, a write is HELD: "The list changed." is said, the new row is
 //    not drawn, focus does not move and the row being read does not move. Back at the top, the
 //    held change shows.
+// 4. a write that changes nothing the page lists (a comment on an unlisted item) swaps nothing
+//    and says nothing, at the top and scrolled (ledger #5269's rework, point 2);
+// 5. a change made after the page was drawn and before its first poll is shown (point 4).
 //
 // Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
@@ -103,6 +106,10 @@ try {
     const title = n === 7 ? "x".repeat(100) : n === 1 ? "Arrived while scrolled" : n === 2 ? "Arrived at the top" : `Decide thing number ${n}`;
     await act({ _ledger: "default", _action: "append", content: title });
   }
+  // Items 23 and 24, never labeled at first: 23 is commented on (a write the page does not list),
+  // 24 is labeled before the page's first poll.
+  await act({ _ledger: "default", _action: "append", content: "Never listed" });
+  await act({ _ledger: "default", _action: "append", content: "Labeled before the first poll" });
   for (let n = 3; n <= 22; n++) {
     await act({ _ledger: "default", _action: "label", item: String(n), content: "needs-person" });
   }
@@ -195,6 +202,50 @@ try {
     await until(async () => (await page.locator("#decision").innerText()).includes("Arrived while scrolled"), 10_000),
     "back at the top, the held change shows",
   );
+
+  // 4. A write that changes nothing listed: no swap, no sentence, at the top and scrolled.
+  for (const scrolled of [false, true]) {
+    const where = scrolled ? "scrolled" : "at the top";
+    await page.goto(`${base}/decision`);
+    await page.locator("#decision .decision-row").first().waitFor();
+    await page.evaluate((scrolled) => {
+      document.getElementById("decision").dataset.mark = "drawn";
+      document.getElementById("status").textContent = "";
+      if (scrolled) document.querySelectorAll("#decision .decision-row")[8].scrollIntoView({ block: "start" });
+    }, scrolled);
+    const asked = tokenAsks.length;
+    await act({ _ledger: "default", _action: "comment", item: "23", content: `A remark, ${where}.` });
+    // Two polls after the write.
+    await until(async () => tokenAsks.length >= asked + 2);
+    await sleep(1_500);
+    const kept = await page.evaluate(() => [document.getElementById("decision")?.dataset.mark, document.getElementById("status").textContent]);
+    check(tokenAsks.length >= asked + 2, `${where}: the token was asked twice after the write`);
+    check(kept[0] === "drawn", `${where}: a write that changes nothing listed swaps nothing`);
+    check(!/updated|changed|waiting/.test(kept[1]), `${where}: and says nothing (${JSON.stringify(kept[1])})`);
+  }
+
+  // 5. A change between the page's draw and its first poll is shown: the first token ask is held
+  // until the write has landed.
+  let firstAsk = true;
+  let released;
+  const landed = new Promise((done) => (released = done));
+  await page.route("**/rev/decision", async (route) => {
+    if (firstAsk) {
+      firstAsk = false;
+      await landed;
+    }
+    await route.continue();
+  });
+  await page.goto(`${base}/decision`);
+  await page.locator("#decision .decision-row").first().waitFor();
+  await act({ _ledger: "default", _action: "label", item: "24", content: "needs-person" });
+  released();
+  check(
+    await until(async () => (await page.locator("#decision").innerText()).includes("Labeled before the first poll")),
+    "a change made before the first poll is shown",
+  );
+  await page.unroute("**/rev/decision");
+
   check(errors.length === 0, `no page errors: ${errors.join(" | ")}`);
   await context.close();
 } catch (error) {

@@ -699,6 +699,24 @@ pub struct Reads {
     /// The slots a background recount is reading now ([`read_answers_or_last`]), so a poll
     /// that arrives during one starts no second.
     refreshing: Mutex<HashSet<Slot>>,
+    /// The decision page's own background reads ([`decision_input`], ledger #5269).
+    decision: Mutex<DecisionReads>,
+    /// What bounds those reads to [`PARALLEL_READS`] at once, however many loads ask.
+    decision_permits: std::sync::OnceLock<Arc<tokio::sync::Semaphore>>,
+}
+
+/// The decision page's reads of roots the memo cannot answer: a root never read under a grant,
+/// a root the platform watch refused (no epoch), and a root whose last read failed.
+#[derive(Default)]
+struct DecisionReads {
+    /// Each slot being read now, and where its answer lands: one read per slot at a time,
+    /// whichever load started it.
+    running: HashMap<Slot, tokio::sync::watch::Receiver<Option<Answer>>>,
+    /// What a read the memo does not keep ended with (a failure, or any answer for a root with
+    /// no epoch), when, and a number that moves each time one ends.
+    ended: HashMap<Slot, (std::time::Instant, Answer, u64)>,
+    /// Moves every time a read ends.
+    generation: u64,
 }
 
 impl std::fmt::Debug for Reads {
@@ -1207,60 +1225,239 @@ async fn pending_counts(web: &Web, inv: &Invocation<'_>) -> Counts {
 
 // ------------------------------------------------ the decision page's Queue part (ledger #5269)
 
-/// How long the decision page waits for a root the Queue has never counted under this grant.
+/// How long the decision page waits for a root the memo cannot answer yet.
 pub(crate) const DECISION_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// How long the decision page answers a root from how its last read ended, when the memo does
+/// not keep that answer (a failure, or a root with no epoch), before it reads the root again.
+pub(crate) const DECISION_SETTLED_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What one root gives the decision page.
+enum RootState {
+    /// An answer: the rows, or why they could not be read.
+    Answered(Answer),
+    /// Its first read is still running.
+    Counting,
+}
+
+/// Start the decision page's background read of `slot`, unless one is running; either way, the
+/// receiver its answer lands in.
+///
+/// ★ **The read belongs to no load.** It runs on a task of its own, holding one of
+/// [`PARALLEL_READS`] permits shared by every load, so a load that stops waiting stops nothing:
+/// every root asked for is read, at most [`PARALLEL_READS`] at once, and once however many
+/// loads ask.
+fn decision_read(
+    web: &Web,
+    capability: &Capability,
+    epochs: &Arc<crate::watch::Epochs>,
+    runtime: &tokio::runtime::Handle,
+    slot: &Slot,
+    arg: (&str, &str),
+) -> tokio::sync::watch::Receiver<Option<Answer>> {
+    let mut reads = epochs
+        .reads
+        .decision
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(running) = reads.running.get(slot) {
+        return running.clone();
+    }
+    let (send, receive) = tokio::sync::watch::channel(None);
+    reads.running.insert(slot.clone(), receive.clone());
+    drop(reads);
+    let permits = Arc::clone(
+        epochs
+            .reads
+            .decision_permits
+            .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(PARALLEL_READS))),
+    );
+    let (hub, capability, held, slot, request) = (
+        Arc::clone(&web.hub),
+        capability.clone(),
+        Arc::clone(epochs),
+        slot.clone(),
+        findings_request(&slot.0, arg),
+    );
+    runtime.spawn(async move {
+        // Released however the read ends, a panic included: the slot is never left running.
+        struct Running(Arc<crate::watch::Epochs>, Slot);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let mut reads = self
+                    .0
+                    .reads
+                    .decision
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                reads.running.remove(&self.1);
+            }
+        }
+        let _running = Running(Arc::clone(&held), slot.clone());
+        let _permit = permits.acquire_owned().await;
+        let answer = read_through(
+            hub,
+            capability,
+            Some(Arc::clone(&held)),
+            slot.clone(),
+            request,
+        )
+        .await;
+        {
+            let mut reads = held
+                .reads
+                .decision
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            reads.generation += 1;
+            let generation = reads.generation;
+            // A good answer for a root with an epoch is in the memo now; anything else is
+            // remembered here, for [`DECISION_SETTLED_FOR`].
+            if answer.is_err() || held.stamp(&slot.0).is_none() {
+                reads.ended.insert(
+                    slot.clone(),
+                    (std::time::Instant::now(), answer.clone(), generation),
+                );
+            } else {
+                reads.ended.remove(&slot);
+            }
+        }
+        let _ = send.send(Some(answer));
+    });
+    receive
+}
+
 /// The Queue as the decision page reads it (ledger [#5269](http://localhost:1062/l/default/item/5269)):
-/// the badge's own counts, from the same memo ([`Reads`]), and never waited for.
+/// the badge's counts, from the same memo ([`Reads`]), never waited for past [`DECISION_WAIT`],
+/// and always reaching an answer.
 ///
-/// ★ **A cold root is waited for [`DECISION_WAIT`] at most.** Where the memo holds no answer for
-/// a root this capability may read (after a restart, or a root never read under this grant), its
-/// read runs on a task of its own; past the wait the part says it is still counting, and the
-/// page is not held for ~0.85 s a root. A read that fails inside the wait is counted as a root
-/// not read, so a root that cannot be read never reads as "still counting" for ever. A root that moved since its last answer is answered from that
-/// answer while a recount runs, as the badge does ([`read_answers_or_last`]).
+/// Each root this capability may read is one of:
 ///
-/// With no [`crate::watch::Epochs`] (an unwatched server) or no runtime to count on, nothing
-/// says a held answer is current and nothing would run a background count, so every root is
-/// read now, as [`read_answers`] does.
+/// - **current or moved**: the memo holds an answer. A moved root is answered from its last
+///   answer while a read runs in the background, as the badge does ([`read_answers_or_last`]).
+/// - **remembered**: its last read failed, or it has no epoch (the platform watch refused it),
+///   so the memo keeps nothing. How that read ended is answered for [`DECISION_SETTLED_FOR`];
+///   a failure counts as a root not read. Past that time a new read starts and the old ending
+///   answers until it lands.
+/// - **cold**: never read under this grant. Its read starts ([`decision_read`]) and the load
+///   waits for it until the deadline.
+///
+/// ★ Past the deadline the page answers from the roots that are ready and counts the rest as
+/// still being counted. Their reads go on (each on a task of its own, [`PARALLEL_READS`] at
+/// once), so a root that keeps taking longer than the wait, or keeps failing, reaches an answer
+/// on a later load: its count, or "could not be read". No load starts a second read of a root
+/// while one is running.
+///
+/// With no [`crate::watch::Epochs`] at all (an unwatched server) or no runtime to read on,
+/// nothing would keep or run a background read, so every root is read now and waited for, as
+/// [`read_answers`] does.
 ///
 /// The severity words are the finding contract's own, in its order ([`one_of`]); none is
 /// written here. `ranks` holds the first two words (the most serious) with the number of the
 /// rows the page asks about that carry each.
 pub(crate) async fn decision_input(web: &Web, inv: &Invocation<'_>) -> crate::decision::QueueInput {
-    use crate::decision::QueueInput;
     let roots = crate::k::readable_roots(web, inv.capability);
     let arg = ("state", "pending");
-    let answers = match (web.epochs.clone(), tokio::runtime::Handle::try_current()) {
-        (Some(epochs), Ok(_)) => {
-            let key = scopes_key(inv);
-            let narrowed = format!("{}={}", arg.0, arg.1);
-            let cold = roots.iter().any(|root| {
-                let slot = (root.clone(), key.clone(), narrowed.clone());
-                epochs.reads.last(&slot).is_none()
-            });
-            let read = read_answers_or_last(web, inv, &roots, arg);
-            if cold {
-                // The cold roots' reads are spawned, one task each ([`read_slots`]): past the
-                // wait, the page answers without them and they go on filling the memo.
-                let deadline = std::time::Instant::now() + DECISION_WAIT;
-                match crate::agents::within(deadline, read).await {
-                    Some((answers, _)) => answers,
-                    None => return QueueInput::Counting,
-                }
-            } else {
-                read.await.0
+    let states: Vec<RootState> = match (web.epochs.clone(), tokio::runtime::Handle::try_current()) {
+        (Some(epochs), Ok(runtime)) => {
+            decision_states(web, inv, &epochs, &runtime, &roots, arg).await
+        }
+        _ => read_answers(web, inv, &roots, arg)
+            .await
+            .into_iter()
+            .map(|(_, answer)| RootState::Answered(answer))
+            .collect(),
+    };
+    decision_counts(web, &states)
+}
+
+/// Each root's [`RootState`], waiting for cold ones until [`DECISION_WAIT`] has passed.
+async fn decision_states(
+    web: &Web,
+    inv: &Invocation<'_>,
+    epochs: &Arc<crate::watch::Epochs>,
+    runtime: &tokio::runtime::Handle,
+    roots: &[String],
+    arg: (&str, &str),
+) -> Vec<RootState> {
+    let key = scopes_key(inv);
+    let narrowed = format!("{}={}", arg.0, arg.1);
+    let deadline = std::time::Instant::now() + DECISION_WAIT;
+    let mut out: Vec<Option<Answer>> = Vec::with_capacity(roots.len());
+    // A root with no answer in hand yet: the receiver its read lands in, and how its last
+    // read ended, if anything says.
+    let mut waits = Vec::new();
+    for (at, root) in roots.iter().enumerate() {
+        let slot = (root.clone(), key.clone(), narrowed.clone());
+        let stamp = epochs.stamp(root);
+        if let Some(stamp) = stamp {
+            if let Some(answer) = epochs.reads.hit(&slot, stamp) {
+                out.push(Some(Ok(answer)));
+                continue;
+            }
+            if let Some((answer, _)) = epochs.reads.last(&slot) {
+                decision_read(web, inv.capability, epochs, runtime, &slot, arg);
+                out.push(Some(Ok(answer)));
+                continue;
             }
         }
-        _ => read_answers(web, inv, &roots, arg).await,
-    };
+        let ended = epochs
+            .reads
+            .decision
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .ended
+            .get(&slot)
+            .cloned();
+        match ended {
+            Some((at_end, answer, _)) if at_end.elapsed() < DECISION_SETTLED_FOR => {
+                out.push(Some(answer));
+            }
+            ended => {
+                let receive = decision_read(web, inv.capability, epochs, runtime, &slot, arg);
+                waits.push((at, receive, ended.map(|(_, answer, _)| answer)));
+                out.push(None);
+            }
+        }
+    }
+    for (at, mut receive, ended) in waits {
+        let landed = crate::agents::within(deadline, receive.wait_for(Option::is_some))
+            .await
+            .and_then(|landed| landed.ok().and_then(|answer| answer.clone()));
+        out[at] = landed.or(ended);
+    }
+    out.into_iter()
+        .map(|answer| answer.map_or(RootState::Counting, RootState::Answered))
+        .collect()
+}
+
+/// When a finding row was found (`created`), if it says so readably.
+fn found_at(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let text = row.get("created").and_then(Value::as_str)?;
+    chrono::DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|at| at.with_timezone(&chrono::Utc))
+}
+
+/// The Queue's counts from each root's state.
+fn decision_counts(web: &Web, states: &[RootState]) -> crate::decision::QueueInput {
     let words =
         one_of(&web.hub, &finding_iri(PROBE_ID), Verb::Sink, "severity").unwrap_or_default();
-    let mut ranks: Vec<(String, usize)> = words.into_iter().take(2).map(|w| (w, 0)).collect();
-    let (mut serious, mut refused) = (0, 0);
-    for (_, answer) in &answers {
+    let mut input = crate::decision::QueueInput {
+        ranks: words.into_iter().take(2).map(|w| (w, 0)).collect(),
+        roots: states.len(),
+        ..Default::default()
+    };
+    for state in states {
+        let answer = match state {
+            RootState::Counting => {
+                input.counting += 1;
+                continue;
+            }
+            RootState::Answered(answer) => answer,
+        };
         let Some(rows) = answer.as_deref().ok().and_then(Value::as_array) else {
-            refused += 1;
+            input.refused += 1;
             continue;
         };
         for row in rows {
@@ -1268,8 +1465,13 @@ pub(crate) async fn decision_input(web: &Web, inv: &Invocation<'_>) -> crate::de
             {
                 continue;
             }
-            serious += 1;
-            if let Some((_, n)) = ranks
+            input.findings += 1;
+            match found_at(row) {
+                Some(at) => input.oldest = Some(input.oldest.map_or(at, |o| o.min(at))),
+                None => input.undated += 1,
+            }
+            if let Some((_, n)) = input
+                .ranks
                 .iter_mut()
                 .find(|(w, _)| Some(w.as_str()) == rated(row))
             {
@@ -1277,19 +1479,15 @@ pub(crate) async fn decision_input(web: &Web, inv: &Invocation<'_>) -> crate::de
             }
         }
     }
-    QueueInput::Read {
-        findings: serious,
-        ranks,
-        roots: roots.len(),
-        refused,
-    }
+    input
 }
 
 /// The Queue's half of the decision page's change token (`/rev/decision`): per root this
-/// caller may read, its epoch and whether the memo holds an answer read at that epoch. Memory
+/// caller may read, its epoch and whether the memo holds an answer read at that epoch, and
+/// whether the decision page's own read of it is running or how its last one ended. Memory
 /// only: it asks the store nothing. A root's epoch moves on every event that can change its
-/// findings, and a background count landing moves the second half, so "still counting" turns
-/// into the row on the next poll. Empty for a caller the Queue is not offered to.
+/// findings, and a read landing moves the rest, so "still counting" turns into the row (or
+/// "could not be read") on the next poll. Empty for a caller the Queue is not offered to.
 pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
     if !offers_queue(web, inv.capability) {
         return String::new();
@@ -1298,6 +1496,11 @@ pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
         return "queue=unwatched".to_string();
     };
     let key = scopes_key(inv);
+    let reads = epochs
+        .reads
+        .decision
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut out = String::from("queue=");
     for root in crate::k::readable_roots(web, inv.capability) {
         let slot = (root.clone(), key.clone(), "state=pending".to_string());
@@ -1310,10 +1513,17 @@ pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
                 } else {
                     "-"
                 };
-                out.push_str(&format!("{root}:{stamp}{held},"));
+                out.push_str(&format!("{root}:{stamp}{held}"));
             }
-            None => out.push_str(&format!("{root}:?,")),
+            None => out.push_str(&format!("{root}:?")),
         }
+        if reads.running.contains_key(&slot) {
+            out.push_str("r");
+        }
+        if let Some((_, _, generation)) = reads.ended.get(&slot) {
+            out.push_str(&format!("e{generation}"));
+        }
+        out.push(',');
     }
     out
 }

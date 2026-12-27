@@ -577,11 +577,13 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
     let (inputs, queue) = if rows {
         (
             vec![default],
-            QueueInput::Read {
+            QueueInput {
                 findings: 12,
                 ranks: vec![("first".to_string(), 0), ("second".to_string(), 9)],
+                oldest: Some(at("2026-12-20T08:00:00Z")),
+                undated: 1,
                 roots: 1,
-                refused: 0,
+                ..Default::default()
             },
         )
     } else {
@@ -591,7 +593,12 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
             labeled: Err(Failure::Unavailable),
             handbacks: Err(Failure::Unavailable),
         };
-        (vec![default, crew], QueueInput::Counting)
+        let counting = QueueInput {
+            roots: 1,
+            counting: 1,
+            ..Default::default()
+        };
+        (vec![default, crew], counting)
     };
     let decision = compose_with_queue(
         at("2026-12-26T14:02:00Z"),
@@ -606,12 +613,18 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
         .or_else(|| page.find("id=\"decision\""))
         .expect("the decision section");
     let start = page[..id].rfind("<section").expect("its tag");
-    let open = start + page[start..].find('>').expect("its tag ends") + 1;
     let main = page.find("</main>").expect("the main region");
     let close = page[..main]
         .rfind("</section>")
-        .expect("the section closes");
-    format!("{}{}{}", &page[..open], decision.to_html(), &page[close..]).into_bytes()
+        .expect("the section closes")
+        + "</section>".len();
+    format!(
+        "{}{}{}",
+        &page[..start],
+        ikigai_gonk::decision::section(&decision, "fixture"),
+        &page[close..]
+    )
+    .into_bytes()
 }
 
 fn appended_iri(bytes: &[u8], ledger: &str) -> String {
