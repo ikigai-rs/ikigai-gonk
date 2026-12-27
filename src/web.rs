@@ -830,6 +830,11 @@ pub(crate) fn nav_on_dashboard(web: &Web, capability: &Capability, ledgers: &[Le
     nav_with(web, capability, ledgers, Here::Dashboard, None)
 }
 
+/// [`nav`] on the decision page, whose header link carries `aria-current`.
+pub(crate) fn nav_on_decision(web: &Web, capability: &Capability, ledgers: &[Ledger]) -> String {
+    nav_with(web, capability, ledgers, Here::Decision, None)
+}
+
 /// Where in the ledgers a page is, for the header's menu: one ledger's page (its link carries
 /// `aria-current`), the `/l` index (its "All ledgers" link does), or anywhere else.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -842,6 +847,8 @@ enum Here<'a> {
     Views,
     /// The Dashboard: over the ledgers, and its header link is the current page's.
     Dashboard,
+    /// The decision page: over the ledgers, and its header link is the current page's.
+    Decision,
     /// The Feeds page: its header link is the current page's.
     Feeds,
     /// An inquiry view: its header link is the current page's.
@@ -878,6 +885,23 @@ fn nav_with(
             attributes.push(("current", "true"));
         }
         out.push_str(&element("dashboard-link", &attributes, ""));
+    }
+    let offers_queue = crate::queue::offers_queue(web, capability);
+    // ★ What waits for the caller's decision (ledger #5283), on the Queue's rule: offered only to
+    // a caller who may decide something, in a ledger or in the Queue, since a link to a page of
+    // things you cannot decide is worse than no link (ledger #444). Always on the page itself,
+    // which a navigation from another site reaches without the session's scopes. No count: it
+    // would be one more poll on every page.
+    let may_decide = offers_queue
+        || ledgers
+            .iter()
+            .any(|ledger| crate::decision::may_decide(capability, ledger));
+    if may_decide || here == Here::Decision {
+        let mut attributes = vec![("href", crate::decision::PAGE_PATH)];
+        if here == Here::Decision {
+            attributes.push(("current", "true"));
+        }
+        out.push_str(&element("decision-link", &attributes, ""));
     }
     out += &ledgers
         .iter()
@@ -921,7 +945,6 @@ fn nav_with(
     // ([#466](http://localhost:1060/l/default/item/466)). The badge is on the nav rather
     // than the Queue page because the page is where you go once you already suspect
     // something.
-    let offers_queue = crate::queue::offers_queue(web, capability);
     if offers_queue {
         out.push_str(&element(
             "queue",

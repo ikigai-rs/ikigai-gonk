@@ -754,6 +754,35 @@ fn a_cross_site_navigation_gives_no_all_clear() {
     );
 }
 
+/// Ledger #5283: the plural a person types answers `308` to the page, keeping the query, and is
+/// no route of its own: a write to it is not redirected.
+#[test]
+fn the_plural_redirects_to_the_page() {
+    let gonk = gonk();
+    let head = |method: &str, path: &str| {
+        let mut stream = TcpStream::connect(gonk.addr).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            gonk.addr.port()
+        )
+        .unwrap();
+        let mut raw = Vec::new();
+        let _ = stream.read_to_end(&mut raw);
+        String::from_utf8_lossy(&raw).to_ascii_lowercase()
+    };
+    let plain = head("GET", "/decisions");
+    assert!(plain.starts_with("http/1.1 308 "), "{plain}");
+    assert!(plain.contains("\r\nlocation: /decision\r\n"), "{plain}");
+    let query = head("GET", "/decisions?as=application/json");
+    assert!(
+        query.contains("\r\nlocation: /decision?as=application/json\r\n"),
+        "{query}"
+    );
+    let write = head("POST", "/decisions");
+    assert!(!write.contains("\r\nlocation:"), "{write}");
+}
+
 impl Gonk {
     /// One open item labeled `needs-person` on `default`.
     fn runtime_act(&self) {

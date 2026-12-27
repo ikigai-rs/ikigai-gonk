@@ -63,10 +63,15 @@ use ikigai_ledger::Ledger;
 use serde_json::{json, Value};
 
 use crate::render::{self, envelope};
-use crate::web::{arg, fetch, html, menu_order, nav, readable_ledgers, request, with, Web, HTML};
+use crate::web::{
+    arg, fetch, html, menu_order, nav_on_decision, readable_ledgers, request, with, Web, HTML,
+};
 
 /// The page's path.
 pub const PAGE_PATH: &str = "/decision";
+
+/// The plural a person types (ledger #5283). It redirects to [`PAGE_PATH`] and names nothing.
+pub const PLURAL_PATH: &str = "/decisions";
 /// The page.
 pub const PAGE_IRI: &str = "urn:iki:gonk:page:decision";
 /// The same rows and parts as data.
@@ -1485,7 +1490,7 @@ impl Endpoint for DecisionPage {
             return Ok(json_repr(&decision.to_json()));
         }
         let ledgers = readable_ledgers(&self.web, inv.capability);
-        let mut children = nav(&self.web, inv.capability, &ledgers, None);
+        let mut children = nav_on_decision(&self.web, inv.capability, &ledgers);
         children.push_str(&render::slot(SLOT));
         let doc = envelope(
             "page",

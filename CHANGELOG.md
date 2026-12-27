@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The header links the decision page (ledger #5283).** "Decisions" stands beside Dashboard for a
+  reader who may decide something: close or write on a ledger they may read, or the review Queue.
+  A reader who can decide nothing is offered no link. It has no count, so it adds no poll.
+  `/decisions` now redirects to `/decision` (`308`, query kept); it answered 404.
+  - **Upgrade:** nothing persisted changes.
+
 - **The decision page shows the review Queue and updates itself (ledger #5269).** If you may
   decide findings, `/decision` has one row for the review Queue under "Waiting for review":
   "Decide {n} findings in the review Queue", ranked as priority 0 while a finding of the most

@@ -43,8 +43,8 @@ use ikigai_core::{
 use ikigai_log::WaitTally;
 use ikigai_vocab::TurtleRenderer;
 use ikigai_web::{
-    AdmitFn, CapFn, EdgeConfig, EndpointHeader, HttpRequest, PrincipalFn, Refusal, Route,
-    RouteTable, SecurityHeaders,
+    AdmitFn, CapFn, EdgeConfig, EndpointHeader, HttpRequest, PrincipalFn, ReadRedirect, Refusal,
+    Route, RouteTable, SecurityHeaders,
 };
 
 use crate::access::AccessLog;
@@ -1735,6 +1735,12 @@ pub fn edge_config_with(door: HttpDoor, access: Option<AccessLog>) -> EdgeConfig
         // HttpOnly session cookie itself. A `Set-Cookie` rides only a write's answer or an
         // uncacheable read's (ikigai-web), and only gonk's own passkey resource sets one.
         endpoint_headers: EndpointHeader::ALL.to_vec(),
+        // The plural a person types for the decision page (ledger #5283): `308`, query kept.
+        read_redirects: vec![ReadRedirect::exact(
+            crate::decision::PLURAL_PATH,
+            crate::decision::PAGE_PATH,
+        )
+        .expect("both are absolute paths without a query")],
         ..EdgeConfig::default()
     }
 }
