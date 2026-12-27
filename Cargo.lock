@@ -2858,12 +2858,13 @@ dependencies = [
 
 [[package]]
 name = "ikigai-nl"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbcc3b662f334571e09cb69c83567e8fa635e8916ccd62284630d3c908c005c0"
+checksum = "664bfcf25b7e5e203e9739116673489ddaddd09baaa938bbbdee6c316c77ecd1"
 dependencies = [
  "async-trait",
  "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "ikigai-core",
  "ikigai-script",
  "ikigai-vocab",
@@ -2952,9 +2953,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-script"
-version = "0.7.1"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0debb4ebd75a3f83664e3d0360a30f64a557bd9ebd58c7228ca32cbd61a10974"
+checksum = "413fb1cae5462c915f327f46c2f31bfc8d8f4b474bc179a09688a185da788b4f"
 dependencies = [
  "async-trait",
  "ikigai-core",
