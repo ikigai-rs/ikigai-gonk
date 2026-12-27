@@ -32,9 +32,10 @@ use ikigai_core::{ArgRef, Capability, Error, Iri, Kernel, Representation, Reques
 use ikigai_fn::html::url_segment as encode;
 use ikigai_gonk::identity::{self, Passkeys};
 use ikigai_gonk::inquiry::{Inquiry, Token};
+use ikigai_gonk::layers_view::{LayersView, CAP_READ};
 use ikigai_gonk::{compose, doors, quic, web};
 use ikigai_store::DurableStore;
-use inquiry_host::{Host, HOLD, INQUIRY, INTENT, OWNER, SPAM};
+use inquiry_host::{Host, EXAMPLE, HOLD, INQUIRY, INTENT, OWNER, SPAM};
 
 /// The day the spam arrived, which the spam view is asked for.
 const DAY: &str = "2026-11-14";
@@ -92,6 +93,14 @@ impl Gonk {
     }
 
     fn start(inquiry: Option<Arc<Inquiry>>, anonymous: Vec<String>) -> Gonk {
+        Self::with_layers(inquiry, anonymous, None)
+    }
+
+    fn with_layers(
+        inquiry: Option<Arc<Inquiry>>,
+        anonymous: Vec<String>,
+        layers: Option<Arc<LayersView>>,
+    ) -> Gonk {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -120,7 +129,7 @@ impl Gonk {
             revs: Default::default(),
             decision: Default::default(),
         });
-        let pages = web::door_space(Arc::clone(&face), None, inquiry);
+        let pages = web::door_space(Arc::clone(&face), layers, inquiry);
         let (http, page_space) =
             doors::http_kernel_serving_with_space(Arc::clone(&hub), pages, vec![], None);
         let http = Arc::new(http);
@@ -1075,4 +1084,152 @@ fn without_take_on_holding_the_held_list_shows_and_the_buttons_are_refused() {
         assert_eq!(host.ids(HOLD), ["h1"], "{path}");
     }
     assert!(host.pending(INTENT).is_empty(), "no training intent");
+}
+
+// Ledger #5295. The auditor can read all five layers, including examples and intents.
+fn layers_gonk(host: &Host, inquiry: Option<Arc<Inquiry>>) -> Gonk {
+    let view = LayersView::new(
+        host.door("auditor"),
+        "layers.example".into(),
+        None,
+        Default::default(),
+    );
+    view.refresh().unwrap();
+    Gonk::with_layers(inquiry, anonymous(), Some(view))
+}
+
+fn layer_html(gonk: &Gonk, path: &str, session: Option<&str>) -> String {
+    let page = gonk.page(path, session);
+    assert_eq!(page.status, 200, "{path}: {page:?}");
+    for private in [
+        "Ada Example",
+        "ada@example.org",
+        SPAM_TEXT,
+        "Could you speak at our meetup?",
+        "Is this a real question?",
+    ] {
+        assert!(!page.body.contains(private), "{path} exposed {private}");
+    }
+    page.body
+}
+
+const PENDING_LINK: &str = "<a href='/inquiry/view/name/pending'>Pending inquiries</a>";
+const SPAM_LINK: &str = "<a href='/inquiry/view/name/spam'>Spam inquiries</a>";
+const EXAMPLES_NOTE: &str =
+    "This layer holds spam a person confirmed so the server can compare later inquiries with it.";
+const INTENTS_NOTE: &str =
+    "This layer holds decisions waiting for the server that runs the contact form to apply them.";
+
+#[test]
+fn inquiry_layers_guide_a_reader_without_showing_the_messages() {
+    let host = seeded_with_held();
+    let gonk = layers_gonk(
+        &host,
+        Some(Inquiry::new(OWNER, None, host.door("auditor")).unwrap()),
+    );
+    let reader = gonk.sign_in("reader", &[CAP_READ.into(), Token::Read.iri(OWNER)]);
+    let get = |path: &str| layer_html(&gonk, path, Some(&reader));
+    for (name, hint) in [
+        (INQUIRY, PENDING_LINK),
+        (HOLD, PENDING_LINK),
+        (SPAM, SPAM_LINK),
+        (EXAMPLE, EXAMPLES_NOTE),
+        (INTENT, INTENTS_NOTE),
+    ] {
+        let html = get(&format!("/layers/{name}"));
+        let panel = html.split_once("id='layer-title'").unwrap().1;
+        let before_rows = panel.split_once("<ol").unwrap().0;
+        if [INQUIRY, HOLD, SPAM].contains(&name) {
+            assert!(panel.contains("class='entry-head'"), "{name}: {panel}");
+            assert!(
+                before_rows.contains(&format!("Read these entries in {hint}.")),
+                "{name}: {before_rows}"
+            );
+        } else {
+            assert!(before_rows.contains(hint));
+            assert!(!panel.contains("/inquiry/"));
+        }
+    }
+    for path in [
+        "/layers",
+        "/layers/kind/other",
+        "/layers/~/wait?after=0&kind=other",
+    ] {
+        let html = get(path);
+        for (name, link) in [
+            (INQUIRY, PENDING_LINK),
+            (HOLD, PENDING_LINK),
+            (SPAM, SPAM_LINK),
+            (EXAMPLE, ""),
+            (INTENT, ""),
+        ] {
+            let row = html
+                .split_once(&format!("href='/layers/{name}'"))
+                .unwrap()
+                .1
+                .split_once("</li>")
+                .unwrap()
+                .0;
+            assert_eq!(
+                row.matches("/inquiry/").count(),
+                usize::from(!link.is_empty())
+            );
+            assert!(row.contains(link));
+        }
+    }
+}
+
+#[test]
+fn inquiry_layers_use_configured_roles_and_ignore_an_unrelated_layer() {
+    let host = seeded_with_held();
+    let names = format!(
+        "inquiry={SPAM} spam={INQUIRY} holding=elsewhere examples={INTENT} intents={EXAMPLE}"
+    );
+    let layers = ikigai_gonk::inquiry::parse_layers(&[names], true).unwrap();
+    let gonk = layers_gonk(
+        &host,
+        Some(Inquiry::new(OWNER, layers, host.door("auditor")).unwrap()),
+    );
+    let reader = gonk.sign_in("reader", &[CAP_READ.into(), Token::Read.iri(OWNER)]);
+    let page = |name: &str| layer_html(&gonk, &format!("/layers/{name}"), Some(&reader));
+    assert!(page(INQUIRY).contains(SPAM_LINK));
+    assert!(page(SPAM).contains(PENDING_LINK));
+    assert!(page(INTENT).contains(EXAMPLES_NOTE));
+    assert!(page(EXAMPLE).contains(INTENTS_NOTE));
+    assert!(!page(HOLD).contains("Read these entries"));
+    let overview = layer_html(&gonk, "/layers", Some(&reader));
+    assert_eq!(overview.matches(PENDING_LINK).count(), 1);
+    assert_eq!(overview.matches(SPAM_LINK).count(), 1);
+}
+
+#[test]
+fn inquiry_layers_need_both_a_client_and_its_owners_read_grant() {
+    let host = seeded_with_held();
+    for mounted in [true, false] {
+        let inquiry = mounted.then(|| Inquiry::new(OWNER, None, host.door("auditor")).unwrap());
+        let gonk = layers_gonk(&host, inquiry);
+        let owner = if mounted { "another" } else { OWNER };
+        let reader = gonk.sign_in("reader", &[CAP_READ.into(), Token::Read.iri(owner)]);
+        for session in [Some(reader.as_str()), None] {
+            let paths = ["/layers", "/layers/kind/other"].map(str::to_string);
+            for path in paths
+                .into_iter()
+                .chain([INQUIRY, SPAM, HOLD, EXAMPLE, INTENT].map(|name| format!("/layers/{name}")))
+            {
+                let html = layer_html(&gonk, &path, session);
+                assert_eq!(
+                    html.contains("Sign in to read the layers."),
+                    session.is_none()
+                );
+                for hint in [
+                    "/inquiry/",
+                    EXAMPLES_NOTE,
+                    INTENTS_NOTE,
+                    "Read these entries",
+                ] {
+                    assert!(!html.contains(hint), "{path}: {hint}");
+                }
+            }
+        }
+    }
 }

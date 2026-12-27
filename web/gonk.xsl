@@ -819,6 +819,14 @@
     <xsl:if test="@new = 'true'"><span class="sr-only">, new messages</span><span class="kind-new" aria-hidden="true"></span></xsl:if>
   </xsl:template>
 
+  <xsl:template match="view:layer-inquiry-link">
+    <p>Read these entries in <a><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:value-of select="."/></a>.</p>
+  </xsl:template>
+
+  <xsl:template match="view:inquiry-note">
+    <p><xsl:value-of select="."/></p>
+  </xsl:template>
+
   <xsl:template match="view:layer-row">
     <li class="layer-row">
       <h2 class="layer-name">
@@ -836,6 +844,7 @@
         </xsl:if>
       </p>
       <p class="note"><xsl:value-of select="@model"/>. <xsl:value-of select="@verbs"/></p>
+      <xsl:apply-templates select="view:layer-inquiry-link"/>
     </li>
   </xsl:template>
 
@@ -852,6 +861,7 @@
       <xsl:if test="@no-post"><p class="note"><xsl:value-of select="@no-post"/></p></xsl:if>
       <xsl:if test="@feed-filter"><p class="note"><xsl:value-of select="@feed-filter"/><xsl:text> · </xsl:text><a href="/feed">Change the filter on Feeds</a></p></xsl:if>
       <xsl:if test="@reading"><p class="note"><xsl:value-of select="@reading"/></p></xsl:if>
+      <xsl:apply-templates select="view:layer-inquiry-link | view:inquiry-note"/>
       <xsl:apply-templates select="view:say"/>
       <p id="layers-live" class="note live"></p>
       <p id="layers-reconnect" class="note live"></p>

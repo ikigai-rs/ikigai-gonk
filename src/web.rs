@@ -634,7 +634,7 @@ pub fn door_space_with(
     packs: Arc<crate::packs::Config>,
     inquiry: Option<Arc<crate::inquiry::Inquiry>>,
 ) -> EndpointSpace {
-    let layers_view = layers_view.into();
+    let layers_view = layers_view.into().with_inquiry(inquiry.clone());
     let pages = crate::resolution::bind(
         space_with(Arc::clone(&web), packs),
         &web,
@@ -644,10 +644,7 @@ pub fn door_space_with(
     // The inquiry pages' revision token (ledger #4682), over the Layers page's copy.
     let pages = pages.bind(
         ikigai_core::Exact::new(crate::inquiry::REV_IRI),
-        crate::inquiry::InquiryRev {
-            views: layers_view,
-            inquiry: inquiry.clone(),
-        },
+        crate::inquiry::InquiryRev { views: layers_view },
     );
     // The inquiry client's pages (ledger #3695): bound unconfigured too, to say so.
     let pages = crate::inquiry::bind(pages, &web, inquiry);

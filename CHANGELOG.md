@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Read inquiries from Layers (ledger #5295).** Readers of the owner's Inquiries page can
+  follow links from the overview, kind tabs and individual layers to pending or spam
+  inquiries. The examples and intents pages explain what they hold. Messages, names and
+  reply addresses stay on Inquiries.
+  - **Upgrade:** no configuration, grant or stored data changes.
+
 - **The header links the decision page (ledger #5283).** "Decisions" stands beside Dashboard for a
   reader who may decide something: close or write on a ledger they may read, or the review Queue.
   A reader who can decide nothing is offered no link. It has no count, so it adds no poll.

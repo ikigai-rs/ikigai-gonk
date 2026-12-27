@@ -234,6 +234,7 @@ impl Host {
             format!("{inq}inquiry"): id,
             format!("{inq}site"): site,
             format!("{inq}text"): text,
+            format!("{inq}name"): "Ada Example",
             format!("{inq}replyTo"): "ada@example.org",
             // The edge's keyed hash: 64 lowercase hex digits, which the shapes require since
             // ikigai-inquiry 0.1.2 (ledger #3850). A stand-in derived from the id, so each

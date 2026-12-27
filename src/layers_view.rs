@@ -151,6 +151,7 @@ use ikigai_core::{
     ArgRef, ArgSpec, Description, Endpoint, EndpointSpace, Error, Exact, Invocation, Iri, ReprType,
     Representation, Request, Result, UriTemplate, Verb,
 };
+use ikigai_inquiry::Layers;
 use oxigraph::io::{RdfFormat, RdfParser, RdfSerializer};
 use oxigraph::model::{Literal, NamedNode, Term, Triple};
 use sha2::{Digest, Sha256};
@@ -3261,12 +3262,26 @@ fn layer_arg() -> ArgSpec {
 pub struct Views {
     own: Option<Arc<LayersView>>,
     feeds: Option<Arc<PublicFeeds>>,
+    inquiry: Option<Arc<crate::inquiry::Inquiry>>,
 }
 
 impl Views {
     /// The pages' views: the configured one, and the public feeds this server may join.
     pub fn new(own: Option<Arc<LayersView>>, feeds: Option<Arc<PublicFeeds>>) -> Views {
-        Views { own, feeds }
+        Views {
+            own,
+            feeds,
+            inquiry: None,
+        }
+    }
+
+    pub(crate) fn with_inquiry(mut self, inquiry: Option<Arc<crate::inquiry::Inquiry>>) -> Self {
+        self.inquiry = inquiry;
+        self
+    }
+
+    pub(crate) fn inquiry_layers(&self, inv: &Invocation<'_>) -> Option<&Layers> {
+        self.inquiry.as_ref()?.readable_layers(inv.capability)
     }
 
     /// The view that reads for a page now; `None` when nothing is configured or joined.
@@ -3286,7 +3301,7 @@ impl Views {
 
 impl From<Option<Arc<LayersView>>> for Views {
     fn from(own: Option<Arc<LayersView>>) -> Views {
-        Views { own, feeds: None }
+        Views::new(own, None)
     }
 }
 
@@ -3424,6 +3439,29 @@ fn tab_elements(tabs: &[Tab], selected: Option<&str>) -> String {
         .collect()
 }
 
+/// Navigation only. Inquiry fields stay behind the inquiry client's own read check.
+fn inquiry_link(layers: &Layers, name: &str) -> String {
+    let (href, label) = if name == layers.inquiry || name == layers.holding {
+        (crate::inquiry::PENDING_PATH, "Pending inquiries")
+    } else if name == layers.spam {
+        (crate::inquiry::SPAM_PATH, "Spam inquiries")
+    } else {
+        return String::new();
+    };
+    element("layer-inquiry-link", &[("href", href)], label)
+}
+
+fn inquiry_hint(layers: &Layers, name: &str) -> String {
+    let note = if name == layers.examples {
+        "This layer holds spam a person confirmed so the server can compare later inquiries with it."
+    } else if name == layers.intents {
+        "This layer holds decisions waiting for the server that runs the contact form to apply them."
+    } else {
+        return inquiry_link(layers, name);
+    };
+    element("inquiry-note", &[], note)
+}
+
 /// The rows of the overview (of the tab `kind`, or every layer), and the total unread across
 /// them.
 fn overview_rows(
@@ -3431,6 +3469,7 @@ fn overview_rows(
     view: &LayersView,
     viewer: &str,
     kind: Option<&str>,
+    inquiry: Option<&Layers>,
 ) -> (String, u64) {
     let mut total = 0;
     let rows = snapshot
@@ -3447,7 +3486,7 @@ fn overview_rows(
                 .map(|e| e.created.clone())
                 .or_else(|| layer.tuples.last().map(|t| t.created.clone()))
                 .unwrap_or_default();
-            element(
+            wrap(
                 "layer-row",
                 &[
                     ("name", &layer.info.name),
@@ -3468,7 +3507,9 @@ fn overview_rows(
                     ("datetime", &newest),
                     ("when", &web::when(&newest)),
                 ],
-                "",
+                &inquiry
+                    .map(|layers| inquiry_link(layers, &layer.info.name))
+                    .unwrap_or_default(),
             )
         })
         .collect();
@@ -3559,7 +3600,13 @@ impl Endpoint for Overview {
                     None => landing(&tabs),
                 };
                 let (rows, total) = match selected {
-                    Some(tab) => overview_rows(&snapshot, view, &who_views, Some(&tab.key)),
+                    Some(tab) => overview_rows(
+                        &snapshot,
+                        view,
+                        &who_views,
+                        Some(&tab.key),
+                        self.view.inquiry_layers(inv),
+                    ),
                     None => (String::new(), 0),
                 };
                 let nothing = rows.is_empty();
@@ -3696,6 +3743,9 @@ impl Endpoint for LayerPage {
                     render::render(&doc, true).map_err(web::render_err)?,
                 ));
             };
+            if let Some(layers) = self.view.inquiry_layers(inv) {
+                children.push_str(&inquiry_hint(layers, &layer));
+            }
             let seen = view.cursors.get(&who_views, &layer).min(found.last);
             let me = snapshot.me.as_ref();
             let mut cx = Rows::new(&self.web, inv, view, me);
@@ -4063,7 +4113,13 @@ impl Endpoint for Wait {
             None => {
                 let seen_before = seen_arg(inv, false)?.unwrap_or(0);
                 let kind = crate::web::optional_nonblank(inv, "kind")?;
-                let (rows, total) = overview_rows(&snapshot, view, &who_views, kind.as_deref());
+                let (rows, total) = overview_rows(
+                    &snapshot,
+                    view,
+                    &who_views,
+                    kind.as_deref(),
+                    self.view.inquiry_layers(inv),
+                );
                 // ★ The rows are replaced only when they changed: the copy moved (`after` is
                 // the epoch the page shows; a restarted gonk counts from 0 again, so any
                 // difference counts), or the viewer's unread total did, which is how a layer
