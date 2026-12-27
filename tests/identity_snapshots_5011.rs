@@ -458,6 +458,7 @@ impl Server {
             passkeys: Arc::clone(&passkeys),
             rules: ikigai_gonk::rules::DEFAULT_RULES.into(),
             queue: ikigai_gonk::config::QueuePolicy::default(),
+            decision: Default::default(),
             epochs: None,
             holder_aliases: Default::default(),
             display: Default::default(),

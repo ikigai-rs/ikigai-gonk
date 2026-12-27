@@ -155,7 +155,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 85] = [
+const KEYS: [&str; 86] = [
     CACHE_POLICY_KEY,
     crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
