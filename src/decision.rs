@@ -429,9 +429,17 @@ pub struct Input {
     pub handbacks: std::result::Result<Handbacks, Failure>,
 }
 
-/// Whether `capability` may decide what waits in `ledger`.
+/// Whether `capability` may decide what waits in `ledger`: it holds `close:{ledger}` or
+/// `write:{ledger}`, or would with a proof of possession.
+///
+/// ★ The page OFFERS a link to where the decision is made, so it asks [`crate::admit::offers`],
+/// as the header does before it offers the Queue (ledger #5269). A browser's navigation carries
+/// no proof (ledger #4543), so its session's close and write scopes reach the page only as
+/// `admit::UNPROVEN_PREFIX` markers; asking `allows` showed a signed-in person no row at all.
+/// The close itself is still a signed act on the item's page.
 pub fn may_decide(capability: &Capability, ledger: &Ledger) -> bool {
-    capability.allows(&ledger.cap_close()) || capability.allows(&ledger.cap_write())
+    crate::admit::offers(capability, &ledger.cap_close())
+        || crate::admit::offers(capability, &ledger.cap_write())
 }
 
 fn instant(text: &str) -> Option<DateTime<Utc>> {
@@ -2253,5 +2261,23 @@ mod tests {
             "<section id=\"decision\" class=\"decision-page\" \
              aria-labelledby=\"decision-title\" data-rev-src=\"/rev/decision\">"
         ));
+    }
+
+    /// A browser's navigation carries no proof of possession, so a session's close scope reaches
+    /// the page only as an unproven marker: the row is still offered (ledger #5269).
+    #[test]
+    fn a_close_scope_held_without_proof_still_offers_the_row() {
+        let a = ledger("a");
+        let marker = format!("{}{}", crate::admit::UNPROVEN_PREFIX, a.cap_close());
+        assert!(may_decide(&Capability::scoped(vec![marker]), &a));
+        assert!(!may_decide(
+            &Capability::scoped(vec![format!(
+                "{}{}",
+                crate::admit::UNPROVEN_PREFIX,
+                ledger("bee").cap_close()
+            )]),
+            &a
+        ));
+        assert!(!may_decide(&Capability::scoped(vec![]), &a));
     }
 }
