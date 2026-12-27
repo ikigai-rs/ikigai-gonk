@@ -713,10 +713,49 @@ struct DecisionReads {
     /// whichever load started it.
     running: HashMap<Slot, tokio::sync::watch::Receiver<Option<Answer>>>,
     /// What a read the memo does not keep ended with (a failure, or any answer for a root with
-    /// no epoch), when, and a number that moves each time one ends.
-    ended: HashMap<Slot, (std::time::Instant, Answer, u64)>,
+    /// no epoch).
+    ///
+    /// ★ What bounds it: an entry older than [`DECISION_SETTLED_FOR`] is dropped when any read
+    /// ends ([`DecisionReads::prune`]) unless its slot is being read now or the memo still holds
+    /// the slot's last answer (a root counted once whose later read failed: the entry is what
+    /// says that count is old). So it never holds more slots than the memo holds, plus those
+    /// whose read ended within the last [`DECISION_SETTLED_FOR`], plus those running (at most
+    /// one per slot); slots of sessions and grants that are gone leave with time.
+    ended: HashMap<Slot, Ended>,
     /// Moves every time a read ends.
     generation: u64,
+}
+
+/// How the decision page's last read of a slot ended, when the memo does not keep it.
+#[derive(Clone)]
+struct Ended {
+    at: std::time::Instant,
+    answer: Answer,
+    /// Moves each time a read ends: what the change token says of it.
+    generation: u64,
+    /// The root's epoch when that read started: a read that failed is tried again once the
+    /// epoch has moved past it.
+    epoch: Option<u64>,
+}
+
+impl Ended {
+    /// Whether this ending still answers for the root, now at `epoch`: younger than
+    /// [`DECISION_SETTLED_FOR`], and read at the epoch the root still has.
+    fn settles(&self, epoch: Option<u64>) -> bool {
+        self.at.elapsed() < DECISION_SETTLED_FOR && self.epoch == epoch
+    }
+}
+
+impl DecisionReads {
+    /// Drop the endings that no longer matter (see [`DecisionReads::ended`]).
+    fn prune(&mut self, memo: &Reads) {
+        let running = &self.running;
+        self.ended.retain(|slot, ended| {
+            ended.at.elapsed() < DECISION_SETTLED_FOR
+                || running.contains_key(slot)
+                || memo.last(slot).is_some()
+        });
+    }
 }
 
 impl std::fmt::Debug for Reads {
@@ -1238,6 +1277,8 @@ enum RootState {
     Answered(Answer),
     /// Its first read is still running.
     Counting,
+    /// It was counted once, and its later read failed: its last count, which is old.
+    Stale(Arc<Value>),
 }
 
 /// Start the decision page's background read of `slot`, unless one is running; either way, the
@@ -1280,49 +1321,61 @@ fn decision_read(
         findings_request(&slot.0, arg),
     );
     runtime.spawn(async move {
-        // Released however the read ends, a panic included: the slot is never left running.
-        struct Running(Arc<crate::watch::Epochs>, Slot);
+        // ★ Released however the read ends, a panic included: the slot is never left running,
+        // and a read that stopped before it answered is remembered as a failed read, so the
+        // root reaches "could not be read" and is not read again by every load.
+        struct Running {
+            held: Arc<crate::watch::Epochs>,
+            slot: Slot,
+            send: tokio::sync::watch::Sender<Option<Answer>>,
+            epoch: Option<u64>,
+            answer: Option<Answer>,
+        }
         impl Drop for Running {
             fn drop(&mut self) {
+                let answer = self
+                    .answer
+                    .take()
+                    .unwrap_or_else(|| Err("the read stopped before it answered".to_string()));
                 let mut reads = self
-                    .0
+                    .held
                     .reads
                     .decision
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
-                reads.running.remove(&self.1);
+                reads.running.remove(&self.slot);
+                reads.generation += 1;
+                let generation = reads.generation;
+                // A good answer for a root with an epoch is in the memo now; anything else is
+                // remembered here, for [`DECISION_SETTLED_FOR`].
+                if answer.is_err() || self.held.stamp(&self.slot.0).is_none() {
+                    reads.ended.insert(
+                        self.slot.clone(),
+                        Ended {
+                            at: std::time::Instant::now(),
+                            answer: answer.clone(),
+                            generation,
+                            epoch: self.epoch,
+                        },
+                    );
+                } else {
+                    reads.ended.remove(&self.slot);
+                }
+                reads.prune(&self.held.reads);
+                drop(reads);
+                let _ = self.send.send(Some(answer));
             }
         }
-        let _running = Running(Arc::clone(&held), slot.clone());
+        let mut running = Running {
+            held: Arc::clone(&held),
+            slot: slot.clone(),
+            send,
+            epoch: None,
+            answer: None,
+        };
         let _permit = permits.acquire_owned().await;
-        let answer = read_through(
-            hub,
-            capability,
-            Some(Arc::clone(&held)),
-            slot.clone(),
-            request,
-        )
-        .await;
-        {
-            let mut reads = held
-                .reads
-                .decision
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            reads.generation += 1;
-            let generation = reads.generation;
-            // A good answer for a root with an epoch is in the memo now; anything else is
-            // remembered here, for [`DECISION_SETTLED_FOR`].
-            if answer.is_err() || held.stamp(&slot.0).is_none() {
-                reads.ended.insert(
-                    slot.clone(),
-                    (std::time::Instant::now(), answer.clone(), generation),
-                );
-            } else {
-                reads.ended.remove(&slot);
-            }
-        }
-        let _ = send.send(Some(answer));
+        running.epoch = held.stamp(&slot.0);
+        running.answer = Some(read_through(hub, capability, Some(held), slot, request).await);
     });
     receive
 }
@@ -1335,6 +1388,11 @@ fn decision_read(
 ///
 /// - **current or moved**: the memo holds an answer. A moved root is answered from its last
 ///   answer while a read runs in the background, as the badge does ([`read_answers_or_last`]).
+///   If that read fails, the root is **stale**: the row still counts its last answer, and the
+///   part names the gap ("could not be read again", by count), so no all-clear is given while
+///   it holds. It is not read again until the failure is older than [`DECISION_SETTLED_FOR`] or
+///   its epoch has moved since the failed read started, so the change token stands still in
+///   between.
 /// - **remembered**: its last read failed, or it has no epoch (the platform watch refused it),
 ///   so the memo keeps nothing. How that read ended is answered for [`DECISION_SETTLED_FOR`];
 ///   a failure counts as a root not read. Past that time a new read starts and the old ending
@@ -1383,7 +1441,7 @@ async fn decision_states(
     let key = scopes_key(inv);
     let narrowed = format!("{}={}", arg.0, arg.1);
     let deadline = std::time::Instant::now() + DECISION_WAIT;
-    let mut out: Vec<Option<Answer>> = Vec::with_capacity(roots.len());
+    let mut out: Vec<Option<RootState>> = Vec::with_capacity(roots.len());
     // A root with no answer in hand yet: the receiver its read lands in, and how its last
     // read ended, if anything says.
     let mut waits = Vec::new();
@@ -1392,12 +1450,29 @@ async fn decision_states(
         let stamp = epochs.stamp(root);
         if let Some(stamp) = stamp {
             if let Some(answer) = epochs.reads.hit(&slot, stamp) {
-                out.push(Some(Ok(answer)));
+                out.push(Some(RootState::Answered(Ok(answer))));
                 continue;
             }
             if let Some((answer, _)) = epochs.reads.last(&slot) {
-                decision_read(web, inv.capability, epochs, runtime, &slot, arg);
-                out.push(Some(Ok(answer)));
+                // ★ Counted once: its last count answers. If a later read of it failed, that
+                // count is old and the part says so; the root is not read again until the
+                // failure is older than [`DECISION_SETTLED_FOR`] or its epoch has moved.
+                let failed = epochs
+                    .reads
+                    .decision
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .ended
+                    .get(&slot)
+                    .filter(|ended| ended.answer.is_err())
+                    .cloned();
+                if !failed.as_ref().is_some_and(|f| f.settles(Some(stamp))) {
+                    decision_read(web, inv.capability, epochs, runtime, &slot, arg);
+                }
+                out.push(Some(match failed {
+                    Some(_) => RootState::Stale(answer),
+                    None => RootState::Answered(Ok(answer)),
+                }));
                 continue;
             }
         }
@@ -1410,12 +1485,12 @@ async fn decision_states(
             .get(&slot)
             .cloned();
         match ended {
-            Some((at_end, answer, _)) if at_end.elapsed() < DECISION_SETTLED_FOR => {
-                out.push(Some(answer));
+            Some(ended) if ended.settles(stamp) => {
+                out.push(Some(RootState::Answered(ended.answer)));
             }
             ended => {
                 let receive = decision_read(web, inv.capability, epochs, runtime, &slot, arg);
-                waits.push((at, receive, ended.map(|(_, answer, _)| answer)));
+                waits.push((at, receive, ended.map(|ended| ended.answer)));
                 out.push(None);
             }
         }
@@ -1424,10 +1499,10 @@ async fn decision_states(
         let landed = crate::agents::within(deadline, receive.wait_for(Option::is_some))
             .await
             .and_then(|landed| landed.ok().and_then(|answer| answer.clone()));
-        out[at] = landed.or(ended);
+        out[at] = landed.or(ended).map(RootState::Answered);
     }
     out.into_iter()
-        .map(|answer| answer.map_or(RootState::Counting, RootState::Answered))
+        .map(|state| state.unwrap_or(RootState::Counting))
         .collect()
 }
 
@@ -1449,14 +1524,18 @@ fn decision_counts(web: &Web, states: &[RootState]) -> crate::decision::QueueInp
         ..Default::default()
     };
     for state in states {
-        let answer = match state {
+        let rows = match state {
             RootState::Counting => {
                 input.counting += 1;
                 continue;
             }
-            RootState::Answered(answer) => answer,
+            RootState::Stale(rows) => {
+                input.stale += 1;
+                rows.as_array()
+            }
+            RootState::Answered(answer) => answer.as_deref().ok().and_then(Value::as_array),
         };
-        let Some(rows) = answer.as_deref().ok().and_then(Value::as_array) else {
+        let Some(rows) = rows else {
             input.refused += 1;
             continue;
         };
@@ -1520,8 +1599,8 @@ pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
         if reads.running.contains_key(&slot) {
             out.push('r');
         }
-        if let Some((_, _, generation)) = reads.ended.get(&slot) {
-            out.push_str(&format!("e{generation}"));
+        if let Some(ended) = reads.ended.get(&slot) {
+            out.push_str(&format!("e{}", ended.generation));
         }
         out.push(',');
     }

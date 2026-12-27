@@ -16,7 +16,10 @@
   pending finding ("oldest found Dec 20"). A repository slower than half a second no longer
   hides the rest: the row is drawn from the repositories that are ready and the part says how
   many are still being counted; one that cannot be read becomes "could not be read" and is not
-  read again for a minute. Opened from a link on another site, the page says it cannot tell what
+  read again for a minute. One counted once whose later read fails keeps its last count, and
+  the part says that count is old ("could not be read again, so their last count is shown"),
+  never "Nothing waits"; it is read again after a minute or once it changes. A held change is
+  announced once per hold, however many writes follow. Opened from a link on another site, the page says it cannot tell what
   waits for you and offers "Check again", never "Nothing waits".
   - **Upgrade:** nothing persisted changes. The JSON face gains a Queue part and row for readers
     who may decide findings (`kind: "queue"`, `outcome: "counting"`, `since_is:

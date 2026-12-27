@@ -14,7 +14,10 @@
 //    held change shows.
 // 4. a write that changes nothing the page lists (a comment on an unlisted item) swaps nothing
 //    and says nothing, at the top and scrolled (ledger #5269's rework, point 2);
-// 5. a change made after the page was drawn and before its first poll is shown (point 4).
+// 5. a change made after the page was drawn and before its first poll is shown (point 4);
+// 6. one held change, then two writes the page does not list, one more real change and a
+//    redraw whose fetch fails: "The list changed." is added to `#status` once (counted by a
+//    MutationObserver), and back at the top both held changes show (rework 2, point 1).
 //
 // Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
@@ -110,6 +113,9 @@ try {
   // 24 is labeled before the page's first poll.
   await act({ _ledger: "default", _action: "append", content: "Never listed" });
   await act({ _ledger: "default", _action: "append", content: "Labeled before the first poll" });
+  // Items 25 and 26: labeled while the reader is scrolled, in part 6.
+  await act({ _ledger: "default", _action: "append", content: "Held first" });
+  await act({ _ledger: "default", _action: "append", content: "Held second" });
   for (let n = 3; n <= 22; n++) {
     await act({ _ledger: "default", _action: "label", item: String(n), content: "needs-person" });
   }
@@ -245,6 +251,62 @@ try {
     "a change made before the first poll is shown",
   );
   await page.unroute("**/rev/decision");
+
+  // 6. Said once per hold: a held change, two unlisted writes, a second real change and a failed
+  // redraw add one sentence to `#status`, and the held changes are not forgotten.
+  await page.goto(`${base}/decision`);
+  await page.locator("#decision .decision-row").first().waitFor();
+  await page.evaluate(() => {
+    window.heldSaid = 0;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if ((node.textContent || "").includes("The list changed.")) window.heldSaid++;
+        }
+      }
+    }).observe(document.getElementById("status"), { childList: true, subtree: true });
+    document.querySelectorAll("#decision .decision-row")[8].scrollIntoView({ block: "start" });
+    window.scrollBy(0, -40);
+    document.activeElement?.blur();
+  });
+  const heldSaid = () => page.evaluate(() => window.heldSaid);
+  const twoPolls = async () => {
+    const asked = tokenAsks.length;
+    await until(async () => tokenAsks.length >= asked + 2);
+    await sleep(1_500);
+  };
+  await act({ _ledger: "default", _action: "label", item: "25", content: "needs-person" });
+  check(await until(async () => (await heldSaid()) >= 1), "held: the change is said");
+  for (const n of [1, 2]) {
+    await act({ _ledger: "default", _action: "comment", item: "23", content: `Unlisted remark ${n}.` });
+    await twoPolls();
+  }
+  check((await heldSaid()) === 1, `two unlisted writes during the hold say nothing more (${await heldSaid()})`);
+  await act({ _ledger: "default", _action: "label", item: "26", content: "needs-person" });
+  await twoPolls();
+  check((await heldSaid()) === 1, `a second real change during the hold says nothing more (${await heldSaid()})`);
+  // A redraw whose fetch fails: the change stays held.
+  let failedRows = 0;
+  await page.route("**/decision/rows", async (route) => {
+    failedRows++;
+    await route.abort();
+  });
+  await act({ _ledger: "default", _action: "comment", item: "23", content: "Unlisted remark 3." });
+  await until(async () => failedRows > 0);
+  await page.unroute("**/decision/rows");
+  check(failedRows > 0, `a redraw's fetch failed during the hold (${failedRows})`);
+  const heldText = await page.locator("#decision").innerText();
+  check(!heldText.includes("Held first") && !heldText.includes("Held second"), "the held rows are not drawn while scrolled");
+  check((await heldSaid()) === 1, `said once in all (${await heldSaid()})`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  check(
+    await until(async () => {
+      const text = await page.locator("#decision").innerText();
+      return text.includes("Held first") && text.includes("Held second");
+    }, 10_000),
+    "after the failed fetch, back at the top, both held changes show",
+  );
+  check((await heldSaid()) === 1, `and the hold's sentence was said once (${await heldSaid()})`);
 
   check(errors.length === 0, `no page errors: ${errors.join(" | ")}`);
   await context.close();

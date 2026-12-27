@@ -413,6 +413,9 @@
   // skipped, and says nothing.
   let pageSeen = null;
   let pageHeld = false;
+  // A redraw's fetch is on its way: a held change's retry (on scroll, focus or input) waits for
+  // it rather than asking again.
+  let pageAsking = false;
   let pageTimer = null;
   let pageGen = 0;
 
@@ -531,8 +534,12 @@
     const part = pagePart();
     if (!part) return;
     // A part that says what its list says (`data-digest`) is fetched first and compared: only a
-    // real change is held, announced or swapped in.
-    if (!digestOf(part.elt) && pageBusy(part)) {
+    // real change is held, announced or swapped in. ★ Its hold lasts through the fetch (ledger
+    // #5269): it ends only when the held change is shown or the list says again what is drawn,
+    // so the sentence is said once per hold, a second change during it stays silent, and a
+    // fetch that fails leaves the change held.
+    const digested = !!digestOf(part.elt);
+    if (!digested && pageBusy(part)) {
       if (!pageHeld) {
         announce(
           scrolledPast(part)
@@ -543,12 +550,14 @@
       pageHeld = true;
       return;
     }
-    pageHeld = false;
+    if (!digested) pageHeld = false;
     // `Accept` names HTML: a Harness resource answers a browser its page by it (ledger #3777).
     const headers = { "HX-Request": "true", Accept: "text/html" };
+    pageAsking = true;
     fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
+        pageAsking = false;
         if (text === null) return;
         const holder = document.createElement("template");
         holder.innerHTML = text;
@@ -590,8 +599,12 @@
           return;
         }
         const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
-        if (fresh !== null && fresh === pageSeen) return;
+        if (fresh !== null && fresh === pageSeen) {
+          pageHeld = false;
+          return;
+        }
         pageSeen = fresh;
+        pageHeld = false;
         // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
         const had = part.elt.querySelector("#listing-facet[data-loaded]");
         const asks = next.querySelector ? next.querySelector("#listing-facet:not([data-loaded])") : null;
@@ -614,7 +627,9 @@
         window.scrollTo(x, y);
         announce("This page was updated.");
       })
-      .catch(() => {});
+      .catch(() => {
+        pageAsking = false;
+      });
   }
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
@@ -725,10 +740,10 @@
 
   // A held redraw, let through the moment the decision is over (on a tick, as `retry` above).
   const pageRetry = () => {
-    if (!pageHeld) return;
+    if (!pageHeld || pageAsking) return;
     window.setTimeout(() => {
       const part = pagePart();
-      if (pageHeld && part && !pageBusy(part)) pageRedraw();
+      if (pageHeld && !pageAsking && part && !pageBusy(part)) pageRedraw();
     }, 0);
   };
   document.addEventListener("focusout", pageRetry);

@@ -43,6 +43,10 @@ struct Plan {
     /// Held until the test opens [`Server::gate`]: slower than any wait, for as long as the
     /// test needs, however loaded the machine is.
     gated: bool,
+    /// Answers no finding at all.
+    empty: bool,
+    /// The read panics.
+    panics: bool,
 }
 
 /// Every root's findings, as one endpoint, counting its reads.
@@ -78,12 +82,20 @@ impl Endpoint for Findings {
         }
         tokio::time::sleep(plan.delay).await;
         self.0.lock().unwrap().active -= 1;
+        if plan.panics {
+            panic!("{root} panics while it is read");
+        }
         if plan.fails {
             return Err(ikigai_core::Error::Unavailable(format!("{root} is down")));
         }
         let id = format!("{:0>24}", root.len());
+        let found = if plan.empty {
+            serde_json::json!([])
+        } else {
+            serde_json::json!([{"id": id, "severity": "critical", "created": "2026-12-20T00:00:00Z"}])
+        };
         let rows = serde_json::json!({
-            "rows": [{"id": id, "severity": "critical", "created": "2026-12-20T00:00:00Z"}],
+            "rows": found,
             "next": null,
         });
         Ok(Representation::new(
@@ -134,6 +146,7 @@ struct Server {
     http: Kernel,
     log: Arc<Mutex<Log>>,
     gate: Arc<tokio::sync::Semaphore>,
+    epochs: Arc<ikigai_gonk::watch::Epochs>,
     _config: tempfile::TempDir,
 }
 
@@ -148,6 +161,9 @@ impl Server {
             ..Default::default()
         }));
         let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let epochs = Arc::new(ikigai_gonk::watch::Epochs::new(
+            watched.iter().map(|r| r.to_string()),
+        ));
         let mut space = EndpointSpace::new().bind(
             Exact::new("urn:iki:finding:000000000000000000000000"),
             Contract,
@@ -182,9 +198,7 @@ impl Server {
             )),
             rules: ikigai_gonk::rules::DEFAULT_RULES.into(),
             queue: ikigai_gonk::config::QueuePolicy::default(),
-            epochs: Some(Arc::new(ikigai_gonk::watch::Epochs::new(
-                watched.iter().map(|r| r.to_string()),
-            ))),
+            epochs: Some(Arc::clone(&epochs)),
             holder_aliases: Default::default(),
             display: Default::default(),
             page_assets: Default::default(),
@@ -203,6 +217,7 @@ impl Server {
             http,
             log,
             gate,
+            epochs,
             _config: config,
         };
         server.act("a", "append", &[("content", "Hand-back in alpha ledger")]);
@@ -253,6 +268,20 @@ impl Server {
             .unwrap_or(0)
     }
 
+    /// Change how `root` answers from now on.
+    fn plan(&self, root: &str, plan: Plan) {
+        self.log
+            .lock()
+            .unwrap()
+            .plans
+            .insert(root.to_string(), plan);
+    }
+
+    /// The change token `/rev/decision` answers now.
+    fn token(&self) -> String {
+        attribute(&self.get(decision::REV_IRI), "data-rev")
+    }
+
     /// Let the gated roots answer.
     fn open(&self) {
         self.gate.add_permits(1_000);
@@ -287,16 +316,22 @@ const QUICK: Plan = Plan {
     delay: Duration::from_millis(0),
     fails: false,
     gated: false,
+    empty: false,
+    panics: false,
 };
 const SLOW: Plan = Plan {
     delay: Duration::from_millis(800),
     fails: false,
     gated: true,
+    empty: false,
+    panics: false,
 };
 const SLOW_FAILING: Plan = Plan {
     delay: Duration::from_millis(800),
     fails: true,
     gated: true,
+    empty: false,
+    panics: false,
 };
 
 fn queue_part(data: &Value) -> &Value {
@@ -407,8 +442,7 @@ fn every_cold_root_is_read_eight_at_a_time_past_the_wait() {
     let names: Vec<String> = (0..20).map(|n| format!("cold{n:02}")).collect();
     let plan = Plan {
         delay: Duration::from_millis(300),
-        fails: false,
-        gated: false,
+        ..QUICK
     };
     let roots: Vec<(&str, Plan)> = names.iter().map(|n| (n.as_str(), plan)).collect();
     let watched: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -736,4 +770,126 @@ impl Gonk {
             ))
             .unwrap();
     }
+}
+
+const FAILING: Plan = Plan {
+    fails: true,
+    ..QUICK
+};
+const EMPTY: Plan = Plan {
+    empty: true,
+    ..QUICK
+};
+
+/// What the Queue's part says while one of its two repositories shows a count that is old.
+fn stale_gap() -> Value {
+    serde_json::json!([
+        "the findings of 1 of its 2 repositories could not be read again, so their last count is \
+         shown"
+    ])
+}
+
+/// ★ Rework 2, point 2: a root counted once (one finding), then its read fails after its epoch
+/// moves. Its last count still draws the row, the part says it is old, the root is read once
+/// however many loads come, the token stands still, and a good read after the next epoch move
+/// clears the gap.
+#[test]
+fn a_root_counted_once_whose_read_then_fails_keeps_its_count_and_names_the_gap() {
+    let server = Server::start(&[("good", QUICK), ("flaky", QUICK)], &["good", "flaky"]);
+    let first = server.load_until(|data| queue_part(data)["outcome"] == "read");
+    assert_eq!(queue_row(&first).unwrap()["findings"], 2, "{first}");
+    assert_eq!(server.calls("flaky"), 1);
+    server.plan("flaky", FAILING);
+    server.epochs.touch("flaky");
+    let stale = server.load_until(|data| queue_part(data)["gaps"] == stale_gap());
+    assert_eq!(queue_part(&stale)["outcome"], "partly read", "{stale}");
+    assert_eq!(queue_part(&stale)["gaps"], stale_gap(), "{stale}");
+    assert_eq!(queue_row(&stale).unwrap()["findings"], 2, "{stale}");
+    assert!(
+        !stale.to_string().contains("flaky"),
+        "never by name: {stale}"
+    );
+    assert_eq!(server.calls("flaky"), 2);
+    let token = server.token();
+    for _ in 0..5 {
+        let next = server.load();
+        assert_eq!(queue_part(&next)["gaps"], stale_gap(), "{next}");
+        assert_eq!(queue_row(&next).unwrap()["findings"], 2, "{next}");
+        assert_eq!(server.token(), token, "the token stands still");
+    }
+    assert_eq!(server.calls("flaky"), 2, "one read, however many loads");
+    // Recovery: the epoch moves past the failed read, and the next read is good.
+    server.plan("flaky", QUICK);
+    server.epochs.touch("flaky");
+    let read = server.load_until(|data| queue_part(data)["outcome"] == "read");
+    assert_eq!(queue_part(&read)["outcome"], "read", "{read}");
+    assert!(queue_part(&read).get("gaps").is_none(), "{read}");
+    assert_eq!(queue_row(&read).unwrap()["findings"], 2, "{read}");
+    assert_eq!(server.calls("flaky"), 3);
+}
+
+/// ★ Rework 2, point 2: the same with an old count of zero. With nothing else waiting the page
+/// gave the all-clear while every count was fresh; once a count is old it never does.
+#[test]
+fn an_old_count_of_zero_gives_no_all_clear() {
+    let server = Server::start(&[("quiet", EMPTY), ("flaky", EMPTY)], &["quiet", "flaky"]);
+    server.act("a", "close", &[("item", "1"), ("reason", "done")]);
+    let first = server.load_until(|data| queue_part(data)["outcome"] == "read");
+    assert!(
+        first.to_string().contains(decision::NOTHING_WAITS),
+        "the all-clear, while every count is fresh: {first}"
+    );
+    server.plan(
+        "flaky",
+        Plan {
+            fails: true,
+            ..EMPTY
+        },
+    );
+    server.epochs.touch("flaky");
+    let stale = server.load_until(|data| queue_part(data)["gaps"] == stale_gap());
+    let token = server.token();
+    for data in [stale, server.load(), server.load()] {
+        assert_eq!(queue_part(&data)["gaps"], stale_gap(), "{data}");
+        assert!(queue_row(&data).is_none(), "{data}");
+        assert!(!data.to_string().contains("Nothing waits"), "{data}");
+        let html = server.get(decision::PAGE_IRI);
+        assert!(!html.contains("Nothing waits"), "{html}");
+        assert_eq!(server.token(), token);
+    }
+    assert_eq!(server.calls("flaky"), 2);
+}
+
+/// ★ Rework 2, point 3: a read that panics is a failed read, remembered like one: the root
+/// reaches "could not be read", is read once, and the token stands still.
+#[test]
+fn a_read_that_panics_is_remembered_as_a_failed_read() {
+    let server = Server::start(
+        &[
+            ("good", QUICK),
+            (
+                "boom",
+                Plan {
+                    panics: true,
+                    ..QUICK
+                },
+            ),
+        ],
+        &["good", "boom"],
+    );
+    let unread = serde_json::json!(["the findings of 1 of its 2 repositories could not be read"]);
+    let ended = server.load_until(|data| queue_part(data)["gaps"] == unread);
+    assert_eq!(queue_part(&ended)["gaps"], unread, "{ended}");
+    let token = server.token();
+    for _ in 0..3 {
+        let next = server.load();
+        assert_eq!(queue_part(&next)["gaps"], unread, "{next}");
+        assert!(!next.to_string().contains("still counting"), "{next}");
+        assert_eq!(server.token(), token);
+    }
+    assert_eq!(
+        server.calls("boom"),
+        1,
+        "a panicked read is not started again"
+    );
 }

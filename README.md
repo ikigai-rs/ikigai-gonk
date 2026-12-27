@@ -1049,7 +1049,11 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
   repositories", `partly read`) or, when none is ready, "still counting" (`counting`). Those
   reads go on, at most 8 at once, one per repository however many pages ask, and land for the
   next update or "Check again". A repository whose read failed counts as not read ("the findings
-  of 1 of its 5 repositories could not be read") and is not read again for a minute; one the
+  of 1 of its 5 repositories could not be read") and is not read again for a minute; a
+  repository counted once whose later read fails keeps its last count in the row, and the part
+  says so ("the findings of 1 of its 5 repositories could not be read again, so their last count
+  is shown", `partly read`, never "Nothing waits"); it is read again after a minute or once it
+  changes. A read that stops before it answers counts as failed. One the
   platform watch refused is read the same way and its answer kept for a minute. Repositories are
   counted, never named. In the JSON the Queue's part is `{part:
   "urn:iki:gonk:decision:part:source:queue", source: "queue", outcome}` and its row has `kind:
@@ -1070,7 +1074,8 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
   write that changes no row and no part (a lease renewal, a comment on an unlisted item) swaps
   nothing and says nothing. A real change is swapped in only when you are at the top with focus
   outside the list. When you have scrolled past the first row, it is held and announced in the
-  status region ("The list changed. Check again to see it, or go back to the top."); focus does
+  status region ("The list changed. Check again to see it, or go back to the top."), once per
+  hold, however many more writes come before it is shown; focus does
   not move and the row you are reading does not move. Back at the top, the held change shows. The
   page carries the token taken before its reads (`data-rev-at`), so a change that lands before
   the first poll is shown too. A named view (`/view/{name}`) of the page holds the same way. With

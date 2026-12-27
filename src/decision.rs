@@ -266,6 +266,9 @@ pub struct QueueInput {
     pub refused: usize,
     /// Of them, how many are still being counted: their first read is running.
     pub counting: usize,
+    /// Of them, how many were counted once and could not be read again: their last count is
+    /// in `findings`, and it is old.
+    pub stale: usize,
 }
 
 impl QueueRow {
@@ -765,6 +768,7 @@ fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
         roots,
         refused,
         counting,
+        stale,
         ..
     } = *input;
     if counting > 0 && counting == roots {
@@ -786,6 +790,14 @@ fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
         } else {
             format!("the findings of {refused} of its {roots} repositories could not be read")
         });
+    }
+    if stale > 0 {
+        // ★ The row still counts them, from their last count: the gap says that count is old,
+        // so a count of zero is never an all-clear.
+        part.gaps.push(format!(
+            "the findings of {stale} of its {roots} repositories could not be read again, so \
+             their last count is shown"
+        ));
     }
     if findings == 0 {
         return (None, part);
@@ -1252,9 +1264,9 @@ impl Decision {
                         format!(
                             "<li>The <a href=\"{QUEUE_HREF}\">review Queue</a> was not read in \
                              full: {STILL_COUNTING} its findings. When the count is ready, a row \
-                             shows here if any finding waits: <a href=\"{PAGE_PATH}\">Check \
-                             again</a>, or with scripts on this page brings it when you are at \
-                             the top.</li>"
+                             shows here if any finding waits. <a href=\"{PAGE_PATH}\">Check \
+                             again</a> to see it. With scripts on, the page adds it by itself \
+                             while you are at the top.</li>"
                         )
                     } else {
                         format!(
@@ -2330,8 +2342,8 @@ mod tests {
             html.contains(
                 "<li>The <a href=\"/queue\">review Queue</a> was not read in full: still \
                  counting its findings. When the count is ready, a row shows here if any \
-                 finding waits: <a href=\"/decision\">Check again</a>, or with scripts on this \
-                 page brings it when you are at the top.</li>"
+                 finding waits. <a href=\"/decision\">Check again</a> to see it. With scripts \
+                 on, the page adds it by itself while you are at the top.</li>"
             ),
             "{html}"
         );
@@ -2372,6 +2384,41 @@ mod tests {
         );
         assert!(!html.contains("Nothing waits"), "{html}");
         assert_eq!(decision.to_json()["parts"][0]["outcome"], "partly read");
+    }
+
+    /// Rework 2, point 2: a repository counted once whose later read failed. Its last count
+    /// still draws the row, the part is partly read and says so by count, and with an old count
+    /// of zero there is no all-clear.
+    #[test]
+    fn a_queue_read_once_and_then_not_again_shows_its_last_count_and_names_the_gap() {
+        let gap = "the findings of 1 of its 2 repositories could not be read again, so their \
+                   last count is shown";
+        for findings in [1, 0] {
+            let decision = with_queue(
+                vec![input("a", true, vec![], vec![])],
+                QueueInput {
+                    findings,
+                    roots: 2,
+                    stale: 1,
+                    ..Default::default()
+                },
+            );
+            let data = decision.to_json();
+            let part = &data["parts"][1];
+            assert_eq!(part["outcome"], "partly read", "{data}");
+            assert_eq!(part["gaps"], serde_json::json!([gap]), "{data}");
+            assert_eq!(
+                decision.rows.iter().any(|r| r.queue.is_some()),
+                findings > 0
+            );
+            let html = decision.to_html();
+            assert!(
+                html.contains(&format!("review Queue</a> was not read in full: {gap}.")),
+                "{html}"
+            );
+            assert!(!html.contains("Nothing waits"), "{html}");
+            assert!(!data.to_string().contains("Nothing waits"), "{data}");
+        }
     }
 
     /// No Queue input (a reader the Queue is not offered to): no part, no row, no word of it.
