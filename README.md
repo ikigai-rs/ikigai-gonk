@@ -3915,8 +3915,9 @@ without vectors remain valid, but the holding stage skips them. They are not re-
 | path | what |
 |---|---|
 | `/inquiry/view/name/pending` | the pending inquiries, by site, newest first, each with a reply link and its buttons; above them, the held inquiries the holding stage has not judged ("Not yet judged"), each with Not spam and Spam |
-| `/inquiry/view/name/spam` | one day's spam (`?day=YYYY-MM-DD`, today in UTC by default), each row's full message in a disclosure, with links to the previous and next day at this path |
-| `/inquiry/view/name/{view}/action/name/{action}` | a view's button (`POST`, `inquiry=<id>`): remove, not-spam, confirm-spam, flag-spam, block, unblock, respond, held-not-spam or held-spam, then the same view with the action's sentence (or its Conflict, naming who took the inquiry first) in the status region (a spam view's buttons carry its `day`, so the answer is that day's page) |
+| `/inquiry/view/name/spam` | one day's spam (`?day=YYYY-MM-DD`, today in UTC by default), each row's full message in a disclosure, with links to the previous and next day at this path, a list of every day with spam waiting, and a link to confirmed spam |
+| `/inquiry/view/name/confirmed` | what a person confirmed as spam (ledger #5306), newest first, 50 to a page (`?before=N` / `?after=N`), each with its site, when it was confirmed and its full message; while the message is kept, Not spam (`confirmed-not-spam`, needs triage and curate), Remove (`confirmed-remove`, needs triage) and Block sender. Links back to the spam view. Needs the read token, and the identity's host grant needs `read` on the examples layer |
+| `/inquiry/view/name/{view}/action/name/{action}` | a view's button (`POST`, `inquiry=<id>`): remove, not-spam, confirm-spam, flag-spam, block, unblock, respond, held-not-spam, held-spam, confirmed-not-spam or confirmed-remove, then the same view with the action's sentence (or its Conflict, naming who took the inquiry first) in the status region (a spam view's buttons carry its `day`, so the answer is that day's page) |
 
 - **Its layer and model access stays private.** The client's `urn:layer:` sub-requests use the
   Layers page's confined door (names under `urn:layer:`, `urn:layers:` and `urn:collab:` only)

@@ -393,10 +393,10 @@
   // `/k` itself is the adapter those views are read through, never a page of its own.
   const BROWSE_ROUTE = /^\/browse(?:\/(.*))?$/;
   // Group 6: the Feeds page (`/feed`, part `#feeds`, token `/rev/feed`: this server's copy of
-  // the layers and the viewer's subscriptions) and the inquiry client (`/inquiry` and its pending
-  // and spam views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
+  // the layers and the viewer's subscriptions) and the inquiry client (`/inquiry` and its pending,
+  // spam and confirmed views, part `#inquiry`, token `/rev/inquiry`: its five layers' feed positions).
   // The Layers pages have their own, faster watcher (`/layers/~/wait`, every 3 s) and stay on it.
-  const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
+  const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam|confirmed))?)\/?$/;
   // Ledger #5269: the decision page (`/decision`, part `#decision`, token `/rev/decision`: every
   // readable ledger's token, where the reader may decide, and the Queue's root epochs, all from
   // memory), redrawn from `/decision/rows`. ★ One more hold than the others (the part's

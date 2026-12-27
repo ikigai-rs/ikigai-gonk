@@ -31,7 +31,8 @@ pub const INTENT: &str = "inquiry-intent-brian";
 /// Who holds what at the host: Brian (a person) uses every view and action, the edge drops
 /// arrivals, the auditor reads everything for the tests' own checks, and `plasma-gonk` is a
 /// machine holding Brian's verbs. Olive is a person on the grant an operator had before
-/// ikigai-inquiry 0.4.0 (ledger #4909): `read` on the holding layer, no `take`.
+/// ikigai-inquiry 0.4.0 (ledger #4909): `read` on the holding layer, no `take`, and `say` on the
+/// examples layer with no `read`, as before ikigai-inquiry 0.5.0 (ledger #5306).
 /// A stand-in for the edge's keyed sender hash: 64 lowercase hex digits, distinct per inquiry
 /// id (the id's bytes in hex, zero-padded on the left). Ids in these tests are well under 32
 /// bytes, so no two collide.
@@ -53,7 +54,9 @@ fn verbs(slug: &str, layer: &str) -> &'static [&'static str] {
         ("olive", HOLD) => &["read"],
         ("olive", EXAMPLE) => &["say"],
         ("olive", INTENT) => &["out"],
-        ("brian" | "plasma-gonk", EXAMPLE) => &["say"],
+        // ikigai-inquiry 0.5.0's Confirm as spam, Held Spam and confirmed view read the
+        // examples layer (ledger #5306); Olive keeps the older grant, `say` only.
+        ("brian" | "plasma-gonk", EXAMPLE) => &["read", "say"],
         ("brian" | "plasma-gonk", INTENT) => &["out"],
         ("edge", INQUIRY | SPAM | HOLD) => &["out"],
         ("auditor", _) => &["read"],

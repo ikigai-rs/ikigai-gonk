@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Confirmed spam is readable, with undo (ledger #5306).** gonk moves to ikigai-inquiry 0.5.0
+  and serves its confirmed view at `/inquiry/view/name/confirmed`: what a person confirmed as
+  spam, newest first, 50 to a page, each with Not spam (`confirmed-not-spam`: back to the
+  inquiries, trained as ham, its example withdrawn), Remove (`confirmed-remove`: the kept message
+  leaves spam, the example stays) and Block sender. The spam and confirmed views link to each
+  other, the inquiry tabs gain "Confirmed spam", the page updates live from `/rev/inquiry` like
+  the spam page, and the spam page lists every day with spam waiting. Same read token as the
+  other views; `confirmed-not-spam` needs triage and curate, `confirmed-remove` triage.
+  - **Upgrade:** grant the identity named by `gonk.layers.view` `read` on the examples layer
+    (`urn:cap:layer:read:inquiry-example-{owner}`) beside `say`. Without it Confirm as spam, Spam
+    on a held inquiry and the confirmed page answer 403 naming that grant, and nothing moves.
+    Confirm as spam now keeps the sender's name and reply address in the spam layer until a
+    person removes them; the layer host keeps a receipt of what Remove takes until the layer's
+    `retain` expires it. Deploy ikigai-inquiry 0.5.0's `layers/` files (the withdrawal shape) to
+    the layer host.
+
 - **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools,
   with current-page marks and reserved count slots.
   - **Upgrade:** page links are no longer direct children of `header.top`. Check deployment
