@@ -1,5 +1,6 @@
 // cargo run --locked --example axe_site -- target/axe-site
 // deno run -A tests/browser/header_groups_5282.mjs
+// Set GONK_HEADER_SCREENSHOTS=1 to refresh the three checked-in after images.
 // The real owner header in the static axe fixture, at phone, tablet and desktop widths.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
@@ -93,7 +94,7 @@ try {
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
         assert.deepEqual(result.violations, [], JSON.stringify(result.violations));
       }
-      if (size === 100 && theme === "light" && scripts) {
+      if (Deno.env.get("GONK_HEADER_SCREENSHOTS") === "1" && size === 100 && theme === "light" && scripts) {
         await page.evaluate(() => document.activeElement.blur());
         await page.locator('header.top').screenshot({ path: `docs/design/header-bar/built-owner-light-${width}.png` });
       }
@@ -114,7 +115,18 @@ try {
     assert.equal(await page.locator(`.bar-pages a[href="${href}"]`).getAttribute("aria-current"), "page", file);
   }
   await context.close();
-  console.log(`passed ${checks} header configurations and 7 current-page fixtures`);
+  const longContext = await browser.newContext({ viewport: { width: 320, height: 900 } });
+  const longPage = await longContext.newPage();
+  const label = "l".repeat(60);
+  await longPage.route("**/auth/session", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ label, grant: "owner" }) }));
+  await longPage.goto(`http://localhost:${server.addr.port}/header-owner.html`);
+  await longPage.locator("#auth-who").waitFor();
+  await longPage.evaluate(() => document.documentElement.style.fontSize = "200%");
+  assert.equal(await longPage.locator("#auth-who").textContent(), `Signed in as ${label} (grant owner)`);
+  const longDimensions = await longPage.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+  assert.ok(longDimensions[0] <= longDimensions[1], `long sign-in label overflows: ${longDimensions}`);
+  await longContext.close();
+  console.log(`passed ${checks} header configurations, 7 current-page fixtures, and long-label reflow`);
 } finally {
   await browser.close();
   await server.shutdown();

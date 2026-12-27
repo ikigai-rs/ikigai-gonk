@@ -1121,6 +1121,10 @@ fn the_page_shows_pending_with_the_command_and_offers_no_approval() {
         "the header offers the page: {reader}"
     );
     assert!(
+        reader.contains("<a aria-current='page' class='navlink' href='/onboard'>Onboard</a>"),
+        "the current Onboard page is marked: {reader}"
+    );
+    assert!(
         !reader.contains("/iki/onboard"),
         "no form posts an approval"
     );

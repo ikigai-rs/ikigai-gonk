@@ -742,6 +742,7 @@ a.cell-link:hover { text-decoration-thickness: 2px; }
 .ledger-only a { display: inline-flex; align-items: center; min-height: 24px; }
 .top .auth { margin-left: auto; gap: 0.25rem 0.75rem; }
 .top .auth a { display: inline-flex; align-items: center; min-height: 24px; }
+.top .who { max-inline-size: min(36ch, 100%); overflow-wrap: anywhere; }
 .top .ui-theme { margin: 0; }
 .top .ui-theme label { font-size: 0.9rem; color: var(--muted); }
 .bar-pages { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 2rem; border-top: 1px solid var(--rule); padding-top: 0.3rem; }
