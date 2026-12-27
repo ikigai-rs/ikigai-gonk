@@ -112,6 +112,7 @@
               <a class="brand" href="/">gonk</a>
               <xsl:apply-templates select="view:ledger-menu"/>
               <xsl:apply-templates select="view:dashboard-link"/>
+              <xsl:apply-templates select="view:decision-link"/>
               <xsl:apply-templates select="view:browse"/>
               <xsl:apply-templates select="view:harness-link"/>
               <xsl:apply-templates select="view:queue"/>
@@ -639,6 +640,11 @@
        reads the views declaration (src/web.rs::nav_with). An ordinary link, beside Layers. -->
   <xsl:template match="view:dashboard-link">
     <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Dashboard</a>
+  </xsl:template>
+
+  <!-- What waits for the caller's decision (ledger #5283, src/web.rs::nav_with). -->
+  <xsl:template match="view:decision-link">
+    <a class="navlink"><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:if test="@current = 'true'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Decisions</a>
   </xsl:template>
 
   <!-- Feeds (ledger #3285, src/layers_view.rs), on the Layers link's rule (src/web.rs::nav_with). -->

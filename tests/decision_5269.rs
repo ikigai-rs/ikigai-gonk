@@ -7,6 +7,7 @@
 //!   the Queue to gets its part (here not read: the fixture binds no review family); anyone else
 //!   gets no trace of it.
 //! - [`the_rows_are_the_page_body_without_the_frame`].
+//! - [`the_header_offers_the_page_to_whoever_may_decide_something`] (ledger #5283).
 //!
 //! The Queue row's ranks and the "still counting" part are in `src/decision.rs`'s unit tests,
 //! over the same `compose_with_queue` the page draws from.
@@ -244,4 +245,57 @@ fn the_rows_are_the_page_body_without_the_frame() {
         rows.contains("data-scroll-hold=\"\"><h1 id=\"decision-title\">"),
         "{rows}"
     );
+}
+
+fn header(page: &str) -> &str {
+    &page[page.find("<header").expect(page)..page.find("</header>").expect(page)]
+}
+
+/// Ledger #5283: the header links the page for a reader who may decide in one ledger, for one
+/// whose close arrives only as an unproven marker (what a browser's navigation carries), and for
+/// one who may only decide findings. A reader who can decide nothing is offered no link, except
+/// on the page itself, where it is the current page's.
+#[test]
+fn the_header_offers_the_page_to_whoever_may_decide_something() {
+    const LINK: &str = "<a class='navlink' href='/decision'>Decisions</a>";
+    const CURRENT: &str = "<a aria-current='page' class='navlink' href='/decision'>Decisions</a>";
+    let server = Server::start();
+    let reads = || {
+        let mut scopes = grants_for("a", Authority::Read).unwrap();
+        scopes.extend(grants_for("bee", Authority::Read).unwrap());
+        scopes
+    };
+    let with = |more: &[String]| {
+        let mut scopes = reads();
+        scopes.extend(more.iter().cloned());
+        Capability::scoped(scopes)
+    };
+    let close = Ledger::parse("bee").unwrap().cap_close();
+    let unproven = format!("{}{close}", ikigai_gonk::admit::UNPROVEN_PREFIX);
+    let browse = ikigai_browse::CAP_WILDCARD.to_string();
+    let annotate = ikigai_browse::CAP_ANNOTATE.to_string();
+    let offered = [
+        ("close", with(&[close])),
+        ("unproven close", with(&[unproven])),
+        ("the Queue", with(&[browse.clone(), annotate])),
+    ];
+    for (who, cap) in &offered {
+        let page = server.get(cap, "urn:iki:gonk:page:home");
+        assert!(header(&page).contains(LINK), "{who}: {}", header(&page));
+        let page = server.get(cap, ikigai_gonk::decision::PAGE_IRI);
+        assert!(header(&page).contains(CURRENT), "{who}: {}", header(&page));
+    }
+    for (who, cap) in [
+        ("read only", with(&[])),
+        ("read and browse", with(&[browse])),
+    ] {
+        let page = server.get(&cap, "urn:iki:gonk:page:home");
+        assert!(
+            !header(&page).contains("/decision"),
+            "{who}: {}",
+            header(&page)
+        );
+        let page = server.get(&cap, ikigai_gonk::decision::PAGE_IRI);
+        assert!(header(&page).contains(CURRENT), "{who}: {}", header(&page));
+    }
 }

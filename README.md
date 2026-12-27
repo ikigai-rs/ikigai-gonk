@@ -1028,6 +1028,9 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
   waits for your decision among the ledgers you may read signed out. Sign in to see yours." A
   reader who may read no ledger is told "There is no ledger you may read". A ledger your grant
   cannot read is never named or counted.
+- **How to reach it.** The header has a "Decisions" link beside Dashboard for a reader who may
+  decide something: close or write on a ledger they may read, or the review Queue (ledger #5283).
+  It has no count. `/decisions` redirects here (`308`, query kept).
 - **It counts and ranks work, never people:** no holder, author or per-person figure appears.
 - `/decision?as=application/json`, or `urn:iki:gonk:decision` in the HTTP door, is the same
   content as `{schema, as_of, label, summary, read, ledgers, parts[], rows[]}`. A part has
