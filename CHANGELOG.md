@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **The decision page shows the review Queue and updates itself (ledger #5269).** If you may
+  decide findings, `/decision` has one row for the review Queue under "Waiting for review":
+  "Decide {n} findings in the review Queue", ranked as priority 0 while a finding of the most
+  serious severity is pending, 1 for the next, 2 otherwise. While the Queue has not counted yet,
+  its part says "still counting" and the page never says "Nothing waits". If you may not decide
+  findings, the page shows no trace of the Queue. The page now updates itself: it asks
+  `/rev/decision` every 15 s (no store read) and swaps in `/decision/rows` when something changed,
+  but only when you are at the top with focus outside the list. When you have scrolled down, the
+  change is held and announced, and nothing you are reading moves.
+  - **Upgrade:** nothing persisted changes. The JSON face gains a Queue part and row for readers
+    who may decide findings (`kind: "queue"`, `outcome: "counting"`); a client that read only
+    ledger rows should skip a row without `ledger`. Downgrading removes `/decision/rows` and
+    `/rev/decision` (404) and loses nothing.
+
 - **A page of what waits for your decision: `/decision` (ledger #5268).** It lists, across every
   ledger you may read, the open items labeled `needs-person` (under "Needs a person") and then the
   hand-backs awaiting their dispatcher (under "Waiting for review"), each only where you hold

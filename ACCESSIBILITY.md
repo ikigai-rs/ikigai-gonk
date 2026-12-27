@@ -354,6 +354,7 @@ before any conformance claim.
 | Date | Change | Evidence |
 |---|---|---|
 | 2026-12-26 | The decision page `/decision` (ledger #5268): an `h1`, a summary sentence, the order sentence, what was read with a "Check again" link, one `h2` section listing each ledger not read in full, and an `h2` per group ("Needs a person", "Waiting for review") over an ordered list of rows, each a link and two sentences. No new color, token or control; the failed-part border uses the existing `--danger` | See "Decision page sentences (ledger #5268)" below |
+| 2026-12-26 | The decision page (ledger #5269): the review Queue as one more row and part, for a reader who may decide findings; the page updates itself from `/rev/decision`, swapping `/decision/rows` in only at the top with focus outside the list, and holding and announcing a change in `#status` when the reader has scrolled past the first row. No new color, token or control | See "Decision page: the Queue and the live update (ledger #5269)" below |
 | 2026-12-11 | ikigai-inquiry 0.4.0 in the inquiry client (ledger #4909). The pending view gains the crate's "Not yet judged" section (an `h2`, a sentence with the count, an `h3` per site, an `h4` per held inquiry, a reply link and two native buttons, Not spam and Spam, each a form `POST`), and a spam row shows its full message in a `<details>` disclosure. The spam view's previous and next day links (a `nav` labeled "Days") now name the view's own path, so they lead to the view on the page an action answers with too. gonk splices the crate's markup as served; gonk's chrome, `#status` and stylesheet are unchanged, and no new color, token or control kind | `tests/inquiry_3695.rs` (`the_pending_view_lists_the_held_inquiries_with_their_two_buttons`, `a_day_link_after_an_action_points_at_the_view_path`, the held actions' refusal and status-region sentences, no inline style), and a held inquiry in `examples/axe_site.rs` so `inquiry-pending.html` carries the held section for CI axe. No keyboard walk, zoom, 320 px measurement or assistive technology run |
 | 2026-12-11 | Where gonk keeps its secrets (ledger #4506). New start-up sentences on stderr, none on a page (the terminal is not in scope above): a `secrets` line in `serve`'s summary saying which store holds gonk's keys and invite codes; for an install from before, ikigai-secret's own notice as one more `secrets` line; for an age-file store sealed only to the key file, one line naming that file, that the store has no recovery recipient yet and that losing the file loses the secrets (also printed once by `onboard init`); and refusals that name the missing or reachable key file. Plain words, one line each, no color or escape sequences | `tests/secret_upgrade_4506.rs` (each line printed once, only where it applies, by the built binary) and `tests/secret_section_4506.rs` (the sentences' text). No screen reader, magnifier, speech-input or switch-access run |
 | 2026-12-09 | Restore by name (ledger #4832). Five new plain-text sentences, none on a page: (1) the backup's answer and (2) the backup status (text, and JSON `pipe`) say, for an archive past the 67108864-byte frame, its name, its size in bytes, that the piped restore cannot carry it, and the by-name command; (3) `urn:iki:gonk:system:store` carries the same sentence as `backup.pipe` (JSON; the Dashboard's Store panel does not render it, `src/operator.rs` `store_html` is unchanged); (4) and (5) a restore given both `content` and `archive`, or neither, is refused in one sentence naming the two. No page, template, stylesheet or script changed | See "Restore by name sentences (ledger #4832)" below |
@@ -520,6 +521,41 @@ Per check:
 | 320 CSS px, no sideways scroll | Pass (local, once, before the rework's longer sentences) | A scratch run on 2026-12-26 (Chromium 156.0.8078.4, Playwright 1.64.0, Deno 2.9.7): `decision.html` from `examples/axe_site.rs`, a page with four rows (one an unbroken 100-character title) and a partly failed page, at 320 and 1280 px, system light and dark, themes auto, light, dark and high contrast: `scrollWidth` 320 of 320 at every 320 px load (24 with scripts, 24 with the page's scripts removed, of 96 loads in all). The scratch program is not committed |
 | axe-core WCAG 2.2 AA | Pass (local, once, before the rework's longer sentences) | The same run, `@axe-core/playwright` 4.13.0 with tags wcag2a to wcag22aa: no violations on any of the 96 loads. `decision.html` is in `examples/axe_site.rs` for CI's axe as the anonymous reader, who may decide nothing |
 | Keyboard | Pass (local, once, partial) | The same run: Tab from the heading reaches each row's link in reading order, and the first link is at least 24 px tall. No full keyboard walk of the frame |
+| Zoom | Blocked | Not run |
+| Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
+
+## Decision page: the Queue and the live update (ledger #5269)
+
+`/decision` gains one row and one part for the review Queue, shown only to a reader who may
+decide findings, and updates itself through `web/gonk.js` without moving the reader. No new
+control or widget: the row is a link and two sentences, like the others; the update is said in the
+existing polite `#status` region and never takes focus. Each new kind of sentence, and its test:
+
+| Sentence | Says | Test |
+|---|---|---|
+| The Queue's row | A link "Decide {n} findings in the review Queue", then "Review Queue · ranked as priority {p}: a finding rated {word} is pending · {k} {word}, {m} {word}, {r} other · its findings carry no date here", then its reason and "You may decide: your grant may decide findings in the review Queue." The severity words are the finding contract's own, as text | `decision::tests::the_queue_row_ranks_by_its_most_serious_pending_finding` |
+| The Queue row's reason | "Priority {p}, as the row above; the Queue's count has no date, so it comes after the dated rows." (and "First because it has a date and the Queue's count next to it has none." for a dated row above it, first) | `decision::tests::the_queue_rows_line_says_only_what_was_compared` |
+| The Queue's part, still counting | "The review Queue was not read in full: still counting its findings. Its row shows here when the count is ready." Never "Nothing waits" | `decision::tests::a_queue_still_counting_says_so_and_gives_no_all_clear` |
+| The Queue's part, a repository not read | "The review Queue was not read in full: the findings of {k} of its {n} repositories could not be read." / "…was not read: its findings could not be read." By count, never by name | `decision::tests::a_queue_with_an_unread_root_is_partly_read`, `tests/decision_5269.rs::the_queue_part_shows_only_to_a_reader_who_may_open_the_queue` |
+| What was read, with the Queue | "Every part was read: the {n} ledgers you may read and the review Queue, as of {time}." / "Read {k} of the {n} parts in full: …" / "None of the {n} parts could be read in full: …" | `decision::tests::a_queue_still_counting_says_so_and_gives_no_all_clear`, `decision::tests::the_queue_row_ranks_by_its_most_serious_pending_finding` |
+| A change held while scrolled | "The list changed. Check again to see it, or go back to the top." in `#status` (polite), once per hold; focus and the row being read do not move | `tests/browser/decision_5257.mjs` (not in CI) |
+| A change swapped in at the top | "This page was updated." (the existing sentence) | `tests/browser/decision_5257.mjs` (not in CI) |
+| No Queue for a reader who may not decide findings | No part, row or word of it | `decision::tests::without_the_queue_there_is_no_trace_of_it`, `tests/decision_5269.rs::the_queue_part_shows_only_to_a_reader_who_may_open_the_queue` |
+
+State is said in words: the part's outcome is a sentence, the row's rank is "priority {p}" and the
+reason, and the failed-part border repeats the words in the danger color, as before.
+
+Per check:
+
+| Check | Result | Evidence |
+|---|---|---|
+| Every sentence pinned by a test (`cargo test`) | Pass (locally; CI running on the pull request) | The table above |
+| State in words, never color alone | Pass | As above |
+| Complete with scripts off | Pass | The page is server-rendered; `/decision/rows` is only the script's swap. `tests/browser/decision_5257.mjs` loads it with scripts off |
+| 320 CSS px, no sideways scroll | See the pull request | `tests/browser/decision_5257.mjs`, run locally, and `decision-rows.html` and `decision-gap.html` in `examples/axe_site.rs` |
+| Keyboard: Tab reaches every link in reading order | See the pull request | `tests/browser/decision_5257.mjs` |
+| A live update never moves focus or the row being read | See the pull request | `tests/browser/decision_5257.mjs` |
+| axe-core WCAG 2.2 AA | CI's axe job on the pull request | `decision-rows.html` (rows, the Queue's row) and `decision-gap.html` (a ledger not read, the Queue still counting), drawn by the page's own `compose_with_queue` and `to_html` in the anonymous page's frame |
 | Zoom | Blocked | Not run |
 | Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
 
