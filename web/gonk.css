@@ -753,6 +753,7 @@ a.cell-link:hover { text-decoration-thickness: 2px; }
 .bar-pages .navlink[aria-current="page"] { color: var(--fg); font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.3em; }
 .bar-pages .withheld { margin: 0; }
 .count-slot { display: inline-flex; align-items: center; align-self: center; block-size: 1.5em; min-inline-size: 2.4em; margin-inline-start: 0.3rem; font-variant-numeric: tabular-nums; }
+.count-slot .badge-depth { margin: 0; }
 .count-slot > .queue-badge:not(:empty), .count-slot > .layers-badge:not(:empty) { display: inline-flex; align-items: center; }
 @media (max-width: 40rem) {
   .top .auth { margin-left: 0; flex: 1 1 100%; }

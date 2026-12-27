@@ -72,6 +72,37 @@ try {
       assert.equal(after.y, before.y, `first count moved next link at ${width}`);
       assert.equal(await page.locator('a[href="/dashboard"]').getAttribute("aria-current"), "page");
       if (width >= 768) {
+        if (scripts) {
+          await page.locator(".layers-count").waitFor();
+        } else {
+          await page.locator(".layers-badge").evaluate(node => node.innerHTML = '<span class="layers-count">3</span>');
+        }
+        // Compare offsets from each word because the groups can wrap onto different lines.
+        const centers = await page.locator(".bar-pages").evaluate(root => {
+          const queue = root.querySelector(".badge-depth");
+          const layers = root.querySelector(".layers-count");
+          function offset(badge) {
+            const word = document.createRange();
+            word.selectNodeContents(badge.closest("a").firstChild);
+            const center = rect => rect.top + rect.height / 2;
+            return center(badge.getBoundingClientRect()) - center(word.getBoundingClientRect());
+          }
+          const original = queue.outerHTML;
+          const results = [];
+          for (const kind of ["count", "working", "stuck", "empty"]) {
+            queue.className = `badge-depth ${kind}`;
+            queue.innerHTML = (kind === "stuck" ? '<span class="state">stuck</span>' : "") +
+              `<span class="serious">${kind === "empty" ? 0 : 12}</span>`;
+            results.push({ kind, queue: offset(queue), layers: offset(layers) });
+          }
+          queue.outerHTML = original;
+          return results;
+        });
+        for (const { kind, queue, layers } of centers) {
+          const detail = `${width}px ${size}% ${theme} scripts=${scripts} ${kind}: Queue ${queue}px, Layers ${layers}px`;
+          assert.ok(Math.abs(queue) <= 1.5 && Math.abs(layers) <= 1.5, `count off center: ${detail}`);
+          assert.ok(Math.abs(queue - layers) <= 1.5, `uneven counts: ${detail}`);
+        }
         const baselines = await page.locator('.bar-pages').evaluate(root => {
           const nodes = [...root.querySelectorAll('.nav-group-label, .navlink')];
           return nodes.map(node => {
@@ -109,7 +140,8 @@ try {
     ["dashboard.html", "/dashboard"], ["browse.html", "/browse"],
     ["harness.html", "/harness"], ["sparql.html", "/sparql"],
     ["views.html", "/views"], ["layers-tabs.html", "/layers"],
-    ["header-owner-queue.html", "/queue"],
+    ["header-owner-queue.html", "/queue"], ["decision.html", "/decision"],
+    ["inquiry-pending.html", "/inquiry/view/name/pending"],
   ]) {
     await page.goto(`http://127.0.0.1:${server.addr.port}/${file}`);
     assert.equal(await page.locator(`.bar-pages a[href="${href}"]`).getAttribute("aria-current"), "page", file);
@@ -126,7 +158,7 @@ try {
   const longDimensions = await longPage.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert.ok(longDimensions[0] <= longDimensions[1], `long sign-in label overflows: ${longDimensions}`);
   await longContext.close();
-  console.log(`passed ${checks} header configurations, 7 current-page fixtures, and long-label reflow`);
+  console.log(`passed ${checks} header configurations, 9 current-page fixtures, and long-label reflow`);
 } finally {
   await browser.close();
   await server.shutdown();

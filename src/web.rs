@@ -877,6 +877,7 @@ enum HeaderGate {
 /// gonk's work, someone else's, or a tool acting on gonk. At most six per group.
 /// Deployment pages go in Add-ons; put the gate beside the link and count withheld grants.
 const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
+    // Dashboard charts the ledgers the caller reads, so it needs at least one (#2542).
     (
         "dashboard-link",
         "work",
@@ -884,6 +885,9 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::dashboard::PAGE_PATH,
         HeaderGate::Ledger,
     ),
+    // Offer Decisions only for work the caller may decide in a ledger or the Queue (#5283,
+    // #444). Keep it on the page itself since cross-site arrivals can lack session scopes.
+    // A count would cost another poll on every page.
     (
         "decision-link",
         "work",
@@ -891,6 +895,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::decision::PAGE_PATH,
         HeaderGate::Decision,
     ),
+    // Browse needs at least one repository the caller can read.
     (
         "browse",
         "work",
@@ -898,6 +903,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::k::ROOTS_PATH,
         HeaderGate::Root,
     ),
+    // Harness reads a repository too, so it shares the Browse gate (#3721).
     (
         "harness-link",
         "work",
@@ -905,6 +911,9 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::harness::PAGE_PATH,
         HeaderGate::Root,
     ),
+    // Reading a root alone cannot decide a finding. Queue also needs urn:cap:annotate
+    // (#444). Poll here so a depth that stops falling can reveal a dead review watcher
+    // even before someone opens the Queue (#466).
     (
         "queue",
         "work",
@@ -912,6 +921,9 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::queue::QUEUE_PATH,
         HeaderGate::Queue,
     ),
+    // Only Layers readers should see the link (#1675). One poll covers unread counts
+    // across all layers (#1700). Repeat even the first poll so a restart cannot silence
+    // the badge before an answer schedules the next poll (#1705).
     (
         "layers-link",
         "outside",
@@ -919,6 +931,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::layers_view::PAGE_PATH,
         HeaderGate::Layers,
     ),
+    // Feeds are subscribed layers and share their read scope (#3285).
     (
         "feeds-link",
         "outside",
@@ -926,6 +939,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::layers_view::FEEDS_PATH,
         HeaderGate::Layers,
     ),
+    // The mounted inquiry client requires the owner's read token (#3695).
     (
         "inquiry-link",
         "outside",
@@ -933,6 +947,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::inquiry::PENDING_PATH,
         HeaderGate::Inquiry,
     ),
+    // Only readers of the views declaration can open this page without a 403 (#2099).
     (
         "views-link",
         "tool",
@@ -940,6 +955,7 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         crate::views_page::PAGE_PATH,
         HeaderGate::Views,
     ),
+    // Only show Onboard where nodes can join and the caller can read pending requests (#2009).
     (
         "onboard-link",
         "tool",
@@ -954,6 +970,8 @@ const HEADER_LINKS: [(&str, &str, &str, &str, HeaderGate); 12] = [
         "/sparql",
         HeaderGate::Always,
     ),
+    // When configured, Toolbox files are public reads (#2021, #3202). Both anonymous
+    // loopback callers and live passkey sessions have them, so no grant check is needed.
     (
         "toolbox-link",
         "tool",
@@ -6322,6 +6340,58 @@ mod tests {
         assert!(header.contains("<view:withheld"));
         assert!(!header.contains("<view:nav-group name=\"work\""));
         assert_eq!(header, nav_for(&web, &partial));
+
+        // Onboard checks only the pending resource's description. Drawing the
+        // header must never fetch the pending requests.
+        struct Pending;
+        #[async_trait]
+        impl Endpoint for Pending {
+            async fn invoke(&self, _: &Invocation<'_>) -> Result<Representation> {
+                unreachable!("the header only checks whether Onboard is mounted")
+            }
+            fn name(&self) -> &str {
+                "pending"
+            }
+            fn describe(&self) -> Description {
+                Description::new(self.name())
+                    .verb(Verb::Source)
+                    .requires(crate::onboard::CAP_READ)
+            }
+        }
+        let space = EndpointSpace::new().bind(Exact::new(crate::onboard::PENDING), Pending);
+        let mounted = Web {
+            hub: Arc::new(Kernel::new(Arc::new(space))),
+            inquiry: Some("garden".into()),
+            toolbox: true,
+            ..web
+        };
+        let owner = nav_for(&mounted, &root);
+        let groups: Vec<_> = owner
+            .split("<view:nav-group name=\"")
+            .skip(1)
+            .map(|part| {
+                let (name, rest) = part.split_once("\">").unwrap();
+                let group = rest.split_once("</view:nav-group>").unwrap().0;
+                let labels = group
+                    .split(" label=\"")
+                    .skip(1)
+                    .map(|link| link.split_once('"').unwrap().0)
+                    .collect::<Vec<_>>();
+                (name, labels)
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                (
+                    "work",
+                    vec!["Dashboard", "Decisions", "Browse", "Harness", "Queue"]
+                ),
+                ("outside", vec!["Layers", "Feeds", "Inquiries"]),
+                ("tool", vec!["Views", "Onboard", "SPARQL", "Toolbox"]),
+            ]
+        );
+        assert!(!owner.contains("<view:withheld"));
     }
 
     #[test]
