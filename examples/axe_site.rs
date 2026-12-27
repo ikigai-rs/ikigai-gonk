@@ -372,60 +372,7 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         None,
         ikigai_gonk::layers_view::Waits { feed_secs: 1 },
     );
-    view.refresh().expect("the scratch door answers");
-    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
-    let listener = runtime
-        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-        .expect("a loopback port");
-    let addr = listener.local_addr().expect("its address");
-    let face = Arc::new(web::Web {
-        hub: Arc::clone(&face.hub),
-        ledgers: face.ledgers.clone(),
-        browse_roots: Vec::new().into(),
-        passkeys: Arc::clone(&face.passkeys),
-        rules: Arc::clone(&face.rules),
-        queue: face.queue.clone(),
-        epochs: None,
-        holder_aliases: Default::default(),
-        display: Default::default(),
-        page_assets: Default::default(),
-        projects: Default::default(),
-        toolbox: false,
-        faces: Vec::new(),
-        inquiry: None,
-        workspaces: None,
-        revs: Default::default(),
-        decision: Default::default(),
-    });
-    let pages = ikigai_gonk::layers_view::bind(web::space(Arc::clone(&face)), &face, Some(view));
-    let http = Arc::new(doors::http_kernel_serving(
-        Arc::clone(&face.hub),
-        pages,
-        Vec::new(),
-        None,
-    ));
-    let door = doors::HttpDoor {
-        anonymous: anonymous_http_grants(&face.ledgers)
-            .expect("the anonymous grant")
-            .into_iter()
-            .chain([ikigai_gonk::layers_view::CAP_READ.to_string()])
-            .collect(),
-        bind: addr,
-        passkeys: Some(Arc::clone(&face.passkeys)),
-        public: Vec::new(),
-        anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
-        public_origin: None,
-        workspaces: None,
-    };
-    let edge = doors::edge_config(door.clone());
-    std::thread::spawn(move || {
-        runtime.block_on(ikigai_web::serve_with_listener(
-            http,
-            doors::http_cap(door),
-            listener,
-            edge,
-        ))
-    });
+    let addr = layer_server(face, view, None);
     let mut out = Vec::new();
     for (name, path) in [
         // Unread on Talk and Other: the overview lands on Talk, and Other carries its mark.
@@ -449,6 +396,129 @@ fn tabbed_layers(face: &web::Web) -> Vec<(String, &'static str, Vec<u8>)> {
         out.push((name.to_string(), "text/html; charset=utf-8", body));
     }
     out
+}
+
+/// Fixture only. Give the static viewer the Layers grant and, when mounted, inquiry read.
+fn layer_server(
+    face: &web::Web,
+    view: Arc<ikigai_gonk::layers_view::LayersView>,
+    inquiry: Option<Arc<ikigai_gonk::inquiry::Inquiry>>,
+) -> SocketAddr {
+    view.refresh().expect("the scratch door answers");
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .expect("a loopback port");
+    let addr = listener.local_addr().expect("its address");
+    let face = Arc::new(web::Web {
+        hub: Arc::clone(&face.hub),
+        ledgers: face.ledgers.clone(),
+        browse_roots: Vec::new().into(),
+        passkeys: Arc::clone(&face.passkeys),
+        rules: Arc::clone(&face.rules),
+        queue: face.queue.clone(),
+        epochs: None,
+        holder_aliases: Default::default(),
+        display: Default::default(),
+        page_assets: Default::default(),
+        projects: Default::default(),
+        toolbox: false,
+        faces: Vec::new(),
+        inquiry: inquiry.as_ref().map(|i| i.owner().to_string()),
+        workspaces: None,
+        revs: Default::default(),
+        decision: Default::default(),
+    });
+    let read = inquiry
+        .as_ref()
+        .map(|i| ikigai_gonk::inquiry::Token::Read.iri(i.owner()));
+    let pages = web::door_space(Arc::clone(&face), Some(view), inquiry);
+    let http = Arc::new(doors::http_kernel_serving(
+        Arc::clone(&face.hub),
+        pages,
+        Vec::new(),
+        None,
+    ));
+    let door = doors::HttpDoor {
+        anonymous: anonymous_http_grants(&face.ledgers)
+            .expect("the anonymous grant")
+            .into_iter()
+            .chain([ikigai_gonk::layers_view::CAP_READ.to_string()])
+            .chain(read)
+            .collect(),
+        bind: addr,
+        passkeys: Some(Arc::clone(&face.passkeys)),
+        public: Vec::new(),
+        anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
+        public_origin: None,
+        workspaces: None,
+    };
+    let edge = doors::edge_config(door.clone());
+    std::thread::spawn(move || {
+        runtime.block_on(ikigai_web::serve_with_listener(
+            http,
+            doors::http_cap(door),
+            listener,
+            edge,
+        ))
+    });
+    addr
+}
+
+/// Ledger #5295. The overview and all four kinds of guidance above the entries.
+fn inquiry_layers(
+    face: &web::Web,
+    host: &inquiry_host::Host,
+) -> Vec<(String, &'static str, Vec<u8>)> {
+    let view = ikigai_gonk::layers_view::LayersView::new(
+        host.door("auditor"),
+        "scratch-door".to_string(),
+        None,
+        ikigai_gonk::layers_view::Waits { feed_secs: 1 },
+    );
+    let client =
+        ikigai_gonk::inquiry::Inquiry::new(inquiry_host::OWNER, None, host.door("auditor"))
+            .unwrap();
+    let addr = layer_server(face, view, Some(client));
+    [
+        ("inquiry-layers.html", "", "Pending inquiries"),
+        (
+            "inquiry-holding-layer.html",
+            inquiry_host::HOLD,
+            "Pending inquiries",
+        ),
+        (
+            "inquiry-spam-layer.html",
+            inquiry_host::SPAM,
+            "Spam inquiries",
+        ),
+        (
+            "inquiry-examples-layer.html",
+            inquiry_host::EXAMPLE,
+            "spam a person confirmed",
+        ),
+        (
+            "inquiry-intents-layer.html",
+            inquiry_host::INTENT,
+            "decisions waiting",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, layer, words)| {
+        let path = if layer.is_empty() {
+            "/layers".to_string()
+        } else {
+            format!("/layers/{layer}")
+        };
+        let (status, body) = get(addr, &path);
+        assert_eq!(status, 200, "{path}");
+        assert!(
+            String::from_utf8_lossy(&body).contains(words),
+            "{path}: missing {words}"
+        );
+        (name.to_string(), "text/html; charset=utf-8", body)
+    })
+    .collect()
 }
 
 /// The page a browser lands on while gonk's store is briefly down (ledger #3811): a `503` in
@@ -1238,6 +1308,7 @@ fn main() {
         ));
     }
     bodies.extend(tabbed_layers(&face));
+    bodies.extend(inquiry_layers(&face, &inquiry_host));
     bodies.push((
         "outage.html".to_string(),
         "text/html; charset=utf-8",

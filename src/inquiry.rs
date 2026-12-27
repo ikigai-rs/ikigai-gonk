@@ -482,8 +482,7 @@ impl Door for PersonWrites {
 /// actions posting under that view's base) over the same confined door.
 pub struct Inquiry {
     owner: String,
-    /// The five layers' names, for the pages' revision token (ledger #4682).
-    layers: Vec<String>,
+    layers: Layers,
     pending: Kernel,
     spam: Kernel,
     confirm_with_embedding: Option<Kernel>,
@@ -556,18 +555,11 @@ impl Inquiry {
                 Some(EndpointSpace::new().bind(Exact::new(embed::SOURCE), embed::Source(source))),
             )
         });
-        let names = vec![
-            layers.inquiry.clone(),
-            layers.spam.clone(),
-            layers.holding.clone(),
-            layers.examples.clone(),
-            layers.intents.clone(),
-        ];
         Ok(Arc::new(Inquiry {
             owner: owner.to_string(),
-            layers: names,
             pending: view_kernel(View::Pending)?,
             spam: view_kernel(View::Spam)?,
+            layers,
             confirm_with_embedding,
         }))
     }
@@ -575,6 +567,13 @@ impl Inquiry {
     /// The owner whose layers this client works on.
     pub fn owner(&self) -> &str {
         &self.owner
+    }
+
+    /// Only a reader of this owner's views may see which layers belong to them.
+    pub(crate) fn readable_layers(&self, capability: &Capability) -> Option<&Layers> {
+        capability
+            .allows(&Token::Read.iri(&self.owner))
+            .then_some(&self.layers)
     }
 
     fn kernel(&self, view: View) -> Result<&Kernel> {
@@ -1010,8 +1009,6 @@ pub const REV_PATH: &str = "/rev/inquiry";
 pub(crate) struct InquiryRev {
     /// The Layers pages' view, whose copy is read.
     pub(crate) views: crate::layers_view::Views,
-    /// The client, for its owner and its layers' names.
-    pub(crate) inquiry: Option<Arc<Inquiry>>,
 }
 
 #[async_trait]
@@ -1022,13 +1019,14 @@ impl Endpoint for InquiryRev {
                 "a revision answers Source only".to_string(),
             ));
         }
-        let rev = match (&self.inquiry, self.views.current()) {
-            (Some(inquiry), Some(view))
-                if inv.capability.allows(&Token::Read.iri(&inquiry.owner)) =>
-            {
-                let names: Vec<&str> = inquiry.layers.iter().map(String::as_str).collect();
-                view.mark(&names)
-            }
+        let rev = match (self.views.inquiry_layers(inv), self.views.current()) {
+            (Some(layers), Some(view)) => view.mark(&[
+                &layers.inquiry,
+                &layers.spam,
+                &layers.holding,
+                &layers.examples,
+                &layers.intents,
+            ]),
             _ => "-".to_string(),
         };
         Ok(crate::web::rev::token(&rev))

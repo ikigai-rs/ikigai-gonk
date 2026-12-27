@@ -581,6 +581,21 @@ no page shows them. Per check:
 | Keyboard, zoom, 320 px | Blocked | Not run: no page changed |
 | Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run. A terminal screen reader reading the socket's answer was not tried |
 
+## Inquiry links on Layers (ledger #5295)
+
+For readers of both pages, the inquiry and holding layers link to “Pending inquiries” and
+the spam layer links to “Spam inquiries”. The links appear in the overview rows and in a
+sentence before the entries. The examples and intents pages explain their contents in words.
+These are ordinary links and paragraphs in every theme, with no new script or live region.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Server-rendered link names, destinations, reading order and explanations | Pass | `tests/inquiry_3695.rs`, the three `inquiry_layers_` tests through HTTP, including the refreshed overview rows |
+| Palette and page shape | Pass | Local `cargo test --locked --test shared_ui_2834 --test accessibility_1651 --test layers_tabs_3883` |
+| CI axe | Blocked | Awaiting CI. `examples/axe_site.rs` exports the overview and the holding, spam, examples and intents pages |
+| Keyboard, zoom and 320 px reflow | Blocked | No browser walkthrough run |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run |
+
 ## Backup rehearsal (ledger #4837)
 
 The Store panel's new Rehearsal row uses the panel's existing readout list and attention

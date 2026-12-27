@@ -3712,6 +3712,11 @@ a question from this page, the entry shows at once when the channel feed can be 
 15 seconds. If that read fails or times out, the confirmation says it will appear when the
 door's feed carries it.
 
+If you can also read the owner's Inquiries page, the overview and its kind tabs link the
+inquiry and holding rows to **Pending inquiries** and the spam row to **Spam inquiries**.
+The same links appear above the entries on each layer's page. The message, sender's name
+and reply address stay on Inquiries.
+
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
 ```
@@ -3883,6 +3888,12 @@ whose layers were named explicitly rather than after the owner, as the edge's ar
 one given twice, a name that is not a layer name (`a-z`, `0-9` and `-`, at most 24) or the line
 without `gonk.inquiry.owner` stops gonk at start with a sentence naming the key. Without it the
 layers are named after the owner as above.
+
+Layers uses these five configured names. Only readers with `urn:cap:inquiry:read:{owner}`
+see the links to the pending and spam views or the explanations on the other two layer
+pages. The examples layer keeps spam a person confirmed for comparison with later inquiries.
+The intents layer holds decisions until the server running the contact form applies them.
+Without `gonk.inquiry.owner`, Layers shows none of this guidance.
 
 To embed new confirmed spam examples, point gonk at your local Ollama service:
 
