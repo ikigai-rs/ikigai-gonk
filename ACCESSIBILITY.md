@@ -539,6 +539,7 @@ existing polite `#status` region and never takes focus. Each new kind of sentenc
 | The Queue's part, a repository not read | "The review Queue was not read in full: the findings of {k} of its {n} repositories could not be read." / "…was not read: its findings could not be read." By count, never by name | `decision::tests::a_queue_with_an_unread_root_is_partly_read`, `tests/decision_5269.rs::the_queue_part_shows_only_to_a_reader_who_may_open_the_queue` |
 | What was read, with the Queue | "Every part was read: the {n} ledgers you may read and the review Queue, as of {time}." / "Read {k} of the {n} parts in full: …" / "None of the {n} parts could be read in full: …" | `decision::tests::a_queue_still_counting_says_so_and_gives_no_all_clear`, `decision::tests::the_queue_row_ranks_by_its_most_serious_pending_finding` |
 | A change held while scrolled | "The list changed. Check again to see it, or go back to the top." in `#status` (polite), once per hold; focus and the row being read do not move | `tests/browser/decision_5257.mjs` (not in CI) |
+| A row offered on a session's close scope | A signed-in browser's navigation carries no proof, so its close scope reaches the page as an unproven marker; the row is still listed (the close is still a signed act on the item's page) | `decision::tests::a_close_scope_held_without_proof_still_offers_the_row`, `tests/browser/decision_5257.mjs` |
 | A change swapped in at the top | "This page was updated." (the existing sentence) | `tests/browser/decision_5257.mjs` (not in CI) |
 | No Queue for a reader who may not decide findings | No part, row or word of it | `decision::tests::without_the_queue_there_is_no_trace_of_it`, `tests/decision_5269.rs::the_queue_part_shows_only_to_a_reader_who_may_open_the_queue` |
 
@@ -551,11 +552,11 @@ Per check:
 |---|---|---|
 | Every sentence pinned by a test (`cargo test`) | Pass (locally; CI running on the pull request) | The table above |
 | State in words, never color alone | Pass | As above |
-| Complete with scripts off | Pass | The page is server-rendered; `/decision/rows` is only the script's swap. `tests/browser/decision_5257.mjs` loads it with scripts off |
-| 320 CSS px, no sideways scroll | See the pull request | `tests/browser/decision_5257.mjs`, run locally, and `decision-rows.html` and `decision-gap.html` in `examples/axe_site.rs` |
-| Keyboard: Tab reaches every link in reading order | See the pull request | `tests/browser/decision_5257.mjs` |
-| A live update never moves focus or the row being read | See the pull request | `tests/browser/decision_5257.mjs` |
-| axe-core WCAG 2.2 AA | CI's axe job on the pull request | `decision-rows.html` (rows, the Queue's row) and `decision-gap.html` (a ledger not read, the Queue still counting), drawn by the page's own `compose_with_queue` and `to_html` in the anonymous page's frame |
+| Complete with scripts off | Pass (local) | The page is server-rendered; `/decision/rows` is only the script's swap. `tests/browser/decision_5257.mjs` loads it with scripts off: 20 rows and every link, 32 loads |
+| 320 CSS px, no sideways scroll | Pass (local, 2026-12-26) | `tests/browser/decision_5257.mjs` on a scratch gonk with 20 labeled items, one an unbroken 100-character title: `scrollWidth` 320 of 320 and 1280 of 1280 on all 64 loads (2 widths, themes auto, light, dark and high contrast, system light and dark, scripts on and off). `tests/browser/decision_axe_5269.mjs` on `decision.html`, `decision-rows.html` and `decision-gap.html`: no overflow on 48 loads. Chromium 156.0.8078.4, Playwright 1.64.0, Deno 2.9.7 |
+| Keyboard: Tab reaches every link in reading order | Pass (local, 2026-12-26) | `tests/browser/decision_5257.mjs`: from the heading, Tab reaches the section's 21 links (the 20 rows and "Check again") in document order on all 64 loads. No full keyboard walk of the frame |
+| A live update never moves focus or the row being read | Pass (local, 2026-12-26) | `tests/browser/decision_5257.mjs`: at the top, a label added in another tab is swapped in and "This page was updated." is said; scrolled to the ninth row, a label added elsewhere is held, "The list changed." is said, the new row is not drawn, the ninth row stays at 40 px from the top and is the same row, and focus stays on the body; back at the top, the held change shows |
+| axe-core WCAG 2.2 AA | Pass (local, 2026-12-26); CI's axe job on the pull request | `tests/browser/decision_axe_5269.mjs`, `@axe-core/playwright` 4.13.0, tags wcag2a to wcag22aa: no violations on 48 loads of `decision.html` (anonymous), `decision-rows.html` (rows and the Queue's row) and `decision-gap.html` (a ledger not read, the Queue still counting), drawn by the page's own `compose_with_queue` and `to_html` in the anonymous page's frame |
 | Zoom | Blocked | Not run |
 | Screen reader, magnifier, speech input, switch access, braille | Blocked | Not run |
 
