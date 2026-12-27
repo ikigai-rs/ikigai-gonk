@@ -399,8 +399,8 @@
   const LAYER_ROUTE = /^\/(feed|inquiry(?:\/view\/name\/(?:pending|spam))?)\/?$/;
   // Ledger #5269: the decision page (`/decision`, part `#decision`, token `/rev/decision`: every
   // readable ledger's token, where the reader may decide, and the Queue's root epochs, all from
-  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (`scrollHold`, the
-  // part's `data-scroll-hold`, so a named view of the page holds too): when the reader has
+  // memory), redrawn from `/decision/rows`. ★ One more hold than the others (the part's
+  // `data-scroll-hold`, so a named view of the page holds too): when the reader has
   // scrolled past the first row, a change is held and announced, never swapped in, so a row
   // inserted above never pushes the one being read. It shows on its own only at the top, with
   // focus outside the list; otherwise "Check again" (a plain link) brings it. Such a part also
@@ -423,7 +423,7 @@
     if (DECISION_ROUTE.test(location.pathname)) {
       const elt = $("decision");
       if (!elt) return null;
-      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows", scrollHold: elt.hasAttribute("data-scroll-hold") };
+      return { elt, id: "decision", rev: "/rev/decision", url: "/decision/rows" };
     }
     const l = LAYER_ROUTE.exec(location.pathname);
     if (l) {
@@ -489,7 +489,7 @@
       const elt = document.querySelector("[data-rev-src][id]");
       const src = elt ? elt.getAttribute("data-rev-src") : "";
       if (!/^\/[a-z]/.test(src)) return null;
-      return { elt, id: elt.id, rev: src, url: location.pathname + location.search, scrollHold: elt.hasAttribute("data-scroll-hold") };
+      return { elt, id: elt.id, rev: src, url: location.pathname + location.search };
     }
     const v = VIEW_ROUTE.exec(location.pathname);
     if (v) {
@@ -512,9 +512,12 @@
     };
   }
 
-  // Whether the reader has scrolled past the first row of a `scrollHold` part.
+  // Whether the part holds a change while the reader has scrolled (`data-scroll-hold`).
+  const holdsScroll = (part) => part.elt.hasAttribute("data-scroll-hold");
+
+  // Whether the reader has scrolled past the first row of such a part.
   function scrolledPast(part) {
-    if (!part.scrollHold) return false;
+    if (!holdsScroll(part)) return false;
     const first = part.elt.querySelector(".decision-row") || part.elt;
     return first.getBoundingClientRect().top < 0;
   }
@@ -540,13 +543,7 @@
     // fetch that fails leaves the change held.
     const digested = !!digestOf(part.elt);
     if (!digested && pageBusy(part)) {
-      if (!pageHeld) {
-        announce(
-          scrolledPast(part)
-            ? "The list changed. Check again to see it, or go back to the top."
-            : "New changes to this page are waiting. They show when you finish what you are doing."
-        );
-      }
+      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
       pageHeld = true;
       return;
     }
@@ -599,12 +596,9 @@
           return;
         }
         const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
-        if (fresh !== null && fresh === pageSeen) {
-          pageHeld = false;
-          return;
-        }
-        pageSeen = fresh;
         pageHeld = false;
+        if (fresh !== null && fresh === pageSeen) return;
+        pageSeen = fresh;
         // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
         const had = part.elt.querySelector("#listing-facet[data-loaded]");
         const asks = next.querySelector ? next.querySelector("#listing-facet:not([data-loaded])") : null;
@@ -751,7 +745,7 @@
   window.addEventListener("scroll", () => {
     if (!pageHeld) return;
     const part = pagePart();
-    if (part && part.scrollHold) pageRetry();
+    if (part && holdsScroll(part)) pageRetry();
   }, { passive: true });
   document.addEventListener("change", pageRetry);
   document.addEventListener("input", pageRetry);
