@@ -674,18 +674,22 @@ fn why(rows: &[Row], at: usize) -> String {
             }
         };
     }
-    if (row.since_is == Since::Undated) != (other.since_is == Since::Undated) {
+    // The Queue's count has no date, so it ranks after every dated row it ties with: it is only
+    // ever below one, or first above none.
+    let (undated, other_undated) = (
+        row.since_is == Since::Undated,
+        other.since_is == Since::Undated,
+    );
+    if undated && !other_undated {
         let same = match row.priority {
             Some(p) => format!("Priority {p}, as the row above"),
             None => "No priority set, as the row above".to_string(),
         };
-        return if row.since_is == Since::Undated {
-            format!("{same}; the Queue's count has no date, so it comes after the dated rows.")
-        } else if first {
-            "First because it has a date and the Queue's count next to it has none.".to_string()
-        } else {
-            format!("{same}, which is the Queue's count; it has a date and the count has none.")
-        };
+        return format!("{same}; the Queue's count has no date, so it comes after the dated rows.");
+    }
+    if first && other_undated && !undated {
+        return "First because it has a date and the Queue's count next to it has none."
+            .to_string();
     }
     if row.since != other.since {
         let same = match row.priority {
@@ -2278,6 +2282,6 @@ mod tests {
             )]),
             &a
         ));
-        assert!(!may_decide(&Capability::scoped(vec![]), &a));
+        assert!(!may_decide(&Capability::scoped(Vec::<String>::new()), &a));
     }
 }
