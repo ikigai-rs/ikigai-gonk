@@ -1518,7 +1518,7 @@ pub(crate) fn decision_token(web: &Web, inv: &Invocation<'_>) -> String {
             None => out.push_str(&format!("{root}:?")),
         }
         if reads.running.contains_key(&slot) {
-            out.push_str("r");
+            out.push('r');
         }
         if let Some((_, _, generation)) = reads.ended.get(&slot) {
             out.push_str(&format!("e{generation}"));

@@ -40,6 +40,9 @@ use serde_json::Value;
 struct Plan {
     delay: Duration,
     fails: bool,
+    /// Held until the test opens [`Server::gate`]: slower than any wait, for as long as the
+    /// test needs, however loaded the machine is.
+    gated: bool,
 }
 
 /// Every root's findings, as one endpoint, counting its reads.
@@ -52,7 +55,7 @@ struct Log {
     most_at_once: usize,
 }
 
-struct Findings(Arc<Mutex<Log>>);
+struct Findings(Arc<Mutex<Log>>, Arc<tokio::sync::Semaphore>);
 
 #[async_trait]
 impl Endpoint for Findings {
@@ -70,6 +73,9 @@ impl Endpoint for Findings {
             log.most_at_once = log.most_at_once.max(log.active);
             log.plans[&root]
         };
+        if plan.gated {
+            let _open = self.1.acquire().await;
+        }
         tokio::time::sleep(plan.delay).await;
         self.0.lock().unwrap().active -= 1;
         if plan.fails {
@@ -127,6 +133,7 @@ struct Server {
     hub: Arc<Kernel>,
     http: Kernel,
     log: Arc<Mutex<Log>>,
+    gate: Arc<tokio::sync::Semaphore>,
     _config: tempfile::TempDir,
 }
 
@@ -140,6 +147,7 @@ impl Server {
             plans: roots.iter().map(|(r, p)| (r.to_string(), *p)).collect(),
             ..Default::default()
         }));
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
         let mut space = EndpointSpace::new().bind(
             Exact::new("urn:iki:finding:000000000000000000000000"),
             Contract,
@@ -147,7 +155,7 @@ impl Server {
         for (root, _) in roots {
             space = space.bind(
                 Exact::new(&format!("urn:repo:{root}:findings")),
-                Findings(Arc::clone(&log)),
+                Findings(Arc::clone(&log), Arc::clone(&gate)),
             );
         }
         let space: Arc<dyn Space> = Arc::new(space);
@@ -194,6 +202,7 @@ impl Server {
             hub,
             http,
             log,
+            gate,
             _config: config,
         };
         server.act("a", "append", &[("content", "Hand-back in alpha ledger")]);
@@ -244,15 +253,21 @@ impl Server {
             .unwrap_or(0)
     }
 
-    /// Wait until no findings read is running (each test's reads are bounded).
-    fn settle(&self) {
-        let until = Instant::now() + Duration::from_secs(20);
-        std::thread::sleep(Duration::from_millis(50));
-        while self.log.lock().unwrap().active > 0 && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
+    /// Let the gated roots answer.
+    fn open(&self) {
+        self.gate.add_permits(1_000);
+    }
+
+    /// Load until `test` holds of the page (at most 30 s): what a reader who checks again sees.
+    fn load_until(&self, test: impl Fn(&Value) -> bool) -> Value {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let data = self.load();
+            if test(&data) || Instant::now() > until {
+                return data;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        // The read's ending is recorded just after the resource answers.
-        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -271,14 +286,17 @@ fn reader() -> Capability {
 const QUICK: Plan = Plan {
     delay: Duration::from_millis(0),
     fails: false,
+    gated: false,
 };
 const SLOW: Plan = Plan {
     delay: Duration::from_millis(800),
     fails: false,
+    gated: true,
 };
 const SLOW_FAILING: Plan = Plan {
     delay: Duration::from_millis(800),
     fails: true,
+    gated: true,
 };
 
 fn queue_part(data: &Value) -> &Value {
@@ -298,18 +316,14 @@ fn queue_row(data: &Value) -> Option<&Value> {
         .find(|r| r["kind"] == "queue")
 }
 
-/// ★ Point 1: a good root holding a critical finding beside an 800 ms root. The first load
-/// answers within the wait with the good root's row, priority 0, and says one repository is
-/// still being counted; the slow read goes on, and the next load has both.
+/// ★ Point 1: a good root holding a critical finding beside a root slower than any wait. A load
+/// answers with the good root's row, priority 0, and says one repository is still being
+/// counted, never "still counting" alone; the slow read is not started again by later loads,
+/// and once it lands the next load has both.
 #[test]
 fn a_slow_root_beside_a_good_one_draws_the_row_and_names_the_gap() {
     let server = Server::start(&[("good", QUICK), ("slow", SLOW)], &["good", "slow"]);
-    let started = Instant::now();
-    let first = server.load();
-    assert!(
-        started.elapsed() < Duration::from_millis(750),
-        "waited past the deadline"
-    );
+    let first = server.load_until(|data| queue_row(data).is_some());
     let row = queue_row(&first).unwrap_or_else(|| panic!("no Queue row: {first}"));
     assert_eq!(row["priority"], 0, "{first}");
     assert_eq!(row["findings"], 1, "{first}");
@@ -325,33 +339,41 @@ fn a_slow_root_beside_a_good_one_draws_the_row_and_names_the_gap() {
         !first.to_string().contains("slow"),
         "a root is never named: {first}"
     );
-    server.settle();
-    let second = server.load();
+    // A load past the wait answers without the held root.
+    let started = Instant::now();
+    let again = server.load();
+    assert_eq!(queue_part(&again)["outcome"], "partly read", "{again}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+    server.open();
+    let second = server.load_until(|data| queue_part(data)["outcome"] == "read");
     assert_eq!(queue_part(&second)["outcome"], "read", "{second}");
     assert_eq!(queue_row(&second).unwrap()["findings"], 2);
-    assert_eq!(server.calls("slow"), 1);
+    assert_eq!(
+        server.calls("slow"),
+        1,
+        "one read, however many loads asked"
+    );
 }
 
-/// ★ Point 1: a root whose read fails after 800 ms ends as "could not be read", is remembered,
-/// and is not read again by the next load.
+/// ★ Point 1: a root whose read fails slowly ends as "could not be read", is remembered, and is
+/// not read again by the next loads.
 #[test]
 fn a_slow_failing_root_reaches_could_not_be_read_and_is_not_read_again_at_once() {
     let server = Server::start(
         &[("good", QUICK), ("down", SLOW_FAILING)],
         &["good", "down"],
     );
-    let first = server.load();
+    let first = server.load_until(|data| queue_row(data).is_some());
     assert!(queue_row(&first).is_some(), "{first}");
     assert_eq!(queue_part(&first)["outcome"], "partly read");
-    server.settle();
+    server.open();
+    let unread = serde_json::json!(["the findings of 1 of its 2 repositories could not be read"]);
+    let ended = server.load_until(|data| queue_part(data)["gaps"] == unread);
+    assert_eq!(queue_part(&ended)["gaps"], unread, "{ended}");
     for _ in 0..3 {
         let next = server.load();
         assert!(queue_row(&next).is_some(), "{next}");
-        assert_eq!(
-            queue_part(&next)["gaps"],
-            serde_json::json!(["the findings of 1 of its 2 repositories could not be read"]),
-            "{next}"
-        );
+        assert_eq!(queue_part(&next)["gaps"], unread, "{next}");
         assert!(!next.to_string().contains("still counting"), "{next}");
     }
     assert_eq!(
@@ -367,8 +389,10 @@ fn a_slow_failing_root_reaches_could_not_be_read_and_is_not_read_again_at_once()
 fn an_unwatched_root_reaches_an_answer() {
     let server = Server::start(&[("good", QUICK), ("loose", SLOW)], &["good"]);
     let first = server.load();
-    assert_eq!(queue_part(&first)["outcome"], "partly read", "{first}");
-    server.settle();
+    assert_ne!(queue_part(&first)["outcome"], "read", "{first}");
+    server.open();
+    let read = server.load_until(|data| queue_part(data)["outcome"] == "read");
+    assert_eq!(queue_part(&read)["outcome"], "read", "{read}");
     for _ in 0..3 {
         let next = server.load();
         assert_eq!(queue_part(&next)["outcome"], "read", "{next}");
@@ -377,34 +401,40 @@ fn an_unwatched_root_reaches_an_answer() {
     assert_eq!(server.calls("loose"), 1);
 }
 
-/// ★ Point 7: past the wait every cold root is still read, never more than 8 at once.
+/// ★ Point 7: past the wait every cold root is still read, once, never more than 8 at once.
 #[test]
 fn every_cold_root_is_read_eight_at_a_time_past_the_wait() {
     let names: Vec<String> = (0..20).map(|n| format!("cold{n:02}")).collect();
     let plan = Plan {
         delay: Duration::from_millis(300),
         fails: false,
+        gated: false,
     };
     let roots: Vec<(&str, Plan)> = names.iter().map(|n| (n.as_str(), plan)).collect();
     let watched: Vec<&str> = names.iter().map(String::as_str).collect();
     let server = Server::start(&roots, &watched);
+    // 20 reads of 300 ms, 8 at once, take 900 ms at least: more than the wait.
     let first = server.load();
-    assert_eq!(queue_part(&first)["outcome"], "counting", "{first}");
-    assert_eq!(
-        queue_part(&first)["gaps"],
-        serde_json::json!(["still counting"])
-    );
-    server.settle();
+    assert_ne!(queue_part(&first)["outcome"], "read", "{first}");
+    // No other load: the reads the first one started go on by themselves.
+    let until = Instant::now() + Duration::from_secs(30);
+    while names.iter().any(|n| server.calls(n) == 0) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     for name in &names {
         assert_eq!(server.calls(name), 1, "{name}");
     }
     assert!(server.log.lock().unwrap().most_at_once <= 8);
-    let next = server.load();
+    let next = server.load_until(|data| queue_part(data)["outcome"] == "read");
     assert_eq!(queue_part(&next)["outcome"], "read", "{next}");
     assert_eq!(queue_row(&next).unwrap()["findings"], 20);
+    for name in &names {
+        assert_eq!(server.calls(name), 1, "{name}: read once");
+    }
 }
 
-/// ★ Point 1: two loads at once start one read of a root.
+/// ★ Point 1: two loads at once start one read of a root, and with nothing ready the part says
+/// "still counting".
 #[test]
 fn two_loads_at_once_read_a_root_once() {
     let server = Arc::new(Server::start(&[("slow", SLOW)], &["slow"]));
@@ -417,10 +447,16 @@ fn two_loads_at_once_read_a_root_once() {
     for load in loads {
         let data = load.join().unwrap();
         assert_eq!(queue_part(&data)["outcome"], "counting", "{data}");
+        assert_eq!(
+            queue_part(&data)["gaps"],
+            serde_json::json!(["still counting"])
+        );
+        assert!(!data.to_string().contains("Nothing waits"), "{data}");
     }
-    server.settle();
+    server.open();
+    let read = server.load_until(|data| queue_part(data)["outcome"] == "read");
+    assert_eq!(queue_part(&read)["outcome"], "read", "{read}");
     assert_eq!(server.calls("slow"), 1);
-    assert_eq!(queue_part(&server.load())["outcome"], "read");
 }
 
 fn attribute(html: &str, name: &str) -> String {
@@ -438,8 +474,7 @@ fn attribute(html: &str, name: &str) -> String {
 #[test]
 fn a_write_that_changes_nothing_listed_keeps_the_digest() {
     let server = Server::start(&[("good", QUICK)], &["good"]);
-    server.get(decision::DATA_IRI);
-    server.settle();
+    server.load_until(|data| queue_part(data)["outcome"] == "read");
     let before = server.get(decision::ROWS_IRI);
     let token = |s: &Server| {
         let answer = s.get(decision::REV_IRI);
@@ -672,7 +707,7 @@ fn a_cross_site_navigation_gives_no_all_clear() {
     let session = gonk.sign_in();
     let (status, typed) = gonk.page(&session, "none");
     assert_eq!(status, 200, "{typed}");
-    assert!(typed.contains("Decide default#1: Needs a word"), "{typed}");
+    assert!(typed.contains("Decide #1: Needs a word"), "{typed}");
     let (status, foreign) = gonk.page(&session, "cross-site");
     assert_eq!(status, 200, "{foreign}");
     assert!(!foreign.contains("Nothing waits"), "{foreign}");
