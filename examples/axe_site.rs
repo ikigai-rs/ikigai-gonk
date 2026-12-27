@@ -1336,7 +1336,15 @@ fn main() {
     let main = queue_html.find("<main id='main'>").unwrap();
     let end = queue_html[main..].find("</main>").unwrap() + main + "</main>".len();
     queue_html.replace_range(main..end, "<main id='main'><h1>Queue</h1></main>");
-    assert!(queue_html.contains("aria-current='page' class='navlink' href='/queue'"));
+    let queue_link = queue_html
+        .split("href='/queue'")
+        .next()
+        .expect("Queue link");
+    let queue_link = queue_link.rsplit("<a ").next().expect("Queue anchor");
+    assert!(
+        queue_link.contains("aria-current='page'"),
+        "Queue link: {queue_link}"
+    );
     bodies.push((
         "header-owner-queue.html".to_string(),
         "text/html; charset=utf-8",
