@@ -48,6 +48,7 @@ fn hub_over(store: DurableStore, handle: Arc<ikigai_store::Store>) -> Arc<Kernel
                 every: None,
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                workspaces: None,
             }),
             jobs: None,
             next: Default::default(),

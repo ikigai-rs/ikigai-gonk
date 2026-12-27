@@ -618,6 +618,7 @@ fn serve(flags: &config::Flags) -> ! {
         every: settings.backup.every,
         store_path: store_path.clone(),
         scripts: Some(settings.script_dir.clone()),
+        workspaces: Some(homes.data.join("workspaces")),
     });
     // ★ The backup fires under exactly `backup::JOB_SCOPES` and nothing else, so a scheduled
     // backup has the authority to read every graph and write the rotation — and no authority

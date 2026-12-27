@@ -1,0 +1,25 @@
+{
+  "format": "gonk-chunks/1",
+  "taken_at_ms": 1796593343571,
+  "pieces": [
+    {
+      "bytes": 60,
+      "sha256": "3e958bc6fad60246d46b096cc21729150076e50bf91862e83ff8c2c8e192be9d",
+      "graphs": {
+        "": 1
+      }
+    },
+    {
+      "bytes": 75,
+      "sha256": "36af2cc54066ca5e12202dfecc8df56d309b651fd4719df3df29cd1d2d8804f9",
+      "graphs": {
+        "urn:fixture:graph": 1
+      }
+    }
+  ],
+  "graphs": {
+    "": 1,
+    "urn:fixture:graph": 1
+  },
+  "scripts_sha256": "ca3d4e441d618b4b38293d18e591fedb5229fd1606967d55d02cc75fd178cbda"
+}
