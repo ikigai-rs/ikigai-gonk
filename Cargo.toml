@@ -399,7 +399,8 @@ ikigai-log = "0.15.1"
 # ★ 0.7.1 is the floor now, a DATA-SAFETY one (ledger #5237, ikigai-script PR 52): 0.7.0 could send
 # the store a query other than the one a SPARQL script's author wrote, and three shapes of update
 # deleted more than they should. gonk calls no new API. `"0.7.1"` is `<0.8.0`.
-ikigai-script = "0.7.1"
+# ★ 0.7.2 is the floor now: `ikigai-nl` 0.8.1 below prints a draft through its `sparql::print_query`.
+ikigai-script = "0.7.2"
 # ★ The rate on ANONYMOUS script runs (ledger #1175, `crate::script::ANONYMOUS_RUNS`): one
 # `RateLimit` overlay over the script family, consulted only for a run whose capability carries
 # the anonymous door's marker, which is the advice `ikigai-script`'s README gives a host that
@@ -541,7 +542,9 @@ ikigai-shacl = { version = "0.8.1", default-features = false, features = ["sparq
 # ^0.2, so the graph links ONE core. `"0.5.0"` is `<0.6.0`.
 # ★ 0.7.0 (ledger #4069, the core 0.4.0 cascade): the first release on ikigai-core 0.4, so the graph
 # links ONE core. `"0.7.0"` is `<0.8.0`.
-ikigai-nl = "0.8.0"
+# ★ 0.8.1 is the floor now (ledger #5238): a check's preview runs the draft's own query. 0.8.0 ran
+# another one for a FILTER inside a nested group and for some parenthesized arithmetic.
+ikigai-nl = "0.8.1"
 # The repository browse family — `urn:repo:{root}:{tree,file,state,hash}`, `urn:repo:style`,
 # the PR pages and the W3C annotation family. 0.4.0 is the floor, and it is load-bearing
 # three times over. 0.3.0 is where the annotation family took its `urn:iki:annotation:` name,

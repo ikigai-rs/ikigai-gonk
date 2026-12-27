@@ -618,6 +618,7 @@ fn serve(flags: &config::Flags) -> ! {
         every: settings.backup.every,
         store_path: store_path.clone(),
         scripts: Some(settings.script_dir.clone()),
+        rehearse: settings.backup.rehearse,
     });
     // ★ The backup fires under exactly `backup::JOB_SCOPES` and nothing else, so a scheduled
     // backup has the authority to read every graph and write the rotation — and no authority
@@ -635,13 +636,23 @@ fn serve(flags: &config::Flags) -> ! {
     // when the newest archive is one cadence old rather than one cadence after this start —
     // see `backup::first_delay`.
     let backup_next = backup::NextRun::default();
-    let (jobs, first_backup) = match settings.backup.every {
-        Some(every) => {
-            let (jobs, first) = backup::registry(&backup_settings, every, &backup_next);
-            (Some(jobs), Some(first))
-        }
-        None => (None, None),
-    };
+    // A rehearsal directory a crash left behind goes at start, whatever the key says (ledger
+    // #4837): it is a restored copy of the whole dataset, and nothing else ever removes it.
+    if backup::rehearse::sweep(&settings.backup.dir) {
+        eprintln!(
+            "ikigai-gonk: removed a backup rehearsal's directory left by an earlier run ({})",
+            settings
+                .backup
+                .dir
+                .join(backup::rehearse::DIR_NAME)
+                .display()
+        );
+    }
+    let (jobs, first_backup) =
+        match backup::registry(&backup_settings, &settings.backup, &backup_next) {
+            Some((jobs, first)) => (Some(jobs), Some(first)),
+            None => (None, None),
+        };
     // The review queue, when one is configured. `prepare` creates the tree 0700 up front for
     // the reason `ikigai-intray`'s own watcher does: a directory that appears later races
     // whatever writes into it, and `review request` writes with no server running.
@@ -718,6 +729,7 @@ fn serve(flags: &config::Flags) -> ! {
         jobs.clone(),
     );
     system.set_grants_json(layout.grants_json());
+    system.set_rehearsing(settings.backup.rehearse.is_some());
     trigger_spaces.push(Arc::new(system.space()));
     // ★ The hub's consulted-prefix shadow, as a resource (ledger #4986, `shadow`): bound always,
     // so it can say the shadow is off; the switch is `gonk.kernel.prefix_shadow`.

@@ -177,6 +177,7 @@ fn hub_with_space(dir: &Path, keep: usize) -> (Kernel, Arc<dyn Space>) {
                 // Nothing in these tests opens it; it is the path a restore refuses.
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                rehearse: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -730,6 +731,7 @@ fn restoring_over_the_live_store_is_refused() {
                 every: None,
                 store_path: PathBuf::from("/Users/nobody/.ikigai/store"),
                 scripts: None,
+                rehearse: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -1097,6 +1099,7 @@ fn free_space_warnings_follow_the_callers_system_grant() {
                 every: None,
                 store_path: dir.path().into(),
                 scripts: None,
+                rehearse: None,
             }),
             jobs: None,
             next: Default::default(),
@@ -1171,6 +1174,7 @@ fn runtime_comes_from_the_scheduler_without_changing_the_sidecar() {
                 every: Some(every),
                 store_path: "/nonexistent/live/store".into(),
                 scripts: None,
+                rehearse: None,
             }),
             jobs: Some(jobs.clone()),
             next,
@@ -1249,8 +1253,15 @@ fn a_restart_does_not_postpone_the_next_backup_and_the_status_says_when_it_is_du
         every: Some(day),
         store_path: PathBuf::from("/nonexistent/live/store"),
         scripts: None,
+        rehearse: None,
     });
-    let (jobs, first) = backup::registry(&settings, day, &next);
+    let policy = ikigai_gonk::config::BackupPolicy {
+        dir: settings.dir.clone(),
+        keep: settings.keep,
+        every: Some(day),
+        rehearse: None,
+    };
+    let (jobs, first) = backup::registry(&settings, &policy, &next).expect("scheduled");
     assert_eq!(
         first,
         std::time::Duration::from_millis(13 * HOUR),
@@ -1498,6 +1509,7 @@ fn hub_over(store: DurableStore, handle: Arc<Store>, dir: &Path) -> Arc<Kernel> 
                 every: Some(std::time::Duration::from_secs(86_400)),
                 store_path: PathBuf::from("/nonexistent/live/store"),
                 scripts: None,
+                rehearse: None,
             }),
             jobs: None,
             next: Default::default(),
