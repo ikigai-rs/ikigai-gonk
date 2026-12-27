@@ -51,6 +51,13 @@
 - Browsers can now keep gonk's shared scripts and styles between page loads (ledger #5273).
   They check for changes on each load and download a file again only when it changes.
 
+- **A drafted SPARQL query's preview is its own answer (ikigai-nl 0.8.1, ledger #5238).** The check
+  behind "ask in plain words" ran a slightly different query for some drafts: a FILTER inside a
+  nested group, and arithmetic in parentheses such as `10 - (?v - 1)`. It now runs the draft as
+  written, or reports an error and runs nothing. ikigai-script moves to 0.7.2 with it.
+  - **Upgrade:** nothing persisted changes. If you published a script after checking such a draft,
+    check it again: the answer may differ from the preview you saw.
+
 - CI now checks response sizes, first-load requests and server work for the ledger list,
   a large item, the review Queue, the Dashboard and their unchanged polls (ledger #5258).
   See [Page budgets](README.md#page-budgets) to run the check or review a limit.
