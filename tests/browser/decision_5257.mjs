@@ -96,11 +96,15 @@ try {
 
   const writer = await context.newPage();
   const act = signedAct(writer, base);
-  // Twenty labeled items, one with an unbroken 100-character title, so the list is longer
-  // than the window and a word wider than 320 px is in it.
-  for (let n = 1; n <= 20; n++) {
-    const title = n === 7 ? "x".repeat(100) : `Decide thing number ${n}`;
-    await act({ _ledger: "default", _action: "append", content: title, labels: "needs-person", priority: "3" });
+  // Twenty-two items; items 3 to 22 labeled, one with an unbroken 100-character title, so the
+  // list is longer than the window and a word wider than 320 px is in it. Items 1 and 2, filed
+  // first, are labeled later: each then ranks first (the earliest date), above every row.
+  for (let n = 1; n <= 22; n++) {
+    const title = n === 7 ? "x".repeat(100) : n === 1 ? "Arrived while scrolled" : n === 2 ? "Arrived at the top" : `Decide thing number ${n}`;
+    await act({ _ledger: "default", _action: "append", content: title });
+  }
+  for (let n = 3; n <= 22; n++) {
+    await act({ _ledger: "default", _action: "label", item: String(n), content: "needs-person" });
   }
 
   // 1. Layout and keyboard, scripts on and off.
@@ -153,7 +157,7 @@ try {
   await until(async () => tokenAsks.length > 0, 5_000);
   await sleep(500);
   const statusSays = async (text) => (await page.locator("#status").innerText()).includes(text);
-  await act({ _ledger: "default", _action: "append", content: "Arrived at the top", labels: "needs-person", priority: "0" });
+  await act({ _ledger: "default", _action: "label", item: "2", content: "needs-person" });
   check(
     await until(async () => (await page.locator("#decision").innerText()).includes("Arrived at the top")),
     "at the top, a write elsewhere is swapped in",
@@ -176,7 +180,7 @@ try {
   const before = await reading();
   check(before.top > 0, `the row being read is in view (${before.top})`);
   const asksBefore = tokenAsks.length;
-  await act({ _ledger: "default", _action: "append", content: "Arrived while scrolled", labels: "needs-person", priority: "0" });
+  await act({ _ledger: "default", _action: "label", item: "1", content: "needs-person" });
   check(await until(() => statusSays("The list changed.")), "scrolled, the change is held and said");
   check(tokenAsks.length > asksBefore, "the token was asked after the write");
   const after = await reading();

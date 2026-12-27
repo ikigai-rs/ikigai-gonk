@@ -6700,8 +6700,9 @@ as **actual/limit**. The same test runs in CI with `cargo test`. Elapsed time is
 informational. A missing page, asset, poll or budget fails the test.
 
 The test serves a scratch store on a private loopback port. It renders the default
-50-row list over 5,000 items, one long item with 100 comments, a full review Queue
-and the Dashboard. Each page starts with an empty client cache. The server is
+50-row list over 5,000 items, one long item with 100 comments, a full review Queue,
+the Dashboard, and the decision page over the same ledger with the Queue's row (after the Queue,
+so its counts are in the Queue's memo). Each page starts with an empty client cache. The server is
 shared in that order, so later reads can hit the server cache.
 
 - `raw` counts the page or poll body in bytes. The door currently answers
@@ -6715,7 +6716,7 @@ shared in that order, so later reads can hit the server cache.
   `web/gonk.js`. Keep the replay in sync when adding JavaScript requests.
 - `calls` counts hub kernel trace events, including cache hits. Each poll row
   measures one unchanged request. The list and item read the same revision.
-  The Queue badge and instance check are shared across pages. The Dashboard
+  The Queue badge and instance check are shared across pages. The decision page's poll (`/rev/decision`) reads only memory: zero calls. The Dashboard
   sends the chart's previous ETag and expects a 304 with no body.
 
 For an intentional increase, inspect the extra work first. In
