@@ -154,7 +154,7 @@ impl Server {
         );
         for (root, _) in roots {
             space = space.bind(
-                Exact::new(&format!("urn:repo:{root}:findings")),
+                Exact::new(format!("urn:repo:{root}:findings")),
                 Findings(Arc::clone(&log), Arc::clone(&gate)),
             );
         }
