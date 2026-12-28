@@ -296,10 +296,10 @@ try {
   await tabs.waitFor();
   const [opened] = await Promise.all([
     context.waitForEvent("page"),
-    agentsTab.click({ modifiers: ["Control"] }),
+    agentsTab.click({ modifiers: ["ControlOrMeta"] }),
   ]);
   await opened.waitForURL("**/dashboard/agents", { timeout: 5_000 });
-  check(true, "Ctrl+click opens the tab's URL");
+  check(true, "Control- or Command-click opens the tab's URL");
   check(await ledgersTab.getAttribute("aria-selected") === "true", "and this page stays put");
   await opened.close();
 
