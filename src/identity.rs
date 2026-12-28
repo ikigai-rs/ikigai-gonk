@@ -1720,9 +1720,10 @@ fn redeem(layout: &Layout, code: &str, now: u64) -> Result<String, String> {
         .to_string();
     quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
     if expires <= now {
+        // Read by the person who opened the link, who may never have seen gonk: who to ask,
+        // not the command the box's owner runs (ledger #5369).
         return Err(
-            "this invite has expired — ask for a new one (`ikigai-gonk passkey invite`)"
-                .to_string(),
+            "this invite has expired — ask the person who sent it to you for a new one".to_string(),
         );
     }
     Ok(grant)
@@ -2535,7 +2536,8 @@ impl Passkeys {
     }
 
     /// Refuse `label` if an enrolled passkey already has it — what `register-options` asks
-    /// when the page names its label, so a taken one is refused BEFORE the authenticator
+    /// when the page names its label with a valid invite (ledger #5398: never without one, so
+    /// the door is no test of who has a passkey), so a taken one is refused BEFORE the authenticator
     /// mints a credential that could then never be enrolled. [`Passkeys::register`] checks
     /// again under the clients lock; this early answer is only a courtesy.
     pub fn check_label(&self, label: &str) -> Result<(), String> {
@@ -2705,12 +2707,16 @@ impl Passkeys {
             .map_err(|e| format!("{e} — this server verifies ES256 (P-256) passkeys only"))?;
         let invite = text("invite")?;
         let lock = self.layout.lock_clients()?;
+        // ★ The invite is checked BEFORE anything about the passkeys enrolled (ledger #5398):
+        // checked after the label, a made-up invite told a taken label ("already labeled")
+        // from a free one ("not valid"), so anyone could test whether a named person has a
+        // passkey here. Reading the invite spends nothing.
+        let invited = invite_grant(&self.layout, &invite)?;
         let enrolled = read_passkeys(&self.layout)?;
         if enrolled.contains_key(&id) {
             return Err("this credential is already enrolled".to_string());
         }
-        // No label falls back to the invite's grant, so that is the label checked; reading the
-        // invite here spends nothing.
+        // No label falls back to the invite's grant, so that is the label checked.
         let label = match v
             .get("label")
             .and_then(Value::as_str)
@@ -2718,7 +2724,7 @@ impl Passkeys {
             .filter(|l| !l.is_empty())
         {
             Some(label) => label.to_string(),
-            None => invite_grant(&self.layout, &invite)?,
+            None => invited,
         };
         // Under the clients lock, so two enrollments racing for one label cannot both pass.
         refuse_taken_label(&enrolled, &label)?;

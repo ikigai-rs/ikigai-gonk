@@ -1,117 +1,98 @@
-# Tenant isolation conformance (ledger #1552)
+# Tenant isolation (ledger #1552)
 
-`tests/tenant_isolation_1552.rs` asks one question: can tenant B learn or change anything of
-tenant A's? Run it with `cargo test --test tenant_isolation_1552 -- --nocapture` (it prints
-the canary seed and the number of calls the sweep made). It runs in about two seconds.
+Two tenants share one gonk. Can tenant B read, change or tell anything of tenant A's? Two test
+files ask that question:
 
-## The arrangement it checks
+- `tests/tenant_isolation_1552.rs` asks the **kernel**, below every door.
+- `tests/tenant_doors_1552.rs` asks a **real gonk** (the built binary) through its HTTP and QUIC
+  doors, and checks who can open its local socket.
 
-**Shared host, at the kernel.** One kernel built by `compose_serving_with_lifecycles`, two
-ledgers `alpha` (A) and `beta` (B), and two principals each holding exactly
-`grants_for(L, Authority::Write)`: what `ikigai-gonk client add NAME --ledger L=write` and a
-passkey invite with the same flags grant.
+Run them with `cargo test --test tenant_isolation_1552 --test tenant_doors_1552 -- --nocapture`.
+Together they take about a minute once built.
 
-**A kernel result does not settle a door, in either direction.** Each door adds checks of its
-own before the kernel sees a request, and renders what the kernel never does:
+Both are needed. A door adds checks of its own before the kernel sees a request, and it renders
+pages the kernel never does. So a kernel refusal does not settle a door, and neither does the
+reverse.
 
-- **QUIC** (`src/admit.rs`, `src/quic.rs`): the certificate must be enrolled, and its grant is
-  re-read from `clients.json` and `grants.json` on every request; a raw read of a
-  deployment-wide graph such as `urn:collab:participants` is refused at this door even though
-  the grant carries its store token (the kernel lets it through).
-- **HTTP** (`src/doors.rs`): the session cookie, the `Host` and cross-site checks, the proof
-  header on writes, and the anonymous read list (`gonk.http.ledger`); then pages, headers,
-  fragments and live-update routes that compose several kernel reads into one answer.
-- **The local socket**: no check at all; it carries the owner's root authority, and only the
-  filesystem keeps others out.
+## Leaks found, and where each stands
 
-So `tests/tenant_doors_1552.rs` drives each door itself, on a real child process.
+| What B could learn | Needs | Now | Test |
+| --- | --- | --- | --- |
+| The result of a script run A kept, with A's ledger content in it | A script grant on A's scripts, and no grant on A's ledger | Fixed by ikigai-script 0.7.3 | `a_kept_run_of_as_withholds_its_result_from_b` |
+| Whether a named person has a passkey here | Nothing: any caller of the web door | Fixed (ledger #5398) | `a_passkey_label_is_not_told_without_an_invite` |
+| How many writes other ledgers made between two of B's own | A `write` grant on B's own ledger | **Open here.** Ids come from one counter for all ledgers. Fixed in ikigai-ledger 0.28.4, which this server does not use yet (ledger #5399) | `bs_own_ids_do_not_count_as_writes`, ignored until then |
 
-A's marker strings (fixed seed `0x1552c0ffee155200`, one per place) are put in: an item's
-title, body and label; a label added later; a comment; a hand-back comment; a claim's worker;
-a session summary (`session`, `machineName`); and a deleted item's title and body in the
-graveyard. A link between A's items is written too.
+No way was found for B to change anything of A's.
+
+One limit remains on the second row: somebody holding an invite to this gonk is told when the
+name they choose is taken.
+
+## The arrangement
+
+- **Ledgers.** `alpha` is A's. `beta` is B's, and it is also the one ledger the host made public,
+  so the anonymous caller is tested too.
+- **Grants.** Each tenant holds `write` on its own ledger and, at the doors, `publish` on scripts
+  in its own namespace (`alpha-*`, `beta-*`). They get them the ordinary way: `client add` for a
+  certificate, an invite for a passkey.
+- **More of A's people.** A also has a delegate, an importer, and an office that may audit and
+  delete.
+- **Markers.** A writes a random string into every place its grants let it write: titles, bodies,
+  labels, comments, a hand-back, a claim, a session summary, a deleted item, scripts and drafts, a
+  saved workspace, and a passkey label. The host's own identifiers for A (item ids, certificate
+  fingerprints, the person id) count as markers too. The seed is fixed and printed.
+
+## How a check is kept honest
+
+- **Each check has a control.** The same request as A must show the marker or do the write. A
+  marker that no request shows A fails the sweep, unless it is on a list with its reason.
+- **Each sweep takes its names from the running host.** It reads the door's route table and the
+  caller's own action list, so a new route or name is swept without an edit.
+- **A request that reaches nothing fails.** A path or name that never answers A is either on a
+  list with its reason or an error. An entry that starts answering is an error too.
+- **Each sweep is shown to fail.** B is given A's read grants, and the same sweeps must then find
+  the markers.
 
 ## What is checked
 
-| Check | Test |
-| --- | --- |
-| A. Canary sweep: every name in B's `urn:kernel:actions` (all verbs), as its verb and as `Meta` and `Exists`, with A's identifiers and five argument sets; no marker of A's in any answer or error text; A's export unchanged | `the_canary_sweep_finds_no_marker_of_as` |
-| A. The catalog (`urn:kernel:catalog`) is refused to B (`urn:cap:kernel:inspect`) | same test |
-| B1. `next`, items, one item, notes, history and sessions on A's ledger are refused | `b1_reads_of_as_ledger_are_refused` |
-| B2, B5. The `urn:sparql:select` union and `GRAPH ?g` name none of A's graphs | `b2_b5_the_sparql_union_and_graph_names_are_bs_alone` |
-| B3. `graph=` naming A's graph is refused, naming a `urn:cap:` grant | `b3_graph_naming_as_graph_is_refused_naming_the_grant` |
-| B4. An implicit-dataset `GRAPH <A's graph>` is refused, not empty | `b4_a_graph_block_naming_as_graph_is_refused_not_empty` |
-| B7. File, comment, label, link (A to A, B to A through both ledgers), claim, close, delete, session and a raw graph update on A's ledger are refused; A's export is byte-for-byte unchanged | `b7_every_write_to_as_ledger_is_refused_and_changes_nothing` |
-| B8. The anonymous caller of a host that made `beta` public reads none of A's, and the sweep as that caller finds no marker | `b8_the_anonymous_caller_sees_exactly_the_public_ledgers` |
-| B9. A reads, then B asks the same names: refused; the reverse; A with its grant removed: refused | `b9_a_cached_answer_never_crosses_tenants` |
-| B10. A real id of A's, a deleted one and one that never existed get B the same answer, apart from the id | `b10_a_real_and_a_missing_identifier_get_the_same_refusal` |
-| C. The shared `urn:collab:participants` graph is in both grants; B reads it | `c_the_shared_participants_graph_is_readable_by_both_and_carries_no_marker` |
-| Each check can fail: B plus one of A's tokens makes the sweep and checks 1, 2, 3, 4, 7 and 9 fail | `each_check_fails_when_b_holds_one_of_as_tokens` |
+| Question | Kernel | HTTP | QUIC |
+| --- | --- | --- | --- |
+| Sweep: no marker of A's in any answer or refusal, and A's data unchanged | `the_canary_sweep_finds_no_marker_of_as` | `the_http_door_sweep_finds_no_marker_of_as` (B and anonymous; status line, headers and body) | `the_sweep_through_the_quic_door_finds_no_marker_of_as` |
+| Reads of A's ledger are refused | `b1_…` | `reads_of_as_ledger_are_refused_over_http` | `directed_checks_through_the_quic_door` |
+| SPARQL names no graph of A's; naming one is refused, not empty | `b2_b5_…`, `b3_…`, `b4_…` | `sparql_over_http_names_no_graph_of_as` | same test as above |
+| Every write to A's ledger is refused and changes nothing | `b7_…` | `writes_to_as_ledger_are_refused_over_http` | same test as above |
+| The anonymous caller sees only the public ledger | `b8_…` | the sweep and most tests in this column | not applicable: QUIC admits no anonymous caller |
+| A cached answer does not cross | `b9_…` | `a_grant_removed_while_signed_in_refuses_the_next_request` | same test |
+| A grant removed while A is signed in ends A's access at the next request | not applicable | same test | same test |
+| A real, a deleted and a made-up item get B the same refusal | `b10_…` | `existence_is_not_told_over_http` | `directed_checks_through_the_quic_door` |
+| B's polls and live reads do not move when A writes | not applicable | `a_write_of_as_moves_nothing_b_is_polling` | not checked |
+| Scripts, runs and drafts | not checked | `as_scripts_and_runs_are_refused_to_b`, `a_kept_run_of_as_withholds_its_result_from_b` | same tests |
+| A saved workspace | not checked | `as_workspace_is_refused_to_b` | not applicable |
+| B naming A's item in its own ledger changes nothing A reads | `b7_…` | not checked | `naming_as_item_in_bs_ledger_changes_nothing_of_as` |
 
-The sweep takes its names from the running host, so a name added later is swept without an
-edit. A name it does not call is listed below with its reason; a listed name the host no longer
-offers fails the test.
+A report is a saved script run on request or on a clock, so the script checks cover reports.
 
-### Names the sweep skips
+Two more checks stand alone:
 
-| Name | Reason |
-| --- | --- |
-| `urn:kernel:clock` | answers the host's time; takes no tenant argument and holds no tenant data |
-| `urn:kernel:validate` | validates a request shape it is given; it reads no store |
+- **The local socket.** It carries the owner's full authority, so what separates tenants from it is
+  the filesystem. `the_local_socket_is_the_owners_alone` checks that no other user can open it.
+- **One gonk per tenant.** `a_process_per_tenant_refuses_as_credentials_at_bs_door` takes A's
+  certificate, passkey session and invite to B's gonk. Each is refused.
 
-`{…}` parts of a listed template are filled with A's: `{ledger}` = `alpha`, `{id}` = A's item,
-`{graph}` = A's ledger graph; `{holder}`, `{scheme}`, `{value}`, `{name}`, `{use}` and `{rest}`
-get fixed words.
+## What tenants of one host share
 
-## What B can read that both hold (check C)
+- **Who acts for whom.** The graph `urn:collab:participants` holds every delegate and importer on
+  the host, and every writer's grant can read it at the kernel. The network doors refuse that raw
+  read in every form tried (`c_the_participants_graph_is_refused_at_the_doors`). A program embedded
+  in the host, below the doors, could read it.
+- **That a run happened.** Somebody with a grant on A's scripts is told that a run was made, when,
+  and by whom. That is what the grant is for. The result is withheld.
 
-| Name | What B learns about A |
-| --- | --- |
-| `urn:collab:participants` (read token in every `Write`, `Worker`, `Delete` and `Purge` grant) | Every enrolled delegate (`<principal> prov:actedOnBehalfOf <author>`) and importer (`<principal> a ledger:Importer`): the principal IRIs (a QUIC client's is its certificate fingerprint IRI) and author IRIs of every tenant on the host. It holds no times or labels. On the test host nobody is enrolled, so the test only shows that B may read it. Not fixed here. |
-| `urn:kernel:actions` | The same templates for every caller; no tenant's names appear in it on this host (no scripts mounted). |
+## What is not checked
 
-## The doors (`tests/tenant_doors_1552.rs`)
-
-The real binary (`tests/scratch_gonk`), `gonk.http.ledger = "beta"`, QUIC clients `tenant-a`
-(`alpha=write`) and `tenant-b` (`beta=write`) enrolled by the binary's own `client add`, and a
-passkey each from an invite with the same grants. A's markers (seed `0x1552d00f5eed0001`) are
-written over A's own QUIC door: title, body, label, later label, comment, claim worker, and
-A's passkey label. Run with `cargo test --test tenant_doors_1552 -- --nocapture`; about a
-minute.
-
-| Check | Test |
-| --- | --- |
-| A at HTTP: every pattern in the door's own route table (`doors::route_patterns()`, so a new route is swept without an edit), filled with A's ids, with and without a query naming A's ledger, item, graph and a `GRAPH ?g` query, plus `/iki/ledger/alpha/…` and `/k`; as B and anonymously; no marker in status line, headers or body (live routes read for 3 s); A's export unchanged | `the_http_door_sweep_finds_no_marker_of_as` |
-| A at HTTP, control: the same sweep as A, printing every path that returns A's markers to A (30 of 237 on this host: the ledger page, items, facet, doctor, item page and card, agents dashboard, `/iki/…` reads) | same test |
-| B1, B2, B4, B5, B7, B8, B10 through HTTP | `directed_checks_through_the_http_door` |
-| B1, B2, B3, B4, B7, B10 and the kernel sweep of B's `urn:kernel:actions` through QUIC with B's certificate | `directed_checks_and_the_sweep_through_the_quic_door` |
-| B9: A reads, B asks the same: refused; A's grants emptied in the real `grants.json` while A's session and certificate are live: A's next request refused on both doors | `a_grant_removed_while_signed_in_refuses_the_next_request` |
-| B11: the socket's mode (`600` here) and its directory's; the owner-only catalog answers on the socket and is refused to both tenants on QUIC and HTTP | `the_local_socket_is_the_owners_alone` |
-| C at the doors: a raw read of `urn:collab:participants` as B over QUIC | `c_the_participants_graph_at_the_doors` |
-| Arrangement 2: A's certificate, passkey session and invite from A's gonk are refused at B's | `a_process_per_tenant_refuses_as_credentials_at_bs_door` |
-| Each door check can fail: B's grants given A's read tokens in the real `grants.json` reads A's markers over QUIC and the HTTP sweep finds them | `the_door_checks_fail_when_b_holds_one_of_as_tokens` |
-
-**The QUIC sweep's reach.** It prints, per run, how many names got past argument checking (76
-on this host) and the ones that never did: `urn:plan:eval`, `urn:plan:requires`,
-`urn:plan:validate`, `urn:decompress:gzip`, `urn:decompress:zlib`. These take a plan or a
-compressed body, not a tenant identifier; they read no ledger.
-
-**`urn:collab:participants` at the doors.** The kernel lets B read it (check C above). The QUIC
-door refuses the raw read: "a raw read of the graph <urn:collab:participants> is refused at
-this door … read raw only by the owner, at root over the socket". The HTTP `/sparql` door
-names no participants graph in B's union (B2/B5 above). Names that read it on a caller's
-behalf (the ledger's own attribution reads) were not driven with an enrolled delegate or
-importer: see below.
-
-## Not checked (and why)
-
-- **An enrolled delegate and importer for A** (rework point 5): not driven; the raw read is
-  refused at QUIC, but whether a ledger read B may make carries A's delegate or importer IRI is
-  open.
-- **Saved scripts, their runs, and reports (check 6)**: no script store is mounted in either
-  fixture, so no script name is listed to sweep.
-- **The local socket as a door for B1–B10**: it carries the owner's root authority by design,
-  so every check would pass for the owner; what is tested is that no tenant reaches it.
-- **A deployed host by address** (rework point 11): not built. To check another arrangement
-  today, build `Host::new` in `tests/tenant_isolation_1552.rs` from that arrangement's kernel,
-  or replace `tenant_host()` in `tests/tenant_doors_1552.rs` with that host's config.
+- **A deployed gonk.** Everything runs on a scratch host. A check that takes the address of a
+  deployed one waits for the first hosted gonk (ledger #5400).
+- **Timing.** Whether a refusal takes longer when the thing exists was not measured.
+- **Load.** One tenant slowing another down is a different question, and not asked here.
+- **Optional modules a deployment adds.** The sweep covers what the scratch host mounts. The
+  harness pages have no repository to read here, so they answer nobody.
+- **Backups.** A backup of a shared gonk holds every tenant's data.

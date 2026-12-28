@@ -1653,6 +1653,63 @@ fn as_scripts_and_runs_are_refused_to_b() {
     assert!(answer.is_err(), "{answer:?}");
 }
 
+/// A run A kept holds what A could read. B holding a script grant on A's namespace and no grant
+/// on A's ledger is told that the run happened, and neither its result nor what it held
+/// (ikigai-script 0.7.3; before it, each of these showed B A's item title).
+#[test]
+fn a_kept_run_of_as_withholds_its_result_from_b() {
+    let host = Host::new();
+    let script = &host.things.script;
+    let title = host.markers.of("item title");
+    let path = format!("/script/{script}/run/1");
+    let name = format!("urn:script:{script}:run:1");
+    let faces = ["text/plain", "application/json", "text/turtle"];
+    let ledger_grants: Vec<String> = grants_for("alpha", Authority::Write)
+        .unwrap()
+        .into_iter()
+        .filter(|token| token.contains("alpha"))
+        .collect();
+    assert!(!ledger_grants.is_empty());
+    // The Turtle face says who ran what and when, and carries no result for anyone.
+    for face in &faces[..2] {
+        let own = host.quic("tenant-a", Verb::Source, &name, &[("as", face)]);
+        assert!(
+            own.as_ref().is_ok_and(|text| text.contains(title)),
+            "control: A reads its run as {face}: {own:?}"
+        );
+    }
+    assert!(host.get(Some(&host.a_session), &path).body.contains(title));
+    for authority in [ScriptAuthority::Read, ScriptAuthority::Run] {
+        edit_grants(&host, |grants| {
+            for name in ["tenant-b", "tenant-b-web"] {
+                let list = grants[name].as_array_mut().unwrap();
+                list.retain(|token| !token.as_str().unwrap().contains("alpha"));
+                for token in script_grants("alpha-*", authority).unwrap() {
+                    list.push(token.into());
+                }
+            }
+        });
+        let mut answers = vec![host.get(Some(&host.b_session), &path)]
+            .into_iter()
+            .map(|answer| {
+                assert_eq!(answer.status, 200, "the grant holds: {}", answer.body);
+                format!("{}\n{}", answer.head, answer.body)
+            })
+            .collect::<Vec<_>>();
+        for face in faces {
+            let answer = host.quic("tenant-b", Verb::Source, &name, &[("as", face)]);
+            answers.push(answer.unwrap_or_else(|e| panic!("the grant holds, {face}: {e}")));
+        }
+        for answer in answers {
+            // The script's own name and text are what the grant is for; the run's result is not.
+            assert!(!answer.contains(title), "B read A's result: {answer}");
+            for token in &ledger_grants {
+                assert!(!answer.contains(token), "B was told A's grant: {answer}");
+            }
+        }
+    }
+}
+
 /// A saved workspace is the person's own.
 #[test]
 fn as_workspace_is_refused_to_b() {
@@ -2150,6 +2207,39 @@ fn c_the_participants_graph_is_refused_at_the_doors() {
     );
 }
 
+/// Whether a passkey label is taken is not told to anyone without an invite (ledger #5398).
+#[test]
+fn a_passkey_label_is_not_told_without_an_invite() {
+    let host = Host::new();
+    let taken = host.markers.of("A's identity label");
+    let free = "a label nobody holds";
+    let same = |route: &str, body: &dyn Fn(&str) -> String| {
+        let [taken, free] = [taken, free].map(|label| {
+            let answer = post_json(host.gonk.http, route, &body(label));
+            assert!(!answer.body.contains(label), "{route}: {}", answer.body);
+            answer
+        });
+        assert_eq!(taken.status, free.status, "{route}: {}", taken.body);
+        // A challenge is new each time; a refusal is the same sentence.
+        assert!(
+            taken.status == 200 || taken.body == free.body,
+            "{route}: {} / {}",
+            taken.body,
+            free.body
+        );
+    };
+    let options = "/auth/register-options";
+    same(options, &|label| format!("{{\"label\":\"{label}\"}}"));
+    same(options, &|label| {
+        format!("{{\"label\":\"{label}\",\"invite\":\"made-up\"}}")
+    });
+    let stranger = Authenticator::named("stranger");
+    same("/auth/register", &|label| {
+        let c = challenge(host.gonk.http, "register-options");
+        stranger.register_body_labeled(&c, "made-up", &origin(host.gonk.http), label)
+    });
+}
+
 /// Arrangement 2, a process per tenant: A's certificate, passkey session and invite, each from
 /// A's own gonk, are refused at B's.
 #[test]
@@ -2195,25 +2285,8 @@ fn a_process_per_tenant_refuses_as_credentials_at_bs_door() {
 }
 
 // ---------------------------------------------------------------------------------------
-// What a tenant CAN tell of another today. Each fails until its item is fixed; run them with
+// What a tenant CAN tell of another today. It fails until its item is fixed; run it with
 // `cargo test --test tenant_doors_1552 -- --ignored`.
-
-/// Whether a passkey label is taken is answered to anyone, with no session and no invite: a
-/// label somebody holds is `400`, a free one `200`.
-#[test]
-#[ignore = "ledger #5398: POST /auth/register-options tells anyone whether a passkey label is taken"]
-fn a_passkey_label_is_not_told_without_an_invite() {
-    let host = Host::new();
-    let ask = |label: &str| {
-        let body = format!("{{\"label\":\"{label}\"}}");
-        post_json(host.gonk.http, "/auth/register-options", &body).status
-    };
-    assert_eq!(
-        ask(host.markers.of("A's identity label")),
-        ask("a label nobody holds"),
-        "a taken label and a free one get different answers"
-    );
-}
 
 /// The ids of one process come from one counter for all ledgers, so the distance between two of
 /// B's own ids is one more than the number of ids A's writes took in between.
