@@ -614,7 +614,8 @@ sentence. The status sentences are the socket's plain text and JSON. Per check:
 
 The Pages navigation contains named Work, Outside and Tools lists when their links are available.
 The current page is marked in words for assistive technology and by an underline and weight; Queue
-and Layers reserve space for their counts. The sign-in text remains unchanged.
+and Layers reserve space for their counts. The signed-in label and grants now use the short form
+described below.
 
 | Check | Result | Evidence |
 |---|---|---|
@@ -629,15 +630,16 @@ With scripts on, the header shows the passkey's label in bold and its grant, mut
 "laptop · grant owner", or "grants owner, reviewer" for several. A screen reader hears "Signed in
 as laptop, grant owner": "Signed in as" and the comma are in visually hidden spans, and the "·" is
 a CSS mark whose alternative text is empty. A long label wraps inside a block at most 36
-characters wide and is never cut short or moved into a tooltip. "Sign out on all devices" keeps
-its words on a 24 px button at 0.9 rem, which still meets the 24 × 24 target size. With scripts
-off nothing changes: the name is not shown, as before.
+characters wide and is never cut short or moved into a tooltip. "Sign out on all devices",
+"Reopen writes with passkey" and "Sign in with passkey" keep their words on buttons at 0.9 rem
+with a minimum height of 24 px (ledger #5365). With scripts off the name stays hidden.
 
 | Check | Result | Evidence |
 |---|---|---|
 | Text read and shown, one grant and three grants | Pass | `tests/browser/signed_in_block_5298.mjs`, Deno 2.9.10, Playwright 1.64.0, Chromium 156.0.8078.4: text content "Signed in as laptop, grant owner"; on screen "laptop · grant owner"; "grants owner, release-signer, reviewer"; the mark's content is `"·" / ""` |
 | Reflow: 60-character labels at 320 px, 100% and 200% text | Pass | The same test: no sideways scroll, the block is at most 36 characters wide, every line stays inside the block, and the label is never clipped, given an ellipsis or put in a title |
-| Target size of the smaller sign-out button | Pass | The same test (24 px tall at 0.9 rem at 100% text, larger at 200%) and `tests/browser/header_groups_5282.mjs` (every header target at least 24 × 24 in 48 configurations) |
+| Target size of all three sign-in and sign-out buttons | Pass | The same test (24 px tall at 0.9 rem at 100% text, larger at 200%) and `tests/browser/header_groups_5282.mjs` (every header target at least 24 × 24 in 48 configurations) |
+| Invite confirmation and keyboard focus | Pass | `tests/browser/enrol_signed_in_3384.mjs` checks “old laptop (grant reader) is signed out.” and focus on “Sign in with passkey” |
 | The other states of design section 5 | Pass | The same test: without a proof key, Reopen writes with passkey; signed out, Sign in with passkey only; no passkey support and the wrong host, the sentence in the sign-in button's place |
 | Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0, on the header with the new block. CI axe over the complete fixtures runs on the pull request |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |

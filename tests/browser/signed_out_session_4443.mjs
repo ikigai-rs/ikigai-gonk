@@ -8,31 +8,13 @@
 // failure.
 import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-signed-out-session-" });
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const gonk = await scratchGonk();
 
 const browser = await chromium.launch();
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await new Promise((done) => setTimeout(done, 100));
-    }
-  }
+  const base = await gonk.start();
   console.log(`Chromium ${browser.version()}`);
 
   // Every console error, page error and error status a page's own requests met.
@@ -79,12 +61,7 @@ try {
   console.log("ok a signed-out page logs no error");
 
   // Signed in: the same question finds the session.
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", "reader", "--ledger", "default=write", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const invite = await gonk.invite("reader", "--ledger", "default=write");
   const context = await browser.newContext();
   const signed = await context.newPage();
   const cdp = await context.newCDPSession(signed);
@@ -132,7 +109,5 @@ try {
   console.log("all passed");
 } finally {
   await browser.close();
-  server.kill();
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }

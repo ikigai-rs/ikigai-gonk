@@ -745,11 +745,11 @@ a.cell-link:hover { text-decoration-thickness: 2px; }
 .top .who { max-inline-size: min(36ch, 100%); overflow-wrap: anywhere; }
 /* The short signed-in block (ledger #5298, docs/design/header-bar.md section 5): the passkey's
    label in the text color at weight 600, then the grant muted after a "·" whose alternative text
-   is empty, so it is read as the hidden comma only. The sign-out button keeps its words and gets
-   smaller: 24 px tall at 0.9 rem, the target size's floor. */
+   is empty, so it is read as the hidden comma only. All three buttons keep their words and
+   share the 24 px minimum height at 0.9 rem (ledger #5365). */
 .top .who-name { color: var(--fg); font-weight: 600; }
 .top .who-grant::before { content: "\00b7"; content: "\00b7" / ""; margin-inline: 0.35em; }
-.top #auth-logout { min-height: 24px; padding: 0 0.5rem; font-size: 0.9rem; line-height: 1.2; }
+.top .auth button { min-height: 24px; padding: 0 0.5rem; font-size: 0.9rem; line-height: 1.2; }
 .top .ui-theme { margin: 0; }
 .top .ui-theme label { font-size: 0.9rem; color: var(--muted); }
 .bar-pages { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 2rem; border-top: 1px solid var(--rule); padding-top: 0.3rem; }

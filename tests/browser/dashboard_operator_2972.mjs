@@ -8,12 +8,10 @@
 // on any failure.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
-import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "op-" });
-await Deno.mkdir(`${scratch}/config`);
+const gonk = await scratchGonk();
+const { scratch } = gonk;
 const backupDir = `${scratch}/backups`;
 await Deno.mkdir(backupDir);
 const archive = `${backupDir}/gonk-store-2026-11-01T000000Z.nq.gz`;
@@ -24,15 +22,8 @@ await Deno.writeTextFile(`${archive}.meta.json`, JSON.stringify({
   quads: 42,
   nquads_bytes: 2600,
 }));
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\ngonk.backup.dir = "${backupDir}"\n`);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "inherit",
-}).spawn();
+const settings = `gonk.backup.dir = "${backupDir}"\n`;
 
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const browser = await chromium.launch();
 const failures = [];
 const check = (ok, said) => {
@@ -67,11 +58,7 @@ async function signedIn(invite, label) {
 }
 
 async function inviteFor(name, extra) {
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", name, "--ledger", "default=delete", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
+  const invite = await gonk.invite(name, "--ledger", "default=delete");
   if (extra.length) {
     const path = `${scratch}/config/gonk/grants.json`;
     const grants = JSON.parse(await Deno.readTextFile(path));
@@ -79,20 +66,11 @@ async function inviteFor(name, extra) {
     holder[name] = [...holder[name], ...extra];
     await Deno.writeTextFile(path, JSON.stringify(grants, null, 2));
   }
-  return said.match(/http:\/\/\S*#invite=\S+/)[0];
+  return invite;
 }
 
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await sleep(100);
-    }
-  }
+  const base = await gonk.start(settings);
 
   const operator = await signedIn(await inviteFor("operator", [
     "urn:cap:kernel:inspect",
@@ -194,9 +172,7 @@ try {
   check(refused.status() === 403, "its URL answers 403");
 } finally {
   await browser.close();
-  try { server.kill(); } catch (_) { /* it already stopped, and the run says why */ }
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }
 console.log(failures.length ? `${failures.length} FAILED` : "all passed");
 Deno.exit(failures.length ? 1 : 0);

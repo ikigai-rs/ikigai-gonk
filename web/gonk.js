@@ -1919,9 +1919,11 @@
         } catch (_) {
           // The server session expires on its own.
         }
-        ended = $("auth-who").textContent.replace(/^Signed in as /, "") + " is signed out. ";
-        $("auth-who").textContent = "";
-        $("auth-who").hidden = true;
+        const who = $("auth-who");
+        ended = who.querySelector(".who-name").textContent + " (" +
+          who.querySelector(".who-grant").textContent + ") is signed out. ";
+        who.textContent = "";
+        who.hidden = true;
         $("auth-logout").hidden = true;
         signedIn = false;
         drawNotices(document);
@@ -2486,8 +2488,8 @@
   // ★ THE SHORT SIGNED-IN BLOCK (ledger #5298, docs/design/header-bar.md section 5). On screen
   // "laptop · grant owner", read as "Signed in as laptop, grant owner": "Signed in as" and the
   // comma are in visually hidden spans, and the "·" is gonk.css's mark with empty alternative
-  // text. The element's text still begins "Signed in as", which enrol() reads when an invite
-  // ends a session. Several grants say "grants", from the session's `grants` array.
+  // text. enrol() reads the label and grant separately when an invite ends a
+  // session. Several grants say "grants", from the session's `grants` array.
   function drawWho(el, who) {
     const grants = Array.isArray(who.grants) && who.grants.length ? who.grants.map(String) : null;
     const many = grants ? grants.length > 1 : false;

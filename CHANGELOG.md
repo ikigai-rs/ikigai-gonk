@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Header buttons and invite message (ledger #5365).** “Reopen writes with passkey” and
+  “Sign in with passkey” now match the 24 px sign-out button at normal text size. After an
+  invite ends a session, the message reads “old laptop (grant reader) is signed out.”
+  Browser tests start gonk in a short directory and show its error output if it stops early.
+
 - **A short signed-in block (ledger #5298).** The header shows the passkey's label and its grant
   as **laptop** · grant owner (or "grants owner, reviewer" when the session holds several),
   where it said "Signed in as laptop (grant owner)". "Signed in as" and the comma are still

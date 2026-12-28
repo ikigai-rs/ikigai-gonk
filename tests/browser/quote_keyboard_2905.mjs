@@ -6,66 +6,23 @@
 // the tab order, so the line field in the annotate form is how a keyboard fills the quote.
 import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-quote-keyboard-" });
+const gonk = await scratchGonk();
+const { scratch } = gonk;
 const lines = Array.from({ length: 80 }, (_, i) => `// line ${i + 1}`);
 lines[2] = "    let quoted = true;";
 lines[3] = "";
 const text = lines.join("\n") + "\n";
 await Deno.mkdir(`${scratch}/repo/src`, { recursive: true });
 await Deno.writeTextFile(`${scratch}/repo/src/lib.rs`, text);
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(
-  `${scratch}/config/config.toml`,
-  `gonk.port = ${port}\n` +
-    `gonk.browse.root = "demo=${scratch}/repo"\n` +
-    `gonk.mount = "prefer urn:llm:=${scratch}/no-model.sock"\n`,
-);
-const homes = [
-  "--config-home",
-  `${scratch}/config`,
-  "--data-home",
-  `${scratch}/data`,
-];
-
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const settings = `gonk.browse.root = "demo=${scratch}/repo"\n` +
+  `gonk.mount = "prefer urn:llm:=${scratch}/no-model.sock"\n`;
 
 const browser = await chromium.launch();
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await new Promise((done) => setTimeout(done, 100));
-    }
-  }
-  const invited = await new Deno.Command(binary, {
-    args: [
-      "passkey",
-      "invite",
-      "keyboard",
-      "--ledger",
-      "default=read",
-      "--browse",
-      "derive",
-      ...homes,
-    ],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(
-    invited.success,
-    said + new TextDecoder().decode(invited.stderr),
-  );
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const base = await gonk.start(settings);
+  const invite = await gonk.invite("keyboard", "--ledger", "default=read", "--browse", "derive");
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
@@ -163,7 +120,7 @@ try {
   );
 
   // The same from the button, by Space, over a quote the hook filled.
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("5");
   await page.keyboard.press("Tab");
   assert.equal(await focused(), GO);
@@ -179,7 +136,7 @@ try {
     ["999", /This file has 80 lines/],
     ["abc", /line number/],
   ]) {
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(wanted);
     await page.keyboard.press("Enter");
     assert.match(await status(), sentence);
@@ -196,7 +153,7 @@ try {
     LINE,
   );
   await tabTo("exact");
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Delete");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await focused(), GO);
@@ -206,12 +163,12 @@ try {
 
   // A quote the person typed is never overwritten, and the field says why nothing moved.
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("my own words");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await focused(), LINE);
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("9");
   await page.keyboard.press("Enter");
   assert.equal(await field("exact"), "my own words");
@@ -252,7 +209,5 @@ try {
   console.log(`The keyboard fills the annotate quote in ${browser.version()}`);
 } finally {
   await browser.close();
-  server.kill();
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }

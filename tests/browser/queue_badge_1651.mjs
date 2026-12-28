@@ -7,30 +7,12 @@
 // swap, and the ledger's forms in a browser with JavaScript off. Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
-import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-queue-badge-" });
+const gonk = await scratchGonk();
+const { scratch } = gonk;
 await Deno.mkdir(`${scratch}/repo/src`, { recursive: true });
 await Deno.writeTextFile(`${scratch}/repo/src/lib.rs`, "// a file\n");
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(
-  `${scratch}/config/config.toml`,
-  `gonk.port = ${port}\n` +
-    `gonk.browse.root = "demo=${scratch}/repo"\n` +
-    `gonk.mount = "prefer urn:llm:=${scratch}/no-model.sock"\n` +
-    `gonk.review.space = "reviews"\n` +
-    `gonk.review.root = "${scratch}/spaces"\n` +
-    `gonk.review.arm = true\n` +
-    `gonk.review.grant = "reviewer"\n`,
-);
-const homes = [
-  "--config-home",
-  `${scratch}/config`,
-  "--data-home",
-  `${scratch}/data`,
-];
 
 // Arming is a grant plus a word: the reviewer grant the server's own refusal spells out.
 await Deno.mkdir(`${scratch}/config/gonk`);
@@ -46,12 +28,12 @@ await Deno.writeTextFile(
     ],
   }),
 );
-
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const settings = `gonk.browse.root = "demo=${scratch}/repo"\n` +
+  `gonk.mount = "prefer urn:llm:=${scratch}/no-model.sock"\n` +
+  `gonk.review.space = "reviews"\n` +
+  `gonk.review.root = "${scratch}/spaces"\n` +
+  `gonk.review.arm = true\n` +
+  `gonk.review.grant = "reviewer"\n`;
 
 // WCAG's relative luminance and ratio, over the colors a browser computed.
 const parse = (css) => {
@@ -100,31 +82,8 @@ const check = (ok, said) => {
   if (!ok) failures.push(said);
 };
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await new Promise((done) => setTimeout(done, 100));
-    }
-  }
-  const invited = await new Deno.Command(binary, {
-    args: [
-      "passkey",
-      "invite",
-      "keyboard",
-      "--ledger",
-      "default=delete",
-      "--browse",
-      "derive",
-      ...homes,
-    ],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const base = await gonk.start(settings);
+  const invite = await gonk.invite("keyboard", "--ledger", "default=delete", "--browse", "derive");
 
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
@@ -327,13 +286,7 @@ try {
   check(errors.length === 0, `no page error: ${errors.join("; ")}`);
 } finally {
   await browser.close();
-  try {
-    server.kill();
-  } catch {
-    // It had already gone: the failure above says why.
-  }
-  await server.status;
-  await Deno.remove(scratch, { recursive: true });
+  await gonk.stop();
 }
 if (failures.length) {
   console.log(`\n${failures.length} failed:\n${failures.join("\n")}`);
