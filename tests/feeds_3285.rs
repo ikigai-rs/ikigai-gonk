@@ -971,10 +971,11 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
     );
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert!(!answer.body.contains("door&apos;s feed"), "{}", answer.body);
+    // Ledger #5401: the page's own post is not new to its viewer (it used to count until seen).
     assert_eq!(
         view.unread("anonymous", None),
-        Some(1),
-        "own post counts as unread until seen"
+        Some(0),
+        "the page's own post is not new"
     );
     let page = gonk.page("/layers/talk").body;
     assert!(
@@ -984,7 +985,7 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
     let answer = gonk.post("/layers/talk/say", &[("body", "Held message")]);
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert!(!answer.body.contains("door&apos;s feed"), "{}", answer.body);
-    assert_eq!(view.unread("anonymous", None), Some(1));
+    assert_eq!(view.unread("anonymous", None), Some(0));
     let page = gonk.page("/layers/talk").body;
     assert!(page.contains("Held message"), "{page}");
     // This entry can only be added by the follower. Its appearance proves the held

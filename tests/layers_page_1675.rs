@@ -1949,8 +1949,8 @@ fn the_identitys_own_events_are_not_new_and_an_agents_are_5401() {
     host.message("brian", "talk", "mine again");
     assert!(
         eventually(Duration::from_secs(20), || view.mark(&["talk", "notes"])
-            == "up.4.1"),
-        "the follower reads all four: {}",
+            == "up.3.1"),
+        "the follower reads the three on talk and one on notes: {}",
         view.mark(&["talk", "notes"])
     );
     assert_eq!(view.unread("anonymous", None), Some(2));
