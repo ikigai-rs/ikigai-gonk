@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Download a whole ledger as one file (ledger #5367).** `urn:iki:gonk:export:ledger:{ledger}`
+  (and `/l/{ledger}/export` over HTTP) holds every graph of the ledger the caller may read, the
+  ledger's own, its sessions and its deleted items, each quad with its graph name, in ONE
+  streamed export through the graph export's windows, time budget and slot limit. Faces:
+  `format=nquads` (default, streamed), `trig` (streamed) and `jsonld` (written whole, at most
+  100,000 quads and 16 MiB of N-Quads, refused past either with a pointer to N-Quads). A graph
+  left out for want of a grant is named in the `Content-Type` (`complete="no"`, `omitted`,
+  `needs`) and in the first line, a comment, of the N-Quads and TriG faces: a `read` grant's copy
+  says it leaves out the deleted items and that a ledger `audit` or `purge` grant would add them.
+  Another ledger's caller is refused in the same words whether or not the ledger exists. The
+  ledger page shows one link, "Download this ledger", after the status filters, to a signed-in
+  person who may read it; the browser saves `{ledger}.nq`, and a reader whose copy would leave
+  the deleted items out reads "(deleted items are left out)" beside the link. Aliases
+  (`urn:iki:alias:graph`) and the names of people (`urn:collab:participants`) are the host's,
+  not the ledger's, and are not in the file.
+  - **Upgrade:** nothing to do. The new export shares the graph export's two slots, so a ledger
+    export and a graph export count against the same limit.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking

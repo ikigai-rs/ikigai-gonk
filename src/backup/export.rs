@@ -56,13 +56,24 @@ pub const EXPORTS_IN_FLIGHT: usize = 2;
 const N_QUADS_MEDIA: &str = "application/n-quads";
 
 pub(super) fn bind(space: EndpointSpace, backups: Backups) -> EndpointSpace {
-    space.bind(
-        Exact::new(EXPORT_GRAPH),
-        ExportGraph {
-            dataset: backups.dataset,
-            in_flight: Arc::new(AtomicUsize::new(0)),
-        },
-    )
+    // ★ One count for both exports: a whole ledger takes ONE slot, as one graph does.
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    space
+        .bind(
+            Exact::new(EXPORT_GRAPH),
+            ExportGraph {
+                dataset: backups.dataset.clone(),
+                in_flight: Arc::clone(&in_flight),
+            },
+        )
+        .bind(
+            UriTemplate::parse(EXPORT_LEDGER).expect("a constant template"),
+            super::export_ledger::ExportLedger {
+                dataset: backups.dataset,
+                in_flight,
+                json_ld: super::export_ledger::JsonLdLimit::STATED,
+            },
+        )
 }
 
 struct ExportGraph {
@@ -70,12 +81,16 @@ struct ExportGraph {
     in_flight: Arc<AtomicUsize>,
 }
 
+pub use super::export_ledger::{
+    export_leaves_out, EXPORT_LEDGER, JSON_LD_MAX_BYTES, JSON_LD_MAX_QUADS,
+};
+
 /// One export's claim on [`EXPORTS_IN_FLIGHT`], released when the body is read to its end or
 /// dropped.
-struct Slot(Arc<AtomicUsize>);
+pub(super) struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
-    fn take(in_flight: &Arc<AtomicUsize>) -> Result<Slot> {
+    pub(super) fn take(in_flight: &Arc<AtomicUsize>) -> Result<Slot> {
         // Taken first and given back when over, so two exports racing cannot both fit.
         let slot = Slot(Arc::clone(in_flight));
         if in_flight.fetch_add(1, Ordering::AcqRel) >= EXPORTS_IN_FLIGHT {
@@ -129,11 +144,7 @@ impl ExportGraph {
             None,
             Some(GraphNameRef::NamedNode(node)),
         );
-        Ok(Export {
-            quads: Some(Box::new(quads)),
-            window: Window::new(bounds),
-            _slot: slot,
-        })
+        Ok(Export::new(Box::new(quads), bounds, slot))
     }
 }
 
@@ -199,7 +210,7 @@ impl Endpoint for ExportGraph {
 }
 
 /// The current window's bounds and what it has used of them.
-struct Window {
+pub(super) struct Window {
     rows_max: u64,
     bytes_max: u64,
     budget: Duration,
@@ -259,18 +270,48 @@ impl Window {
     }
 }
 
-type Quads = Box<dyn Iterator<Item = std::result::Result<Quad, ikigai_store::StorageError>> + Send>;
+pub(super) type Quads =
+    Box<dyn Iterator<Item = std::result::Result<Quad, ikigai_store::StorageError>> + Send>;
 
 /// The body: the snapshot's quads, serialized a chunk at a time as the reader polls.
-struct Export {
+pub(super) struct Export {
     quads: Option<Quads>,
     window: Window,
     _slot: Slot,
+    /// Bytes served ahead of the first quad (a whole ledger's comment line), counted in no
+    /// window: they are the export's, not the graph's.
+    prelude: Option<Bytes>,
+    /// The face each quad is written in: N-Quads, or TriG (a TriG document of one graph block
+    /// per quad, so consecutive blocks concatenate into one valid document).
+    format: RdfFormat,
 }
 
 impl Export {
+    pub(super) fn new(quads: Quads, bounds: Bounds, slot: Slot) -> Export {
+        Export {
+            quads: Some(quads),
+            window: Window::new(bounds),
+            _slot: slot,
+            prelude: None,
+            format: RdfFormat::NQuads,
+        }
+    }
+
+    pub(super) fn with_prelude(mut self, prelude: String) -> Export {
+        self.prelude = Some(Bytes::from(prelude));
+        self
+    }
+
+    pub(super) fn in_format(mut self, format: RdfFormat) -> Export {
+        self.format = format;
+        self
+    }
+
     /// The next chunk, `None` at the end of the graph.
-    fn next_chunk(&mut self) -> Result<Option<Bytes>> {
+    pub(super) fn next_chunk(&mut self) -> Result<Option<Bytes>> {
+        if let Some(prelude) = self.prelude.take() {
+            return Ok(Some(prelude));
+        }
         let Some(quads) = self.quads.as_mut() else {
             return Ok(None);
         };
@@ -285,7 +326,7 @@ impl Export {
             };
             let quad = quad.map_err(|e| Error::Endpoint(format!("reading the snapshot: {e}")))?;
             line.clear();
-            let mut writer = RdfSerializer::from_format(RdfFormat::NQuads).for_writer(&mut line);
+            let mut writer = RdfSerializer::from_format(self.format).for_writer(&mut line);
             writer
                 .serialize_quad(&quad)
                 .map_err(|e| Error::Endpoint(format!("serializing a quad: {e}")))?;

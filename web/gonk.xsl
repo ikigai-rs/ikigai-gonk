@@ -2697,6 +2697,7 @@
             <a class="doctor-link"><xsl:attribute name="href">/l/<xsl:value-of select="@ledger"/>/doctor</xsl:attribute>doctor</a>
           </xsl:if>
         </nav>
+        <xsl:apply-templates select="view:download"/>
         <form class="search" method="get" role="search" hx-target="#ledger" hx-swap="outerHTML">
           <xsl:attribute name="action"><xsl:value-of select="@page-url"/></xsl:attribute>
           <xsl:attribute name="hx-get"><xsl:value-of select="@items-url"/></xsl:attribute>
@@ -2894,6 +2895,15 @@
         </span>
       </xsl:if>
     </li>
+  </xsl:template>
+
+  <!-- The whole ledger as one file (ledger #5367): one plain link, for a signed-in reader,
+       after the status filters so it is not read as one of them. `download` names the file
+       for its ledger, `{ledger}.nq`. When this reader's copy leaves a graph out (the export's
+       own rule, `leaves-out`), the same paragraph says so in words beside the link; the
+       link's own text does not change. -->
+  <xsl:template match="view:download">
+    <p class="note download"><a href="{@href}" download="{@ledger}.nq"><xsl:value-of select="."/></a><xsl:if test="@leaves-out != ''"> (<xsl:value-of select="@leaves-out"/> are left out)</xsl:if></p>
   </xsl:template>
 
   <!-- A union page (ledger #3216) says in words which ledgers its rows are from, and which

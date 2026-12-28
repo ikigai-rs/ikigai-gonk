@@ -1846,6 +1846,7 @@ fn routes() -> Vec<Route> {
         route(crate::dashboard::NOTE_PATH, crate::dashboard::NOTE_IRI),
         route("/l/{ledger}", "urn:iki:gonk:page:ledger:{ledger}"),
         route("/l/{ledger}/items", "urn:iki:gonk:fragment:items:{ledger}"),
+        route(crate::web::EXPORT_PATH, crate::backup::EXPORT_LEDGER),
         route(crate::web::rev::PATH, crate::web::rev::TEMPLATE),
         route(crate::web::rev::INDEX_PATH, crate::web::rev::INDEX_TEMPLATE),
         route(

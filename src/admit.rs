@@ -635,6 +635,12 @@ pub const RAW_READ_IDS: [&str; 10] = [
 /// is the bound it exists to get past.
 pub const EXPORT_ID: &str = "gonk-export-graph";
 
+/// The id of a whole ledger's export, [`crate::backup::EXPORT_LEDGER`] (ledger
+/// [#5367](http://localhost:1062/l/default/item/5367)). It reads the ledger's graphs by the
+/// caller's store tokens as [`EXPORT_ID`] does, so rule 6 holds it as it holds that one, and
+/// this overlay streams it at a network door for the same reason.
+pub const EXPORT_LEDGER_ID: &str = "gonk-export-ledger";
+
 /// Whether the endpoint described as `id` reads graphs by the caller's store tokens: a
 /// [`RAW_READ_IDS`] door, or a family whose steps do so in sub-requests inside the hub, where
 /// this overlay cannot see them. That is a plan (`plan-eval`), a script (`script-…`, its id
@@ -655,6 +661,7 @@ pub const EXPORT_ID: &str = "gonk-export-graph";
 pub fn is_raw_read(id: &str) -> bool {
     RAW_READ_IDS.contains(&id)
         || id == EXPORT_ID
+        || id == EXPORT_LEDGER_ID
         || id == "plan-eval"
         || id == "script"
         || id.starts_with("script-")
@@ -1105,7 +1112,8 @@ impl Endpoint for Admitted {
         // would judge it, and streamed under the narrower capability: the export reads only
         // the one graph it names, by that capability's token, and issues no sub-request, so
         // an invocation detached from the kernel loses it nothing.
-        if self.inner.name() == EXPORT_ID && !inv.request.verb.is_mutating() {
+        let export = self.inner.name() == EXPORT_ID || self.inner.name() == EXPORT_LEDGER_ID;
+        if export && !inv.request.verb.is_mutating() {
             let answer = match self.admit_read(inv)? {
                 None => self.inner.invoke_body(inv).await,
                 Some(scopes) => {
@@ -1150,7 +1158,10 @@ fn narrowed_for_export(inv: &Invocation<'_>, scopes: Vec<String>) -> Result<Capa
         Some(kept) => narrowed.attenuate(kept),
         None => narrowed,
     };
-    let graph = inv.inline_str("graph")?;
+    // A whole ledger's export names no graph: it checks each of its graphs itself.
+    let Some(graph) = inv.optional_str("graph")? else {
+        return Ok(narrowed);
+    };
     let token = ikigai_store::cap_read_graph(graph);
     if !(narrowed.allows(&token) || narrowed.allows(ikigai_store::CAP_READ)) {
         return Err(Error::Denied(

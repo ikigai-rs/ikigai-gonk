@@ -729,6 +729,47 @@ pub(crate) fn render_err(e: String) -> Error {
     Error::Endpoint(format!("rendering the page failed: {e}"))
 }
 
+/// Where a whole ledger is downloaded (ledger #5367): [`crate::backup::EXPORT_LEDGER`].
+pub const EXPORT_PATH: &str = "/l/{ledger}/export";
+
+/// The ledger page's one link to its whole-ledger download (ledger #5367): for a signed-in
+/// person who may read the ledger, and nothing for anyone else. When this reader's copy would
+/// leave a graph out, `leaves-out` says what in words, from the export's own rule
+/// ([`crate::backup::export_leaves_out`]), and the page says it beside the link.
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::grants::{grants_for, Authority};
+/// use ikigai_gonk::web::download_link;
+/// use ikigai_ledger::Ledger;
+/// let acme = Ledger::parse("acme").unwrap();
+/// let reader = Capability::scoped(grants_for("acme", Authority::Read).unwrap());
+/// assert_eq!(download_link(&reader, &acme), "", "not signed in");
+/// let signed_in = reader.with_principal("urn:iki:principal:passkey:p1").unwrap();
+/// let link = download_link(&signed_in, &acme);
+/// assert!(link.contains("href=\"/l/acme/export\""));
+/// assert!(link.contains("leaves-out=\"deleted items\""), "{link}");
+/// let auditor = Capability::scoped(grants_for("acme", Authority::Audit).unwrap())
+///     .with_principal("urn:iki:principal:passkey:p1").unwrap();
+/// assert!(!download_link(&auditor, &acme).contains("leaves-out"), "a complete copy");
+/// let other = Capability::scoped(grants_for("other", Authority::Read).unwrap())
+///     .with_principal("urn:iki:principal:passkey:p1").unwrap();
+/// assert_eq!(download_link(&other, &acme), "", "may not read it");
+/// ```
+pub fn download_link(capability: &Capability, ledger: &Ledger) -> String {
+    let reads = require_read(capability, ledger).is_ok();
+    if capability.principal().is_none() || !reads {
+        return String::new();
+    }
+    let href = format!("{}/export", ledger_href(ledger));
+    let leaves_out = crate::backup::export_leaves_out(ledger.name(), capability);
+    let mut attrs = vec![("href", href.as_str()), ("ledger", ledger.name())];
+    if let Some(words) = leaves_out.as_deref() {
+        attrs.push(("leaves-out", words));
+    }
+    crate::render::element("download", &attrs, "Download this ledger")
+}
+
 /// The exact read grants for one ledger, checked up front so a page refuses with a typed
 /// `Denied` naming the token rather than rendering an empty ledger.
 pub(crate) fn require_read(capability: &Capability, ledger: &Ledger) -> Result<()> {
@@ -2593,6 +2634,9 @@ async fn ledger_listing(
     }
     if let Some(names) = projects.filter(|p| !p.trim().is_empty()) {
         children.push_str(&element("union", &[], &format!("Projects: {names}.")));
+    }
+    if selected.is_none() {
+        children.push_str(&download_link(inv.capability, ledger));
     }
     if let Some(selected) = &selected {
         children.push_str(&union_note(union.unwrap_or_default(), selected));
