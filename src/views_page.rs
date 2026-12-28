@@ -40,8 +40,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ActionSpec, ArgRef, ArgSpec, ContentId, Description, Endpoint, Error, Invocation, Iri,
-    Representation, Request, ResolveAt, Result, RuleKind, SpaceKind, Topology, TopologyRule, Verb,
+    ArgRef, ArgSpec, ContentId, Description, Endpoint, Error, Invocation, Iri, Representation,
+    Request, ResolveAt, Result, RuleKind, SpaceKind, Topology, TopologyRule, Verb,
 };
 
 use std::sync::Arc;
@@ -639,7 +639,7 @@ impl Endpoint for ViewsPage {
                  declaration's write token also gets a form per view and one to add a view.",
             )
             .action(
-                ActionSpec::new(Verb::Source)
+                crate::web::page_action(Verb::Source)
                     .summary("the page")
                     .requires(read_grant())
                     .input(web::as_html_arg())
@@ -971,7 +971,7 @@ impl Endpoint for SaveView {
                  store read and write tokens, which it declares; it adds none of its own.",
             )
             .action(
-                ActionSpec::new(Verb::Sink)
+                crate::web::page_action(Verb::Sink)
                     .summary("change the views and re-render the page")
                     // Every save reads the declaration and writes it, so both of the store's
                     // tokens for its graph are its floor; the store checks them again beneath.

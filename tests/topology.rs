@@ -493,3 +493,56 @@ fn the_workspace_page_names_every_space_and_lists_only_what_it_serves() {
         assert_eq!(listed, want, "`{id}` lists exactly what it serves");
     }
 }
+
+/// Inspect the actual contracts, including both verbs of the editor and the separate
+/// results fragment. A source scan alone cannot distinguish those three paths.
+#[test]
+fn page_actions_declare_their_preferences() {
+    let config = tempfile::tempdir().unwrap();
+    let door = http_door(hub(), config.path());
+    let mut missing = Vec::new();
+    let mut pages = 0;
+    for entry in door.entries().unwrap() {
+        let pattern = entry.pattern.as_str();
+        if !pattern.starts_with("urn:iki:gonk:page:")
+            && !matches!(
+                pattern,
+                "urn:iki:gonk:sparql"
+                    | "urn:iki:gonk:fragment:sparql"
+                    | "urn:iki:gonk:fragment:item:{ledger}:{id}"
+                    | "urn:iki:gonk:act"
+                    | "urn:iki:gonk:queue:batch"
+                    | "urn:iki:gonk:queue:decide"
+                    | "urn:iki:gonk:views:save"
+            )
+        {
+            continue;
+        }
+        pages += 1;
+        let description = door
+            .describe_pattern(pattern)
+            .unwrap_or_else(|| panic!("{pattern}"));
+        for action in description.action_specs() {
+            let mut expected = vec!["theme", "safe", "comments"];
+            if pattern == "urn:iki:gonk:sparql" && action.verb == Verb::Sink {
+                expected.push("query");
+            }
+            for name in expected {
+                let mut inputs = action.inputs.iter().filter(|i| i.name == name);
+                if !inputs
+                    .next()
+                    .is_some_and(|i| !i.required && !i.summary.is_empty())
+                    || inputs.next().is_some()
+                {
+                    missing.push(format!("{pattern} {:?}: {name}", action.verb));
+                }
+            }
+        }
+    }
+    assert!(pages > 0);
+    assert!(
+        missing.is_empty(),
+        "expected one documented optional input each:\n{}",
+        missing.join("\n")
+    );
+}

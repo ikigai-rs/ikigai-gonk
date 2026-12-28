@@ -1704,7 +1704,7 @@ impl Endpoint for DecisionPage {
     }
 
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        crate::web::page_description(self.name())
             .title("Waiting for your decision")
             .summary(
                 "Across every ledger this caller may read: the questions a claim's holder asked \

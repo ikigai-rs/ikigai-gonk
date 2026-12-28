@@ -680,7 +680,7 @@ impl Endpoint for BrowseRoots {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-browse-roots")
+        crate::web::page_description("gonk-browse-roots")
             .title("The repositories this grant may browse")
             .summary(
                 "The browse family's landing page: one link per configured root the caller's \
@@ -814,7 +814,7 @@ impl Endpoint for BrowseShell {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-browse-page")
+        crate::web::page_description("gonk-browse-page")
             .title("Browse a resource")
             .summary(
                 "The page `ikigai-browse`'s HTML faces render inside: gonk's own header and \

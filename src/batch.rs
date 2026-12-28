@@ -103,8 +103,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ActionSpec, ArgRef, ArgSpec, Description, Endpoint, Error, Invocation, Iri, Representation,
-    Request, Result, Verb,
+    ArgRef, ArgSpec, Description, Endpoint, Error, Invocation, Iri, Representation, Request,
+    Result, Verb,
 };
 use serde_json::Value;
 
@@ -1685,7 +1685,7 @@ impl Endpoint for Batch {
                  publishing mints an annotation on each line and is one finding at a time.",
             )
             .action(
-                ActionSpec::new(Verb::Sink)
+                crate::web::page_action(Verb::Sink)
                     .summary("decline every ticked member, one decision each, and re-render")
                     // Every call it can make is the finding Sink, which requires both.
                     .requires(ikigai_browse::CAP_ANNOTATE)
