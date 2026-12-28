@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **The web door no longer tells anyone whether a named person has a passkey (ledger
+  #5398).** `POST /auth/register-options` checked a label before its invite, and so did `POST
+  /auth/register`: with no invite or a made-up one, a taken label answered "another passkey is
+  already labeled" and a free one answered a challenge or "this invite is not valid", so anyone
+  who could reach the door could test a name. Now both check the invite first.
+  `register-options` looks at a label only with a valid invite: a label alone gets the same
+  challenge as `{}`. `register` refuses an invite it does not know before anything else, so a
+  taken and a free label get the same refusal. With a valid invite, a taken label is still
+  refused before the authenticator is asked (ledger #3384), and the invite is still good. ⚠ So
+  a person holding a valid invite can still learn that a label is taken; the invite limits who
+  can ask, not what they learn. `login`, `login-options`, `add-grant-options` and `add-grant`
+  take no name: `add-grant-options` needs a session first, and the other two refusals that
+  differ need a credential id, which only the authenticator holding it and that person's own
+  session ever see.
+  - **Upgrade from older versions:** nothing to do for the page; it already sends its invite
+    with its label. A script that called `register-options` with `{"label": …}` and no invite to
+    ask whether a label is free now always gets a challenge: send the invite too. A `register`
+    with an unknown invite and an already-enrolled credential id now answers "this invite is not
+    valid" rather than "this credential is already enrolled".
+
 - **A brand-new person accepts an invite at the public address (ledger #5369).** A new browser
   test, `tests/browser/public_invite_5369.mjs`, starts a real gonk with
   `gonk.http.public_origin` and `gonk.http.public_bind` behind a small TLS proxy. It makes its

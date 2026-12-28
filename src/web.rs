@@ -5895,9 +5895,13 @@ impl Endpoint for PasskeyDoor {
                 } else {
                     Purpose::Register
                 };
-                // A registration may name its label first, so a taken one is refused before
-                // the authenticator is asked to create anything (ledger #3384), and its invite,
-                // so the answer carries the grant the passkey's display name shows (#3387).
+                // A registration may name its invite, so the answer carries the grant the
+                // passkey's display name shows (#3387), and its label, so a taken one is refused
+                // before the authenticator is asked to create anything (ledger #3384).
+                // ★ The invite is checked FIRST, and the label only with a valid one (ledger
+                // #5398): a label checked without one told anyone at the door whether a named
+                // person has a passkey here. Without an invite the label is not looked at, so
+                // a taken and a free one get the same answer; `register` needs an invite anyway.
                 let mut grant = None;
                 if purpose == Purpose::Register && !content.trim().is_empty() {
                     #[derive(serde::Deserialize)]
@@ -5908,11 +5912,11 @@ impl Endpoint for PasskeyDoor {
                     let asked: RegisterOptions = serde_json::from_str(content).map_err(|e| {
                         refused(format!("expected registration options as JSON: {e}"))
                     })?;
-                    if let Some(label) = asked.label {
-                        self.passkeys.check_label(&label).map_err(refused)?;
-                    }
                     if let Some(invite) = asked.invite {
                         grant = Some(self.passkeys.invite_grant(&invite).map_err(refused)?);
+                        if let Some(label) = asked.label {
+                            self.passkeys.check_label(&label).map_err(refused)?;
+                        }
                     }
                 }
                 let challenge = self
