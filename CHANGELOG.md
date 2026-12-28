@@ -9,6 +9,57 @@
   what it does not. No leak was found in what it drives.
   - **Upgrade:** test and docs only; no behavior changes.
 
+- **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
+  claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
+  `/decision`, one row per waiting question, saying who asks, since when and what, and linking
+  to the item; only a reader who may close or write in its ledger gets the row, and only such a
+  ledger is read for questions (every page of `items awaiting=person`). The item's page says each
+  question's state in words, naming who answered by their label and the page's time format, and,
+  to a reader who may answer, offers one form per waiting question that sends `note answers=`.
+  The item's page now updates live from `/l/{ledger}/rev`, but redraws, and says "This item was
+  updated.", only when its card's `data-digest` (what the card shows, without the ledger's token)
+  differs: a write to another item says nothing. While text is typed and not sent it holds the
+  redraw and says "This item changed. The new version shows when you send or clear what you
+  typed."; while focus alone holds it, "… when you leave the form." An untouched page is never
+  held: the Queue's hold (`midDecision`) now compares a text box with what the server drew, not
+  with "", so the edit form's full body box holds nothing. Sending one form keeps every other
+  form's text, and an open "Edit title, body and priority" stays open. The dispatcher view (`urn:iki:gonk:dispatch:{ledger}`) lists each waiting
+  question as an `asked` attention record, once per reader's acknowledged cursor, across restarts.
+  gonk does not know who dispatched an item, so these two are where a question is told.
+  - **Upgrade:** a host at ikigai-ledger 0.28.1 or older has no questions; this version needs
+    0.28.2. ⚠ Upgrade every host that serves the ledger: a host at 0.28.1 or older still serving
+    it reports the item in `next` as handed back (it then shows under "Waiting for review" too),
+    clears the question on any dispatcher comment (the page then says "ended"), and leaves the
+    wait behind on a release. A question asked under an older host has no `asked` feed entry; it
+    still gets its row and form here, since both are read from the item, not the feed.
+
+- **A short signed-in block (ledger #5298).** The header shows the passkey's label and its grant
+  as **laptop** · grant owner (or "grants owner, reviewer" when the session holds several),
+  where it said "Signed in as laptop (grant owner)". "Signed in as" and the comma are still
+  read by screen readers, and the element's text still begins "Signed in as"; the "·" is a CSS
+  mark with empty alternative text. A long label wraps inside a block at most 36 characters
+  wide. "Sign out on all devices" keeps its words on a 24 px button at 0.9 rem. With scripts off
+  nothing changes. Design: `docs/design/header-bar.md` section 5.
+  - **Upgrade:** a deployment stylesheet or script that read `#auth-who`'s text as "Signed in as
+    {label} (grant {grant})" now finds "Signed in as {label}, grant {grant}" (or "grants a, b"),
+    with the label in `.who-name` and the grant in `.who-grant`.
+
+- **Confirmed spam is readable, with undo (ledger #5306).** gonk moves to ikigai-inquiry 0.5.0
+  and serves its confirmed view at `/inquiry/view/name/confirmed`: what a person confirmed as
+  spam, newest first, 50 to a page, each with Not spam (`confirmed-not-spam`: back to the
+  inquiries, trained as ham, its example withdrawn), Remove (`confirmed-remove`: the kept message
+  leaves spam, the example stays) and Block sender. The spam and confirmed views link to each
+  other, the inquiry tabs gain "Confirmed spam", the page updates live from `/rev/inquiry` like
+  the spam page, and the spam page lists every day with spam waiting. Same read token as the
+  other views; `confirmed-not-spam` needs triage and curate, `confirmed-remove` triage.
+  - **Upgrade:** grant the identity named by `gonk.layers.view` `read` on the examples layer
+    (`urn:cap:layer:read:inquiry-example-{owner}`) beside `say`. Without it Confirm as spam, Spam
+    on a held inquiry and the confirmed page answer 403 naming that grant, and nothing moves.
+    Confirm as spam now keeps the sender's name and reply address in the spam layer until a
+    person removes them; the layer host keeps a receipt of what Remove takes until the layer's
+    `retain` expires it. Deploy ikigai-inquiry 0.5.0's `layers/` files (the withdrawal shape) to
+    the layer host.
+
 - **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools,
   with current-page marks and reserved count slots.
   - **Upgrade:** page links are no longer direct children of `header.top`. Check deployment

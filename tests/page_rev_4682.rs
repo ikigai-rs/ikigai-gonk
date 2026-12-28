@@ -192,9 +192,20 @@ fn a_reader_without_the_ledger_is_refused() {
 fn the_page_redraw_holds_for_a_decision_in_progress() {
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
-        "if (midDecision(part.elt)) return true;",
-        "i.value !== i.defaultValue",
-        "if (!pageHeld) announce(\"New changes to this page are waiting.",
+        // The Queue's hold, apart from focus, which `pageBusy` weighs itself (rework 2 of
+        // ledger #5265: a hold over typed text ends when the text is cleared).
+        "if (changedInside(part.elt)) return true;",
+        "if (typedInside(part)) return true;",
+        // Against what the server drew: the item's edit form draws its body box full.
+        "(t) => t.value !== t.defaultValue",
+        // Ledger #5265: a text box's unsent text holds too, and the item's page says so in its
+        // own words.
+        "f.value !== f.defaultValue",
+        "querySelectorAll(\"input, textarea\"), unsent)",
+        "if (!pageHeld) announce(heldWords(part));",
+        "\"New changes to this page are waiting.",
+        "\"This item changed. The new version shows when you send or clear what you typed.\"",
+        "\"This item changed. The new version shows when you leave the form.\"",
         "if (pageRev === null) {",
         "if (rev === pageRev) return;",
         "if (!next || !now || now.elt !== part.elt || pageBusy(now)) {",
@@ -501,7 +512,7 @@ fn the_feed_and_inquiry_pages_are_wired_to_the_same_redraw() {
     }
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
-        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam))?)\\/?$/;",
+        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam|confirmed))?)\\/?$/;",
         "rev: l[1] === \"feed\" ? \"/rev/feed\" : \"/rev/inquiry\"",
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");

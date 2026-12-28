@@ -137,7 +137,7 @@ await check("a passkey created while signed in ends the old session and focuses 
   assert.equal(s.who, "", "no 'Signed in as' the old passkey");
   assert.equal(s.login, true);
   assert.equal(s.focus, "auth-login", "one click, the same as signed out");
-  assert.match(s.status, /old laptop \(grant reader\) is signed out\. Now click Sign in with passkey/);
+  assert.match(s.status, /old laptop, grant reader is signed out\. Now click Sign in with passkey/);
   assert.deepEqual(errors, []);
   await context.close();
 });

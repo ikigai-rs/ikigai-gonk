@@ -357,6 +357,7 @@ before any conformance claim.
 | 2026-12-26 | The decision page (ledger #5269): the review Queue as one more row and part, for a reader who may decide findings; the page updates itself from `/rev/decision`, swapping `/decision/rows` in only at the top with focus outside the list, and holding and announcing a change in `#status` when the reader has scrolled past the first row. No new color, token or control | See "Decision page: the Queue and the live update (ledger #5269)" below |
 | 2026-12-27 | The header (ledger #5283): a "Decisions" link beside Dashboard, for a reader who may decide something. An ordinary link in the header's reading order, with `aria-current="page"` on `/decision`; no count, no poll, no new color, token or control | `tests/decision_5269.rs::the_header_offers_the_page_to_whoever_may_decide_something` |
 | 2026-12-16, reworked 2026-12-22 and 2026-12-23 | Backup rehearsal (ledger #4837). The System tab's Store panel gains one readout row, **Rehearsal**, in the existing `dl` of terms and values: "Never rehearsed: no restore of the newest backup has been tried", "Restored and verified 1h0m ago, in 4s; the copy was removed", "Failed 1h0m ago: <kind of failure>" or "Not run 1h0m ago: <kind of reason>", the kind in words such as "the restored dataset did not match the archive". A failed rehearsal puts the panel in its existing "Needs attention:" state until a later rehearsal passes, with a sentence saying when it failed, the kind of failure, where to read the detail (`urn:iki:gonk:backup:status`) and what happens next. When scheduled backups also fail or are late, the schedule's own sentence comes first and the rehearsal's follows ("Also, …"). With `gonk.backup.rehearse` off, a failure kept in the state file needs no attention; a failed record on the newest backup still does, and its sentence says that rehearsal is off, that no later backup will be checked, and to take a new backup or set the key again, promising no rehearsal. The state is said in words, never by color alone. New plain-text sentences in the backup status (socket text and JSON). No new color, token, control or page | See "Backup rehearsal (ledger #4837)" below |
+| 2026-12-27 | ikigai-inquiry 0.5.0 in the inquiry client (ledger #5306). A third view, Confirmed spam (`/inquiry/view/name/confirmed`): a third plain link in the "Inquiry views" nav (`aria-current` on the open one), the crate's sentence with the count, an ordered list of `article`s each named by its `h2` (the excerpt), its site and `<time>`, names and addresses in `<bdi>`, the full message in a `<details>` disclosure and its native buttons (Not spam, Remove, Block sender) in a group named Actions and described by the heading; newer and older page links in words with the rows they hold. The spam view gains the crate's list of days with spam waiting (a disclosure whose summary is the total, each day a link with its count in words, the day shown `aria-current="page"`) and a link to confirmed spam. An action's sentence goes to `#status` as on the other views. gonk splices the crate's markup as served; no new color, token or control kind | `tests/inquiry_3695.rs` (`the_confirmed_page_shows_confirmed_spam_and_links_to_the_spam_page`, the two actions' tests, no inline style), and `inquiry-confirmed.html` and `inquiry-spam-days.html` in `examples/axe_site.rs` for CI axe. No keyboard walk, 320 px measurement or assistive technology run |
 | 2026-12-11 | ikigai-inquiry 0.4.0 in the inquiry client (ledger #4909). The pending view gains the crate's "Not yet judged" section (an `h2`, a sentence with the count, an `h3` per site, an `h4` per held inquiry, a reply link and two native buttons, Not spam and Spam, each a form `POST`), and a spam row shows its full message in a `<details>` disclosure. The spam view's previous and next day links (a `nav` labeled "Days") now name the view's own path, so they lead to the view on the page an action answers with too. gonk splices the crate's markup as served; gonk's chrome, `#status` and stylesheet are unchanged, and no new color, token or control kind | `tests/inquiry_3695.rs` (`the_pending_view_lists_the_held_inquiries_with_their_two_buttons`, `a_day_link_after_an_action_points_at_the_view_path`, the held actions' refusal and status-region sentences, no inline style), and a held inquiry in `examples/axe_site.rs` so `inquiry-pending.html` carries the held section for CI axe. No keyboard walk, zoom, 320 px measurement or assistive technology run |
 | 2026-12-11 | Where gonk keeps its secrets (ledger #4506). New start-up sentences on stderr, none on a page (the terminal is not in scope above): a `secrets` line in `serve`'s summary saying which store holds gonk's keys and invite codes; for an install from before, ikigai-secret's own notice as one more `secrets` line; for an age-file store sealed only to the key file, one line naming that file, that the store has no recovery recipient yet and that losing the file loses the secrets (also printed once by `onboard init`); and refusals that name the missing or reachable key file. Plain words, one line each, no color or escape sequences | `tests/secret_upgrade_4506.rs` (each line printed once, only where it applies, by the built binary) and `tests/secret_section_4506.rs` (the sentences' text). No screen reader, magnifier, speech-input or switch-access run |
 | 2026-12-09 | Restore by name (ledger #4832). Five new plain-text sentences, none on a page: (1) the backup's answer and (2) the backup status (text, and JSON `pipe`) say, for an archive past the 67108864-byte frame, its name, its size in bytes, that the piped restore cannot carry it, and the by-name command; (3) `urn:iki:gonk:system:store` carries the same sentence as `backup.pipe` (JSON; the Dashboard's Store panel does not render it, `src/operator.rs` `store_html` is unchanged); (4) and (5) a restore given both `content` and `archive`, or neither, is refused in one sentence naming the two. No page, template, stylesheet or script changed | See "Restore by name sentences (ledger #4832)" below |
@@ -622,6 +623,25 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 | Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0: no violations on the header in the 24 scripted configurations above. CI axe over the complete fixtures is pending. |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
+## The short signed-in block (ledger #5298)
+
+With scripts on, the header shows the passkey's label in bold and its grant, muted, after a "·":
+"laptop · grant owner", or "grants owner, reviewer" for several. A screen reader hears "Signed in
+as laptop, grant owner": "Signed in as" and the comma are in visually hidden spans, and the "·" is
+a CSS mark whose alternative text is empty. A long label wraps inside a block at most 36
+characters wide and is never cut short or moved into a tooltip. "Sign out on all devices" keeps
+its words on a 24 px button at 0.9 rem, which still meets the 24 × 24 target size. With scripts
+off nothing changes: the name is not shown, as before.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Text read and shown, one grant and three grants | Pass | `tests/browser/signed_in_block_5298.mjs`, Deno 2.9.10, Playwright 1.64.0, Chromium 156.0.8078.4: text content "Signed in as laptop, grant owner"; on screen "laptop · grant owner"; "grants owner, release-signer, reviewer"; the mark's content is `"·" / ""` |
+| Reflow: 60-character labels at 320 px, 100% and 200% text | Pass | The same test: no sideways scroll, the block is at most 36 characters wide, every line stays inside the block, and the label is never clipped, given an ellipsis or put in a title |
+| Target size of the smaller sign-out button | Pass | The same test (24 px tall at 0.9 rem at 100% text, larger at 200%) and `tests/browser/header_groups_5282.mjs` (every header target at least 24 × 24 in 48 configurations) |
+| The other states of design section 5 | Pass | The same test: without a proof key, Reopen writes with passkey; signed out, Sign in with passkey only; no passkey support and the wrong host, the sentence in the sign-in button's place |
+| Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0, on the header with the new block. CI axe over the complete fixtures runs on the pull request |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
+
 ## References
 
 - [Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/)
@@ -629,3 +649,47 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 - [WAI: Evaluating Web Accessibility](https://www.w3.org/WAI/test-evaluate/)
 - [axe-core rule descriptions](https://github.com/dequelabs/axe-core/blob/develop/doc/rule-descriptions.md)
 - [The ACCESSIBILITY.md template](https://github.com/mgifford/ACCESSIBILITY.md)
+
+## Questions (ledger #5265)
+
+New sentences, each said in words, never by color or a sign alone. Each names its test.
+
+- On `/decision`: "Answer the question on {item}: {title}", "Question from {holder} · ledger
+  {ledger} · waiting since {time} ({ago}) · holds up 1 claimed item", and the question's own
+  text, escaped. Test: `decision::tests::each_waiting_question_is_its_own_first_row_and_its_text_is_escaped`
+  (unit), `tests/questions_5265.rs::the_pages_form_answers_the_question_and_its_decision_row_goes`
+  (the row goes once answered); axe fixture: `examples/axe_site.rs` (`decision_fixture`, a question
+  whose text holds markup).
+- On the item's page, under a question comment (`src/web.rs::question_sentence`):
+  - "Question from {holder} at epoch {n}, waiting for an answer." Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`.
+  - "…, answered by {who} at {time}." where {who} is the answering person's label as a comment's
+    author is shown (the IRI only when there is none) and {time} is the page's own format
+    ("2026-12-27 10:00 UTC"). Test: `tests/questions_5265.rs::answered_withdrawn_and_ended_questions_have_no_form`.
+  - "…, withdrawn, no longer waiting for an answer." Test: the same.
+  - "…, ended: the wait stopped with no answer, and the ledger cannot say why." Test: the same.
+  - The answer form's field is labeled "Your answer to this question" and has its own id per
+    question; a reader who may only read gets no form. Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`;
+    keyboard and axe: `tests/browser/questions_5265.mjs`.
+- In `#status`, when THIS item changes while the page is open (`web/gonk.js`). Only a change to
+  what the card shows counts: the card's `data-digest` (`src/web.rs::with_card_digest`) is taken
+  over its markup without the ledger's token, so a write to another item in the ledger redraws
+  nothing and says nothing. Test: `tests/questions_5265.rs::the_cards_digest_moves_for_this_item_only`,
+  and `tests/browser/questions_5265.mjs` (5b, 5c).
+  - "This item was updated." when the card is redrawn, once per redraw. Test:
+    `tests/browser/questions_5265.mjs` (5a).
+  - "This item changed. The new version shows when you send or clear what you typed." when a
+    field holds text that was typed and not sent, so the redraw is held; clearing the text shows
+    the new version and puts focus back in the same box. Test: `tests/browser/questions_5265.mjs` (5c).
+  - "This item changed. The new version shows when you leave the form." when focus alone holds it,
+    with nothing typed. If the reader then types, the first sentence is said once. Source check:
+    `tests/page_rev_4682.rs::the_page_redraw_holds_for_a_decision_in_progress`.
+  - An untouched page is never held: a text box counts as typed only when it differs from what the
+    server drew (`defaultValue`), so the edit form's body box, drawn full, holds nothing. "Edit
+    title, body and priority" stays open across a redraw and across the swap after another form
+    is sent. Test: `tests/browser/questions_5265.mjs` (5a, 5d).
+- A second answer to a question already answered is refused with the ledger's own sentence, which
+  names who answered and when; the text typed stays in its box (htmx swaps nothing on a
+  refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
+  and the two-tab case in `tests/browser/questions_5265.mjs`.
