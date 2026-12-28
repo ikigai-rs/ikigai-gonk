@@ -609,9 +609,7 @@ fn outage(face: &web::Web) -> Vec<u8> {
 /// title, a hand-back that blocks work and the Queue's row; otherwise a gap: one ledger not
 /// read and the Queue still counting.
 fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
-    use ikigai_gonk::decision::{
-        compose_with_queue, Failure, Handbacks, Input, Labeled, QueueInput,
-    };
+    use ikigai_gonk::decision::{compose_with_queue, Failure, Input, Labeled, QueueInput};
     use serde_json::json;
     let at = |text: &str| {
         chrono::DateTime::parse_from_rfc3339(text)
@@ -635,13 +633,23 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
             total: 1,
             unreadable: 0,
         }),
-        handbacks: Ok(Handbacks {
-            next: json!({"excluded": [
-                {"why": "awaiting-dispatcher", "item": item(1, "Seed the adapter repository", Some(1), vec![3])},
-                {"why": "awaiting-dispatcher", "item": item(2, &long, None, vec![])},
-                {"why": "blocked", "item": item(3, "Blocked work", None, vec![])},
-            ]}),
-            awaiting_at: [(1, "2026-12-22T09:14:00Z".to_string())].into(),
+        handbacks: Ok(Labeled {
+            items: vec![
+                {
+                    let mut first = item(1, "Seed the adapter repository", Some(1), vec![3]);
+                    first["awaiting"] = json!("dispatcher");
+                    first["awaiting_at"] = json!("2026-12-22T09:14:00Z");
+                    first["blocking"] = json!(1);
+                    first
+                },
+                {
+                    let mut second = item(2, &long, None, vec![]);
+                    second["awaiting"] = json!("dispatcher");
+                    second
+                },
+            ],
+            total: 2,
+            unreadable: 0,
         }),
         // Ledger #5265: a question waiting, whose text tries to inject markup.
         questions: Some(Ok(Labeled {

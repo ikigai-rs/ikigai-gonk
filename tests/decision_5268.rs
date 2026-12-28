@@ -416,8 +416,8 @@ fn a_refused_read_is_classed_as_refused_with_its_own_sentence() {
             vec![("labels", "needs-person"), ("as", "application/json")],
         ),
         (
-            format!("{}next", bee.prefix()),
-            vec![("excluded", "all"), ("as", "application/json")],
+            format!("{}items", bee.prefix()),
+            vec![("awaiting", "dispatcher"), ("as", "application/json")],
         ),
     ] {
         let error = futures::executor::block_on(Kernel::issue(
@@ -467,13 +467,14 @@ fn a_read_over_its_time_budget_says_so_and_claims_no_all_clear() {
     }
 }
 
-/// A real cycle in `a`'s `blocks` links: `next` refuses, so the hand-backs are not read, and the
-/// labeled items still are, listed, with the part named for the cycle.
+/// A real cycle in `a`'s `blocks` links. Hand-backs are listed by `items awaiting=dispatcher`
+/// (ledger #5270), which ranks nothing, so a cycle no longer keeps them off the page: the
+/// labeled item and the hand-back are both listed and the part is read in full.
 #[test]
-fn a_blocks_cycle_names_the_part_and_keeps_the_labeled_rows() {
+fn a_blocks_cycle_no_longer_hides_the_hand_backs() {
     let server = Server::start(&["a"], None);
     server.file("a", "Labeled and listed", &[("labels", "needs-person")]);
-    server.file("a", "Second", &[]);
+    server.file("a", "Second, handed back", &[]);
     server.act(
         "a",
         "link",
@@ -483,18 +484,59 @@ fn a_blocks_cycle_names_the_part_and_keeps_the_labeled_rows() {
         "a",
         "INSERT { ?b ledger:blocks ?a } WHERE { ?a ledger:blocks ?b }",
     );
+    server.hand_back("a", "2");
     let page = server.page(&reader());
     let section = decision_section(&page);
     assert!(section.contains("Labeled and listed"), "{section}");
-    assert!(
-        section.contains(
-            ">a</a> was not read in full: its hand-backs could not be read: its blocks links \
-             form a cycle"
-        ),
-        "{section}"
+    assert!(section.contains("Second, handed back"), "{section}");
+    assert!(!section.contains("cycle"), "{section}");
+    let data = server.data(&reader());
+    assert_eq!(data["parts"][0]["outcome"], "read", "{}", data["parts"]);
+}
+
+/// Step 1's case it could not count (ledger #5270): an item that is claimed AND blocked counts
+/// toward its blocker, so the blocker ranks above a row of a better priority that blocks nothing.
+/// The count is the ledger's `blocking` on the row.
+#[test]
+fn a_claimed_item_that_is_also_blocked_counts_toward_its_blocker() {
+    let server = Server::start(&["a"], None);
+    let label = ("labels", "needs-person");
+    server.file("a", "Blocks claimed work", &[label, ("priority", "4")]);
+    server.file(
+        "a",
+        "Priority zero, blocks nothing",
+        &[label, ("priority", "0")],
     );
-    assert!(!section.contains("Nothing waits"), "{section}");
-    assert!(!section.contains("ready set"), "{section}");
+    server.file("a", "Claimed and blocked", &[]);
+    server.act(
+        "a",
+        "link",
+        &[("item", "1"), ("type", "blocks"), ("content", "3")],
+    );
+    server.act(
+        "a",
+        "claim",
+        &[
+            ("item", "3"),
+            ("content", "worker-pseudonym-7"),
+            ("lease", "PT30M"),
+        ],
+    );
+    let data = server.data(&reader());
+    let rows = data["rows"].as_array().unwrap();
+    assert_eq!(rows[0]["number"], 1, "{data}");
+    assert_eq!(rows[0]["blocks"], 1, "{data}");
+    assert_eq!(rows[1]["blocks"], 0, "{data}");
+    let page = server.page(&reader());
+    let (first, second) = (
+        page.find("Blocks claimed work").expect(&page),
+        page.find("Priority zero, blocks nothing").expect(&page),
+    );
+    assert!(first < second, "{page}");
+    assert!(
+        page.contains("First because it blocks 1 open item."),
+        "{page}"
+    );
 }
 
 /// `items` answers at most 500 at once: 501 labeled items are all listed, and every part read.
