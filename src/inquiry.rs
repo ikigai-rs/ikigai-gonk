@@ -1001,14 +1001,13 @@ pub fn bind(
         )
 }
 
+/// The Layers page's copy, and the feed positions of the layers a view shows.
+type Shown = (Arc<crate::layers_view::LayersView>, Vec<(String, u64)>);
+
 /// What `view` shows, as the Layers page's copy holds it now: the feed positions to mark seen
 /// once the view is drawn (ledger #5401). The pending view shows the inquiry and holding
 /// layers, the spam view the spam layer; the confirmed view marks nothing.
-fn shown_now(
-    layers: &crate::layers_view::Views,
-    inquiry: &Inquiry,
-    view: View,
-) -> Option<(Arc<crate::layers_view::LayersView>, Vec<(String, u64)>)> {
+fn shown_now(layers: &crate::layers_view::Views, inquiry: &Inquiry, view: View) -> Option<Shown> {
     let names: Vec<&str> = match view {
         View::Pending => vec![&inquiry.layers.inquiry, &inquiry.layers.holding],
         View::Spam => vec![&inquiry.layers.spam],
@@ -1023,10 +1022,7 @@ fn shown_now(
 }
 
 /// Mark what [`shown_now`] read as seen by the caller.
-fn mark_seen(
-    inv: &Invocation<'_>,
-    shown: Option<(Arc<crate::layers_view::LayersView>, Vec<(String, u64)>)>,
-) {
+fn mark_seen(inv: &Invocation<'_>, shown: Option<Shown>) {
     if let Some((copy, lasts)) = shown {
         copy.seen_inquiries(&crate::layers_view::viewer(inv), &lasts);
     }
