@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **`/decision` reads hand-backs with the ledger's filter (ledger #5270).** The hand-back part
+  is `items awaiting=dispatcher status=open`, every page of it, in place of `next
+  excluded=all` and a SELECT of `ledger:awaitingAt`: "waiting since" is the row's
+  `awaiting_at`, and every row's "blocks {n} open items" is the row's `blocking` count. A
+  claimed item that is also blocked now counts toward its blocker (`next` gave it one reason,
+  "claimed"). The page no longer ranks each whole ledger, so a `blocks` cycle no longer keeps a
+  ledger's hand-backs off it. `decision::Handbacks` is now `decision::Labeled` (the rows of one
+  listing): code that built its `next` and `awaiting_at` fields builds rows that carry
+  `awaiting`, `awaiting_at` and `blocking` instead. No ledger version change: this needs the
+  ikigai-ledger 0.28.2 this server already requires.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking
