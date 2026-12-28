@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Header buttons and invite message (ledger #5365).** “Reopen writes with passkey” and
+  “Sign in with passkey” now match the 24 px sign-out button at normal text size. After an
+  invite ends a session, the message reads “old laptop (grant reader) is signed out.”
+  Browser tests start gonk in a short directory and show its error output if it stops early.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking

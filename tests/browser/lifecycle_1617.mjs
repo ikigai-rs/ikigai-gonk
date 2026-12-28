@@ -4,29 +4,12 @@
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
 import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-// In the system temp dir, as the other server tests: gonk refuses to serve its socket under a
-// group-writable directory, which a checkout may be.
-const scratch = await Deno.makeTempDir({ prefix: "gonk-lifecycle-1617-" });
-const port = 20000 + Math.floor(Math.random() * 20000);
-const server = new Deno.Command(binary, {
-  args: ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`,
-    "--port", String(port), "--no-quic", "--no-backup"],
-  stdout: "null", stderr: "null",
-}).spawn();
+const gonk = await scratchGonk();
 const browser = await chromium.launch();
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
+  const base = await gonk.start();
   console.log(`Chromium ${browser.version()}`);
   for (const javaScriptEnabled of [true, false]) {
     for (const width of [1280, 320]) {
@@ -67,7 +50,5 @@ try {
   }
 } finally {
   await browser.close();
-  server.kill("SIGTERM");
-  await server.status;
-  await Deno.remove(scratch, { recursive: true });
+  await gonk.stop();
 }

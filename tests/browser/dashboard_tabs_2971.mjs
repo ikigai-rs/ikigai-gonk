@@ -9,20 +9,10 @@
 // panels in every theme at 1280 and 320 px. Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
-import assert from "node:assert/strict";
 import { signedAct } from "./signed_act.mjs";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-dashboard-tabs-" });
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const gonk = await scratchGonk();
 
 const POLL_MS = 30_000;
 const SLACK_MS = 6_000;
@@ -35,22 +25,8 @@ const check = (ok, said) => {
   if (!ok) failures.push(said);
 };
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await sleep(100);
-    }
-  }
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", "keyboard", "--ledger", "default=delete", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const base = await gonk.start();
+  const invite = await gonk.invite("keyboard", "--ledger", "default=delete");
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -320,10 +296,10 @@ try {
   await tabs.waitFor();
   const [opened] = await Promise.all([
     context.waitForEvent("page"),
-    agentsTab.click({ modifiers: ["Control"] }),
+    agentsTab.click({ modifiers: ["ControlOrMeta"] }),
   ]);
   await opened.waitForURL("**/dashboard/agents", { timeout: 5_000 });
-  check(true, "Ctrl+click opens the tab's URL");
+  check(true, "Control- or Command-click opens the tab's URL");
   check(await ledgersTab.getAttribute("aria-selected") === "true", "and this page stays put");
   await opened.close();
 
@@ -389,9 +365,7 @@ try {
   console.log(`Chromium ${browser.version()}`);
 } finally {
   await browser.close();
-  server.kill("SIGTERM");
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }
 if (failures.length) {
   console.error(`${failures.length} failed:\n${failures.join("\n")}`);

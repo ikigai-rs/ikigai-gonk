@@ -7,7 +7,7 @@
 // Ledger #5298, docs/design/header-bar.md section 5: the short signed-in block over the real
 // owner header in the static axe fixture. On screen "laptop · grant owner", read as "Signed in as
 // laptop, grant owner"; several grants say "grants"; a long label wraps inside a block at most
-// 36 characters wide, never cut short; the sign-out button keeps its words at 24 px and 0.9 rem;
+// 36 characters wide, never cut short; each sign-in or sign-out button keeps its words at 24 px and 0.9 rem;
 // and the other states of the section's table show what it says.
 import { chromium } from "npm:playwright@1.64.0";
 import assert from "node:assert/strict";
@@ -170,22 +170,29 @@ try {
     await context.close();
   });
 
-  for (const size of [100, 200]) {
-    await check(`Sign out on all devices keeps its words, 24 px tall at 0.9 rem (${size}% text)`, async () => {
-      const { context, page } = await open({ session: ONE, size });
-      await page.locator("#auth-logout").waitFor();
-      assert.equal(await page.textContent("#auth-logout"), "Sign out on all devices");
-      const b = await page.locator("#auth-logout").evaluate((n) => ({
-        height: n.getBoundingClientRect().height,
-        width: n.getBoundingClientRect().width,
-        font: parseFloat(getComputedStyle(n).fontSize),
-        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
-      }));
-      assert.equal(b.font, 0.9 * b.rem);
-      if (size === 100) assert.equal(b.height, 24);
-      assert.ok(b.height >= 24 && b.width >= 24, JSON.stringify(b));
-      await context.close();
-    });
+  for (const [id, label, session] of [
+    ["auth-reassert", "Reopen writes with passkey", ONE],
+    ["auth-login", "Sign in with passkey", {}],
+    ["auth-logout", "Sign out on all devices", ONE],
+  ]) {
+    for (const size of [100, 200]) {
+      await check(`${label} keeps its words and target size (${size}% text)`, async () => {
+        const { context, page } = await open({ session, size });
+        const button = page.locator(`#${id}`);
+        await button.waitFor();
+        assert.equal(await button.textContent(), label);
+        const b = await button.evaluate((n) => ({
+          height: n.getBoundingClientRect().height,
+          width: n.getBoundingClientRect().width,
+          font: parseFloat(getComputedStyle(n).fontSize),
+          rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        }));
+        if (size === 100) assert.equal(b.height, 24, label);
+        assert.equal(b.font, 0.9 * b.rem);
+        assert.ok(b.height >= 24 && b.width >= 24, JSON.stringify(b));
+        await context.close();
+      });
+    }
   }
 
   await check("signed out: Sign in with passkey only", async () => {

@@ -21,20 +21,10 @@
 //
 // Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
-import assert from "node:assert/strict";
 import { signedAct } from "./signed_act.mjs";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-decision-" });
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const gonk = await scratchGonk();
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const browser = await chromium.launch();
@@ -55,22 +45,8 @@ const until = async (test, ms = POLL_WAIT) => {
 };
 
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await sleep(100);
-    }
-  }
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", "keyboard", "--ledger", "default=delete", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const base = await gonk.start();
+  const invite = await gonk.invite("keyboard", "--ledger", "default=delete");
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -315,9 +291,7 @@ try {
   console.log(`FAIL ${error?.stack ?? error}`);
 } finally {
   await browser.close();
-  server.kill("SIGTERM");
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }
 if (failures.length) {
   console.log(`${failures.length} failed`);

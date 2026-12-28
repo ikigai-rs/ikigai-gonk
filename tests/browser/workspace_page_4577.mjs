@@ -11,21 +11,10 @@
 // light, dark and high-contrast themes. Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
-import assert from "node:assert/strict";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-workspace-4577-" });
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(`${scratch}/config/config.toml`, `gonk.port = ${port}\n`);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const gonk = await scratchGonk();
 
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const browser = await chromium.launch();
 const failures = [];
 const textOf = (locator) => locator.innerText({ timeout: 5000 }).catch(() => "");
@@ -58,13 +47,8 @@ async function signedIn(invite, label) {
   return { context, page };
 }
 
-async function inviteFor(name) {
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", name, "--ledger", "default=write", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  return said.match(/http:\/\/\S*#invite=\S+/)[0];
+function inviteFor(name) {
+  return gonk.invite(name, "--ledger", "default=write");
 }
 
 const atom = (label) => JSON.stringify({
@@ -95,16 +79,7 @@ async function saveWorkspace(page, base, label) {
 }
 
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await sleep(100);
-    }
-  }
+  const base = await gonk.start();
 
   const alice = await signedIn(await inviteFor("alice"), "alice");
   const bob = await signedIn(await inviteFor("bob"), "bob");
@@ -172,9 +147,7 @@ try {
   check(errors.length === 0, `no page errors: ${errors.join("; ")}`);
 } finally {
   await browser.close();
-  try { server.kill(); } catch (_) { /* it already stopped, and the run says why */ }
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }
 console.log(failures.length ? `${failures.length} FAILED` : "all passed");
 Deno.exit(failures.length ? 1 : 0);

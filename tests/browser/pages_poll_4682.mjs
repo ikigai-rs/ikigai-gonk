@@ -15,12 +15,11 @@
 //
 // Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
-import assert from "node:assert/strict";
 import { signedAct } from "./signed_act.mjs";
+import { scratchGonk } from "./gonk.mjs";
 
-const binary = Deno.args[0] ?? "target/debug/ikigai-gonk";
-const port = 20000 + Math.floor(Math.random() * 20000);
-const scratch = await Deno.makeTempDir({ prefix: "gonk-pages-poll-" });
+const gonk = await scratchGonk();
+const { scratch } = gonk;
 const repo = `${scratch}/repo`;
 await Deno.mkdir(`${repo}/.gonk/harness`, { recursive: true });
 await Deno.mkdir(`${repo}/.gonk/state/harness`, { recursive: true });
@@ -43,17 +42,7 @@ const SEGMENT = "# ikigai-log v1\n@prefix harness: <https://ikigai-rs.dev/ns/har
   "@name     urn:log:harness:tree-demo\n@instance urn:iki:harness:tree:demo\n" +
   "@level    log:info\n@started  2026-11-01T00:00:00.000Z\n@prev     genesis\n\n";
 await Deno.writeTextFile(`${repo}/.gonk/state/harness/firings.log`, SEGMENT);
-await Deno.mkdir(`${scratch}/config`);
-await Deno.writeTextFile(
-  `${scratch}/config/config.toml`,
-  `gonk.port = ${port}\ngonk.browse.root = "demo=${repo}"\n`,
-);
-const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
-const server = new Deno.Command(binary, {
-  args: [...homes, "--no-quic", "--no-backup"],
-  stdout: "null",
-  stderr: "null",
-}).spawn();
+const settings = `gonk.browse.root = "demo=${repo}"\n`;
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const browser = await chromium.launch();
@@ -66,22 +55,8 @@ const check = (ok, said) => {
 const POLL_WAIT = 40_000;
 
 try {
-  const base = `http://localhost:${port}`;
-  for (let tries = 0;; tries++) {
-    try {
-      await (await fetch(`${base}/`)).body?.cancel();
-      break;
-    } catch (error) {
-      if (tries >= 100) throw error;
-      await sleep(100);
-    }
-  }
-  const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", "keyboard", "--ledger", "default=delete", "--browse", "read", ...homes],
-  }).output();
-  const said = new TextDecoder().decode(invited.stdout);
-  assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
-  const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
+  const base = await gonk.start(settings);
+  const invite = await gonk.invite("keyboard", "--ledger", "default=delete", "--browse", "read");
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
@@ -232,9 +207,7 @@ try {
   console.log(`Chromium ${browser.version()}`);
 } finally {
   await browser.close();
-  server.kill("SIGTERM");
-  await server.status;
-  await Deno.remove(scratch, { recursive: true }).catch(() => {});
+  await gonk.stop();
 }
 if (failures.length) {
   console.error(`${failures.length} failed:\n${failures.join("\n")}`);
