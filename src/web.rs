@@ -664,6 +664,44 @@ pub(crate) fn arg(name: &str, summary: &str) -> ArgSpec {
     ArgSpec::new(name).summary(summary).class(XSD_STRING)
 }
 
+pub(crate) fn theme_arg() -> ArgSpec {
+    arg("theme", "the palette: auto follows the viewer's system").optional()
+}
+
+pub(crate) fn safe_arg() -> ArgSpec {
+    arg(
+        crate::page_assets::SAFE_ARG,
+        "1 omits the deployment's stylesheets and scripts.",
+    )
+    .optional()
+}
+
+/// Page preferences are hints. Keep the existing fallbacks for unknown values.
+fn page_inputs() -> [ArgSpec; 3] {
+    [
+        theme_arg().one_of(ikigai_ui::THEMES),
+        safe_arg(),
+        arg(
+            "comments",
+            "Show item comments newest first with `newest`, otherwise oldest first.",
+        )
+        .optional(),
+    ]
+}
+
+/// Flat descriptions and explicit per-verb actions have separate input lists.
+pub(crate) fn page_description(id: &str) -> Description {
+    page_inputs()
+        .into_iter()
+        .fold(Description::new(id), Description::input)
+}
+
+pub(crate) fn page_action(verb: Verb) -> ActionSpec {
+    page_inputs()
+        .into_iter()
+        .fold(ActionSpec::new(verb), ActionSpec::input)
+}
+
 pub(crate) fn as_html_arg() -> ArgSpec {
     arg("as", "The face: this resource serves HTML only.")
         .one_of([HTML])
@@ -1378,7 +1416,7 @@ impl Endpoint for LedgersIndex {
     }
 
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        page_description(self.name())
             .title("Every ledger, as a page")
             .summary(
                 "Every ledger this caller may read, with its open and total counts, as an HTML \
@@ -3265,7 +3303,7 @@ impl Endpoint for LedgerView {
                 "The same listing as the ledger page, without the page around it.",
             ),
         };
-        let mut desc = Description::new(self.name())
+        let mut desc = page_description(self.name())
             .title(title)
             .summary(summary)
             .verb(Verb::Source)
@@ -3475,7 +3513,7 @@ impl Endpoint for LifecycleView {
     }
 
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        page_description(self.name())
             .title("A ledger's lifecycle, as a page")
             .summary("The states in order, whether each is in flight, its drain, and its item count, including closed items. Read-only.")
             .verb(Verb::Source).verb(Verb::Meta)
@@ -3587,7 +3625,7 @@ impl Endpoint for DoctorView {
     }
 
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        page_description(self.name())
             .title("A ledger's doctor, as a page")
             .summary(
                 "Everything wrong with a ledger at once — an orphaned machine claim, an \
@@ -4387,7 +4425,7 @@ impl Endpoint for ItemView {
     }
 
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        page_description(self.name())
             .title(if self.full {
                 "An item, as a page"
             } else {
@@ -4654,7 +4692,7 @@ impl Endpoint for Act {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-act")
+        page_description("gonk-act")
             .title("Take a ledger action from a form")
             .summary(
                 "The form adapter: an urlencoded form naming `_ledger`, `_action` and `_verb` \
@@ -5514,7 +5552,7 @@ impl Endpoint for Sparql {
 
     fn describe(&self) -> Description {
         if self.fragment {
-            return Description::new(self.name())
+            return page_description(self.name())
                 .title("SPARQL results, as an htmx fragment")
                 .summary(
                     "The editor page's results, as a fragment: a read-only SPARQL query over \
@@ -5590,16 +5628,17 @@ impl Endpoint for Sparql {
                 crate::sparql::DEFAULT_DATASET
             ))
             .action(faces(inputs(
-                ActionSpec::new(Verb::Source)
+                page_action(Verb::Source)
                     .summary("the editor page, or a query over the protocol face")
                     .input(arg("query", "A SELECT, ASK, CONSTRUCT or DESCRIBE query.").optional()),
             )))
             .action(faces(inputs(
-                ActionSpec::new(Verb::Sink)
+                page_action(Verb::Sink)
                     .summary(
                         "the SPARQL 1.1 Protocol's POST: the query in the body, answered as \
                          the GET would be. Writes nothing",
                     )
+                    .input(arg("query", "The query when the form body supplies none.").optional())
                     .input(arg(
                         "content",
                         "The request body: the query itself (`application/sparql-query`), \
@@ -5856,9 +5895,13 @@ impl Endpoint for PasskeyDoor {
                 } else {
                     Purpose::Register
                 };
-                // A registration may name its label first, so a taken one is refused before
-                // the authenticator is asked to create anything (ledger #3384), and its invite,
-                // so the answer carries the grant the passkey's display name shows (#3387).
+                // A registration may name its invite, so the answer carries the grant the
+                // passkey's display name shows (#3387), and its label, so a taken one is refused
+                // before the authenticator is asked to create anything (ledger #3384).
+                // ★ The invite is checked FIRST, and the label only with a valid one (ledger
+                // #5398): a label checked without one told anyone at the door whether a named
+                // person has a passkey here. Without an invite the label is not looked at, so
+                // a taken and a free one get the same answer; `register` needs an invite anyway.
                 let mut grant = None;
                 if purpose == Purpose::Register && !content.trim().is_empty() {
                     #[derive(serde::Deserialize)]
@@ -5869,11 +5912,11 @@ impl Endpoint for PasskeyDoor {
                     let asked: RegisterOptions = serde_json::from_str(content).map_err(|e| {
                         refused(format!("expected registration options as JSON: {e}"))
                     })?;
-                    if let Some(label) = asked.label {
-                        self.passkeys.check_label(&label).map_err(refused)?;
-                    }
                     if let Some(invite) = asked.invite {
                         grant = Some(self.passkeys.invite_grant(&invite).map_err(refused)?);
+                        if let Some(label) = asked.label {
+                            self.passkeys.check_label(&label).map_err(refused)?;
+                        }
                     }
                 }
                 let challenge = self

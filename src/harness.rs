@@ -965,7 +965,7 @@ impl Endpoint for Thing {
 
     fn describe(&self) -> Description {
         let [root, face] = args();
-        filter::described(Description::new(self.name()), false)
+        filter::described(crate::web::page_description(self.name()), false)
             .title(format!("One harness {}", self.kind.word()))
             .summary(
                 "Its triples in the repository's `.gonk/harness/harness.ttl`, read through the \
@@ -1144,7 +1144,7 @@ impl Endpoint for Coverage {
 
     fn describe(&self) -> Description {
         let [root, _] = args();
-        filter::described(Description::new(self.name()), false)
+        filter::described(crate::web::page_description(self.name()), false)
             .title("One harness coverage question")
             .summary(
                 "A stored SPARQL question asked of a repository's harness and its firings: its \
@@ -1276,7 +1276,7 @@ impl Endpoint for FiringDay {
 
     fn describe(&self) -> Description {
         let [root, face] = args();
-        filter::described(Description::new(self.name()), false)
+        filter::described(crate::web::page_description(self.name()), false)
             .title("A day's harness firings")
             .summary(
                 "A CONSTRUCT over the repository's firing segment: for each control that fired \
@@ -2493,7 +2493,7 @@ impl Endpoint for HarnessPage {
 
     fn describe(&self) -> Description {
         let [root, _] = args();
-        filter::described(Description::new(self.name()), true)
+        filter::described(crate::web::page_description(self.name()), true)
             .title("Harness")
             .summary(
                 "A repository's harness: the coverage questions' answers, each guide with the \

@@ -105,8 +105,8 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ActionSpec, ArgRef, ArgSpec, Capability, Description, Endpoint, Error, InputSource, Invocation,
-    Iri, Kernel, Representation, Request, Result, Verb,
+    ArgRef, ArgSpec, Capability, Description, Endpoint, Error, InputSource, Invocation, Iri,
+    Kernel, Representation, Request, Result, Verb,
 };
 use serde_json::Value;
 
@@ -418,7 +418,7 @@ pub fn proposal_words(hub: &Kernel, policy: &crate::config::QueuePolicy) -> Opti
 ///    is ABSENT.
 /// 3. **It resolves and does not answer that verb.** The endpoint is present and describes
 ///    itself; `verb` is simply not among the verbs it lists. The resource is PRESENT and
-///    answers a different question. ⚠ This is not "declares no [`ActionSpec`]" — an
+///    answers a different question. ⚠ This is not "declares no [`ikigai_core::ActionSpec`]" — an
 ///    endpoint that answers the verb but authors flat gets a spec synthesized from its own
 ///    `inputs`, so a missing per-verb spec never reaches here. ⚠ And `Verb::Meta` is
 ///    filtered out of `action_specs()` upstream, so asking for it is `None` whatever the
@@ -3141,7 +3141,7 @@ impl Endpoint for QueuePage {
 
     fn describe(&self) -> Description {
         let id = self.name();
-        let described = Description::new(id)
+        let described = crate::web::page_description(id)
             .title(if self.fragment {
                 "The review queue, as a fragment"
             } else {
@@ -3453,7 +3453,7 @@ impl Endpoint for Decide {
                  requires it: nothing gets published to Gonk except by a human who holds it.",
             )
             .action(
-                ActionSpec::new(Verb::Sink)
+                crate::web::page_action(Verb::Sink)
                     .summary("forward one decision and re-render the queue")
                     .requires(ikigai_browse::CAP_ANNOTATE)
                     .input(ArgSpec::new("content").class(XSD_STRING).summary(format!(

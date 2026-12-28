@@ -196,7 +196,7 @@ impl Endpoint for Resolve {
         "gonk-resolution"
     }
     fn describe(&self) -> Description {
-        Description::new(self.name())
+        crate::web::page_description(self.name())
             .title("Where one name resolves, for this caller")
             .verb(Verb::Source)
             .input(web::arg("iri", "the full IRI to resolve").binding())

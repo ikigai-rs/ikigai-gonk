@@ -500,9 +500,28 @@ loopback proxy every peer is loopback, so the public listener trusts no peer.
   since `ts.net` is a public suffix). Each passkey's stored `rp_id` decides where it signs in:
   the local listener takes only `localhost` passkeys, the public one only passkeys registered
   at its host.
-- A phone's passkey joins an EXISTING person: `ikigai-gonk passkey invite --person <person>`
+- **Every invite prints the public link too.** Under its `open  http://localhost:…` line,
+  `passkey invite` prints `or    https://box.tail1.ts.net/#invite=…`. The local link makes a
+  `localhost` passkey and the public link makes a passkey for the public origin. Each passkey
+  signs in only where it was made, so send the public link to someone who is not at this
+  machine.
+- **A brand-new person** (ledger #5369): `ikigai-gonk passkey invite dana --ledger team=write`
+  writes the grant `dana` and prints both links. Send dana the public one. Dana opens it on
+  their own device, types a label, chooses **Create passkey**, then **Sign in with passkey**,
+  and reads and writes `team` and nothing else. Other ledgers answer `403` and are not on the
+  ledger list or in the menu. **Sign out on all devices** ends dana's sessions, and the same
+  passkey signs in again. The link works once. A second visit says *this invite is not valid —
+  it was never issued, or it has been used* before any passkey is made. After its
+  `--minutes` (30 by default) the link says *this invite has expired — ask the person who sent
+  it to you for a new one* the first time, and *not valid* after that. Neither message names a
+  person or a grant. An expired link is only
+  refused after the browser has made its passkey, so that unused passkey stays in dana's
+  passkey manager and can be deleted there.
+- **A second device of an EXISTING person**: `ikigai-gonk passkey invite --person <person>`
   makes the invite, opened at `https://box.tail1.ts.net/…`, so the phone's writes, claims and
   cursors are the same person's as the laptop's.
+- `tests/browser/public_invite_5369.mjs` runs a new person's whole path through a real TLS
+  proxy with a virtual passkey. It makes its own certificate and key.
 
 The local listener is unchanged (`localhost`, anonymous read for local processes, no
 `Secure`), as are the QUIC door and the loopback-only bind rule; gonk does not terminate TLS
@@ -4458,6 +4477,13 @@ query's dataset must follow.
 - **The record names the door's principal.** `urn:script:{name}:run:{id}` (`as=application/json`
   or `text/turtle`, PROV-O) carries the passkey's IRI, the certificate's
   `urn:iki:host:gonk:client:<fingerprint>`, or `unstamped` from the socket.
+- **A run's result is shown only to a caller who holds what the run held** (ikigai-script 0.7.3,
+  ledger #1552). A grant on a script is not a grant on the ledgers it reads. So whoever may read
+  or run a script sees that a run happened: who ran it, which version, when, and whether it
+  succeeded. Its result, its error and its grants are withheld, in words, from a caller missing
+  any grant the run held. To let a teammate read a run's result, grant them the ledgers it read
+  (`--ledger <name>=read`). A plan the owner runs may hold every ledger's read, so its result can
+  stay the owner's.
 
 ### The ceiling: the ledgers' reads, and nothing else
 

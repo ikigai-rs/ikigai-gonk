@@ -2,11 +2,75 @@
 
 ## Unreleased
 
-- **Time to resume after an answer (ledger #5360).** With ikigai-ledger 0.28.3, a worker
-  whose lease ran out while waiting for a person gets one full claim period from the last
-  answer to resume. During that time, `next` keeps the item claimed and the Stalled claims
-  panel leaves it out. Older gonk versions marked the lease expired and listed the item as
-  stalled as soon as the answer arrived.
+- **The web door no longer tells anyone whether a named person has a passkey (ledger
+  #5398).** `POST /auth/register-options` checked a label before its invite, and so did `POST
+  /auth/register`: with no invite or a made-up one, a taken label answered "another passkey is
+  already labeled" and a free one answered a challenge or "this invite is not valid", so anyone
+  who could reach the door could test a name. Now both check the invite first.
+  `register-options` looks at a label only with a valid invite: a label alone gets the same
+  challenge as `{}`. `register` refuses an invite it does not know before anything else, so a
+  taken and a free label get the same refusal. With a valid invite, a taken label is still
+  refused before the authenticator is asked (ledger #3384), and the invite is still good. ⚠ So
+  a person holding a valid invite can still learn that a label is taken; the invite limits who
+  can ask, not what they learn. `login`, `login-options`, `add-grant-options` and `add-grant`
+  take no name: `add-grant-options` needs a session first, and the other two refusals that
+  differ need a credential id, which only the authenticator holding it and that person's own
+  session ever see.
+  - **Upgrade from older versions:** nothing to do for the page; it already sends its invite
+    with its label. A script that called `register-options` with `{"label": …}` and no invite to
+    ask whether a label is free now always gets a challenge: send the invite too. A `register`
+    with an unknown invite and an already-enrolled credential id now answers "this invite is not
+    valid" rather than "this credential is already enrolled".
+
+- **A brand-new person accepts an invite at the public address (ledger #5369).** A new browser
+  test, `tests/browser/public_invite_5369.mjs`, starts a real gonk with
+  `gonk.http.public_origin` and `gonk.http.public_bind` behind a small TLS proxy. It makes its
+  own certificate and key and commits neither. It invites a new name to one ledger and drives
+  Chromium's virtual passkey through the printed public link: create the passkey, read, comment,
+  sign out, sign in again. The second ledger is refused and not listed. A spent, never-issued or
+  expired link is refused in words that name no one. Two wording changes come with it. An
+  expired invite now says "ask the person who sent it to you for a new one" instead of naming
+  `ikigai-gonk passkey invite`, a command its reader cannot run. The page no longer starts a
+  passkey refusal with "invalid argument `content`:". The README's public-origin section now
+  covers a brand-new person as well as a second device.
+
+- **`/decision` reads hand-backs with the ledger's filter (ledger #5270).** The hand-back part
+  is `items awaiting=dispatcher status=open`, every page of it, in place of `next
+  excluded=all` and a SELECT of `ledger:awaitingAt`: "waiting since" is the row's
+  `awaiting_at`, and every row's "blocks {n} open items" is the row's `blocking` count. A
+  claimed item that is also blocked now counts toward its blocker (`next` gave it one reason,
+  "claimed"). The page no longer ranks each whole ledger, so a `blocks` cycle no longer keeps a
+  ledger's hand-backs off it. `decision::Handbacks` is now `decision::Labeled` (the rows of one
+  listing): code that built its `next` and `awaiting_at` fields builds rows that carry
+  `awaiting`, `awaiting_at` and `blocking` instead. No ledger version change: this needs the
+  ikigai-ledger 0.28.2 this server already requires.
+
+- **Page preferences (ledger #5333).** Native page contracts now list `theme`, `safe` and
+  `comments` so kernels that check argument names can accept existing links. Framed face
+  files declare `safe`. The inquiry action declares `before` and `after`, its private
+  embedding source declares `model` and `text`, and SPARQL POST declares the fallback
+  `query`. Rendering and defaults are unchanged.
+
+- **Security: a script run's result is shown only to a caller who holds what the run held (ledger
+  #1552).** Moves to ikigai-script 0.7.3. A run record (`urn:script:{name}:run:{id}`) showed its
+  result, its error and its grants to anyone who may read or run the script, so a person or client
+  granted a script and not the ledger it reads could read that ledger's items there. They now see
+  that the run happened, who ran it, when, and whether it succeeded; the rest is withheld, and
+  says so. If you granted someone a script without its ledger, install this version. Upgrading
+  needs no step: nothing stored changes, and runs recorded by older versions follow the rule too.
+  A teammate who should read a run's result needs the ledgers it read (`--ledger <name>=read`).
+
+- **Time to resume after an answer, and ids that count one ledger (ledger #5360, #5399,
+  #5366).** Moves to ikigai-ledger 0.28.4.
+  - A worker whose lease ran out while waiting for a person gets one full claim period from the
+    last answer to resume. During that time, `next` keeps the item claimed and the Stalled claims
+    panel leaves it out. Older gonk versions marked the lease expired and listed the item as
+    stalled as soon as the answer arrived.
+  - The ids of one ledger's items, comments and events no longer show how many writes other
+    ledgers on the same server made between them.
+  - Sessions are listed in the order they happened. Two that started within one second could be
+    listed the wrong way round.
+  - **Upgrade from older versions:** nothing to do. Ids already written stay valid.
 
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on

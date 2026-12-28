@@ -3016,7 +3016,7 @@ impl Endpoint for Page {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-onboard-page")
+        crate::web::page_description("gonk-onboard-page")
             .title("Onboard")
             .summary(
                 "Pending enrollment requests with the command that approves each (approval is \

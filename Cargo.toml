@@ -352,7 +352,10 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # so the question forms require at least 0.28.2.
 # 0.28.3 (ledger #5360): after the last answer, next and stalled give the holder one claim
 # period to resume before counting the lease as expired.
-ikigai-ledger = "0.28.3"
+# 0.28.4 (ledger #5399, #5366): each ledger has its own id counter, so its ids do not count the
+# writes of the others on this server, and sessions sort by instant. A floor by behavior: 0.28.3
+# compiles and lacks both.
+ikigai-ledger = "0.28.4"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -405,8 +408,13 @@ ikigai-log = "0.15.1"
 # ★ 0.7.1 is the floor now, a DATA-SAFETY one (ledger #5237, ikigai-script PR 52): 0.7.0 could send
 # the store a query other than the one a SPARQL script's author wrote, and three shapes of update
 # deleted more than they should. gonk calls no new API. `"0.7.1"` is `<0.8.0`.
-# ★ 0.7.2 is the floor now: `ikigai-nl` 0.8.1 below prints a draft through its `sparql::print_query`.
-ikigai-script = "0.7.2"
+# 0.7.2: `ikigai-nl` 0.8.1 below prints a draft through its `sparql::print_query`.
+# ★ 0.7.3 is the floor now, a SECURITY one (ledger #1552, ikigai-script PR 55): a run record shows
+# its result, its error and its capability only to a caller whose own grants cover every grant the
+# run held. 0.7.2 showed them to anyone who may read or run the script.
+# `tests/script_run_records_1552.rs` is the FLOOR TEST: red on 0.7.2. Nothing stored changes, and
+# gonk calls no new API. `"0.7.3"` is `<0.8.0`.
+ikigai-script = "0.7.3"
 # ★ The rate on ANONYMOUS script runs (ledger #1175, `crate::script::ANONYMOUS_RUNS`): one
 # `RateLimit` overlay over the script family, consulted only for a run whose capability carries
 # the anonymous door's marker, which is the advice `ikigai-script`'s README gives a host that
@@ -1635,6 +1643,8 @@ signal-hook = "0.4"
 libc = "0.2"
 
 [dev-dependencies]
+# Parse endpoint reads and declarations in tests/declared_arguments.rs.
+syn = { version = "2", features = ["full", "visit"] }
 # Discover first-load requests in the served HTML (already in the graph).
 html5ever = "0.40.1"
 # The authz benchmark reads the Linux thread CPU clock outside latency samples.

@@ -2696,6 +2696,7 @@ dependencies = [
  "sha2 0.10.9",
  "signal-hook",
  "spargebra",
+ "syn 2.0.119",
  "tempfile",
  "tokio",
  "toml 0.8.23",
@@ -2820,9 +2821,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-ledger"
-version = "0.28.3"
+version = "0.28.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70f405d03721966aa37582c7fab2fd17ecba67766de518a652b2a1ab1b08899f"
+checksum = "ad3aac2bc981e85f7fa0c64049eaa47c47c26b0faf44ca46ae6795e26e77be4f"
 dependencies = [
  "async-trait",
  "getrandom 0.3.4",
@@ -2953,9 +2954,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-script"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "413fb1cae5462c915f327f46c2f31bfc8d8f4b474bc179a09688a185da788b4f"
+checksum = "1eb568d6fb87cad4c3f08fd80c1750084dfc91222c9e56f937d118a51b465541"
 dependencies = [
  "async-trait",
  "ikigai-core",
