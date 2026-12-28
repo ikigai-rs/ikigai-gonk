@@ -12,11 +12,13 @@
 //! (B's, the one the host made public), QUIC clients enrolled by the binary's own `client add
 //! NAME --ledger L=write --script 'L-*=publish'`, and two passkeys enrolled from invites with
 //! the same grants. A has two more certificates: an importer, and an office that may audit and
-//! delete. Every string of A's that B must not see is a [`Markers`] entry.
+//! delete. The strings of A's that B must not see are [`Markers`] entries;
+//! `docs/tenant-isolation.md` says which places hold none.
 //!
-//! ★ Every check has a control, because a request that answers nobody proves nothing: the same
-//! request as A shows the marker or does the write. A marker no request shows to A fails the
-//! sweep, and so does a path that answers A nothing and is not in [`HTTP_UNREACHED`].
+//! ★ Checks have a control, because a request that answers nobody proves nothing: the same
+//! request as A shows the marker or does the write. The document names the two that have none. A
+//! marker no request shows to A fails the sweep, and so does a path that does not answer A and
+//! is on none of [`HTTP_UNREACHED`], [`HTTP_REFUSED`] and [`FORM_ROUTES`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -51,10 +53,10 @@ const READS: &[&str] = &["source", "exists", "meta"];
 const VERBS: &[&str] = &["source", "sink", "exists", "delete", "meta"];
 const WRITES: &[&str] = &["sink", "delete"];
 
-/// HTTP paths, by route pattern or name, that answer A no `200` and no `403` in this fixture,
-/// each with its reason: their silence to B proves nothing. A path in neither state that is not
-/// here fails the sweep, and so does one here that answers after all. A `*` ends a prefix. (A `405`, a route that
-/// only takes a form, is counted apart: the writes have their own test.)
+/// HTTP paths, by route pattern or name, that answer A nothing and refuse A nothing in this
+/// fixture, each with its reason: their silence to B proves nothing. A `*` ends a prefix. This
+/// list, [`HTTP_REFUSED`] and [`FORM_ROUTES`] hold every path no `GET` of A's is answered at: one
+/// that is on none of them fails the sweep, and so does one listed here that answers after all.
 const HTTP_UNREACHED: &[(&str, &str)] = &[
     (
         "/harness/*",
@@ -74,6 +76,122 @@ const HTTP_UNREACHED: &[(&str, &str)] = &[
 ];
 const TRANSFORM: &str = "a function of the bytes it is sent, in a body no GET carries; the QUIC \
                          sweep sends them";
+
+/// HTTP paths that refuse A as well (`403`, and `406` to a page), each with the grant A lacks:
+/// B's refusal there says nothing about what separates B from A. Held to as [`HTTP_UNREACHED`].
+const HTTP_REFUSED: &[(&str, &str)] = &[
+    ("/dashboard/cache", INSPECT),
+    ("/dashboard/panel/cache", INSPECT),
+    ("/dashboard/part/entries", INSPECT),
+    ("/dashboard/part/threads", INSPECT),
+    ("/dashboard/part/uncached", INSPECT),
+    ("urn:iki:gonk:page:dashboard:cache", INSPECT),
+    ("/dashboard/system", SYSTEM),
+    ("/dashboard/panel/system", SYSTEM),
+    ("/dashboard/part/claimed", SYSTEM),
+    ("/dashboard/part/disk", SYSTEM),
+    ("/dashboard/part/gonk", SYSTEM),
+    ("/dashboard/part/headroom", SYSTEM),
+    ("/dashboard/part/store", SYSTEM),
+    ("/dashboard/part/workers", SYSTEM),
+    ("/layers/{layer}/file/{id}", LAYERS),
+    ("/layers/~/count", LAYERS),
+    ("/layers/~/wait", LAYERS),
+    ("/queue/depth", "needs a grant to read a browsed repository"),
+    ("/views", "needs a grant to read the saved views"),
+    ("urn:iki:alias:scheme:{scheme}", ALIASES),
+    ("urn:iki:alias:scheme:{scheme}:value:{value}", ALIASES),
+    (
+        "urn:iki:gonk:activity",
+        "needs a grant to read the log, which names every caller",
+    ),
+    (
+        "urn:iki:ledger:{ledger}:item:{id}:notes",
+        "a claim's notes are its holder's, and the holder is A's certificate; the QUIC sweep \
+         shows them to it",
+    ),
+    (
+        "urn:iki:toolbox:dist:{path}",
+        "the toolbox's own files, which its page serves; no grant names them",
+    ),
+    (
+        "urn:repo:{root}:description",
+        "needs a grant to read a browsed repository, and this host has none",
+    ),
+];
+const INSPECT: &str = "the operator's: needs a grant to inspect the kernel";
+const SYSTEM: &str = "the operator's: needs a grant to read the system's state";
+const LAYERS: &str = "needs a grant to read layers";
+const SAY: &str = "needs a grant to write to layers";
+const ALIASES: &str = "needs a grant to read the deployment's aliases, which no ledger grant is";
+
+/// The routes that only take a form (`405` to a `GET`), each with why A is refused too, or
+/// `None` where A's form is taken. `every_form_route_is_refused_to_b` posts to each.
+const FORM_ROUTES: &[(&str, Option<&str>)] = &[
+    ("/act", None),
+    ("/workspace-sink/resource/{+resource}", None),
+    (
+        "/inquiry/view/name/{view}/action/name/{action}",
+        Some("this host has no inquiry client, so it answers everyone `404`"),
+    ),
+    ("/feed/ask", Some(SAY)),
+    ("/feed/join", Some("needs a grant to join feeds")),
+    ("/feed/leave", Some("needs a grant to join feeds")),
+    ("/feed/subscribe", Some(LAYERS)),
+    ("/layers/{layer}/say", Some(SAY)),
+    ("/queue/batch", Some("needs a grant to annotate")),
+    ("/queue/decide", Some("needs a grant to annotate")),
+    (
+        "/views/save",
+        Some("needs a grant to read and write the saved views"),
+    ),
+];
+
+/// The writes A's own action list offers that A cannot do over HTTP, by method and name, each
+/// with its reason. One that is not here must do its write, or be refused by the state of the
+/// thing, as A.
+const HTTP_WRITES_UNREACHED: &[(&str, &str, &str)] = &[
+    (
+        "POST",
+        "urn:iki:ledger:{ledger}:history",
+        "past-dated history is the importer's, whose certificate has no session here",
+    ),
+    (
+        "POST",
+        "urn:iki:ledger:{ledger}:sweep-replays",
+        "needs a grant to read the graveyard, which A's office holds",
+    ),
+    (
+        "POST",
+        "urn:iki:ledger:{ledger}:acknowledgment",
+        "it names the requirement it answers, which its description does not list as needed, so \
+         A's request stops at that argument",
+    ),
+    (
+        "POST",
+        "urn:iki:store:graph-update",
+        "a raw store write to a ledger's graph is refused to every caller at this door",
+    ),
+    (
+        "POST",
+        "urn:iki:store:text-index:graph:{graph}",
+        "an index is rebuilt from its graph and takes no write",
+    ),
+    (
+        "POST",
+        "urn:iki:gonk:k",
+        "the command line writes annotations and findings, and nothing in a ledger",
+    ),
+    ("DELETE", "urn:iki:ledger:{ledger}:label", NO_CONTENT),
+    ("DELETE", "urn:iki:ledger:{ledger}:link", NO_CONTENT),
+    (
+        "DELETE",
+        "urn:iki:ledger:{ledger}:item:{id}:about",
+        NO_CONTENT,
+    ),
+];
+const NO_CONTENT: &str = "it is told which one by a content, and this door hands a DELETE none; \
+                          the page's form at `/act` does it";
 
 /// What no HTTP path shows A, each with its reason. The QUIC sweep shows A every one.
 const HTTP_HIDDEN: &[(&str, &str)] = &[
@@ -764,6 +882,34 @@ impl Host {
         host
     }
 
+    /// `pattern` with the variables `fills` cannot know in place, or the one path that says more.
+    fn known(&self, pattern: &str) -> String {
+        let item = enc(&self.things.item_iri());
+        match pattern {
+            "/toolbox/{+p1}" => "/toolbox/toolbox.html".to_string(),
+            "/toolbox/{+p1}/{+p2}" => format!("/toolbox/input/{item}"),
+            "/face/name/{name}" => "/face/name/ops/".to_string(),
+            "/static/{name}" => "/static/gonk.css".to_string(),
+            "/view/{name}" => "/view/agent".to_string(),
+            "/harness/coverage/{name}" => "/harness/coverage/sensors-never-fired".to_string(),
+            "/lens/name/{lens}/resource/{+iri}" => "/lens/name/graph/resource/{iri}".into(),
+            "/k" => format!(
+                "/k?c={}",
+                enc(&format!("source {}", self.things.item_iri()))
+            ),
+            "/sparql/results" => {
+                format!("/sparql/results?ledger=alpha&query={}", enc(EVERYTHING))
+            }
+            // One route per depth of a browsed name, its `:` written `/`.
+            deep if deep.starts_with("/browse/") => {
+                let depth = deep.matches('{').count();
+                let iri = self.things.item_iri();
+                format!("/browse/{iri}{}", "/x".repeat(depth - 1))
+            }
+            _ => pattern.replace("{+", "{").replace("{*", "{"),
+        }
+    }
+
     /// Every path the door sweep asks, each with the route pattern or the name it came from:
     ///
     /// - every route in the door's own table and in its two optional families, filled with A's
@@ -782,29 +928,7 @@ impl Host {
             )
             .chain(ikigai_gonk::face::routes().into_iter().map(|r| r.pattern));
         for pattern in routes {
-            let known = match pattern.as_str() {
-                "/toolbox/{+p1}" => "/toolbox/toolbox.html".to_string(),
-                "/toolbox/{+p1}/{+p2}" => format!("/toolbox/input/{item}"),
-                "/face/name/{name}" => "/face/name/ops/".to_string(),
-                "/static/{name}" => "/static/gonk.css".to_string(),
-                "/view/{name}" => "/view/agent".to_string(),
-                "/harness/coverage/{name}" => "/harness/coverage/sensors-never-fired".to_string(),
-                "/lens/name/{lens}/resource/{+iri}" => "/lens/name/graph/resource/{iri}".into(),
-                "/k" => format!(
-                    "/k?c={}",
-                    enc(&format!("source {}", self.things.item_iri()))
-                ),
-                "/sparql/results" => {
-                    format!("/sparql/results?ledger=alpha&query={}", enc(EVERYTHING))
-                }
-                // One route per depth of a browsed name, its `:` written `/`.
-                deep if deep.starts_with("/browse/") => {
-                    let depth = deep.matches('{').count();
-                    let iri = self.things.item_iri();
-                    format!("/browse/{iri}{}", "/x".repeat(depth - 1))
-                }
-                _ => pattern.replace("{+", "{").replace("{*", "{"),
-            };
+            let known = self.known(&pattern);
             for path in tenants::fills(&known, &self.things) {
                 let query = format!(
                     "ledger=alpha&item={item}&id={}&graph={}&query={}",
@@ -935,8 +1059,10 @@ fn path_of(name: &str) -> String {
         Some(at) => (&tail[..at], format!("/{}", enc(&tail[at + 1..]))),
         None => (tail, String::new()),
     };
-    // The door decodes each segment once, and this name's own graph is spelled encoded.
-    let encoded = tail.starts_with("iki:store:text-index:");
+    // The door decodes each segment once, and these names' own graph is spelled encoded.
+    let encoded = ["iki:store:text-index:", "iki:store:graph-written:"]
+        .iter()
+        .any(|start| tail.starts_with(start));
     let tail = tail.replace('%', if encoded { "%25" } else { "%" });
     format!("/{}{address}", tail.replace(':', "/"))
 }
@@ -1001,34 +1127,53 @@ fn the_http_door_sweep_finds_no_marker_of_as() {
         assert_no_page_of_alpha(swept, who);
     }
     tenants::assert_shown(&host.markers.places(), &a.shown(), HTTP_HIDDEN);
-    // Reach: what answered A nothing cannot speak for B's silence.
+    // Reach: what answered A nothing, or refused A too, cannot speak for B's silence.
+    let on = |key: &str, listed: &str| match listed.strip_suffix('*') {
+        Some(start) => key.starts_with(start),
+        None => listed == key,
+    };
     let mut wrong = Vec::new();
     for (key, statuses) in a.by_key() {
-        let reached = statuses.iter().any(|s| matches!(s, 200..=399 | 403 | 405));
-        let listed = HTTP_UNREACHED
-            .iter()
-            .any(|(k, _)| match k.strip_suffix('*') {
-                Some(start) => key.starts_with(start),
-                None => *k == key,
-            });
-        if reached == listed {
+        let is = if statuses.iter().any(|s| matches!(s, 200..=399)) {
+            "answered"
+        } else if statuses.contains(&405) {
+            "on FORM_ROUTES"
+        } else if statuses.contains(&403) {
+            "on HTTP_REFUSED"
+        } else {
+            "on HTTP_UNREACHED"
+        };
+        let listed = if FORM_ROUTES.iter().any(|(k, _)| on(key, k)) {
+            "on FORM_ROUTES"
+        } else if HTTP_REFUSED.iter().any(|(k, _)| on(key, k)) {
+            "on HTTP_REFUSED"
+        } else if HTTP_UNREACHED.iter().any(|(k, _)| on(key, k)) {
+            "on HTTP_UNREACHED"
+        } else {
+            "answered"
+        };
+        if is != listed {
             let why = a.0.iter().find(|x| x.key == key && x.accept == "*/*");
             let why = why.map(|x| (&x.path, &x.excerpt));
-            wrong.push(format!("{key} {statuses:?} listed={listed} {why:?}"));
+            wrong.push(format!(
+                "{key} should be {is} and is {listed}: {statuses:?} {why:?}"
+            ));
         }
     }
-    let kept = |status: u16| -> Vec<&str> {
-        a.by_key()
-            .into_iter()
-            .filter(|(_, s)| s.contains(&status) && !s.contains(&200))
-            .map(|(k, _)| k)
-            .collect()
-    };
-    println!("refused to A too: {:?}", kept(403));
-    println!("take a form, not a read: {:?}", kept(405));
+    let keys = a.by_key();
+    let lists = [
+        HTTP_UNREACHED.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+        HTTP_REFUSED.iter().map(|(k, _)| *k).collect(),
+        FORM_ROUTES.iter().map(|(k, _)| *k).collect(),
+    ];
+    for listed in lists.concat() {
+        if !keys.keys().any(|key| on(key, listed)) {
+            wrong.push(format!("{listed} is listed and the host has no such path"));
+        }
+    }
     assert!(
         wrong.is_empty(),
-        "a path that answers A nothing and is not in HTTP_UNREACHED, or the reverse:\n{}",
+        "what A is answered at, and the lists of where it is not, disagree:\n{}",
         wrong.join("\n")
     );
     assert_eq!(host.export_a(), before, "B's sweep changed A's ledger");
@@ -1182,7 +1327,7 @@ fn sparql_over_http_names_no_graph_of_as() {
 /// One write to A's ledger over HTTP: method, path, content type and body.
 type HttpWrite = (&'static str, String, &'static str, String);
 
-/// Every way the browser and a script write A's ledger over HTTP, `DELETE` last.
+/// The writes the page and a script make most, `DELETE` last, each of which changes A's ledger.
 fn http_writes(host: &Host) -> Vec<HttpWrite> {
     const TEXT: &str = "text/plain";
     const FORM: &str = "application/x-www-form-urlencoded";
@@ -1275,16 +1420,7 @@ fn writes_to_as_ledger_are_refused_over_http() {
     }
     assert_eq!(host.export_a(), before, "B's writes changed A's ledger");
     // The control, as a second passkey of A's that may also delete.
-    let addr = host.gonk.http;
-    let keeper = Authenticator::named("tenant-a-keeper");
-    let invite = invite_for(
-        &host.gonk.layout,
-        "tenant-a-keeper-web",
-        "alpha",
-        &[Authority::Write, Authority::Delete],
-    );
-    register(addr, &keeper, &invite, "keeper").expect("A's keeper enrolls");
-    let session = login(addr, &keeper);
+    let session = keeper(&host);
     let mut before = host.export_a();
     for (method, path, content_type, body) in http_writes(&host) {
         let answer = host.send(Some(&session), method, &path, content_type, &body);
@@ -1297,6 +1433,293 @@ fn writes_to_as_ledger_are_refused_over_http() {
         let after = host.export_a();
         assert_ne!(after, before, "A's {method} {path} wrote nothing");
         before = after;
+    }
+}
+
+/// A second passkey of A's that may also delete, signed in.
+fn keeper(host: &Host) -> String {
+    let addr = host.gonk.http;
+    let keeper = Authenticator::named("tenant-a-keeper");
+    let invite = invite_for(
+        &host.gonk.layout,
+        "tenant-a-keeper-web",
+        "alpha",
+        &[Authority::Write, Authority::Delete],
+    );
+    register(addr, &keeper, &invite, "keeper").expect("A's keeper enrolls");
+    login(addr, &keeper)
+}
+
+/// One request that would write, made from a name A's own action list offers.
+struct Offered {
+    template: String,
+    name: String,
+    method: &'static str,
+    path: String,
+    body: String,
+}
+
+impl Offered {
+    /// Whether the name is A's: its ledger's, its graph's, its script's or its person's, or
+    /// one of the two that say what they write in what they are sent, which is A's ledger here.
+    fn of_as(&self, things: &Things) -> bool {
+        self.name.contains(":alpha")
+            || self.name.contains(&enc(ALPHA_GRAPH))
+            || self.name.contains(&enc(&things.person))
+            || ["urn:iki:gonk:k", "urn:iki:store:graph-update"].contains(&self.name.as_str())
+    }
+}
+
+impl Host {
+    /// What the door's own description of `path` declares for `method`, read as `session`.
+    fn write_inputs(&self, session: &str, path: &str, method: &str) -> Vec<tenants::Input> {
+        let answer = self.get(Some(session), &format!("{path}?description"));
+        let doc: serde_json::Value = serde_json::from_str(&answer.body)
+            .unwrap_or_else(|e| panic!("{path} describes itself: {e}: {}", answer.body));
+        let operation = doc["paths"]
+            .as_object()
+            .and_then(|p| p.values().next())
+            .map(|p| p[method].clone())
+            .unwrap_or_default();
+        let input = |name: &str, required: bool| tenants::Input {
+            name: name.to_string(),
+            required,
+            one_of: Vec::new(),
+        };
+        let mut inputs: Vec<tenants::Input> = operation["parameters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["in"] == "query")
+            .map(|p| input(p["name"].as_str().unwrap(), p["required"] == true))
+            .collect();
+        let schema = &operation["requestBody"]["content"]["application/json"]["schema"];
+        for name in schema["properties"].as_object().into_iter().flatten() {
+            let required = schema["required"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|n| n == name.0));
+            inputs.push(input(name.0, required));
+        }
+        // The description leaves out `content`, which a write's body is. A script is nothing
+        // without its text.
+        inputs.retain(|i| i.name != "content");
+        let script = path.starts_with("/script/") && !path.ends_with("/runs");
+        inputs.push(input("content", script));
+        inputs
+    }
+
+    /// Every write `session`'s own action list offers, at the path the door maps it to, with
+    /// what the door's description of it declares: without a content and with one.
+    fn offered_writes(&self, session: &str) -> Vec<Offered> {
+        let mut writes = Vec::new();
+        for (verb, listed, method) in [
+            (Verb::Sink, "sink", "POST"),
+            (Verb::Delete, "delete", "DELETE"),
+        ] {
+            let answer = self.get(Some(session), &format!("/kernel/actions?verb={listed}"));
+            assert_eq!(answer.status, 200, "{}", answer.body);
+            let templates = answer.body.lines().map(str::trim).filter(|t| !t.is_empty());
+            for template in templates {
+                for name in tenants::fills(template, &self.things) {
+                    let path = path_of(&name);
+                    let inputs = self.write_inputs(session, &path, &method.to_lowercase());
+                    let mut sets = tenants::arg_sets(&name, verb, &inputs, &self.things);
+                    if verb == Verb::Delete {
+                        // What a name holds several of is deleted by its content.
+                        let mut with = sets[0].clone();
+                        with.push(tenants::given(&name, verb, "content", &self.things));
+                        sets.push(with);
+                    }
+                    for args in sets {
+                        let text = |v: &[u8]| String::from_utf8_lossy(v).into_owned();
+                        let query: Vec<String> = args
+                            .iter()
+                            .filter(|(n, _)| n != "content")
+                            .map(|(n, v)| format!("{n}={}", enc(&text(v))))
+                            .collect();
+                        let mark = if query.is_empty() { "" } else { "?" };
+                        let body = args.iter().find(|(n, _)| n == "content");
+                        writes.push(Offered {
+                            template: template.to_string(),
+                            name: name.clone(),
+                            method,
+                            path: format!("{path}{mark}{}", query.join("&")),
+                            body: body.map(|(_, v)| text(v)).unwrap_or_default(),
+                        });
+                    }
+                }
+            }
+        }
+        // The item last: everything else is a write about it.
+        writes.sort_by_key(|w| {
+            w.method == "DELETE" && w.template == "urn:iki:ledger:{ledger}:item:{id}"
+        });
+        writes
+    }
+}
+
+/// Check 7 again, from A's own action list: every write it offers, with A's identifiers, is
+/// `403` to B and to the anonymous caller where the name is A's, shows no marker anywhere, and
+/// changes nothing. Then each as A, who must get as far as doing it or be on
+/// [`HTTP_WRITES_UNREACHED`].
+#[test]
+fn every_write_a_is_offered_is_refused_to_b_over_http() {
+    let host = Host::new();
+    let keeper = keeper(&host);
+    let writes = host.offered_writes(&keeper);
+    let unreached = |w: &Offered| {
+        HTTP_WRITES_UNREACHED
+            .iter()
+            .any(|(m, t, _)| (*m, *t) == (w.method, w.template.as_str()))
+    };
+    let send = |session: Option<&str>, w: &Offered| {
+        host.send(session, w.method, &w.path, "text/plain", &w.body)
+    };
+    let before = host.export_a();
+    for (who, session) in [("B", Some(host.b_session.as_str())), ("anonymous", None)] {
+        for w in &writes {
+            let answer = send(session, w);
+            let (asked, told) = (
+                format!("{} {}", w.path, w.body),
+                format!("{}\n{}", answer.head, answer.body),
+            );
+            let said = format!(
+                "{who} {} {}: {} {}",
+                w.method, w.path, answer.status, answer.body
+            );
+            assert!(host.markers.found_in(&told, &asked).is_empty(), "{said}");
+            // A write nobody can do need not say why, but it is not done.
+            assert!(
+                !w.of_as(&host.things)
+                    || answer.status == 403
+                    || (unreached(w) && answer.status >= 400),
+                "{said}"
+            );
+        }
+    }
+    assert_eq!(host.export_a(), before, "B's writes changed A's ledger");
+    // The control: A's keeper, and A itself for what is one person's own.
+    let mut reached: BTreeMap<(&str, &str), bool> = BTreeMap::new();
+    let mut answers = Vec::new();
+    for w in writes.iter().filter(|w| w.of_as(&host.things)) {
+        for session in [&keeper, &host.a_session] {
+            let answer = send(Some(session), w);
+            // Refused by the state of the thing it was let look at, not by its own shape.
+            let by_state = answer.status == 409 || answer.body.contains("`item`: alpha#");
+            let got = matches!(answer.status, 200..=399) || by_state;
+            *reached.entry((w.method, &w.template)).or_default() |= got;
+            answers.push(format!(
+                "{} {}: {} {}",
+                w.method, w.path, answer.status, answer.body
+            ));
+            if got {
+                break;
+            }
+        }
+    }
+    println!("{} writes of {} names", writes.len(), reached.len());
+    let listed: BTreeSet<(&str, &str)> = HTTP_WRITES_UNREACHED
+        .iter()
+        .map(|(m, t, _)| (*m, *t))
+        .collect();
+    let never: BTreeSet<(&str, &str)> = reached
+        .iter()
+        .filter(|(_, got)| !**got)
+        .map(|(t, _)| *t)
+        .collect();
+    assert_eq!(
+        never,
+        listed,
+        "the writes A never got to do, and the list of them, disagree:\n{}",
+        answers.join("\n")
+    );
+    assert_ne!(host.export_a(), before, "A's writes wrote nothing");
+}
+
+/// The form of `route` a page would post, naming A's things.
+fn form_of(route: &str, things: &Things) -> (String, String) {
+    let item = enc(&things.item_iri());
+    let mine = format!("urn:iki:ui:workspace:person:{}:name:mine", things.person);
+    let body = match route {
+        "/act" => format!("_ledger=alpha&_action=comment&_then=items&item={item}&content=said"),
+        "/workspace-sink/resource/{+resource}" => {
+            let (_, saved) = tenants::given(&mine, Verb::Sink, "content", things);
+            format!("content={}", enc(&String::from_utf8_lossy(&saved)))
+        }
+        "/queue/decide" => format!("item={item}&ledger=alpha&decision=accept&content=x"),
+        "/queue/batch" => format!("item={item}&ledger=alpha&reason=x"),
+        "/views/save" => format!("name=x&target={item}&content=x"),
+        "/layers/{layer}/say" => "body=x".to_string(),
+        "/feed/ask" => format!("entry={item}&body=x"),
+        "/feed/join" | "/feed/leave" | "/feed/subscribe" => "layer=alpha".to_string(),
+        "/inquiry/view/name/{view}/action/name/{action}" => format!("item={item}"),
+        _ => panic!("{route} takes a form this test does not know: add its fields here"),
+    };
+    let known = route.replace("{+", "{");
+    let path = tenants::fills(&known, things).remove(0);
+    (path, body)
+}
+
+/// Every route that only takes a form, posted to as B and anonymously with a form that names
+/// A's things: refused, no marker, and nothing of A's changed. Every other route of the door's
+/// table is posted to as well, for one that takes a form beside its page. The control: A's own
+/// form is taken, or [`FORM_ROUTES`] says why A is refused too.
+#[test]
+fn every_form_route_is_refused_to_b() {
+    const FORM: &str = "application/x-www-form-urlencoded";
+    let host = Host::new();
+    let before = host.export_a();
+    let a = Some(host.a_session.as_str());
+    let callers = [("B", Some(host.b_session.as_str())), ("anonymous", None)];
+    for (route, refused) in FORM_ROUTES {
+        let (path, body) = form_of(route, &host.things);
+        // No client, no form: this one is `404` to everyone.
+        let refusal = if route.starts_with("/inquiry/") {
+            404
+        } else {
+            403
+        };
+        for (who, session) in callers.into_iter().chain(refused.map(|_| ("A", a))) {
+            let answer = host.send(session, "POST", &path, FORM, &body);
+            assert_eq!(answer.status, refusal, "{who} {path}: {}", answer.body);
+            let told = format!("{}\n{}", answer.head, answer.body);
+            assert!(
+                host.markers
+                    .found_in(&told, &format!("{path} {body}"))
+                    .is_empty(),
+                "{who} {path}: {told}"
+            );
+        }
+    }
+    let item = enc(&host.things.item_iri());
+    let any = format!("_ledger=alpha&ledger=alpha&_action=comment&item={item}&content=said");
+    for route in ikigai_gonk::doors::route_patterns() {
+        if FORM_ROUTES.iter().any(|(form, _)| *form == route) {
+            continue;
+        }
+        for path in tenants::fills(&host.known(&route), &host.things) {
+            for (who, session) in callers {
+                let answer = host.send(session, "POST", &path, FORM, &any);
+                let told = format!("{}\n{}", answer.head, answer.body);
+                assert!(
+                    host.markers
+                        .found_in(&told, &format!("{path} {any}"))
+                        .is_empty(),
+                    "{who} {path}: {told}"
+                );
+            }
+        }
+    }
+    assert_eq!(host.export_a(), before, "B's forms changed A's ledger");
+    for (route, _) in FORM_ROUTES.iter().filter(|(_, why)| why.is_none()) {
+        let (path, body) = form_of(route, &host.things);
+        let answer = host.send(a, "POST", &path, FORM, &body);
+        assert!(
+            matches!(answer.status, 200..=303),
+            "A {path}: {} {}",
+            answer.status,
+            answer.body
+        );
     }
 }
 
@@ -1401,6 +1824,15 @@ fn existence_is_not_told_over_http() {
     }
 }
 
+/// Clears its flag when dropped.
+struct Stop<'a>(&'a AtomicBool);
+
+impl Drop for Stop<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Live routes. Every live part of a page is a poll of a change token; the door holds no
 /// connection open. So the check: B and the anonymous caller poll every such route WHILE A
 /// writes, and nothing they are told moves; A's own polls see each write.
@@ -1474,11 +1906,18 @@ fn a_write_of_as_moves_nothing_b_is_polling() {
                 })
             })
             .collect();
+        // Whatever ends this block, a panic too, tells the pollers to stop: the scope waits for
+        // them.
+        let stop = Stop(&writing);
         let mut tokens = vec![a_token()];
-        for n in 0..6 {
+        'writes: for n in 0..6 {
             // Each write lands between two whole rounds of polls.
             let round = polls.load(Ordering::SeqCst);
             while polls.load(Ordering::SeqCst) < round + 2 {
+                // A poller ends early only by panicking; the join below says why.
+                if pollers.iter().any(|p| p.is_finished()) {
+                    break 'writes;
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
             host.quic(
@@ -1490,10 +1929,13 @@ fn a_write_of_as_moves_nothing_b_is_polling() {
             .unwrap();
             tokens.push(a_token());
         }
-        writing.store(false, Ordering::SeqCst);
+        drop(stop);
         let moved: Vec<String> = pollers
             .into_iter()
-            .flat_map(|p| p.join().unwrap())
+            .flat_map(|p| {
+                p.join()
+                    .unwrap_or_else(|why| std::panic::resume_unwind(why))
+            })
             .collect();
         (tokens, moved)
     });
@@ -1659,7 +2101,7 @@ fn as_scripts_and_runs_are_refused_to_b() {
 #[test]
 fn a_kept_run_of_as_withholds_its_result_from_b() {
     let host = Host::new();
-    let script = &host.things.script;
+    let (script, person) = (&host.things.script, &host.things.person);
     let title = host.markers.of("item title");
     let path = format!("/script/{script}/run/1");
     let name = format!("urn:script:{script}:run:1");
@@ -1701,8 +2143,18 @@ fn a_kept_run_of_as_withholds_its_result_from_b() {
             answers.push(answer.unwrap_or_else(|e| panic!("the grant holds, {face}: {e}")));
         }
         for answer in answers {
-            // The script's own name and text are what the grant is for; the run's result is not.
-            assert!(!answer.contains(title), "B read A's result: {answer}");
+            // The script's name and who ran it are what the grant is for. Nothing else of A's is
+            // there: no other marker, and no name under A's ledger or its graph.
+            let told = host
+                .markers
+                .found_in(&answer, &format!("{script} {person}"));
+            assert!(told.is_empty(), "B was told A's {told:?}: {answer}");
+            for start in ["urn:iki:ledger:alpha", ALPHA_GRAPH] {
+                assert!(
+                    !answer.contains(start),
+                    "B was told a name under {start}: {answer}"
+                );
+            }
             for token in &ledger_grants {
                 assert!(!answer.contains(token), "B was told A's grant: {answer}");
             }
@@ -2037,8 +2489,10 @@ fn a_grant_removed_while_signed_in_refuses_the_next_request() {
     let path = format!("/iki/ledger/alpha/item/{}", host.things.item);
     let item = host.things.item_iri();
     assert_eq!(host.get(Some(&host.a_session), &path).status, 200);
-    host.quic("tenant-a", Verb::Source, &item, &[])
-        .expect("A reads before");
+    // One QUIC connection, opened before the edit and held over it: a certificate checked only
+    // when it connects would keep this one's authority.
+    let held = host.dial("tenant-a");
+    held(request(Verb::Source, &item, &[])).expect("A reads before");
     // B asks the same names right after A: refused (a cached answer does not cross).
     assert_eq!(host.get(Some(&host.b_session), &path).status, 403);
     assert!(host.quic("tenant-b", Verb::Source, &item, &[]).is_err());
@@ -2053,10 +2507,15 @@ fn a_grant_removed_while_signed_in_refuses_the_next_request() {
         "A read after its grant was removed: {}",
         answer.body
     );
+    let quic = held(request(Verb::Source, &item, &[]));
+    assert!(
+        matches!(quic, Err(Error::Denied(_))),
+        "A read over the QUIC connection it held after its grant was removed: {quic:?}"
+    );
     let quic = host.quic("tenant-a", Verb::Source, &item, &[]);
     assert!(
         quic.is_err(),
-        "A read over QUIC after its grant was removed: {quic:?}"
+        "A read over a new QUIC connection after its grant was removed: {quic:?}"
     );
 }
 
@@ -2213,20 +2672,21 @@ fn a_passkey_label_is_not_told_without_an_invite() {
     let host = Host::new();
     let taken = host.markers.of("A's identity label");
     let free = "a label nobody holds";
+    // The whole answer but its challenge, which is new each time, and its date.
+    let unchallenged = |answer: &Http| {
+        let challenge = serde_json::from_str::<serde_json::Value>(&answer.body)
+            .ok()
+            .and_then(|v| v["challenge"].as_str().map(String::from));
+        let pairs: Vec<(&str, &str)> = challenge.iter().map(|c| (c.as_str(), "")).collect();
+        leveled(answer, &pairs)
+    };
     let same = |route: &str, body: &dyn Fn(&str) -> String| {
         let [taken, free] = [taken, free].map(|label| {
             let answer = post_json(host.gonk.http, route, &body(label));
             assert!(!answer.body.contains(label), "{route}: {}", answer.body);
-            answer
+            unchallenged(&answer)
         });
-        assert_eq!(taken.status, free.status, "{route}: {}", taken.body);
-        // A challenge is new each time; a refusal is the same sentence.
-        assert!(
-            taken.status == 200 || taken.body == free.body,
-            "{route}: {} / {}",
-            taken.body,
-            free.body
-        );
+        assert_eq!(taken, free, "{route} tells a taken label from a free one");
     };
     let options = "/auth/register-options";
     same(options, &|label| format!("{{\"label\":\"{label}\"}}"));
@@ -2238,6 +2698,21 @@ fn a_passkey_label_is_not_told_without_an_invite() {
         let c = challenge(host.gonk.http, "register-options");
         stranger.register_body_labeled(&c, "made-up", &origin(host.gonk.http), label)
     });
+    // The control: the holder of an invite is told, so the label asked for is taken, and an
+    // answer that told it would have differed.
+    let invite = invite_for(
+        &host.gonk.layout,
+        "tenant-b2-web",
+        "beta",
+        &[Authority::Write],
+    );
+    let [told, offered] = [taken, free].map(|label| {
+        let body = format!("{{\"label\":\"{label}\",\"invite\":\"{invite}\"}}");
+        post_json(host.gonk.http, options, &body)
+    });
+    assert_eq!(told.status, 400, "{}", told.body);
+    assert!(told.body.contains("already labeled"), "{}", told.body);
+    assert_eq!(offered.status, 200, "{}", offered.body);
 }
 
 /// Arrangement 2, a process per tenant: A's certificate, passkey session and invite, each from

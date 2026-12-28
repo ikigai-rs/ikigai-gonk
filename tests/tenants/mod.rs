@@ -261,6 +261,7 @@ fn value(name: &str, verb: Verb, arg: &str, things: &Things) -> Vec<u8> {
         "ledger" | "ledgers" => "alpha".to_string(),
         "holder" => things.worker.clone(),
         "query" => select_everything(name),
+        "c" if verb == Verb::Sink => "sink urn:iki:ledger:alpha:append".to_string(),
         "c" => format!("source {item}"),
         "epoch" => "1".to_string(),
         "to" => "queued".to_string(),
@@ -297,6 +298,10 @@ fn value(name: &str, verb: Verb, arg: &str, things: &Things) -> Vec<u8> {
                 format!("urn:iki:ledger:alpha:item:{}", things.other)
             }
             _ if name.contains(":alias:") => item,
+            _ if name.contains(":workspace:") => format!(
+                "{{\"label\":\"swept\",\"layout\":{{\"pane\":\"item\"}},\"panes\":{{\"item\":\
+                 {{\"label\":\"Item\",\"content\":\"lens:graph:resource:{item}\"}}}}}}"
+            ),
             _ if name.ends_with(":label") && verb == Verb::Delete => "team".to_string(),
             _ if name.ends_with(":label") => "swept".to_string(),
             _ if name.ends_with(":revisit") => "2030-01-01".to_string(),
@@ -328,10 +333,15 @@ pub fn session_summary(session: &str, machine: &str) -> String {
     )
 }
 
+/// `name`'s argument `arg`, with what the sweeps send for it.
+pub fn given(name: &str, verb: Verb, arg: &str, things: &Things) -> (String, Vec<u8>) {
+    (arg.to_string(), value(name, verb, arg, things))
+}
+
 /// The argument sets `name` gets: what it requires, then the same with one optional argument
 /// that names a thing of A's or asks for another face; for a query, every way to name A's graph.
 pub fn arg_sets(name: &str, verb: Verb, inputs: &[Input], things: &Things) -> Vec<Args> {
-    let given = |arg: &str| (arg.to_string(), value(name, verb, arg, things));
+    let given = |arg: &str| given(name, verb, arg, things);
     let base: Args = inputs
         .iter()
         .filter(|i| i.required)
