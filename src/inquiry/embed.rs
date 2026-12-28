@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use ikigai_core::{Endpoint, Error, Invocation, Iri, ReprType, Representation, Result};
+use ikigai_core::{
+    Description, Endpoint, Error, Invocation, Iri, ReprType, Representation, Result, Verb,
+};
 use ikigai_inquiry::funnel::Embedding;
 use ikigai_inquiry::policy::DEFAULT_EMBED_MODEL;
 use serde_json::{json, Value};
@@ -241,6 +243,17 @@ impl Endpoint for Source {
 
     fn name(&self) -> &str {
         "gonk-inquiry-embed"
+    }
+
+    fn describe(&self) -> Description {
+        Description::new(self.name())
+            .title("Embed inquiry text")
+            .summary("Compute a vector for a spam example with the local embedding service.")
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .input(crate::web::arg("model", "The embedding model to use."))
+            .input(crate::web::arg("text", "The text to embed."))
+            .output("application/json")
     }
 }
 
