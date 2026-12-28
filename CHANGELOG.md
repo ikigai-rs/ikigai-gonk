@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A short signed-in block (ledger #5298).** The header shows the passkey's label and its grant
+  as **laptop** · grant owner (or "grants owner, reviewer" when the session holds several),
+  where it said "Signed in as laptop (grant owner)". "Signed in as" and the comma are still
+  read by screen readers, and the element's text still begins "Signed in as"; the "·" is a CSS
+  mark with empty alternative text. A long label wraps inside a block at most 36 characters
+  wide. "Sign out on all devices" keeps its words on a 24 px button at 0.9 rem. With scripts off
+  nothing changes. Design: `docs/design/header-bar.md` section 5.
+  - **Upgrade:** a deployment stylesheet or script that read `#auth-who`'s text as "Signed in as
+    {label} (grant {grant})" now finds "Signed in as {label}, grant {grant}" (or "grants a, b"),
+    with the label in `.who-name` and the grant in `.who-grant`.
+
 - **Confirmed spam is readable, with undo (ledger #5306).** gonk moves to ikigai-inquiry 0.5.0
   and serves its confirmed view at `/inquiry/view/name/confirmed`: what a person confirmed as
   spam, newest first, 50 to a page, each with Not spam (`confirmed-not-spam`: back to the

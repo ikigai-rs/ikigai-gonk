@@ -145,7 +145,10 @@ await check("at the public origin an invite enrolls and the passkey signs in the
   await page.click("#auth-login");
   await reloaded;
   await page.waitForFunction(() => !document.getElementById("auth-who").hidden);
-  assert.equal(await page.textContent("#auth-who"), "Signed in as phone (grant writer)");
+  // Ledger #5298: the short block, read in full, shown short.
+  assert.equal(await page.textContent("#auth-who"), "Signed in as phone, grant writer");
+  assert.equal(await page.textContent("#auth-who .who-name"), "phone");
+  assert.equal(await page.textContent("#auth-who .who-grant"), "grant writer");
   const cookies = await context.cookies();
   assert.ok(cookies.some((c) => c.name === "gonk_session" && c.secure && c.httpOnly), "a Secure session cookie");
   assert.deepEqual(errors, []);

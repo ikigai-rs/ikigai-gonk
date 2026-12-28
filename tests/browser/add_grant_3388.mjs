@@ -63,7 +63,7 @@ async function open({ signedIn, refuse = false }) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const calls = [];
-  const sessions = new Map(signedIn ? [["old-token", { label: "laptop", grant: "viewer" }]] : []);
+  const sessions = new Map(signedIn ? [["old-token", { label: "laptop", grant: "viewer", grants: ["viewer"] }]] : []);
   await page.addInitScript(() => {
     window.PublicKeyCredential = function () {};
     window.gets = [];
@@ -119,7 +119,7 @@ async function open({ signedIn, refuse = false }) {
         const asked = JSON.parse(body);
         assert.ok(asked.signature && asked.authenticatorData && asked.clientDataJSON, "a fresh assertion is sent");
         sessions.delete(token);
-        sessions.set("new-token", { label: "laptop", grant: "viewer, writer" });
+        sessions.set("new-token", { label: "laptop", grant: "viewer, writer", grants: ["viewer", "writer"] });
         // The server's answer: the new session rides only in the HttpOnly cookie.
         return json(200, {
           seconds: 3600,
@@ -177,7 +177,10 @@ await check("signed in, adding is the default and asks the signed-in passkey for
   assert.equal(s.script, "", "the page's script never sees the token");
   assert.ok(!sessions.has("old-token"));
   assert.equal(s.hash, "", "the spent invite left the address");
-  assert.equal(s.who, "Signed in as laptop (grant viewer, writer)", "the reloaded page reads the wider grant");
+  // Ledger #5298: two grants say "grants"; "Signed in as" and the comma are read, not shown.
+  assert.equal(s.who, "Signed in as laptop, grants viewer, writer", "the reloaded page reads the wider grant");
+  assert.equal(await page.textContent("#auth-who .who-name"), "laptop");
+  assert.equal(await page.textContent("#auth-who .who-grant"), "grants viewer, writer");
   assert.match(s.status, /^Grant writer added to the passkey laptop, which now holds viewer, writer\./);
   assert.deepEqual(s.gets, [], "the stub is per page: the reload reset it");
   const sent = calls.find((c) => c.path === "/auth/add-grant");
