@@ -1211,6 +1211,14 @@ fn main() {
             "You have won a prize",
             "2026-11-14T08:00:00.000Z",
         ),
+        // Ledger #5306: spam on another day, so the spam view's list of days has a link.
+        (
+            inquiry_host::SPAM,
+            "s3",
+            "c.example",
+            "Win a prize at example dot test",
+            "2026-11-12T08:00:00.000Z",
+        ),
         // Ledger #4909: one inquiry the holding stage has not judged, so `inquiry-pending.html`
         // carries ikigai-inquiry 0.4.0's "Not yet judged" section and its two buttons.
         (
@@ -1263,6 +1271,8 @@ fn main() {
             [
                 ikigai_gonk::inquiry::Token::Read,
                 ikigai_gonk::inquiry::Token::Triage,
+                // Ledger #5306: Confirm as spam, so `inquiry-confirmed.html` has a row.
+                ikigai_gonk::inquiry::Token::Curate,
             ]
             .map(|t| t.iri(inquiry_host::OWNER)),
         )
@@ -1374,6 +1384,30 @@ fn main() {
             "inquiry=s2",
         );
         assert_eq!(status, 200, "{name}");
+        bodies.push((name.to_string(), "text/html; charset=utf-8", body));
+    }
+    // Ledger #5306: s1 confirmed as spam, then the confirmed view with its row, its message in a
+    // disclosure and its Not spam, Remove and Block sender buttons; and the spam view, whose
+    // list of days ("Spam waiting, by day") the crate now draws.
+    let (status, _) = post(
+        addr,
+        "/inquiry/view/name/spam/action/name/confirm-spam?day=2026-11-14",
+        "inquiry=s1",
+    );
+    assert_eq!(status, 200, "confirm-spam");
+    for (name, path) in [
+        ("inquiry-confirmed.html", "/inquiry/view/name/confirmed"),
+        (
+            "inquiry-spam-days.html",
+            "/inquiry/view/name/spam?day=2026-11-13",
+        ),
+    ] {
+        let (status, body) = get(addr, path);
+        assert_eq!(status, 200, "{path}");
+        if name == "inquiry-confirmed.html" {
+            let page = String::from_utf8_lossy(&body);
+            assert!(page.contains("confirmed-remove"), "{page}");
+        }
         bodies.push((name.to_string(), "text/html; charset=utf-8", body));
     }
     bodies.push((

@@ -27,8 +27,9 @@
 //! /inquiry/view/name/{view}/action/name/{action}  urn:iki:gonk:inquiry:view:name:{view}:action:name:{action}  Sink    one action on `inquiry=<id>`, then the view again
 //! ```
 //!
-//! `{view}` is `pending` or `spam` (`day=YYYY-MM-DD`, today by default), and `{action}` one of
-//! the crate's [`Action`]s. Each view's buttons post under that view's own action base, which is
+//! `{view}` is `pending`, `spam` (`day=YYYY-MM-DD`, today by default) or `confirmed` (what a
+//! person confirmed as spam, `before=N` or `after=N` to page; ledger #5306), and `{action}` one
+//! of the crate's [`Action`]s. The spam and confirmed views link to each other. Each view's buttons post under that view's own action base, which is
 //! how an action knows the page to return to.
 //!
 //! # ★ gonk is only the host
@@ -55,8 +56,10 @@
 //!
 //! | use | token |
 //! |---|---|
-//! | both views | `urn:cap:inquiry:read:{owner}` |
+//! | every view (pending, spam, confirmed) | `urn:cap:inquiry:read:{owner}` |
 //! | remove | `urn:cap:inquiry:triage:{owner}` |
+//! | confirmed-remove (Remove on the confirmed page) | `urn:cap:inquiry:triage:{owner}` |
+//! | confirmed-not-spam (Not spam on the confirmed page) | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
 //! | not-spam and flag-spam | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
 //! | confirm-spam | `urn:cap:inquiry:curate:{owner}` |
 //! | held-not-spam (Not spam on a held inquiry) | `urn:cap:inquiry:triage:{owner}` and `urn:cap:inquiry:curate:{owner}` |
@@ -111,6 +114,8 @@ pub const PATH: &str = "/inquiry";
 pub const PENDING_PATH: &str = "/inquiry/view/name/pending";
 /// The day's spam.
 pub const SPAM_PATH: &str = "/inquiry/view/name/spam";
+/// What a person confirmed as spam (ledger #5306).
+pub const CONFIRMED_PATH: &str = "/inquiry/view/name/confirmed";
 
 /// The slot a view's body goes into.
 const BODY_SLOT: &str = "inquiry";
@@ -118,7 +123,7 @@ const BODY_SLOT: &str = "inquiry";
 /// One of the owner's inquiry tokens, `urn:cap:inquiry:{word}:{owner}`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Token {
-    /// Both views.
+    /// Every view.
     Read,
     /// Taking an inquiry out of spam, or moving one between spam and inquiry.
     Triage,
@@ -154,7 +159,7 @@ impl Token {
 
     fn purpose(self) -> &'static str {
         match self {
-            Token::Read => "to read the pending inquiries and the day's spam",
+            Token::Read => "to read the pending inquiries, the day's spam and confirmed spam",
             Token::Triage => "to take an inquiry out of spam, or move one between spam and inquiry",
             Token::Curate => "to decide what trains the filter: a move, or confirming spam",
             Token::Block => "to ask the edge to block or unblock a sender",
@@ -177,12 +182,19 @@ impl Token {
 /// assert_eq!(needs(Action::HeldNotSpam), Some(&[Token::Triage, Token::Curate][..]));
 /// assert_eq!(needs(Action::HeldSpam), Some(&[Token::Curate][..]));
 /// assert_eq!(needs(Action::Unblock), Some(&[Token::Block][..]));
+/// assert_eq!(needs(Action::ConfirmedNotSpam), needs(Action::NotSpam));
+/// assert_eq!(needs(Action::ConfirmedRemove), needs(Action::Remove));
 /// ```
 pub fn needs(action: Action) -> Option<&'static [Token]> {
     Some(match action {
-        Action::Remove => &[Token::Triage],
-        // Not spam, from spam or from holding: a move that trains the filter as ham.
-        Action::NotSpam | Action::FlagSpam | Action::HeldNotSpam => &[Token::Triage, Token::Curate],
+        // Remove, on the spam page or the confirmed one: a take, no training. The confirmed
+        // copy's example stays (ledger #5306).
+        Action::Remove | Action::ConfirmedRemove => &[Token::Triage],
+        // Not spam, from spam, from holding or from confirmed spam: a move that trains the
+        // filter as ham (and, from confirmed spam, withdraws the example).
+        Action::NotSpam | Action::FlagSpam | Action::HeldNotSpam | Action::ConfirmedNotSpam => {
+            &[Token::Triage, Token::Curate]
+        }
         // Spam on a held inquiry IS a confirmation: it keeps an example and trains as spam.
         Action::ConfirmSpam | Action::HeldSpam => &[Token::Curate],
         Action::Block | Action::Unblock => &[Token::Block],
@@ -199,6 +211,7 @@ fn view_name(view: View) -> Option<&'static str> {
     match view {
         View::Pending => Some("pending"),
         View::Spam => Some("spam"),
+        View::Confirmed => Some("confirmed"),
         _ => None,
     }
 }
@@ -208,13 +221,14 @@ fn view_iri(view: View) -> Result<&'static str> {
     match view {
         View::Pending => Ok(ikigai_inquiry::PENDING_VIEW),
         View::Spam => Ok(ikigai_inquiry::SPAM_VIEW),
+        View::Confirmed => Ok(ikigai_inquiry::CONFIRMED_VIEW),
         _ => Err(unknown_view(view)),
     }
 }
 
 fn unknown_view(view: View) -> Error {
     Error::NotFound(format!(
-        "this server does not serve the inquiry view {view:?}: the views are pending and spam"
+        "this server does not serve the inquiry view {view:?}: the views are pending, spam and confirmed"
     ))
 }
 
@@ -485,6 +499,7 @@ pub struct Inquiry {
     layers: Layers,
     pending: Kernel,
     spam: Kernel,
+    confirmed: Kernel,
     confirm_with_embedding: Option<Kernel>,
 }
 
@@ -542,7 +557,10 @@ impl Inquiry {
                     .action_base(action_base(view).map_err(|e| e.to_string())?)
                     // The spam view's day links name the view's own path, so they work from the
                     // page an action's POST answers with, under the action path (ledger #4909).
-                    .spam_view_path(SPAM_PATH),
+                    // Both paths set: the spam and confirmed views link to each other, and the
+                    // confirmed view's page links work from an action's answer (ledger #5306).
+                    .spam_view_path(SPAM_PATH)
+                    .confirmed_view_path(CONFIRMED_PATH),
                 None,
             ))
         };
@@ -559,6 +577,7 @@ impl Inquiry {
             owner: owner.to_string(),
             pending: view_kernel(View::Pending)?,
             spam: view_kernel(View::Spam)?,
+            confirmed: view_kernel(View::Confirmed)?,
             layers,
             confirm_with_embedding,
         }))
@@ -580,6 +599,7 @@ impl Inquiry {
         match view {
             View::Pending => Ok(&self.pending),
             View::Spam => Ok(&self.spam),
+            View::Confirmed => Ok(&self.confirmed),
             _ => Err(unknown_view(view)),
         }
     }
@@ -590,13 +610,13 @@ impl Inquiry {
     }
 
     /// The crate's view page, as the caller's authority reads it.
-    async fn view(&self, view: View, day: Option<&str>, capability: &Capability) -> Result<String> {
+    async fn view(&self, view: View, at: &At, capability: &Capability) -> Result<String> {
         let mut request = Request::new(
             Verb::Source,
             Iri::parse(view_iri(view)?).expect("a fixed IRI"),
         );
-        if let Some(day) = day {
-            request = request.with_arg("day", ArgRef::Inline(day.as_bytes().to_vec()));
+        if let Some((name, value)) = at.arg() {
+            request = request.with_arg(name, ArgRef::Inline(value.as_bytes().to_vec()));
         }
         let answer = self.kernel(view)?.issue(request, capability).await?;
         String::from_utf8(answer.bytes)
@@ -722,16 +742,61 @@ fn with_day(body: String, day: &str) -> String {
     if !is_day(day) {
         return body;
     }
-    let Ok(base) = action_base(View::Spam) else {
+    with_query(body, View::Spam, &format!("day={day}"))
+}
+
+/// Each `action="{base}{name}"` the crate drew for `view` gains `?{query}`. `query` is one this
+/// module built from a checked day or a whole number, never visitor text.
+fn with_query(body: String, view: View, query: &str) -> String {
+    let Ok(base) = action_base(view) else {
         return body;
     };
     Action::ALL.into_iter().fold(body, |body, action| {
         let target = format!("action=\"{base}{}\"", action.name());
         body.replace(
             &target,
-            &format!("action=\"{base}{}?day={day}\"", action.name()),
+            &format!("action=\"{base}{}?{query}\"", action.name()),
         )
     })
+}
+
+/// Where in a view a page is: the spam view's day, or the confirmed view's place in the
+/// examples channel (ledger #5306). Checked in form before the crate sees it.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum At {
+    #[default]
+    Start,
+    Day(String),
+    Before(u64),
+    After(u64),
+}
+
+impl At {
+    /// The view's argument, if any.
+    fn arg(&self) -> Option<(&'static str, String)> {
+        match self {
+            At::Start => None,
+            At::Day(day) => Some(("day", day.clone())),
+            At::Before(n) => Some(("before", n.to_string())),
+            At::After(n) => Some(("after", n.to_string())),
+        }
+    }
+
+    /// The crate's body, its buttons posting where the page is so an action comes back there.
+    /// The spam view's day is read back from its title, which names the day it showed.
+    fn mark(&self, view: View, title: &str, body: String) -> String {
+        match (view, self) {
+            (View::Spam, _) => match day_of(title) {
+                Some(day) => with_day(body, day),
+                None => body,
+            },
+            (View::Confirmed, At::Before(_) | At::After(_)) => {
+                let (name, value) = self.arg().expect("a place");
+                with_query(body, view, &format!("{name}={value}"))
+            }
+            _ => body,
+        }
+    }
 }
 
 /// What a page says in its status region after an action.
@@ -777,6 +842,7 @@ fn page(
         ),
         ("pending-href", PENDING_PATH.to_string()),
         ("spam-href", SPAM_PATH.to_string()),
+        ("confirmed-href", CONFIRMED_PATH.to_string()),
     ];
     if !message.is_empty() {
         attributes.push(("message", message.to_string()));
@@ -821,15 +887,51 @@ fn not_configured(web: &Web, inv: &Invocation<'_>, view: View) -> Result<Represe
     )
 }
 
-fn spam_day(inv: &Invocation<'_>, view: View) -> Result<Option<String>> {
+/// Where in `view` the request asks for: `day` on the spam view, `before` or `after` on the
+/// confirmed view, each checked in form; any of them elsewhere is ignored, as `day` always was.
+fn place(inv: &Invocation<'_>, view: View) -> Result<At> {
     let day = crate::web::optional_nonblank(inv, "day")?;
-    match day {
-        Some(day) if !is_day(&day) => Err(Error::InvalidArgument {
-            name: "day".to_string(),
-            detail: "expected a day in YYYY-MM-DD format".to_string(),
-        }),
-        day if view == View::Spam => Ok(day),
-        _ => Ok(None),
+    if let Some(day) = &day {
+        if !is_day(day) {
+            return Err(Error::InvalidArgument {
+                name: "day".to_string(),
+                detail: "expected a day in YYYY-MM-DD format".to_string(),
+            });
+        }
+    }
+    let number = |name: &str| -> Result<Option<u64>> {
+        match crate::web::optional_nonblank(inv, name)? {
+            None => Ok(None),
+            Some(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => text
+                .parse::<u64>()
+                .map(Some)
+                .map_err(|_| whole_number(name)),
+            Some(_) => Err(whole_number(name)),
+        }
+    };
+    let before = number("before")?;
+    let after = number("after")?;
+    Ok(match view {
+        View::Spam => day.map(At::Day).unwrap_or_default(),
+        View::Confirmed => match (before, after) {
+            (Some(_), Some(_)) => {
+                return Err(Error::InvalidArgument {
+                    name: "after".to_string(),
+                    detail: "give `before` or `after`, not both".to_string(),
+                })
+            }
+            (Some(n), None) => At::Before(n),
+            (None, Some(n)) => At::After(n),
+            (None, None) => At::Start,
+        },
+        _ => At::Start,
+    })
+}
+
+fn whole_number(name: &str) -> Error {
+    Error::InvalidArgument {
+        name: name.to_string(),
+        detail: format!("`{name}` is a whole number: a link of the confirmed page gives it"),
     }
 }
 
@@ -837,7 +939,7 @@ fn view_binding(inv: &Invocation<'_>) -> Result<View> {
     let name = web::binding(inv, "view")?;
     view_of(&name).ok_or_else(|| {
         Error::NotFound(format!(
-            "no inquiry view `{name}`: the views are pending and spam"
+            "no inquiry view `{name}`: the views are pending, spam and confirmed"
         ))
     })
 }
@@ -883,13 +985,10 @@ impl Endpoint for ViewPage {
             return not_configured(&self.web, inv, view);
         };
         inquiry.require(inv.capability, Some(&[Token::Read]), "read the inquiries")?;
-        let day = spam_day(inv, view)?;
-        let html = inquiry.view(view, day.as_deref(), inv.capability).await?;
+        let at = place(inv, view)?;
+        let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
-        let body = match day_of(&title) {
-            Some(day) => with_day(body, day),
-            None => body,
-        };
+        let body = at.mark(view, &title, body);
         page(&self.web, inv, view, &title, Some(body), "", None)
     }
 
@@ -901,14 +1000,28 @@ impl Endpoint for ViewPage {
         Description::new("gonk-inquiry-view")
             .title("Inquiries")
             .summary(
-                "The inquiry client's view (`pending`, or `spam` with an optional `day`) in \
-                 gonk's chrome, read through the Layers page's door. Needs \
+                "The inquiry client's view (`pending`, `spam` with an optional `day`, or \
+                 `confirmed` with an optional `before` or `after`) in gonk's chrome, read through the Layers page's door. Needs \
                  urn:cap:inquiry:read:{owner}.",
             )
             .verb(Verb::Source)
             .verb(Verb::Meta)
-            .input(web::arg("view", "pending or spam").binding())
+            .input(web::arg("view", "pending, spam or confirmed").binding())
             .input(web::arg("day", "the spam view's day, YYYY-MM-DD; today by default").optional())
+            .input(
+                web::arg(
+                    "before",
+                    "the confirmed view: rows older than this place in the examples channel",
+                )
+                .optional(),
+            )
+            .input(
+                web::arg(
+                    "after",
+                    "the confirmed view: rows newer than this place in the examples channel",
+                )
+                .optional(),
+            )
             .input(web::as_html_arg())
             .output("text/html")
     }
@@ -942,7 +1055,7 @@ impl Endpoint for ActionPost {
             needs(action),
             &format!("{} an inquiry", action.name()),
         )?;
-        let day = spam_day(inv, view)?;
+        let at = place(inv, view)?;
         let fields = web::form(inv.inline_str("content")?);
         let id = fields
             .get("inquiry")
@@ -956,12 +1069,9 @@ impl Endpoint for ActionPost {
             }
             Err(e) => return Err(e),
         };
-        let html = inquiry.view(view, day.as_deref(), inv.capability).await?;
+        let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
-        let body = match day_of(&title) {
-            Some(day) => with_day(body, day),
-            None => body,
-        };
+        let body = at.mark(view, &title, body);
         page(&self.web, inv, view, &title, Some(body), "", Some(&status))
     }
 
@@ -979,7 +1089,13 @@ impl Endpoint for ActionPost {
             )
             .verb(Verb::Sink)
             .verb(Verb::Meta)
-            .input(web::arg("view", "the view the button was on: pending or spam").binding())
+            .input(
+                web::arg(
+                    "view",
+                    "the view the button was on: pending, spam or confirmed",
+                )
+                .binding(),
+            )
             .input(web::arg("action", "the action's name").binding())
             .input(web::arg("content", "the form, url-encoded: inquiry"))
             .input(

@@ -783,7 +783,14 @@ fn confirm_spam(backend: Option<FakeEmbedding>) -> serde_json::Value {
         response.status_region().contains("kept it as an example"),
         "{response:?}"
     );
-    assert!(host.ids(SPAM).is_empty());
+    // ikigai-inquiry 0.5.0 keeps the whole message in spam, marked confirmed (ledger #5306).
+    assert_eq!(host.ids(SPAM), ["s1"]);
+    assert_eq!(
+        host.pending(SPAM)[0]["reason"],
+        "confirmed",
+        "{:?}",
+        host.pending(SPAM)
+    );
     assert_eq!(host.pending(INTENT).len(), 1);
     let examples = host.examples();
     assert_eq!(examples.len(), 1, "{examples:?}");
@@ -1071,12 +1078,15 @@ fn without_take_on_holding_the_held_list_shows_and_the_buttons_are_refused() {
         pending.body.contains("Is this a real question?"),
         "{pending:?}"
     );
+    // Held Spam reads the examples layer first since ikigai-inquiry 0.5.0 (ledger #5306), and
+    // Olive's grant has no `read` there either.
     let take = format!("urn:cap:layer:take:{HOLD}");
-    for path in [HELD_NOT_SPAM, HELD_SPAM] {
+    let read_examples = format!("urn:cap:layer:read:{EXAMPLE}");
+    for (path, missing) in [(HELD_NOT_SPAM, &take), (HELD_SPAM, &read_examples)] {
         let refused = gonk.press(path, "h1", Some(&session), &gonk.origin());
         assert_eq!(refused.status, 403, "{path}: {refused:?}");
         assert!(
-            refused.body.contains(&take),
+            refused.body.contains(missing),
             "{path}: the refusal names the missing grant: {refused:?}"
         );
         // The inquiry stays held. (ikigai-inquiry 0.4.0 puts the copy out before the take is
@@ -1232,4 +1242,263 @@ fn inquiry_layers_need_both_a_client_and_its_owners_read_grant() {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ ledger #5306: confirmed spam
+
+const CONFIRMED_PAGE: &str = "/inquiry/view/name/confirmed";
+const CONFIRM_SPAM: &str = "/inquiry/view/name/spam/action/name/confirm-spam";
+const CONFIRMED_NOT_SPAM: &str = "/inquiry/view/name/confirmed/action/name/confirmed-not-spam";
+const CONFIRMED_REMOVE: &str = "/inquiry/view/name/confirmed/action/name/confirmed-remove";
+
+/// `seeded`, with s1 confirmed as spam through gonk's own door, and a second day of spam.
+fn confirmed() -> (Host, Gonk) {
+    let host = seeded();
+    host.arrive(
+        SPAM,
+        "s2",
+        "c.example",
+        "Win a prize at example dot test",
+        "2026-11-12T08:00:00.000Z",
+    );
+    let gonk = Gonk::over(&host, "brian");
+    let curator = gonk.sign_in("confirmer", &tokens(&[Token::Read, Token::Curate]));
+    let done = gonk.press(
+        &format!("{CONFIRM_SPAM}?day={DAY}"),
+        "s1",
+        Some(&curator),
+        &gonk.origin(),
+    );
+    assert_eq!(done.status, 200, "{done:?}");
+    assert_eq!(host.examples().len(), 1);
+    (host, gonk)
+}
+
+/// Whether the examples channel holds a withdrawal of `id`'s example.
+fn withdrawn(host: &Host, id: &str) -> bool {
+    host.examples()
+        .iter()
+        .any(|e| e["inquiry"] == id && e.to_string().contains("ExampleWithdrawal"))
+}
+
+#[test]
+fn the_confirmed_page_shows_confirmed_spam_and_links_to_the_spam_page() {
+    let (host, gonk) = confirmed();
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read]));
+
+    let page = gonk.page(CONFIRMED_PAGE, Some(&session));
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(page.body.contains("Cheap watches"), "{page:?}");
+    assert!(page.body.contains("a.example"), "{page:?}");
+    // In gonk's chrome, its tab the current one, its buttons under its own base.
+    assert!(
+        page.body.contains(
+            "<a aria-current='page' href='/inquiry/view/name/confirmed'>Confirmed spam</a>"
+        ),
+        "{page:?}"
+    );
+    for action in ["confirmed-not-spam", "confirmed-remove"] {
+        assert!(
+            page.body.contains(&format!(
+                "action=\"/inquiry/view/name/confirmed/action/name/{action}\""
+            )),
+            "{action}: {page:?}"
+        );
+    }
+    // It links to the spam page, and the spam page back to it.
+    assert!(
+        page.body.contains("href=\"/inquiry/view/name/spam\""),
+        "{page:?}"
+    );
+    no_inline_style(&page);
+
+    let spam = gonk.page(&spam_path(), Some(&session));
+    assert_eq!(spam.status, 200, "{spam:?}");
+    assert!(
+        spam.body.contains("href=\"/inquiry/view/name/confirmed\""),
+        "{spam:?}"
+    );
+    // Confirmed spam is not waiting: it leaves the spam page, which lists the days that are.
+    assert!(!spam.body.contains("Cheap watches"), "{spam:?}");
+    assert!(
+        spam.body
+            .contains("href=\"/inquiry/view/name/spam?day=2026-11-12\""),
+        "the list of days links the day with spam: {spam:?}"
+    );
+    assert!(spam.body.contains("2026-11-12: 1 waiting"), "{spam:?}");
+    no_inline_style(&spam);
+
+    // Reading moved nothing.
+    let mut ids = host.ids(SPAM);
+    ids.sort();
+    assert_eq!(ids, ["s1", "s2"]);
+}
+
+#[test]
+fn the_confirmed_page_needs_the_read_token() {
+    let (host, gonk) = confirmed();
+    let before = host.seen();
+    let mut scopes = tokens(&[Token::Triage, Token::Curate, Token::Block, Token::Respond]);
+    scopes.push(Token::Read.iri("chris"));
+    let session = gonk.sign_in("brian", &scopes);
+    for session in [Some(session.as_str()), None] {
+        let page = gonk.page(CONFIRMED_PAGE, session);
+        assert_eq!(page.status, 403, "{page:?}");
+        assert!(!page.body.contains("Cheap watches"), "{page:?}");
+    }
+    assert_eq!(
+        host.seen(),
+        before,
+        "the layer host saw {:?}",
+        host.targets()
+    );
+}
+
+#[test]
+fn confirmed_not_spam_needs_triage_and_curate_and_the_same_site() {
+    let (host, gonk) = confirmed();
+    let before = host.seen();
+
+    // Refused without the token: Triage alone lacks Curate.
+    let triage = gonk.sign_in("triage", &tokens(&[Token::Read, Token::Triage]));
+    let refused = gonk.press(CONFIRMED_NOT_SPAM, "s1", Some(&triage), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(
+        refused.body.contains(&Token::Curate.iri(OWNER)),
+        "{refused:?}"
+    );
+    let refused = gonk.press(CONFIRMED_NOT_SPAM, "s1", None, &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+
+    // Refused from another site, with every token.
+    let both = gonk.sign_in(
+        "curator",
+        &tokens(&[Token::Read, Token::Triage, Token::Curate]),
+    );
+    for origin in ["https://evil.example", "http://localhost:8090"] {
+        let refused = gonk.press(CONFIRMED_NOT_SPAM, "s1", Some(&both), origin);
+        assert_eq!(refused.status, 403, "{origin}: {refused:?}");
+    }
+    assert_eq!(
+        host.seen(),
+        before,
+        "the layer host saw {:?}",
+        host.targets()
+    );
+    assert!(host.ids(SPAM).contains(&"s1".to_string()));
+    assert!(!withdrawn(&host, "s1"));
+
+    // Allowed: back to the inquiries, trained as ham, its example withdrawn.
+    let moved = gonk.press(CONFIRMED_NOT_SPAM, "s1", Some(&both), &gonk.origin());
+    assert_eq!(moved.status, 200, "{moved:?}");
+    assert!(
+        moved.status_region().contains("flash ok"),
+        "{}",
+        moved.status_region()
+    );
+    assert!(
+        moved.body.contains("<title>Confirmed spam · gonk</title>"),
+        "back on the confirmed page: {moved:?}"
+    );
+    no_inline_style(&moved);
+    assert_eq!(host.ids(SPAM), ["s2"]);
+    let mut ids = host.ids(INQUIRY);
+    ids.sort();
+    assert_eq!(ids, ["q1", "s1"]);
+    assert!(host
+        .pending(INTENT)
+        .iter()
+        .any(|i| i["intent"] == "train-ham" && i["inquiry"] == "s1"));
+    assert!(withdrawn(&host, "s1"), "{:?}", host.examples());
+}
+
+#[test]
+fn confirmed_remove_needs_triage_and_the_same_site() {
+    let (host, gonk) = confirmed();
+    let before = host.seen();
+
+    // Refused without the token: Curate is not Triage.
+    let curator = gonk.sign_in("curator", &tokens(&[Token::Read, Token::Curate]));
+    let refused = gonk.press(CONFIRMED_REMOVE, "s1", Some(&curator), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(
+        refused.body.contains(&Token::Triage.iri(OWNER)),
+        "{refused:?}"
+    );
+    let refused = gonk.press(CONFIRMED_REMOVE, "s1", None, &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+
+    // Refused from another site, with the token.
+    let triage = gonk.sign_in("triage", &tokens(&[Token::Read, Token::Triage]));
+    for origin in ["https://evil.example", "http://localhost:8090"] {
+        let refused = gonk.press(CONFIRMED_REMOVE, "s1", Some(&triage), origin);
+        assert_eq!(refused.status, 403, "{origin}: {refused:?}");
+    }
+    assert_eq!(
+        host.seen(),
+        before,
+        "the layer host saw {:?}",
+        host.targets()
+    );
+    assert!(host.ids(SPAM).contains(&"s1".to_string()));
+
+    // Allowed: the kept message leaves spam, and the example stays.
+    let removed = gonk.press(CONFIRMED_REMOVE, "s1", Some(&triage), &gonk.origin());
+    assert_eq!(removed.status, 200, "{removed:?}");
+    assert!(
+        removed.status_region().contains("flash ok"),
+        "{}",
+        removed.status_region()
+    );
+    assert_eq!(host.ids(SPAM), ["s2"]);
+    assert_eq!(host.ids(INQUIRY), ["q1"]);
+    assert!(!withdrawn(&host, "s1"));
+    assert_eq!(host.examples().len(), 1);
+}
+
+/// What a person sees when the identity's host grant has `say` on the examples layer and no
+/// `read`, the grant before ikigai-inquiry 0.5.0: Confirm as spam is refused, the refusal names
+/// the grant, and nothing moves.
+#[test]
+fn confirm_spam_without_read_on_examples_is_refused_and_names_the_grant() {
+    let host = seeded();
+    let gonk = Gonk::over(&host, "olive");
+    let session = gonk.sign_in("olive", &tokens(&[Token::Read, Token::Curate]));
+    let read_examples = format!("urn:cap:layer:read:{EXAMPLE}");
+    let refused = gonk.press(CONFIRM_SPAM, "s1", Some(&session), &gonk.origin());
+    assert_eq!(refused.status, 403, "{refused:?}");
+    assert!(refused.body.contains(&read_examples), "{refused:?}");
+    assert_eq!(host.ids(SPAM), ["s1"]);
+    assert_ne!(host.pending(SPAM)[0]["reason"], "confirmed");
+    assert!(host.examples().is_empty());
+    assert!(host.pending(INTENT).is_empty());
+    // Nor can the confirmed page be read, and its refusal names the same grant.
+    let page = gonk.page(CONFIRMED_PAGE, Some(&session));
+    assert_eq!(page.status, 403, "{page:?}");
+    assert!(page.body.contains(&read_examples), "{page:?}");
+}
+
+#[test]
+fn the_confirmed_page_refuses_a_malformed_place_and_carries_a_good_one() {
+    let (host, gonk) = confirmed();
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read]));
+    let before = host.seen();
+    for query in ["before=x", "after=-1", "before=1&after=2"] {
+        let page = gonk.page(&format!("{CONFIRMED_PAGE}?{query}"), Some(&session));
+        assert_eq!(page.status, 400, "{query}: {page:?}");
+    }
+    assert_eq!(
+        host.seen(),
+        before,
+        "the layer host saw {:?}",
+        host.targets()
+    );
+    let page = gonk.page(&format!("{CONFIRMED_PAGE}?before=999999"), Some(&session));
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(
+        page.body.contains(
+            "action=\"/inquiry/view/name/confirmed/action/name/confirmed-remove?before=999999\""
+        ),
+        "{page:?}"
+    );
 }

@@ -501,7 +501,7 @@ fn the_feed_and_inquiry_pages_are_wired_to_the_same_redraw() {
     }
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
-        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam))?)\\/?$/;",
+        "const LAYER_ROUTE = /^\\/(feed|inquiry(?:\\/view\\/name\\/(?:pending|spam|confirmed))?)\\/?$/;",
         "rev: l[1] === \"feed\" ? \"/rev/feed\" : \"/rev/inquiry\"",
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");

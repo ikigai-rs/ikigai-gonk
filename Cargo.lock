@@ -2721,9 +2721,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-inquiry"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bf35258b88a5cfb06854cc364d35522e5fb893bd8a8c7d1fc4762f957c12dcb"
+checksum = "8df222182844549ab6d8ef106cdd73220dc59497717c8bf4bc13ccf3ad0bb29e"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
