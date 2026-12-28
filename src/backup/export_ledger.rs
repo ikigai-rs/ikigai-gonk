@@ -70,7 +70,7 @@ impl JsonLdLimit {
 
 /// What this caller's whole-ledger export would leave out, in words for the ledger page
 /// ("deleted items"), or `None` when the copy is complete or the caller may not export the
-/// ledger at all. The page takes it from the export's own rule ([`Plan`]), not a second one.
+/// ledger at all. The page takes it from the export's own rule (`Plan`), not a second one.
 ///
 /// ```
 /// use ikigai_core::Capability;
