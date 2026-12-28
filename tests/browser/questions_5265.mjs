@@ -194,7 +194,7 @@ try {
   await live.goto(`${base}/l/default/item/4`);
   check((await live.locator("#item-edit").count()) === 1, "item 4's card has the edit form");
   await live.evaluate(() => document.activeElement?.blur());
-  const said = async (text) =>
+  const spoken = async (text) =>
     await live.evaluate((text) => Array.from(document.querySelectorAll("#status p")).filter((p) => p.textContent === text).length, text);
   const card = live.locator("#item");
   const mark = async () => await live.evaluate(() => { document.getElementById("item").dataset.testMark = "kept"; });
@@ -209,25 +209,25 @@ try {
   await commentOn(4, "First word on item 4");
   check(await until(async () => (await card.innerText()).includes("First word on item 4")), "5a: a comment on this item shows without a reload");
   await sleep(20_000);
-  check((await said(UPDATED)) === 1, `5a: "${UPDATED}" is said once (${await said(UPDATED)})`);
-  check((await said(TYPED)) + (await said(FOCUS)) === 0, "5a: an untouched page is not held");
+  check((await spoken(UPDATED)) === 1, `5a: "${UPDATED}" is said once (${await spoken(UPDATED)})`);
+  check((await spoken(TYPED)) + (await spoken(FOCUS)) === 0, "5a: an untouched page is not held");
 
   // b.
   await mark();
   for (const n of [1, 2, 3]) await commentOn(5, `Elsewhere ${n}`);
   await sleep(POLL_WAIT);
   check(await marked(), "5b: three comments on another item do not redraw the card");
-  check((await said(UPDATED)) === 1, "5b: and say nothing");
+  check((await spoken(UPDATED)) === 1, "5b: and say nothing");
 
   // c.
   await commentBox.fill("Half a thought");
   for (const n of [4, 5, 6]) await commentOn(5, `Elsewhere ${n}`);
   await sleep(POLL_WAIT);
-  check((await said(TYPED)) + (await said(FOCUS)) === 0, "5c: with text typed, comments on another item say nothing");
+  check((await spoken(TYPED)) + (await spoken(FOCUS)) === 0, "5c: with text typed, comments on another item say nothing");
   await commentOn(4, "Second word on item 4");
-  check(await until(async () => (await said(TYPED)) === 1), `5c: "${TYPED}" is said for this item`);
+  check(await until(async () => (await spoken(TYPED)) === 1), `5c: "${TYPED}" is said for this item`);
   await sleep(20_000);
-  check((await said(TYPED)) === 1, "5c: once");
+  check((await spoken(TYPED)) === 1, "5c: once");
   check(await marked(), "5c: the card is held");
   check((await commentBox.inputValue()) === "Half a thought", "5c: the typed text stays");
   await commentBox.fill("");
