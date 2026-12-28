@@ -41,7 +41,9 @@ await Deno.writeTextFile(
 const homes = ["--config-home", `${scratch}/config`, "--data-home", `${scratch}/data`];
 const decode = (bytes) => new TextDecoder().decode(bytes);
 
-// The test's own certificate, for the made-up host, valid one day.
+// The test's own certificate, for the made-up host, valid one day. `named_curve` is for macOS's
+// own `openssl` (LibreSSL), which otherwise writes the curve's parameters out in full, a key
+// `Deno.listenTls` refuses as a mismatch.
 const run = async (command, args, stdin) => {
   const child = new Deno.Command(command, { args, stdin: stdin ? "piped" : "null", stdout: "piped", stderr: "piped" })
     .spawn();
@@ -56,8 +58,8 @@ const run = async (command, args, stdin) => {
 };
 const [certPath, keyPath] = [`${scratch}/cert.pem`, `${scratch}/key.pem`];
 await run("openssl", [
-  "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
-  "-subj", `/CN=${HOST}`, "-addext", `subjectAltName=DNS:${HOST}`, "-keyout", keyPath, "-out", certPath,
+  "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+  "-pkeyopt", "ec_param_enc:named_curve", "-nodes", "-days", "1", "-subj", `/CN=${HOST}`, "-addext", `subjectAltName=DNS:${HOST}`, "-keyout", keyPath, "-out", certPath,
 ]);
 const publicKey = await run("openssl", ["x509", "-in", certPath, "-pubkey", "-noout"]);
 const der = await run("openssl", ["pkey", "-pubin", "-outform", "der"], publicKey);
@@ -298,8 +300,12 @@ try {
   for (const [name, said] of [["used", reused.said], ["expired", expired.said]]) {
     check(!/dana|stranger-late|owner|grant|urn:|ikigai-gonk/.test(said), `the ${name} refusal names no one and no command`);
   }
-  const expiredAgain = await enrol(old.page, late.public, "late phone 2");
-  check(expiredAgain.said === EXPIRED, `the expired link, tried again, still says it expired: "${expiredAgain.said}"`);
+  // Refusing an expired invite removes it, so a second try is told what a spent one is. In a
+  // fresh browser: opening the same link in the same page does not reload it, and the first
+  // refusal would still be on the page to be read as the second.
+  const later = await fresh();
+  const expiredAgain = await enrol(later.page, late.public, "late phone 2");
+  check(!expiredAgain.ok && expiredAgain.said === USED, `the expired link, tried again, is no longer valid: "${expiredAgain.said}"`);
   // Expiry is checked when the passkey is enrolled, after the browser has made it, so the
   // stranger's authenticator keeps a passkey this gonk never took. Recorded, not asserted.
   console.log(`     note: the expired link left ${(await old.credentials()).length} unused passkey(s) on the authenticator`);

@@ -513,7 +513,8 @@ loopback proxy every peer is loopback, so the public listener trusts no peer.
   passkey signs in again. The link works once. A second visit says *this invite is not valid —
   it was never issued, or it has been used* before any passkey is made. After its
   `--minutes` (30 by default) the link says *this invite has expired — ask the person who sent
-  it to you for a new one*. Neither message names a person or a grant. An expired link is only
+  it to you for a new one* the first time, and *not valid* after that. Neither message names a
+  person or a grant. An expired link is only
   refused after the browser has made its passkey, so that unused passkey stays in dana's
   passkey manager and can be deleted there.
 - **A second device of an EXISTING person**: `ikigai-gonk passkey invite --person <person>`
