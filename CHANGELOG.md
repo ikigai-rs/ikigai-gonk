@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Access log retention (ledger #5368).** With ikigai-log 0.16.0, operators can set
+  `[retention]` in `gonk.log.toml` to move closed segments to an archive by age, count or
+  size. Nothing retires by default. Operators must empty the archive to delete the data.
+  Existing 0.15.1 chains continue in place. Remove the table before downgrading.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking

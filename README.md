@@ -6678,7 +6678,7 @@ session is not believed). No entry ever carries a cookie, a token or a form body
 rest.
 
 **The segments.** `log.toml`, then `gonk.log.toml`, in the ikigai config home configure them
-(`directory`, `level`, `destination = "off"`, `[seal]`, `[rotation]`); with neither, they are
+(`directory`, `level`, `destination = "off"`, `[seal]`, `[rotation]`, `[retention]`). With neither, they are
 in `gonk/log/` at the default level. Reading them is the owner's: `urn:log:segments`,
 `urn:log:verify` (the hash chain, across rotations and restarts), `urn:log:<segment>` and
 `urn:log:config` answer the socket, and need `urn:cap:log:*`, which no grant may carry — the
@@ -6696,6 +6696,54 @@ is alive. The sample is per polled resource and by time (ledger #1718): the Queu
 header's Layers count, an open Layers page's three-second poll and every page's once-a-minute
 `/instance` check (ledger #375) each write one quiet line per ten minutes, however many pages ask. Every other request is still one line. Rotation is the
 segment's (`[rotation]` in `gonk.log.toml`), sealed and verified by `ikigai-log`.
+
+#### Keeping the access log for 14 days
+
+By default gonk retires nothing. To retire closed segments after 14 days, put this in
+`gonk.log.toml` in the ikigai config home. Give gonk a private, writable archive directory
+on the same filesystem as the log, then restart gonk.
+
+```toml
+[rotation]
+max_age_millis = 3600000     # roll hourly on a busy server
+
+[retention]
+max_age_millis = 1209600000  # 14 days
+max_segments = "never"
+max_bytes = "never"
+archive = "/var/log/gonk/archive"
+```
+
+**Retirement moves a whole segment. It never deletes it.** To erase the archived copies,
+run this command every hour as the log owner from a timer. Reserve this directory for gonk.
+Leave `gonk.retired` beside the live segments so `urn:log:verify` can account for the move.
+
+```sh
+find /var/log/gonk/archive -maxdepth 1 -type f -name 'gonk-*.log' -delete
+```
+
+Age runs from the last entry at rotation (the successor's opening time). The open segment
+and its immediate predecessor stay in place. Gonk checks at startup and rotation, and a
+write triggers age-based rotation. An idle server can keep old entries longer. For a strict
+14-day ceiling, allow time for the segment to close, the next check and archive cleanup.
+If each happens within an hour, set the retention age to 333 hours (`1198800000` ms)
+and ensure hourly writes, rotations and cleanup even during quiet periods.
+
+A read of the log is itself a write to it, so a second hourly timer keeps a quiet server
+rolling over. Run it as the owner, before the cleanup:
+
+```sh
+ikigai --quiet --connect /path/to/gonk.sock -c 'source urn:log:segments'
+```
+
+Use the socket path gonk prints when it starts.
+
+## Upgrading an access log from ikigai-log 0.15
+
+Gonk reads, verifies and extends existing ikigai-log 0.15.1 chains in place. No migration
+or configuration change is needed. Upgrade before adding `[retention]` and remove that
+table before downgrading. Older versions reject it and ignore the archive and retirement
+record.
 
 ## Upgrading past audit round 4 (ledger #864)
 

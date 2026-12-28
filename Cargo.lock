@@ -2839,13 +2839,14 @@ dependencies = [
 
 [[package]]
 name = "ikigai-log"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3532f0d7cd196f986a8c51114df98cd23841bfc57b26df10c8e78b75551a1ef"
+checksum = "6b7762bed247240d49bf688925cb40f6419a5d39d06f12f5a324533433a48aea"
 dependencies = [
  "async-trait",
  "futures-util",
  "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "ikigai-core",
  "ikigai-sign",
  "oxrdf",
