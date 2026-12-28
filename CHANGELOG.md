@@ -7,6 +7,30 @@
   invite ends a session, the message reads “old laptop (grant reader) is signed out.”
   Browser tests start gonk in a short directory and show its error output if it stops early.
 
+- **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
+  claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
+  `/decision`, one row per waiting question, saying who asks, since when and what, and linking
+  to the item; only a reader who may close or write in its ledger gets the row, and only such a
+  ledger is read for questions (every page of `items awaiting=person`). The item's page says each
+  question's state in words, naming who answered by their label and the page's time format, and,
+  to a reader who may answer, offers one form per waiting question that sends `note answers=`.
+  The item's page now updates live from `/l/{ledger}/rev`, but redraws, and says "This item was
+  updated.", only when its card's `data-digest` (what the card shows, without the ledger's token)
+  differs: a write to another item says nothing. While text is typed and not sent it holds the
+  redraw and says "This item changed. The new version shows when you send or clear what you
+  typed."; while focus alone holds it, "… when you leave the form." An untouched page is never
+  held: the Queue's hold (`midDecision`) now compares a text box with what the server drew, not
+  with "", so the edit form's full body box holds nothing. Sending one form keeps every other
+  form's text, and an open "Edit title, body and priority" stays open. The dispatcher view (`urn:iki:gonk:dispatch:{ledger}`) lists each waiting
+  question as an `asked` attention record, once per reader's acknowledged cursor, across restarts.
+  gonk does not know who dispatched an item, so these two are where a question is told.
+  - **Upgrade:** a host at ikigai-ledger 0.28.1 or older has no questions; this version needs
+    0.28.2. ⚠ Upgrade every host that serves the ledger: a host at 0.28.1 or older still serving
+    it reports the item in `next` as handed back (it then shows under "Waiting for review" too),
+    clears the question on any dispatcher comment (the page then says "ended"), and leaves the
+    wait behind on a release. A question asked under an older host has no `asked` feed entry; it
+    still gets its row and form here, since both are read from the item, not the feed.
+
 - **A short signed-in block (ledger #5298).** The header shows the passkey's label and its grant
   as **laptop** · grant owner (or "grants owner, reviewer" when the session holds several),
   where it said "Signed in as laptop (grant owner)". "Signed in as" and the comma are still

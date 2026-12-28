@@ -268,6 +268,13 @@ impl Endpoint for Dispatch {
             blockers.sort();
             blockers.dedup();
             for comment in &item.comments {
+                // Ledger #5265: a question is its own record, keyed by the question's IRI and
+                // its state, so one `asked` reaches each reader's look exactly once; the cursor
+                // lives in the private sidecar file, so a restart does not repeat it.
+                if comment.kind == "question" && comment.state.as_deref() == Some("waiting") {
+                    records.push(json!({"iri": comment.id, "kind": "asked", "at": comment.time, "holder": comment.holder, "epoch": comment.epoch, "question": comment.text}));
+                    continue;
+                }
                 let kind = if !comment.rejects.is_empty() {
                     "refusal"
                 } else if handbacks.contains(&comment.id) {
@@ -311,7 +318,7 @@ impl Endpoint for Dispatch {
                     "claim" | "claim_update" => {
                         *routine.entry(kind.into()).or_default() += 1;
                     }
-                    "handback" | "refusal" | "lapse" => attention.push(record),
+                    "handback" | "refusal" | "lapse" | "asked" => attention.push(record),
                     "release"
                         if record["facts"]["releaseReason"]
                             .as_array()
