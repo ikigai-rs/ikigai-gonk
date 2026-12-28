@@ -291,3 +291,19 @@ impl Host {
             .collect()
     }
 }
+
+impl Host {
+    /// `slug` takes inquiry `id`'s tuple from `layer` (what a server's own stage does).
+    pub fn take_as(&self, slug: &str, layer: &str, id: &str) {
+        let request = Request::new(
+            Verb::Delete,
+            Iri::parse(format!("urn:layer:{layer}:tuples")).unwrap(),
+        )
+        .with_arg(
+            "tuple",
+            ArgRef::Inline(format!("urn:layer:{layer}:inquiry:id:{id}").into_bytes()),
+        )
+        .with_arg("as", ArgRef::Inline(b"application/ld+json".to_vec()));
+        self.quiet(slug).call(request).expect("the take");
+    }
+}

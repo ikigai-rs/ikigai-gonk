@@ -1931,3 +1931,39 @@ fn a_signed_in_holder_of_say_is_offered_the_form_on_an_unsigned_page_load() {
     assert_eq!(refused.status, 403, "{refused:?}");
     assert!(!host.entries("talk").contains("not granted"));
 }
+
+/// Ledger #5401: an event the page's own identity made is not new to the viewer, on every
+/// layer; another person's or an agent's is, an agent of the same owner included. Every count
+/// agrees, live and after a restart.
+#[test]
+fn the_identitys_own_events_are_not_new_and_an_agents_are_5401() {
+    let host = Host::open();
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    let view = view_as(&host, "brian", Some(cursors.clone()));
+    assert_eq!(view.unread("anonymous", None), Some(0));
+    view.start();
+    host.message("brian", "talk", "mine, from another of my clients");
+    host.message("plasma-gonk", "talk", "an agent acting for brian");
+    host.message("bobby", "notes", "bobby's note");
+    host.message("brian", "talk", "mine again");
+    assert!(
+        eventually(Duration::from_secs(20), || view.mark(&["talk", "notes"])
+            == "up.4.1"),
+        "the follower reads all four: {}",
+        view.mark(&["talk", "notes"])
+    );
+    assert_eq!(view.unread("anonymous", None), Some(2));
+    let tabs: u64 = view
+        .tabs("anonymous")
+        .unwrap()
+        .iter()
+        .map(|t| t.unread)
+        .sum();
+    assert_eq!(tabs, 2);
+    assert_eq!(view.unread("anonymous", Some("talk")), Some(1));
+    // A restart: a new copy over the same cursors reads who did what again.
+    let again = view_as(&host, "brian", Some(cursors));
+    assert_eq!(again.unread("anonymous", None), Some(2));
+    assert_eq!(again.tabs("anonymous"), view.tabs("anonymous"));
+}

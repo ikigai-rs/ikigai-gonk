@@ -325,7 +325,12 @@ fn unconfigured_inquiry(face: &web::Web) -> Vec<u8> {
         revs: Default::default(),
         decision: Default::default(),
     });
-    let pages = ikigai_gonk::inquiry::bind(web::space(Arc::clone(&face)), &face, None);
+    let pages = ikigai_gonk::inquiry::bind(
+        web::space(Arc::clone(&face)),
+        &face,
+        None,
+        Default::default(),
+    );
     let http = Arc::new(doors::http_kernel_serving(
         Arc::clone(&face.hub),
         pages,
@@ -481,7 +486,7 @@ fn inquiry_layers(
             .unwrap();
     let addr = layer_server(face, view, Some(client));
     [
-        ("inquiry-layers.html", "", "Pending inquiries"),
+        ("inquiry-layers.html", "", "Waiting inquiries"),
         (
             "inquiry-holding-layer.html",
             inquiry_host::HOLD,
@@ -1256,6 +1261,7 @@ fn main() {
             ),
             &face,
             Some(inquiry),
+            Default::default(),
         ),
         Vec::new(),
         None,

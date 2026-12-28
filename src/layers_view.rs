@@ -82,6 +82,28 @@
 //! person later unsubscribes from is not adopted again. A passkey IRI that no enrolled passkey
 //! names is never read.
 //!
+//! ★ **The page's own events are not new** (ledger #5401). An event stamped with the page's
+//! own identity (`urn:layers:me`) is not new to its viewer, on every layer: someone reading as
+//! Brian does not need to be told what Brian did. The follower keeps the newest [`EVENTS_KEPT`]
+//! feed events of each layer whose feed it reads ([`Kept`]: position, kind and principal, never
+//! content), from the long poll's answer or, at start and after a post, the layer's own feed.
+//! A position older than what is kept, or on a layer without the feed grant, counts as new as
+//! before. The header, the tabs, each row and the total all count through
+//! [`LayersView::unread`]'s one rule.
+//!
+//! # ★ One Inquiries row (ledger [#5401](http://localhost:1062/l/default/item/5401))
+//!
+//! For a reader of the inquiry views (`crate::inquiry`'s read token), the five layers the
+//! inquiry client names are ONE row, "Inquiries": links to the waiting, spam and confirmed
+//! pages, how many messages wait in the inquiry, holding and spam layers, and how many are new,
+//! in words. A message is new when it is pending (a confirmed copy in spam is kept, not
+//! waiting), arrived (`ik:seq`) after the viewer's cursor on its layer, and was not put there by
+//! the page's own identity (`prov:wasAttributedTo`); opening the waiting page moves the inquiry
+//! and holding cursors, the spam page the spam one. A removal, an example and an intent never
+//! count. For any other viewer the five are neither listed nor counted; without the client,
+//! and for a layer it does not name, every layer is its own row. The row carries numbers and
+//! fixed words only.
+//!
 //! # ★ The header's count: a short poll of this process's copy (ledger [#1700](http://localhost:1062/l/default/item/1700))
 //!
 //! Every gonk page a reader of the layers opens carries the unread total in its header's Layers
@@ -765,6 +787,105 @@ pub struct LayerView {
     pub tuples: Vec<Entry>,
     /// A tuplespace's recent takes, ascending.
     pub receipts: Vec<Receipt>,
+    /// The layer's newest feed events, who did what, kept to count (ledger #5401).
+    pub events: Kept,
+}
+
+/// How many feed events of each layer this process keeps to count (ledger #5401): one feed
+/// page at the door (ikigai-layers' `MAX_EVENTS`). A cursor older than the oldest kept event
+/// counts the events it cannot see as new, as before: never "nothing new" for the unknown.
+pub const EVENTS_KEPT: usize = 1000;
+
+/// One feed event, as the feed names it: no content, only who did what to which IRI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeedEvent {
+    /// Its place in the layer's feed.
+    pub seq: u64,
+    /// `say`, `out`, `taken`, `returned` or `sweep`.
+    pub kind: String,
+    /// The principal that did it.
+    pub by: String,
+}
+
+/// A layer's newest feed events: every event after `after` up to `to`, at most
+/// [`EVENTS_KEPT`], ascending. `None` when nothing is known (no feed grant, not read yet).
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    /// The range kept, `(after, to]`.
+    pub range: Option<(u64, u64)>,
+    /// The events in it.
+    pub events: Vec<FeedEvent>,
+}
+
+impl Kept {
+    /// Keep `read`, every event of `(from, to]`: added to what is kept when it adjoins it, in
+    /// place of it when it does not.
+    fn keep(&mut self, from: u64, to: u64, read: Vec<FeedEvent>) {
+        if to <= from {
+            return;
+        }
+        match self.range {
+            Some((after, top)) if from >= after && from <= top => {
+                self.events
+                    .extend(read.into_iter().filter(|e| e.seq > top && e.seq <= to));
+                self.range = Some((after, top.max(to)));
+            }
+            _ => {
+                self.events = read
+                    .into_iter()
+                    .filter(|e| e.seq > from && e.seq <= to)
+                    .collect();
+                self.range = Some((from, to));
+            }
+        }
+        self.events.sort_by_key(|e| e.seq);
+        self.events.dedup_by_key(|e| e.seq);
+        let excess = self.events.len().saturating_sub(EVENTS_KEPT);
+        if excess > 0 {
+            let dropped = self.events[excess - 1].seq;
+            self.events.drain(..excess);
+            if let Some((after, _)) = &mut self.range {
+                *after = dropped;
+            }
+        }
+    }
+
+    /// How many of `(seen, last]` are new to the page's identity `me`: every event not stamped
+    /// with `me`, and every position no kept event covers.
+    fn new_after(&self, seen: u64, last: u64, me: Option<&str>) -> u64 {
+        if last <= seen {
+            return 0;
+        }
+        let Some((after, top)) = self.range else {
+            return last - seen;
+        };
+        let (lo, hi) = (seen.max(after), last.min(top));
+        let covered = hi.saturating_sub(lo);
+        let theirs = self
+            .events
+            .iter()
+            .filter(|e| e.seq > lo && e.seq <= hi)
+            .filter(|e| Some(e.by.as_str()) != me)
+            .count() as u64;
+        (last - seen - covered) + theirs
+    }
+}
+
+/// The feed events of a feed answer's `events`, of `layer` when it names one.
+fn feed_events(body: &serde_json::Value, layer: Option<&str>) -> Vec<FeedEvent> {
+    body["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| layer.is_none_or(|l| e["layer"].as_str().is_none_or(|n| n == l)))
+        .filter_map(|e| {
+            Some(FeedEvent {
+                seq: e["seq"].as_u64()?,
+                kind: e["kind"].as_str()?.to_string(),
+                by: e["by"].as_str()?.to_string(),
+            })
+        })
+        .collect()
 }
 
 /// Who the door says the identity is (`urn:layers:me`).
@@ -1496,25 +1617,54 @@ impl LayersView {
     /// What `viewer` has not been shown yet, across every layer but `except` (the layer whose
     /// page is open, which reads its entries as they arrive): `None` until the door has been
     /// read once, so "nothing known" is never drawn as "nothing new". Read from this process's
-    /// copy and the cursors, never the door.
+    /// copy and the cursors, never the door. The page's own identity's events are not new
+    /// (ledger #5401); every layer counts as itself, as on a server without the inquiry client.
     pub fn unread(&self, viewer: &str, except: Option<&str>) -> Option<u64> {
+        self.unread_for(viewer, except, Inquiries::None)
+    }
+
+    /// [`LayersView::unread`] for a reader of the inquiry views whose five layers are `layers`:
+    /// those five counted as one Inquiries row's new messages (ledger #5401), as the header
+    /// counts them for that reader.
+    pub fn unread_with_inquiries(&self, viewer: &str, layers: &Layers) -> Option<u64> {
+        self.unread_for(viewer, None, Inquiries::Row(layers))
+    }
+
+    /// [`LayersView::unread`], the inquiry layers counted as `inquiries` says (ledger #5401):
+    /// as one Inquiries row's messages waiting for the viewer, or not at all.
+    pub(crate) fn unread_for(
+        &self,
+        viewer: &str,
+        except: Option<&str>,
+        inquiries: Inquiries<'_>,
+    ) -> Option<u64> {
         let state = lock(&self.state);
         if !state.discovered {
             return None;
         }
+        let me = state.me.as_ref().map(|m| m.principal.as_str());
+        let row = match inquiries {
+            Inquiries::Row(layers) => self
+                .inquiry_count(&state.layers, viewer, me, layers, except)
+                .map_or(0, |c| c.new),
+            _ => 0,
+        };
         Some(
             state
                 .layers
                 .values()
                 .filter(|l| Some(l.info.name.as_str()) != except)
-                .map(|l| self.unread_of(viewer, l))
-                .sum(),
+                .filter(|l| !inquiries.grouped(&l.info.name))
+                .map(|l| self.unread_of(viewer, l, me))
+                .sum::<u64>()
+                + row,
         )
     }
 
     /// How many of `layer`'s entries `viewer` has not been shown: nothing on a feed the viewer
-    /// does not subscribe to, and on a filtered feed only what the filter lets through.
-    fn unread_of(&self, viewer: &str, layer: &LayerView) -> u64 {
+    /// does not subscribe to, and on a filtered feed only what the filter lets through. An
+    /// event stamped with the page's own identity (`me`) is not new (ledger #5401).
+    fn unread_of(&self, viewer: &str, layer: &LayerView, me: Option<&str>) -> u64 {
         if !self.shown(viewer, &layer.info) {
             return 0;
         }
@@ -1525,9 +1675,94 @@ impl LayersView {
                 .entries
                 .iter()
                 .filter(|e| e.seq > seen && scheme.covers(&concepts, &e.subjects))
+                .filter(|e| Some(e.who.as_str()) != me)
                 .count() as u64,
-            _ => layer.last - seen,
+            _ => layer.events.new_after(seen, layer.last, me),
         }
+    }
+
+    /// The Inquiries row's numbers for `viewer` (ledger #5401): the messages waiting in the
+    /// inquiry, holding and spam layers, and how many of them are new. `None` when the door
+    /// names none of the five layers.
+    ///
+    /// A message is new when it is pending, arrived (`ik:seq`) after the viewer's cursor on its
+    /// layer, and was not put there by the page's own identity (`prov:wasAttributedTo`). A
+    /// confirmed copy in spam is not waiting. Read from the copy's pending tuples, the first
+    /// [`PAGE`] of each layer: past them, every later feed position counts as new.
+    fn inquiry_count(
+        &self,
+        layers: &BTreeMap<String, LayerView>,
+        viewer: &str,
+        me: Option<&str>,
+        names: &Layers,
+        except: Option<&str>,
+    ) -> Option<InquiryCount> {
+        if !inquiry_names(names).iter().any(|n| layers.contains_key(*n)) {
+            return None;
+        }
+        let mut count = InquiryCount {
+            read: true,
+            ..InquiryCount::default()
+        };
+        for (i, name) in [&names.inquiry, &names.holding, &names.spam]
+            .into_iter()
+            .enumerate()
+        {
+            let Some(layer) = layers.get(name.as_str()) else {
+                continue;
+            };
+            count.read &= layer.synced;
+            let waiting: Vec<&Entry> = layer
+                .tuples
+                .iter()
+                .filter(|t| !is_confirmed_copy(&t.iri))
+                .collect();
+            let full = layer.tuples.len() as u64 >= PAGE;
+            count.waiting[i] = (waiting.len() as u64, full);
+            if Some(name.as_str()) == except {
+                continue;
+            }
+            let seen = self.cursors.get(viewer, name).min(layer.last);
+            count.new += waiting
+                .iter()
+                .filter(|t| t.seq > seen && Some(t.who.as_str()) != me)
+                .count() as u64;
+            if full {
+                let top = layer.tuples.iter().map(|t| t.seq).max().unwrap_or(0);
+                count.new += layer.last.saturating_sub(seen.max(top));
+            }
+        }
+        Some(count)
+    }
+
+    /// The tab the Inquiries row is under: the inquiry layer's kind, else the first of the five
+    /// the door names.
+    fn inquiry_tab(layers: &BTreeMap<String, LayerView>, names: &Layers) -> Option<&'static str> {
+        inquiry_names(names)
+            .iter()
+            .find_map(|n| layers.get(*n))
+            .map(|l| tab_key(&l.info))
+    }
+
+    /// Mark what an inquiry view shows as seen by `viewer` (ledger #5401): each of `names` at
+    /// the feed position `lasts` read before the view was (a message arriving meanwhile stays
+    /// new). A layer not read yet is left as it is.
+    pub(crate) fn seen_inquiries(&self, viewer: &str, lasts: &[(String, u64)]) {
+        for (name, last) in lasts {
+            self.cursors.set(viewer, name, *last);
+        }
+    }
+
+    /// The feed positions of `names` in the copy, for [`LayersView::seen_inquiries`]: only the
+    /// layers read at least once.
+    pub(crate) fn lasts(&self, names: &[&str]) -> Vec<(String, u64)> {
+        let state = lock(&self.state);
+        names
+            .iter()
+            .filter_map(|n| state.layers.get(*n))
+            .filter(|l| l.synced)
+            .map(|l| (l.info.name.clone(), l.last))
+            .collect()
     }
 
     /// The tabs of `viewer`'s Layers page, in `ik:LayerKindOrder`'s order and "Other" last:
@@ -1535,22 +1770,39 @@ impl LayersView {
     /// until the door has been read once. Read from this process's copy and the cursors, as
     /// [`LayersView::unread`] is, never the door.
     pub fn tabs(&self, viewer: &str) -> Option<Vec<Tab>> {
+        self.tabs_for(viewer, Inquiries::None)
+    }
+
+    /// [`LayersView::tabs`], the inquiry layers as `inquiries` says (ledger #5401).
+    pub(crate) fn tabs_for(&self, viewer: &str, inquiries: Inquiries<'_>) -> Option<Vec<Tab>> {
         let state = lock(&self.state);
         if !state.discovered {
             return None;
         }
-        Some(self.tabs_of(state.layers.values(), viewer))
+        let me = state.me.as_ref().map(|m| m.principal.clone());
+        Some(self.tabs_of(&state.layers, viewer, me.as_deref(), inquiries))
     }
 
-    fn tabs_of<'a>(
+    fn tabs_of(
         &self,
-        layers: impl IntoIterator<Item = &'a LayerView>,
+        layers: &BTreeMap<String, LayerView>,
         viewer: &str,
+        me: Option<&str>,
+        inquiries: Inquiries<'_>,
     ) -> Vec<Tab> {
         let mut unread: BTreeMap<&'static str, u64> = BTreeMap::new();
-        for layer in layers {
-            if self.shown(viewer, &layer.info) {
-                *unread.entry(tab_key(&layer.info)).or_default() += self.unread_of(viewer, layer);
+        for layer in layers.values() {
+            if self.shown(viewer, &layer.info) && !inquiries.grouped(&layer.info.name) {
+                *unread.entry(tab_key(&layer.info)).or_default() +=
+                    self.unread_of(viewer, layer, me);
+            }
+        }
+        if let Inquiries::Row(names) = inquiries {
+            if let (Some(key), Some(count)) = (
+                Self::inquiry_tab(layers, names),
+                self.inquiry_count(layers, viewer, me, names, None),
+            ) {
+                *unread.entry(key).or_default() += count.new;
             }
         }
         let tab = |key: &str, label: &str, unread: u64| Tab {
@@ -1797,6 +2049,7 @@ impl LayersView {
                             entries: Vec::new(),
                             tuples: Vec::new(),
                             receipts: Vec::new(),
+                            events: Kept::default(),
                         },
                     };
                     layers.insert(name, layer);
@@ -2058,6 +2311,69 @@ impl LayersView {
     /// Read what is new on one layer since `from`, up to `to` (`u64::MAX`: whatever there is),
     /// and keep it.
     fn catch_up(&self, info: &LayerInfo, from: u64, to: u64) -> std::result::Result<(), String> {
+        self.catch_up_with(info, from, to, None)
+    }
+
+    /// The feed events of `(from, to]` that counting needs (ledger #5401): `given` (the long
+    /// poll's) when they are every one of them, else read from the layer's feed, the newest
+    /// [`EVENTS_KEPT`] only. Nothing for a layer without the feed grant, or an unknown end.
+    fn events_for(
+        &self,
+        info: &LayerInfo,
+        from: u64,
+        to: u64,
+        given: Option<Vec<FeedEvent>>,
+    ) -> std::result::Result<Option<(u64, Vec<FeedEvent>)>, String> {
+        if !info.holds("feed") || to == u64::MAX || to <= from {
+            return Ok(None);
+        }
+        let start = from.max(to.saturating_sub(EVENTS_KEPT as u64));
+        if let Some(mut given) = given {
+            given.retain(|e| e.seq > start && e.seq <= to);
+            given.sort_by_key(|e| e.seq);
+            given.dedup_by_key(|e| e.seq);
+            if given.len() as u64 == to - start {
+                return Ok(Some((start, given)));
+            }
+        }
+        let iri = format!("urn:layer:{}:feed", info.name);
+        let mut read = Vec::new();
+        let mut after = start;
+        while after < to {
+            let answer = self
+                .door
+                .call(get(
+                    &iri,
+                    &[
+                        ("after", after.to_string()),
+                        ("as", "application/json".into()),
+                    ],
+                ))
+                .map_err(|e| format!("reading {iri}: {e}"))?;
+            let page = feed_events(&json(&answer).map_err(|e| format!("{iri}: {e}"))?, None);
+            let top = page.iter().map(|e| e.seq).max().unwrap_or(after);
+            read.extend(page);
+            if top <= after {
+                break;
+            }
+            after = top;
+        }
+        Ok(Some((start, read)))
+    }
+
+    fn catch_up_with(
+        &self,
+        info: &LayerInfo,
+        from: u64,
+        to: u64,
+        given: Option<Vec<FeedEvent>>,
+    ) -> std::result::Result<(), String> {
+        let events = self.events_for(info, from, to, given)?;
+        let keep = |layer: &mut LayerView| {
+            if let Some((start, read)) = events.clone() {
+                layer.events.keep(start, to, read);
+            }
+        };
         match info.model {
             Model::Channel => {
                 // From the cursor, never from 0: only the newest WINDOW are kept, so a first
@@ -2085,6 +2401,7 @@ impl LayersView {
                     layer.entries.drain(..excess);
                     layer.last = layer.last.max(last);
                     layer.synced = true;
+                    keep(layer);
                     before != (layer.last, layer.entries.len(), layer.synced)
                 });
             }
@@ -2146,6 +2463,7 @@ impl LayersView {
                     layer.receipts = receipts;
                     layer.last = layer.last.max(last);
                     layer.synced = true;
+                    keep(layer);
                     changed
                 });
             }
@@ -2154,6 +2472,7 @@ impl LayersView {
                 self.changed_with(|s| match s.layers.get_mut(&info.name) {
                     Some(layer) if !layer.synced => {
                         layer.synced = true;
+                        keep(layer);
                         true
                     }
                     _ => false,
@@ -2225,6 +2544,8 @@ impl LayersView {
                 self.changed_with(|s| {
                     for layer in s.layers.values_mut() {
                         layer.synced = false;
+                        // Another host's feed: what was kept of this one counts nothing there.
+                        layer.events = Kept::default();
                     }
                     true
                 });
@@ -2247,7 +2568,9 @@ impl LayersView {
                 .get(&name)
                 .map(|l| (l.info.clone(), l.last));
             if let Some((info, last)) = found {
-                self.catch_up(&info, last, seq)?;
+                // The answer's own events say who did what: no second read when they are all.
+                let given = feed_events(&body, Some(&name));
+                self.catch_up_with(&info, last, seq, Some(given))?;
             }
         }
         Ok(())
@@ -3116,7 +3439,7 @@ fn notices(view: Option<&LayersView>, snapshot: &Snapshot) -> String {
     out
 }
 
-fn viewer(inv: &Invocation<'_>) -> String {
+pub(crate) fn viewer(inv: &Invocation<'_>) -> String {
     inv.capability
         .principal()
         .map(str::to_string)
@@ -3256,6 +3579,78 @@ fn layer_arg() -> ArgSpec {
 
 // ------------------------------------------------------------------------------ the pages
 
+/// How the inquiry client's five layers stand for one viewer of the Layers page (ledger #5401).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Inquiries<'a> {
+    /// No inquiry client: every layer is listed and counted as itself.
+    None,
+    /// The client is configured and this viewer does not hold its read token: the five layers
+    /// it names are neither listed nor counted.
+    Hidden(&'a Layers),
+    /// The viewer reads the client: the five are one Inquiries row.
+    Row(&'a Layers),
+}
+
+impl Inquiries<'_> {
+    /// Whether `name` is one of the five the configuration names, so not a row of its own.
+    fn grouped(&self, name: &str) -> bool {
+        match self {
+            Inquiries::None => false,
+            Inquiries::Hidden(layers) | Inquiries::Row(layers) => {
+                inquiry_names(layers).contains(&name)
+            }
+        }
+    }
+}
+
+/// The five layers an inquiry client names, in [`crate::inquiry::LAYER_KEYS`]' order.
+fn inquiry_names(layers: &Layers) -> [&str; 5] {
+    [
+        &layers.inquiry,
+        &layers.spam,
+        &layers.holding,
+        &layers.examples,
+        &layers.intents,
+    ]
+    .map(String::as_str)
+}
+
+/// A spam message a person confirmed (`…:inquiry:id:{id}:confirmed:{seq}`, ikigai-inquiry's
+/// `confirmed_subject`): kept, not waiting.
+fn is_confirmed_copy(iri: &str) -> bool {
+    iri.contains(":confirmed:")
+}
+
+/// The Inquiries row's numbers ([`LayersView::inquiry_count`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct InquiryCount {
+    /// Waiting in inquiry, holding and spam: how many, and whether the copy's page of pending
+    /// messages was full (so there may be more).
+    waiting: [(u64, bool); 3],
+    /// How many of them are new to the viewer.
+    pub(crate) new: u64,
+    /// Whether all three layers have been read.
+    read: bool,
+}
+
+impl InquiryCount {
+    /// "Waiting: 2 inquiries, no held message and 1 spam message."
+    fn waiting_words(&self) -> String {
+        let say = |(n, more): (u64, bool), one: &str, many: &str| match (n, more) {
+            (n, true) => format!("{n} or more {many}"),
+            (0, false) => format!("no {one}"),
+            (1, false) => format!("1 {one}"),
+            (n, false) => format!("{n} {many}"),
+        };
+        format!(
+            "Waiting: {}, {} and {}.",
+            say(self.waiting[0], "inquiry", "inquiries"),
+            say(self.waiting[1], "held message", "held messages"),
+            say(self.waiting[2], "spam message", "spam messages"),
+        )
+    }
+}
+
 /// Which view a page reads right now: the identity [`KEY`] configures, or the one that joined
 /// the public feeds ([`crate::feeds_join`]), which can appear and go while the server runs.
 #[derive(Clone, Default)]
@@ -3282,6 +3677,18 @@ impl Views {
 
     pub(crate) fn inquiry_layers(&self, inv: &Invocation<'_>) -> Option<&Layers> {
         self.inquiry.as_ref()?.readable_layers(inv.capability)
+    }
+
+    /// How the inquiry layers stand for this caller (ledger #5401): one row for a reader of the
+    /// inquiry views, hidden from anyone else, and themselves without the client.
+    pub(crate) fn inquiries(&self, inv: &Invocation<'_>) -> Inquiries<'_> {
+        match &self.inquiry {
+            None => Inquiries::None,
+            Some(inquiry) => match inquiry.readable_layers(inv.capability) {
+                Some(layers) => Inquiries::Row(layers),
+                None => Inquiries::Hidden(inquiry.layers()),
+            },
+        }
     }
 
     /// The view that reads for a page now; `None` when nothing is configured or joined.
@@ -3445,21 +3852,53 @@ fn inquiry_link(layers: &Layers, name: &str) -> String {
         (crate::inquiry::PENDING_PATH, "Pending inquiries")
     } else if name == layers.spam {
         (crate::inquiry::SPAM_PATH, "Spam inquiries")
+    } else if name == layers.examples {
+        (crate::inquiry::CONFIRMED_PATH, "Confirmed spam")
     } else {
         return String::new();
     };
     element("layer-inquiry-link", &[("href", href)], label)
 }
 
+/// What a person reads on one of the five layers' own pages: where its messages are read, and
+/// on the intents layer that nothing there is theirs to do (ledger #5401).
 fn inquiry_hint(layers: &Layers, name: &str) -> String {
     let note = if name == layers.examples {
         "This layer holds spam a person confirmed so the server can compare later inquiries with it."
     } else if name == layers.intents {
-        "This layer holds decisions waiting for the server that runs the contact form to apply them."
+        "This layer holds decisions waiting for the server that runs the contact form to apply them. \
+         Each is a note to that server, none of them is a new message, and nothing here is for you \
+         to do."
     } else {
         return inquiry_link(layers, name);
     };
-    element("inquiry-note", &[], note)
+    element("inquiry-note", &[], note) + &inquiry_link(layers, name)
+}
+
+/// The words of a row's unread count: never "nothing new" for a layer not read yet.
+fn unread_words(read: bool, unread: u64) -> String {
+    match (read, unread) {
+        (false, _) => "not read yet".to_string(),
+        (true, 0) => "nothing new".to_string(),
+        (true, n) => format!("{n} new"),
+    }
+}
+
+/// The Inquiries row (ledger #5401): the three pages a person uses, how many messages wait in
+/// each layer and how many are new, in words. Numbers and fixed words only, never a message.
+fn inquiries_row(count: &InquiryCount) -> String {
+    element(
+        "inquiries-row",
+        &[
+            ("pending-href", crate::inquiry::PENDING_PATH),
+            ("spam-href", crate::inquiry::SPAM_PATH),
+            ("confirmed-href", crate::inquiry::CONFIRMED_PATH),
+            ("waiting", &count.waiting_words()),
+            ("unread", &unread_words(count.read, count.new)),
+            ("has-unread", if count.new > 0 { "true" } else { "false" }),
+        ],
+        "",
+    )
 }
 
 /// The rows of the overview (of the tab `kind`, or every layer), and the total unread across
@@ -3469,16 +3908,31 @@ fn overview_rows(
     view: &LayersView,
     viewer: &str,
     kind: Option<&str>,
-    inquiry: Option<&Layers>,
+    inquiries: Inquiries<'_>,
 ) -> (String, u64) {
+    let me = snapshot.me.as_ref().map(|m| m.principal.as_str());
     let mut total = 0;
-    let rows = snapshot
+    let mut rows = String::new();
+    if let Inquiries::Row(names) = inquiries {
+        let tab = LayersView::inquiry_tab(&snapshot.layers, names);
+        if let (Some(tab), Some(count)) = (
+            tab,
+            view.inquiry_count(&snapshot.layers, viewer, me, names, None),
+        ) {
+            if kind.is_none_or(|k| k == tab) {
+                total += count.new;
+                rows.push_str(&inquiries_row(&count));
+            }
+        }
+    }
+    let layers: String = snapshot
         .layers
         .values()
         .filter(|layer| view.shown(viewer, &layer.info))
+        .filter(|layer| !inquiries.grouped(&layer.info.name))
         .filter(|layer| kind.is_none_or(|k| tab_key(&layer.info) == k))
         .map(|layer| {
-            let unread = view.unread_of(viewer, layer);
+            let unread = view.unread_of(viewer, layer, me);
             total += unread;
             let newest = layer
                 .entries
@@ -3494,25 +3948,16 @@ fn overview_rows(
                     ("href", &format!("{PAGE_PATH}/{}", layer.info.name)),
                     ("model", &model_word(&layer.info)),
                     ("verbs", &verbs_sentence(&layer.info)),
-                    (
-                        "unread",
-                        &match (layer.synced, unread) {
-                            (false, _) => "not read yet".to_string(),
-                            (true, 0) => "nothing new".to_string(),
-                            (true, 1) => "1 new".to_string(),
-                            (true, n) => format!("{n} new"),
-                        },
-                    ),
+                    ("unread", &unread_words(layer.synced, unread)),
                     ("has-unread", if unread > 0 { "true" } else { "false" }),
                     ("datetime", &newest),
                     ("when", &web::when(&newest)),
                 ],
-                &inquiry
-                    .map(|layers| inquiry_link(layers, &layer.info.name))
-                    .unwrap_or_default(),
+                "",
             )
         })
         .collect();
+    rows.push_str(&layers);
     (rows, total)
 }
 
@@ -3585,7 +4030,9 @@ impl Endpoint for Overview {
             children.push_str(&notices(current.as_deref(), &snapshot));
             if let Some(view) = &current {
                 let who_views = viewer(inv);
-                let tabs = view.tabs_of(snapshot.layers.values(), &who_views);
+                let inquiries = self.view.inquiries(inv);
+                let me = snapshot.me.as_ref().map(|m| m.principal.as_str());
+                let tabs = view.tabs_of(&snapshot.layers, &who_views, me, inquiries);
                 let selected = match &asked {
                     Some(key) => match tabs.iter().find(|t| &t.key == key) {
                         Some(tab) => Some(tab),
@@ -3600,13 +4047,9 @@ impl Endpoint for Overview {
                     None => landing(&tabs),
                 };
                 let (rows, total) = match selected {
-                    Some(tab) => overview_rows(
-                        &snapshot,
-                        view,
-                        &who_views,
-                        Some(&tab.key),
-                        self.view.inquiry_layers(inv),
-                    ),
+                    Some(tab) => {
+                        overview_rows(&snapshot, view, &who_views, Some(&tab.key), inquiries)
+                    }
                     None => (String::new(), 0),
                 };
                 let nothing = rows.is_empty();
@@ -4119,7 +4562,7 @@ impl Endpoint for Wait {
                     view,
                     &who_views,
                     kind.as_deref(),
-                    self.view.inquiry_layers(inv),
+                    self.view.inquiries(inv),
                 );
                 // ★ The rows are replaced only when they changed: the copy moved (`after` is
                 // the epoch the page shows; a restarted gonk counts from 0 again, so any
@@ -4325,13 +4768,14 @@ impl Endpoint for Count {
             // The first count a reader of the layers asks for starts the follower; until it
             // has read the door once there is no count to show.
             view.start();
-            let count = view.unread(&viewer(inv), open.as_deref());
+            let inquiries = self.view.inquiries(inv);
+            let count = view.unread_for(&viewer(inv), open.as_deref(), inquiries);
             // ★ The Layers page's tabs (ledger #3883): each tab's "new" mark rides on this same
             // answer, out of band, so an open Layers page asks ONE request per poll whatever the
             // number of tabs. Never a poll of their own: see the module docs on the six
             // connections.
             if kinds {
-                for tab in view.tabs(&viewer(inv)).unwrap_or_default() {
+                for tab in view.tabs_for(&viewer(inv), inquiries).unwrap_or_default() {
                     children.push_str(&element(
                         "kind-new",
                         &[
@@ -5710,6 +6154,7 @@ mod tests {
                     entries: Vec::new(),
                     tuples: Vec::new(),
                     receipts: Vec::new(),
+                    events: Kept::default(),
                 },
             );
         }

@@ -3742,10 +3742,30 @@ a question from this page, the entry shows at once when the channel feed can be 
 15 seconds. If that read fails or times out, the confirmation says it will appear when the
 door's feed carries it.
 
-If you can also read the owner's Inquiries page, the overview and its kind tabs link the
-inquiry and holding rows to **Pending inquiries** and the spam row to **Spam inquiries**.
-The same links appear above the entries on each layer's page. The message, sender's name
-and reply address stay on Inquiries.
+If you can also read the owner's Inquiries page (`urn:cap:inquiry:read:{owner}`), the five
+layers `gonk.inquiry.owner` or `gonk.inquiry.layers` names are ONE row, **Inquiries** (ledger
+#5401), in place of five. It links to the three pages a person uses: **Waiting inquiries**
+(`/inquiry/view/name/pending`), **Spam** and **Confirmed spam**. It says in words how many
+messages wait in the inquiry, holding and spam layers ("Waiting: 2 inquiries, 1 held message
+and no spam message.", a confirmed copy not counted as waiting) and how many are new. The
+examples and intents layers are not listed; they work as before, and their own pages still
+answer: the examples page links to Confirmed spam, and the intents page says these are notes
+to the server that runs the contact form, none a new message, nothing to do. A viewer
+without the read token sees none of the five, and they add nothing to that viewer's count. A
+layer the configuration does not name, and every layer on a server without the inquiry
+client, is listed as before. The inquiry, holding and spam layers' own pages link to the
+pending and spam views above their entries. The row carries numbers and fixed words only: the
+message, sender's name and reply address stay on Inquiries.
+
+**What "new" means on the Inquiries row.** A message is new when it is pending in the inquiry,
+holding or spam layer, arrived there after you last opened the page that shows it, and was
+not put there by the page's own identity (`urn:layers:me`). Opening the waiting page marks the
+inquiry and holding layers seen; opening the spam page (any day) marks spam seen. A removal is
+never new, and nor are examples and intents, so Confirm as spam, Not spam, Remove and Mark
+handled never raise the count. A message something else moves to another layer after you saw
+it counts once more, in its new place. It is counted from the pending messages the page's
+copy holds, the first 100 of each layer; past that, every later feed position of that layer
+counts as new.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"
@@ -3796,6 +3816,14 @@ this line.
 - **Unread** is per viewer (the signed-in passkey) and per layer: the last feed position that
   viewer was shown, kept in `<data home>/layers-view/cursors.json`. Opening a layer, or a live
   update reaching its open page, marks it read; the overview counts the events after it.
+  ★ An event stamped with the page's own identity is not new to its viewer (ledger #5401): a
+  post, offer or removal by another person, or by an agent (one acting for the same owner
+  included), counts as before, and a filtered feed keeps its filter. To tell them apart the
+  follower keeps the newest 1000 feed events of each layer it reads the feed of (their
+  position, kind and principal, no content), read again at start. Events older than that, and
+  every event of a layer without the `feed` grant, count as new as before: a count is never
+  "nothing new" for what it does not know. The header, the tabs' marks, each row and the total
+  count the same way.
 - **A file is downloaded through gonk only after its size and its `sha256:` digest match the
   bytes** (the door does not check them); a mismatch is a `409` and nothing is sent. It is
   served as `application/octet-stream`, never its stated type, under a sandboxing CSP, and the
@@ -3919,8 +3947,9 @@ one given twice, a name that is not a layer name (`a-z`, `0-9` and `-`, at most 
 without `gonk.inquiry.owner` stops gonk at start with a sentence naming the key. Without it the
 layers are named after the owner as above.
 
-Layers uses these five configured names. Only readers with `urn:cap:inquiry:read:{owner}`
-see the links to the pending and spam views or the explanations on the other two layer
+Layers uses these five configured names: for a reader with `urn:cap:inquiry:read:{owner}` they
+are one Inquiries row (ledger #5401, see the Layers page above), and for anyone else they are
+not listed. Only such readers see the links to the views or the explanations on the layer
 pages. The examples layer keeps spam a person confirmed for comparison with later inquiries.
 The intents layer holds decisions until the server running the contact form applies them.
 Without `gonk.inquiry.owner`, Layers shows none of this guidance.

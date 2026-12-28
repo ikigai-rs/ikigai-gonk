@@ -1129,6 +1129,22 @@ const EXAMPLES_NOTE: &str =
     "This layer holds spam a person confirmed so the server can compare later inquiries with it.";
 const INTENTS_NOTE: &str =
     "This layer holds decisions waiting for the server that runs the contact form to apply them.";
+const INTENTS_NOTHING_TO_DO: &str =
+    "none of them is a new message, and nothing here is for you to do.";
+const CONFIRMED_LINK: &str = "<a href='/inquiry/view/name/confirmed'>Confirmed spam</a>";
+const WAITING_LINK: &str = "<a href='/inquiry/view/name/pending'>Waiting inquiries</a>";
+const SPAM_ROW_LINK: &str = "<a href='/inquiry/view/name/spam'>Spam</a>";
+const CONFIRMED_ROW_LINK: &str = CONFIRMED_LINK;
+
+/// The Inquiries row of a Layers page (ledger #5401).
+fn inquiries_row(html: &str) -> &str {
+    html.split_once("class='layer-row inquiries-row'")
+        .unwrap_or_else(|| panic!("no Inquiries row: {html}"))
+        .1
+        .split_once("</ul>")
+        .unwrap()
+        .0
+}
 
 #[test]
 fn inquiry_layers_guide_a_reader_without_showing_the_messages() {
@@ -1155,37 +1171,40 @@ fn inquiry_layers_guide_a_reader_without_showing_the_messages() {
                 before_rows.contains(&format!("Read these entries in {hint}.")),
                 "{name}: {before_rows}"
             );
+        } else if name == EXAMPLE {
+            // Ledger #5401: the examples page leads to where a person reads them.
+            assert!(before_rows.contains(hint));
+            assert!(before_rows.contains(CONFIRMED_LINK), "{before_rows}");
+            assert_eq!(panel.matches("/inquiry/").count(), 1, "{panel}");
         } else {
             assert!(before_rows.contains(hint));
+            assert!(before_rows.contains(INTENTS_NOTHING_TO_DO), "{before_rows}");
             assert!(!panel.contains("/inquiry/"));
         }
     }
+    // Ledger #5401: the five are ONE row, with the three pages a person uses.
     for path in [
         "/layers",
         "/layers/kind/other",
         "/layers/~/wait?after=0&kind=other",
     ] {
         let html = get(path);
-        for (name, link) in [
-            (INQUIRY, PENDING_LINK),
-            (HOLD, PENDING_LINK),
-            (SPAM, SPAM_LINK),
-            (EXAMPLE, ""),
-            (INTENT, ""),
-        ] {
-            let row = html
-                .split_once(&format!("href='/layers/{name}'"))
-                .unwrap()
-                .1
-                .split_once("</li>")
-                .unwrap()
-                .0;
-            assert_eq!(
-                row.matches("/inquiry/").count(),
-                usize::from(!link.is_empty())
+        for name in [INQUIRY, HOLD, SPAM, EXAMPLE, INTENT] {
+            assert!(
+                !html.contains(&format!("href='/layers/{name}'")),
+                "{path}: {name}"
             );
-            assert!(row.contains(link));
         }
+        let row = inquiries_row(&html);
+        for link in [WAITING_LINK, SPAM_ROW_LINK, CONFIRMED_ROW_LINK] {
+            assert!(row.contains(link), "{path}: {link} in {row}");
+        }
+        assert!(
+            row.contains("Waiting: 1 inquiry, 1 held message and 1 spam message."),
+            "{row}"
+        );
+        // Each of the five layers' pages was opened above, which reads it.
+        assert!(row.contains("nothing new"), "{row}");
     }
 }
 
@@ -1207,9 +1226,20 @@ fn inquiry_layers_use_configured_roles_and_ignore_an_unrelated_layer() {
     assert!(page(INTENT).contains(EXAMPLES_NOTE));
     assert!(page(EXAMPLE).contains(INTENTS_NOTE));
     assert!(!page(HOLD).contains("Read these entries"));
+    // Ledger #5401: the named four are the one row; the layer the configuration does not name
+    // (holding is `elsewhere` here) stays a row of its own, as before.
     let overview = layer_html(&gonk, "/layers", Some(&reader));
-    assert_eq!(overview.matches(PENDING_LINK).count(), 1);
-    assert_eq!(overview.matches(SPAM_LINK).count(), 1);
+    assert_eq!(
+        overview.matches("class='layer-row inquiries-row'").count(),
+        1
+    );
+    assert!(overview.contains(&format!("href='/layers/{HOLD}'")));
+    for name in [INQUIRY, SPAM, EXAMPLE, INTENT] {
+        assert!(
+            !overview.contains(&format!("href='/layers/{name}'")),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1221,7 +1251,14 @@ fn inquiry_layers_need_both_a_client_and_its_owners_read_grant() {
         let owner = if mounted { "another" } else { OWNER };
         let reader = gonk.sign_in("reader", &[CAP_READ.into(), Token::Read.iri(owner)]);
         for session in [Some(reader.as_str()), None] {
-            let paths = ["/layers", "/layers/kind/other"].map(str::to_string);
+            // Ledger #5401: with the client mounted, a viewer without its read token sees none
+            // of the five layers, so no tab holds a layer: `/layers/kind/other` has no page.
+            let tabs: &[&str] = if mounted {
+                &["/layers"]
+            } else {
+                &["/layers", "/layers/kind/other"]
+            };
+            let paths = tabs.iter().map(|p| p.to_string());
             for path in paths
                 .into_iter()
                 .chain([INQUIRY, SPAM, HOLD, EXAMPLE, INTENT].map(|name| format!("/layers/{name}")))
@@ -1501,4 +1538,289 @@ fn the_confirmed_page_refuses_a_malformed_place_and_carries_a_good_one() {
         ),
         "{page:?}"
     );
+}
+
+// ------------------------------------------------------------------ ledger #5401: one Inquiries row
+
+/// A Layers view reading as Brian, the person the inquiry client acts as, its cursors at
+/// `cursors`, and a gonk serving both.
+fn brians_gonk(host: &Host, cursors: &std::path::Path) -> (Gonk, Arc<LayersView>) {
+    let view = brians_view(host, cursors);
+    let inquiry = Inquiry::new(OWNER, None, host.door("brian")).unwrap();
+    let gonk = Gonk::with_layers(Some(inquiry), anonymous(), Some(Arc::clone(&view)));
+    (gonk, view)
+}
+
+fn brians_view(host: &Host, cursors: &std::path::Path) -> Arc<LayersView> {
+    let view = LayersView::new(
+        host.door("brian"),
+        "layers.example".into(),
+        Some(cursors.to_path_buf()),
+        Default::default(),
+    );
+    view.refresh().unwrap();
+    view
+}
+
+/// What every place that counts says: the header's number, whether the tab is marked new, the
+/// Inquiries row (`None` without one), and the overview's total (its poll's `seen=`).
+#[derive(Debug, PartialEq)]
+struct Said {
+    header: Option<u64>,
+    tab_new: bool,
+    row: Option<String>,
+    total: u64,
+}
+
+fn said(gonk: &Gonk, session: &str) -> Said {
+    let count = gonk.raw(
+        "GET",
+        "/layers/~/count?kinds=1",
+        &[
+            ("Accept", "*/*".to_string()),
+            ("Sec-Fetch-Site", "same-origin".to_string()),
+            ("Sec-Fetch-Mode", "cors".to_string()),
+            ("HX-Request", "true".to_string()),
+            ("Cookie", format!("{}={session}", identity::SESSION_COOKIE)),
+        ],
+        "",
+    );
+    assert_eq!(count.status, 200, "{count:?}");
+    let header = count
+        .body
+        .split_once("class='layers-count'>")
+        .and_then(|(_, rest)| rest.split('<').next()?.parse().ok());
+    let tab_new = count
+        .body
+        .split_once("id='layers-kind-new-other'>")
+        .is_some_and(|(_, rest)| rest.starts_with("<span class='sr-only'>, new messages"));
+    let page = layer_html(gonk, "/layers", Some(session));
+    let row = page
+        .contains("class='layer-row inquiries-row'")
+        .then(|| inquiries_row(&page).to_string());
+    let total = page
+        .split_once("/layers/~/wait?")
+        .and_then(|(_, rest)| rest.split_once("seen="))
+        .and_then(|(_, rest)| {
+            rest.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .unwrap_or_else(|| panic!("no poll on the overview: {page}"));
+    Said {
+        header,
+        tab_new,
+        row,
+        total,
+    }
+}
+
+/// `said`, asserting every place agrees on `new`.
+fn all_say(gonk: &Gonk, session: &str, new: u64) -> String {
+    let said = said(gonk, session);
+    let row = said.row.clone().expect("an Inquiries row");
+    let words = match new {
+        0 => "nothing new".to_string(),
+        n => format!("{n} new"),
+    };
+    assert!(row.contains(&words), "{words}: {said:?}");
+    assert_eq!(said.header, (new > 0).then_some(new), "{said:?}");
+    assert_eq!(said.tab_new, new > 0, "{said:?}");
+    assert_eq!(said.total, new, "{said:?}");
+    row
+}
+
+/// The one viewer the cursors file names: the signed-in person.
+fn the_viewer(cursors: &std::path::Path) -> String {
+    let map: serde_json::Value = serde_json::from_slice(&std::fs::read(cursors).unwrap()).unwrap();
+    let viewers: Vec<&String> = map.as_object().unwrap().keys().collect();
+    assert_eq!(viewers.len(), 1, "{map}");
+    viewers[0].clone()
+}
+
+#[test]
+fn confirming_six_spam_messages_leaves_nothing_new_5401() {
+    let host = Host::open();
+    for n in 1..=6 {
+        host.arrive(
+            SPAM,
+            &format!("s{n}"),
+            "a.example",
+            SPAM_TEXT,
+            "2026-11-14T09:00:00.000Z",
+        );
+    }
+    host.arrive(
+        INQUIRY,
+        "q1",
+        "b.example",
+        "Could you speak at our meetup?",
+        "2026-11-14T10:00:00.000Z",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    let (gonk, view) = brians_gonk(&host, &cursors);
+    let brian = gonk.sign_in(
+        "brian",
+        &[
+            CAP_READ.into(),
+            Token::Read.iri(OWNER),
+            Token::Curate.iri(OWNER),
+        ],
+    );
+    all_say(&gonk, &brian, 7);
+    // Brian has seen everything: both views, and each layer's own page.
+    for path in ["/inquiry/view/name/pending".to_string(), spam_path()] {
+        assert_eq!(gonk.page(&path, Some(&brian)).status, 200, "{path}");
+    }
+    for name in [INQUIRY, HOLD, SPAM, EXAMPLE] {
+        layer_html(&gonk, &format!("/layers/{name}"), Some(&brian));
+    }
+    all_say(&gonk, &brian, 0);
+    // Six presses of Confirm as spam: each an example, a kept copy, a removal and an intent.
+    for n in 1..=6 {
+        let done = gonk.press(
+            &format!("{CONFIRM_SPAM}?day={DAY}"),
+            &format!("s{n}"),
+            Some(&brian),
+            &gonk.origin(),
+        );
+        assert_eq!(done.status, 200, "{done:?}");
+    }
+    assert_eq!(host.examples().len(), 6);
+    view.refresh().unwrap();
+    let row = all_say(&gonk, &brian, 0);
+    assert!(
+        row.contains("Waiting: 1 inquiry, no held message and no spam message."),
+        "{row}"
+    );
+    // A restart keeps the answer: a new copy over the same cursors.
+    let person = the_viewer(&cursors);
+    let layers = ikigai_inquiry::Layers::for_owner(OWNER).unwrap();
+    assert_eq!(view.unread_with_inquiries(&person, &layers), Some(0));
+    let again = brians_view(&host, &cursors);
+    assert_eq!(again.unread_with_inquiries(&person, &layers), Some(0));
+    assert_eq!(again.unread(&person, None), view.unread(&person, None));
+}
+
+#[test]
+fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
+    let host = seeded_with_held();
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    let (gonk, view) = brians_gonk(&host, &cursors);
+    let brian = gonk.sign_in(
+        "brian",
+        &[
+            CAP_READ.into(),
+            Token::Read.iri(OWNER),
+            Token::Triage.iri(OWNER),
+            Token::Curate.iri(OWNER),
+        ],
+    );
+    let row = all_say(&gonk, &brian, 3);
+    assert!(
+        row.contains("Waiting: 1 inquiry, 1 held message and 1 spam message."),
+        "{row}"
+    );
+    // The spam page clears spam, and no more.
+    assert_eq!(gonk.page(&spam_path(), Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 2);
+    // The waiting page clears inquiries and holding.
+    assert_eq!(gonk.page(PENDING, Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 0);
+    // A new spam message and a new held one count; each page clears its own.
+    host.arrive(
+        SPAM,
+        "s2",
+        "c.example",
+        SPAM_TEXT,
+        "2026-11-14T12:00:00.000Z",
+    );
+    host.arrive(
+        HOLD,
+        "h2",
+        "d.example",
+        "Another question?",
+        "2026-11-14T12:00:00.000Z",
+    );
+    view.refresh().unwrap();
+    all_say(&gonk, &brian, 2);
+    assert_eq!(gonk.page(PENDING, Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 1);
+    assert_eq!(gonk.page(&spam_path(), Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 0);
+    // A removal by the server does not count.
+    host.take_as("plasma-gonk", HOLD, "h2");
+    view.refresh().unwrap();
+    all_say(&gonk, &brian, 0);
+    // Not spam, Brian's own move, does not count.
+    let moved = gonk.press(
+        &format!("{NOT_SPAM}?day={DAY}"),
+        "s1",
+        Some(&brian),
+        &gonk.origin(),
+    );
+    assert_eq!(moved.status, 200, "{moved:?}");
+    view.refresh().unwrap();
+    all_say(&gonk, &brian, 0);
+    // A message something else moves after Brian saw it counts once more, in its new place.
+    host.take_as("plasma-gonk", HOLD, "h1");
+    host.arrive(
+        INQUIRY,
+        "h1",
+        "c.example",
+        "Is this a real question?",
+        "2026-11-14T11:00:00.000Z",
+    );
+    view.refresh().unwrap();
+    all_say(&gonk, &brian, 1);
+    // A restart keeps the answer.
+    let person = the_viewer(&cursors);
+    let layers = ikigai_inquiry::Layers::for_owner(OWNER).unwrap();
+    let again = brians_view(&host, &cursors);
+    assert_eq!(again.unread_with_inquiries(&person, &layers), Some(1));
+}
+
+const PENDING: &str = "/inquiry/view/name/pending";
+
+#[test]
+fn without_the_read_token_the_five_are_not_listed_or_counted_5401() {
+    let host = seeded_with_held();
+    let dir = tempfile::tempdir().unwrap();
+    let (gonk, _view) = brians_gonk(&host, &dir.path().join("cursors.json"));
+    let reader = gonk.sign_in("reader", &[CAP_READ.into()]);
+    let said = said(&gonk, &reader);
+    assert_eq!(
+        said,
+        Said {
+            header: None,
+            tab_new: false,
+            row: None,
+            total: 0
+        }
+    );
+    let html = layer_html(&gonk, "/layers", Some(&reader));
+    for name in [INQUIRY, HOLD, SPAM, EXAMPLE, INTENT] {
+        assert!(!html.contains(&format!("href='/layers/{name}'")), "{name}");
+    }
+}
+
+#[test]
+fn without_the_client_every_layer_stays_listed_5401() {
+    let host = seeded_with_held();
+    let gonk = layers_gonk(&host, None);
+    let reader = gonk.sign_in("reader", &[CAP_READ.into(), Token::Read.iri(OWNER)]);
+    let html = layer_html(&gonk, "/layers", Some(&reader));
+    assert!(!html.contains("inquiries-row"));
+    for name in [INQUIRY, HOLD, SPAM, EXAMPLE, INTENT] {
+        assert!(html.contains(&format!("href='/layers/{name}'")), "{name}");
+    }
+    let said = said(&gonk, &reader);
+    assert_eq!(said.row, None);
+    // Three arrivals by the edge, each an event the auditor's page did not make.
+    assert_eq!(said.header, Some(3));
+    assert_eq!(said.total, 3);
 }
