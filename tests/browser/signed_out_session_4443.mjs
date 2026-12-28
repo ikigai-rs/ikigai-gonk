@@ -110,7 +110,7 @@ try {
   await signed.locator("#auth-who").waitFor();
   const shown = await state(signed);
   assert.deepEqual({ ...shown, who: "" }, { login: false, logout: true, who: "" });
-  assert.match(shown.who, /^Signed in as reader \(grant .+\)$/);
+  assert.match(shown.who, /^Signed in as reader, grants? .+$/);
   answered(inside.asked, "signed in");
   assert.equal((await context.cookies()).find((c) => c.name === "gonk_session")?.httpOnly, true);
   assert.equal(await signed.evaluate(() => document.cookie), "", "the script never sees the token");

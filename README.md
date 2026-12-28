@@ -210,7 +210,9 @@ What you will see:
    the panel closes, and the page says *Passkey created for … (grant brian). Now click Sign in
    with passkey to use it.*
 3. **Sign in with passkey**, in the header, and approve the sheet a second time. The page
-   reloads showing *Signed in as … (grant brian)*, and that browser holds the grant until it
+   reloads showing the passkey's label and its grant in the header, *laptop Touch ID · grant
+   brian* (*grants a, b* when it holds several; a screen reader hears *Signed in as laptop
+   Touch ID, grant brian*), and that browser holds the grant until it
    signs out, the session's lifetime ends (`gonk.http.session_max_hours`, 12 hours by
    default), or an hour passes with no request from it (`gonk.http.session_idle_minutes`, 1
    to 60 times the lifetime in hours). A restart does not sign anyone out: each live

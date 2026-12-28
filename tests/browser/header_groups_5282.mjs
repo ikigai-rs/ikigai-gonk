@@ -34,7 +34,7 @@ try {
       if (scripts) {
         await Promise.race([countRequested, new Promise((_, reject) => setTimeout(() => reject(new Error("Queue did not poll")), 5000))]);
         await page.locator('#auth-who').waitFor();
-        assert.equal(await page.locator('#auth-who').textContent(), 'Signed in as laptop (grant owner)');
+        assert.equal(await page.locator('#auth-who').textContent(), 'Signed in as laptop, grant owner');
       }
       await page.evaluate(({ theme, size }) => {
         document.documentElement.dataset.theme = theme;
@@ -154,7 +154,7 @@ try {
   await longPage.goto(`http://localhost:${server.addr.port}/header-owner.html`);
   await longPage.locator("#auth-who").waitFor();
   await longPage.evaluate(() => document.documentElement.style.fontSize = "200%");
-  assert.equal(await longPage.locator("#auth-who").textContent(), `Signed in as ${label} (grant owner)`);
+  assert.equal(await longPage.locator("#auth-who").textContent(), `Signed in as ${label}, grant owner`);
   const longDimensions = await longPage.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   assert.ok(longDimensions[0] <= longDimensions[1], `long sign-in label overflows: ${longDimensions}`);
   await longContext.close();
