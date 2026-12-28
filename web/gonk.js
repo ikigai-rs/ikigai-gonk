@@ -2452,7 +2452,7 @@
       // No answer is no session: the sign-in button stays the way in.
     }
     if (who && "label" in who) {
-      $("auth-who").textContent = "Signed in as " + who.label + " (grant " + who.grant + ")";
+      drawWho($("auth-who"), who);
       $("auth-who").hidden = false;
       $("auth-logout").hidden = false;
       signedIn = true;
@@ -2481,6 +2481,29 @@
         else enrol(m[1], $("enrol-label").value.trim());
       });
     }
+  }
+
+  // ★ THE SHORT SIGNED-IN BLOCK (ledger #5298, docs/design/header-bar.md section 5). On screen
+  // "laptop · grant owner", read as "Signed in as laptop, grant owner": "Signed in as" and the
+  // comma are in visually hidden spans, and the "·" is gonk.css's mark with empty alternative
+  // text. The element's text still begins "Signed in as", which enrol() reads when an invite
+  // ends a session. Several grants say "grants", from the session's `grants` array.
+  function drawWho(el, who) {
+    const grants = Array.isArray(who.grants) && who.grants.length ? who.grants.map(String) : null;
+    const many = grants ? grants.length > 1 : false;
+    const names = grants ? grants.join(", ") : String(who.grant);
+    const span = (cls, text) => {
+      const s = document.createElement("span");
+      s.className = cls;
+      s.textContent = text;
+      return s;
+    };
+    el.replaceChildren(
+      span("sr-only", "Signed in as "),
+      span("who-name", String(who.label)),
+      span("sr-only", ", "),
+      span("who-grant", (many ? "grants " : "grant ") + names),
+    );
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

@@ -623,6 +623,25 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 | Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0: no violations on the header in the 24 scripted configurations above. CI axe over the complete fixtures is pending. |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
+## The short signed-in block (ledger #5298)
+
+With scripts on, the header shows the passkey's label in bold and its grant, muted, after a "·":
+"laptop · grant owner", or "grants owner, reviewer" for several. A screen reader hears "Signed in
+as laptop, grant owner": "Signed in as" and the comma are in visually hidden spans, and the "·" is
+a CSS mark whose alternative text is empty. A long label wraps inside a block at most 36
+characters wide and is never cut short or moved into a tooltip. "Sign out on all devices" keeps
+its words on a 24 px button at 0.9 rem, which still meets the 24 × 24 target size. With scripts
+off nothing changes: the name is not shown, as before.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Text read and shown, one grant and three grants | Pass | `tests/browser/signed_in_block_5298.mjs`, Deno 2.9.10, Playwright 1.64.0, Chromium 156.0.8078.4: text content "Signed in as laptop, grant owner"; on screen "laptop · grant owner"; "grants owner, release-signer, reviewer"; the mark's content is `"·" / ""` |
+| Reflow: 60-character labels at 320 px, 100% and 200% text | Pass | The same test: no sideways scroll, the block is at most 36 characters wide, every line stays inside the block, and the label is never clipped, given an ellipsis or put in a title |
+| Target size of the smaller sign-out button | Pass | The same test (24 px tall at 0.9 rem at 100% text, larger at 200%) and `tests/browser/header_groups_5282.mjs` (every header target at least 24 × 24 in 48 configurations) |
+| The other states of design section 5 | Pass | The same test: without a proof key, Reopen writes with passkey; signed out, Sign in with passkey only; no passkey support and the wrong host, the sentence in the sign-in button's place |
+| Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0, on the header with the new block. CI axe over the complete fixtures runs on the pull request |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
+
 ## References
 
 - [Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/)
