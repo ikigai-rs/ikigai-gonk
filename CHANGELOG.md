@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Page preferences (ledger #5333).** Native page contracts now list `theme`, `safe` and
+  `comments` so kernels that check argument names can accept existing links. Framed face
+  files declare `safe`. The inquiry action declares `before` and `after`, its private
+  embedding source declares `model` and `text`, and SPARQL POST declares the fallback
+  `query`. Rendering and defaults are unchanged.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking

@@ -1189,7 +1189,7 @@ impl Endpoint for DashboardPage {
     }
 
     fn describe(&self) -> Description {
-        let description = Description::new(self.name())
+        let description = crate::web::page_description(self.name())
             .title("The Dashboard, as a page")
             .summary(
                 "One tab of the Dashboard as an HTML page: a chart of the daily open and closed \

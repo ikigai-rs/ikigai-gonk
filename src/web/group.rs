@@ -231,7 +231,7 @@ impl Endpoint for Group {
         "gonk-page-group"
     }
     fn describe(&self) -> Description {
-        Description::new(self.name()).title("A label group").summary("The items of one configured label group, read under the viewer's capability. State counts include closed members and refresh on each request.").verb(Verb::Source).verb(Verb::Meta)
+        crate::web::page_description(self.name()).title("A label group").summary("The items of one configured label group, read under the viewer's capability. State counts include closed members and refresh on each request.").verb(Verb::Source).verb(Verb::Meta)
             .requires(ikigai_ledger::CAP_READ).requires(ikigai_store::CAP_READ_GRAPH)
             .input(arg("ledger", "The ledger partition.").binding())
             .input(arg("label", "The full label, encoded as URL-safe base64 without padding.").binding())

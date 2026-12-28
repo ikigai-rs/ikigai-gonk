@@ -61,8 +61,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use ikigai_core::{
-    ArgRef, ArgSpec, Description, Endpoint, EndpointSpace, Exact, Invocation, Iri, Representation,
-    Request, Space, UriTemplate, Verb,
+    ArgRef, Description, Endpoint, EndpointSpace, Exact, Invocation, Iri, Representation, Request,
+    Space, UriTemplate, Verb,
 };
 use ikigai_ledger::Ledger;
 use ikigai_web::{EdgeConfig, Route};
@@ -191,13 +191,7 @@ impl Endpoint for Opening {
             )
             .verb(Verb::Source)
             .verb(Verb::Meta)
-            .input(
-                ArgSpec::new("theme")
-                    .summary("the palette: auto follows the viewer's system")
-                    .class("http://www.w3.org/2001/XMLSchema#string")
-                    .optional()
-                    .one_of(ikigai_toolbox::THEMES.iter().copied()),
-            )
+            .input(crate::web::theme_arg().one_of(ikigai_toolbox::THEMES.iter().copied()))
             .output(crate::web::HTML)
     }
 }

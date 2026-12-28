@@ -2696,6 +2696,7 @@ dependencies = [
  "sha2 0.10.9",
  "signal-hook",
  "spargebra",
+ "syn 2.0.119",
  "tempfile",
  "tokio",
  "toml 0.8.23",
