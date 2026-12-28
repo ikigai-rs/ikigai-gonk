@@ -1137,18 +1137,18 @@ fn the_http_door_sweep_finds_no_marker_of_as() {
         let is = if statuses.iter().any(|s| matches!(s, 200..=399)) {
             "answered"
         } else if statuses.contains(&405) {
-            "on FORM_ROUTES"
+            "a form (FORM_ROUTES)"
         } else if statuses.contains(&403) {
-            "on HTTP_REFUSED"
+            "refused (HTTP_REFUSED)"
         } else {
-            "on HTTP_UNREACHED"
+            "unreached (HTTP_UNREACHED)"
         };
         let listed = if FORM_ROUTES.iter().any(|(k, _)| on(key, k)) {
-            "on FORM_ROUTES"
+            "a form (FORM_ROUTES)"
         } else if HTTP_REFUSED.iter().any(|(k, _)| on(key, k)) {
-            "on HTTP_REFUSED"
+            "refused (HTTP_REFUSED)"
         } else if HTTP_UNREACHED.iter().any(|(k, _)| on(key, k)) {
-            "on HTTP_UNREACHED"
+            "unreached (HTTP_UNREACHED)"
         } else {
             "answered"
         };
@@ -1156,7 +1156,7 @@ fn the_http_door_sweep_finds_no_marker_of_as() {
             let why = a.0.iter().find(|x| x.key == key && x.accept == "*/*");
             let why = why.map(|x| (&x.path, &x.excerpt));
             wrong.push(format!(
-                "{key} should be {is} and is {listed}: {statuses:?} {why:?}"
+                "{key} {statuses:?} is {is}, and the lists have it as {listed}: {why:?}"
             ));
         }
     }
@@ -1875,7 +1875,10 @@ fn a_write_of_as_moves_nothing_b_is_polling() {
                 );
                 // `/decision/rows` says when it was drawn, to the minute: the clock, not A.
                 let (before, after) = match answer.body.split_once(", as of ") {
-                    Some((before, rest)) => (before, rest.split_once(" UTC").unwrap().1),
+                    Some((before, rest)) => match rest.split_once(" UTC") {
+                        Some((_, after)) => (before, after),
+                        None => panic!("{path} gives a time that is not UTC: {}", answer.body),
+                    },
                     None => (answer.body.as_str(), ""),
                 };
                 (path.clone(), format!("{} {before}{after}", answer.status))
