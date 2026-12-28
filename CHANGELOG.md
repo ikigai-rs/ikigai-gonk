@@ -22,6 +22,18 @@
     with an unknown invite and an already-enrolled credential id now answers "this invite is not
     valid" rather than "this credential is already enrolled".
 
+- **A brand-new person accepts an invite at the public address (ledger #5369).** A new browser
+  test, `tests/browser/public_invite_5369.mjs`, starts a real gonk with
+  `gonk.http.public_origin` and `gonk.http.public_bind` behind a small TLS proxy. It makes its
+  own certificate and key and commits neither. It invites a new name to one ledger and drives
+  Chromium's virtual passkey through the printed public link: create the passkey, read, comment,
+  sign out, sign in again. The second ledger is refused and not listed. A spent, never-issued or
+  expired link is refused in words that name no one. Two wording changes come with it. An
+  expired invite now says "ask the person who sent it to you for a new one" instead of naming
+  `ikigai-gonk passkey invite`, a command its reader cannot run. The page no longer starts a
+  passkey refusal with "invalid argument `content`:". The README's public-origin section now
+  covers a brand-new person as well as a second device.
+
 - **`/decision` reads hand-backs with the ledger's filter (ledger #5270).** The hand-back part
   is `items awaiting=dispatcher status=open`, every page of it, in place of `next
   excluded=all` and a SELECT of `ledger:awaitingAt`: "waiting since" is the row's
