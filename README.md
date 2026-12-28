@@ -6729,7 +6729,16 @@ write triggers age-based rotation. An idle server can keep old entries longer. F
 If each happens within an hour, set the retention age to 333 hours (`1198800000` ms)
 and ensure hourly writes, rotations and cleanup even during quiet periods.
 
-## Upgrade from older versions
+A read of the log is itself a write to it, so a second hourly timer keeps a quiet server
+rolling over. Run it as the owner, before the cleanup:
+
+```sh
+ikigai --quiet --connect /path/to/gonk.sock -c 'source urn:log:segments'
+```
+
+Use the socket path gonk prints when it starts.
+
+## Upgrading an access log from ikigai-log 0.15
 
 Gonk reads, verifies and extends existing ikigai-log 0.15.1 chains in place. No migration
 or configuration change is needed. Upgrade before adding `[retention]` and remove that
