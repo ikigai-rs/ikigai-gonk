@@ -2585,9 +2585,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-engine"
-version = "0.8.0"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0887fd625262fb4698c2dd89aaf37dbbac860888dec2d8fabac0fa11e97fccc9"
+checksum = "8d236f9b1f3dfd5798f59ef157802ea441c18f8e75145d673fc3efd2f53500b5"
 dependencies = [
  "chrono",
  "futures",
@@ -2821,9 +2821,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-ledger"
-version = "0.28.2"
+version = "0.28.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b482b7dec8cfb54bb62d9ac5d2e3da2dc783984d3d9502762956dacf7b946f4"
+checksum = "ad3aac2bc981e85f7fa0c64049eaa47c47c26b0faf44ca46ae6795e26e77be4f"
 dependencies = [
  "async-trait",
  "getrandom 0.3.4",
@@ -2941,9 +2941,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-resolve"
-version = "0.8.1"
+version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21a29f3ea53d99adbe96c7dc3c18992e2d36ad49d315af75e3c598493ab17b1"
+checksum = "485bf643a09f768ba6fbb4aa0c9d887a6d21bd776ceb7e83f8a55fe670c85b5c"
 dependencies = [
  "async-trait",
  "futures",
