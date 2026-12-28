@@ -2689,6 +2689,7 @@
       <header class="ledger-head">
         <h1><xsl:value-of select="@title"/></h1>
         <xsl:apply-templates select="view:union"/>
+        <xsl:apply-templates select="view:download"/>
         <nav class="filters" aria-label="Status">
           <xsl:call-template name="status-link"><xsl:with-param name="status" select="'open'"/></xsl:call-template>
           <xsl:call-template name="status-link"><xsl:with-param name="status" select="'closed'"/></xsl:call-template>
@@ -2898,6 +2899,12 @@
 
   <!-- A union page (ledger #3216) says in words which ledgers its rows are from, and which
        asked-for ledgers this grant left out; each row's number then carries its ledger. -->
+  <!-- The whole ledger as one file (ledger #5367): one plain link, for a signed-in reader.
+       `download` names the file; what it leaves out is said inside it. -->
+  <xsl:template match="view:download">
+    <p class="note download"><a href="{@href}" download=""><xsl:value-of select="."/></a></p>
+  </xsl:template>
+
   <xsl:template match="view:union">
     <p class="note union"><xsl:value-of select="."/></p>
   </xsl:template>

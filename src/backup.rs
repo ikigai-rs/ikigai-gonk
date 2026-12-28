@@ -112,9 +112,10 @@
 
 mod chunked;
 mod export;
+mod export_ledger;
 pub mod rehearse;
 pub use chunked::{BACKUP_CHUNKS, RESTORE_CHUNKS};
-pub use export::EXPORT_GRAPH;
+pub use export::{EXPORT_GRAPH, EXPORT_LEDGER, JSON_LD_MAX_BYTES, JSON_LD_MAX_QUADS};
 
 use std::collections::BTreeMap;
 use std::io::Write;

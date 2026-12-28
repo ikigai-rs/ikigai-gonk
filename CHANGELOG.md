@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Download a whole ledger as one file (ledger #5367).** `urn:iki:gonk:export:ledger:{ledger}`
+  (and `/l/{ledger}/export` over HTTP) holds every graph of the ledger the caller may read, the
+  ledger's own, its sessions and its deleted items, each quad with its graph name, in ONE
+  streamed export through the graph export's windows, time budget and slot limit. Faces:
+  `format=nquads` (default, streamed), `trig` (streamed) and `jsonld` (written whole, at most
+  100,000 quads and 16 MiB of N-Quads, refused past either with a pointer to N-Quads). A graph
+  left out for want of a grant is named in the `Content-Type` (`complete="no"`, `omitted`,
+  `needs`) and in the first line, a comment, of the N-Quads and TriG faces: a `read` grant's copy
+  says it leaves out the deleted items and that `audit` or `purge` would add them. Another
+  ledger's caller is refused in the same words whether or not the ledger exists. The ledger page
+  shows one link, "Download this ledger", to a signed-in person who may read it.
+  - **Upgrade:** nothing to do. The new export shares the graph export's two slots, so a ledger
+    export and a graph export count against the same limit.
+
 - **Confirmed spam is readable, with undo (ledger #5306).** gonk moves to ikigai-inquiry 0.5.0
   and serves its confirmed view at `/inquiry/view/name/confirmed`: what a person confirmed as
   spam, newest first, 50 to a page, each with Not spam (`confirmed-not-spam`: back to the

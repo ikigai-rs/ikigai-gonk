@@ -5403,6 +5403,40 @@ Reading an export back is the operator's restore path, not the tenant's. No tena
 a raw write of a ledger graph, and `urn:iki:store:load` is bounded per call, so an operator
 loads a large export in pieces.
 
+### A whole ledger as one file
+
+A ledger is three graphs: its own (`urn:iki:ledger:graph:{name}`), its sessions
+(`…:session`) and its deleted items (`…:deleted`). `urn:iki:gonk:export:ledger:{ledger}` takes all
+the caller may read in one export (ledger #5367), each quad with its graph name:
+
+```sh
+ikigai -c 'source urn:iki:gonk:export:ledger:acme' > acme.nq
+ikigai -c 'source urn:iki:gonk:export:ledger:acme format=trig' > acme.trig
+```
+
+In a browser it is the ledger page's "Download this ledger" link, `/l/{ledger}/export`
+(`?format=trig` or `?format=jsonld` for the other faces). It needs the ledger's read grant;
+anything less is refused in the same words whether or not the ledger exists. It is one export:
+it shares the graph export's windows, time budget and two slots. N-Quads (the default) and TriG
+stream; JSON-LD is written whole, so it holds at most 100,000 quads and 16 MiB of N-Quads and is
+refused past either, pointing at N-Quads.
+
+**A copy that leaves a graph out says so.** The deleted items need an `audit` or `purge` grant.
+Without it, the `Content-Type` carries `complete="no"`, `omitted="<graph>"` and
+`needs="<token>"`, and the first line of the N-Quads and TriG faces is a comment such as
+`# gonk export of the ledger acme, NOT complete: it holds … and leaves out <…:deleted> (needs
+urn:cap:store:read:graph:urn:iki:ledger:graph:acme:deleted, which a ledger `audit or purge`
+grant carries)`. A complete copy's first line says `complete: every graph of it`. Each graph is
+read from its own snapshot, the three taken one after another before the first byte, so a write
+landing between them may show in one graph and not another.
+
+**Loading it into another gonk** is the operator's, as for the graph export: stop nothing, and
+over the owner's socket at root load the N-Quads file with `urn:iki:store:load`
+`format=application/n-quads` (bounded per call, so a large file goes in pieces split on line
+boundaries; the comment line is ignored by the parser). The graph names are kept, so the ledger
+lands under its own name; a ledger of the same name already on the target is merged into, not
+replaced. Nothing here imports.
+
 ### The format is N-Quads, and the easy mistake is Turtle
 
 **CONSTRUCT returns triples.** This dataset is partitioned by named graph — one per named
