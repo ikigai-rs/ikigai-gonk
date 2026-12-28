@@ -50,10 +50,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 104
+Content-Length: 103
 Connection: close
 body:
-invalid argument `content`: this invite has expired — ask for a new one (`ikigai-gonk passkey invite`)
+invalid argument `content`: this invite has expired — ask the person who sent it to you for a new one
 ### register-options 2
 status 200
 Content-Type: application/json
