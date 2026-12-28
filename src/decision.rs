@@ -191,6 +191,9 @@ pub enum Since {
     Undated,
     /// The Queue's row: when its oldest pending finding was found (`created`).
     OldestFinding,
+    /// A question: when its item began waiting on a person (`awaiting_at`), or, when that is
+    /// not recorded, when the question was written.
+    Asked,
 }
 
 impl Since {
@@ -201,6 +204,7 @@ impl Since {
             Since::FiledHandbackUnrecorded => "filed-handback-unrecorded",
             Since::Undated => "undated",
             Since::OldestFinding => "oldest-finding",
+            Since::Asked => "asked",
         }
     }
 
@@ -210,6 +214,7 @@ impl Since {
             Since::Awaiting => format!("{who} was handed back"),
             Since::Filed | Since::FiledHandbackUnrecorded => format!("{who} was filed"),
             Since::Undated => format!("{who} was listed"),
+            Since::Asked => format!("{who} was asked"),
             Since::OldestFinding if who == "it" => "its oldest finding was found".to_string(),
             Since::OldestFinding => format!("{who}'s oldest finding was found"),
         }
@@ -239,6 +244,20 @@ pub struct Row {
     pub why: String,
     /// The Queue's counts, on the Queue's row only.
     pub queue: Option<QueueRow>,
+    /// A question waiting on a person (ledger #5265), on a question's row only.
+    pub question: Option<QuestionRow>,
+}
+
+/// What a question's row says: who asks and what. The text is the ledger's data, escaped
+/// wherever it is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionRow {
+    /// The question comment's IRI.
+    pub iri: String,
+    /// The claim's holder that asked.
+    pub holder: String,
+    /// The question's text.
+    pub text: String,
 }
 
 /// What the Queue's row says: how many findings the Queue asks about, and how many of them
@@ -305,6 +324,9 @@ impl Row {
     fn key(&self) -> String {
         if self.queue.is_some() {
             return format!("{}:queue", self.group.key());
+        }
+        if let Some(question) = &self.question {
+            return format!("{}:question:{}", self.group.key(), question.iri);
         }
         format!(
             "{}:{}:{}",
@@ -448,6 +470,9 @@ pub struct Input {
     pub may_decide: bool,
     pub labeled: std::result::Result<Labeled, Failure>,
     pub handbacks: std::result::Result<Handbacks, Failure>,
+    /// `items awaiting=person status=open`, with their comments (ledger #5265): each item a
+    /// holder asked about. Read only for a ledger the reader may decide.
+    pub questions: std::result::Result<Vec<Value>, Failure>,
 }
 
 /// Whether `capability` may decide what waits in `ledger`: it holds `close:{ledger}` or
@@ -526,6 +551,7 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
             handed_back: false,
             why: String::new(),
             queue: None,
+            question: None,
         })
     };
     let mut handed_back: BTreeMap<i64, &Value> = BTreeMap::new();
@@ -540,6 +566,58 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
     }
     let mut rows = Vec::new();
     let mut listed = BTreeSet::new();
+    let all_same = matches!(
+        (&input.labeled, &input.handbacks, &input.questions),
+        (Err(a), Err(b), Err(c)) if a == b && b == c
+    );
+    match &input.questions {
+        Err(_) if all_same => {}
+        Err(failure) => gaps.push(format!(
+            "its questions could not be read: {}",
+            failure.sentence()
+        )),
+        Ok(items) => {
+            let mut skipped = 0;
+            for item in items {
+                if item["status"].as_str().is_some_and(|s| s != "open") {
+                    continue;
+                }
+                for comment in item["comments"].as_array().into_iter().flatten() {
+                    // Only a waiting question gets a row; the item's page says the others.
+                    if comment["kind"].as_str() != Some("question")
+                        || comment["state"].as_str() != Some("waiting")
+                    {
+                        continue;
+                    }
+                    let since = item["awaiting_at"]
+                        .as_str()
+                        .or_else(|| comment["time"].as_str());
+                    match row(Group::NeedsPerson, item, since.map(|t| (t, Since::Asked))) {
+                        Some(mut row) => {
+                            // A question blocks one item: the claimed one it holds up.
+                            row.blocks = Some(1);
+                            row.question = Some(QuestionRow {
+                                iri: comment["id"].as_str().unwrap_or_default().to_string(),
+                                holder: comment["holder"]
+                                    .as_str()
+                                    .unwrap_or("its holder")
+                                    .to_string(),
+                                text: comment["text"].as_str().unwrap_or_default().to_string(),
+                            });
+                            rows.push(row);
+                        }
+                        None => skipped += 1,
+                    }
+                }
+            }
+            if skipped > 0 {
+                gaps.push(format!(
+                    "{} waiting on a person could not be listed",
+                    items_words(skipped)
+                ));
+            }
+        }
+    }
     match (&input.labeled, &input.handbacks) {
         (Err(a), Err(b)) if a == b => gaps.push(a.sentence().to_string()),
         (labeled, handbacks) => {
@@ -617,7 +695,7 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
     let part = Part {
         ledger: Some(ledger.clone()),
         counting: false,
-        read_any: input.labeled.is_ok() || input.handbacks.is_ok(),
+        read_any: input.labeled.is_ok() || input.handbacks.is_ok() || input.questions.is_ok(),
         gaps,
     };
     (rows, part)
@@ -830,6 +908,7 @@ fn queue_row(input: &QueueInput, as_of: DateTime<Utc>) -> (Option<Row>, Part) {
         handed_back: false,
         why: String::new(),
         queue: Some(queue),
+        question: None,
     };
     (Some(row), part)
 }
@@ -856,7 +935,13 @@ pub fn compose_with_queue(
         rows.extend(row);
         parts.push(part);
     }
-    rows.sort_by(|a, b| a.group.cmp(&b.group).then_with(|| rank(a).cmp(&rank(b))));
+    // Questions are the first rows under "Needs a person" (ledger #5265).
+    rows.sort_by(|a, b| {
+        a.group
+            .cmp(&b.group)
+            .then_with(|| b.question.is_some().cmp(&a.question.is_some()))
+            .then_with(|| rank(a).cmp(&rank(b)))
+    });
     let mut ordered = Vec::new();
     for group in Group::ALL {
         let mut in_group: Vec<Row> = rows.iter().filter(|r| r.group == group).cloned().collect();
@@ -927,6 +1012,23 @@ async fn read_labeled(inv: &Invocation<'_>, ledger: &Ledger, label: &str) -> Res
     Ok(out)
 }
 
+/// The items whose holder asked a person (`items awaiting=person`), with their comments, so
+/// each waiting question is its own row (ledger #5265).
+async fn read_questions(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Vec<Value>> {
+    let mut read = request(Verb::Source, &format!("{}items", ledger.prefix()))?;
+    for (name, value) in [
+        ("awaiting", "person"),
+        ("status", "open"),
+        ("limit", "500"),
+        ("as", JSON),
+        ("omit", "body"),
+    ] {
+        read = with(read, name, value);
+    }
+    let page = json_of(inv, read).await?;
+    Ok(page["items"].as_array().cloned().unwrap_or_default())
+}
+
 /// `next excluded=all`, and each hand-back's `ledger:awaitingAt`.
 async fn read_handbacks(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Handbacks> {
     let prefix = ledger.prefix();
@@ -984,11 +1086,21 @@ pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
         let handbacks = read_handbacks(inv, ledger)
             .await
             .map_err(|e| Failure::of(&e));
+        let may = may_decide(inv.capability, ledger);
+        // A reader who may not answer never has the questions read for it.
+        let questions = if may {
+            read_questions(inv, ledger)
+                .await
+                .map_err(|e| Failure::of(&e))
+        } else {
+            Ok(Vec::new())
+        };
         inputs.push(Input {
             ledger: ledger.clone(),
-            may_decide: may_decide(inv.capability, ledger),
+            may_decide: may,
             labeled,
             handbacks,
+            questions,
         });
     }
     let queue = if crate::queue::offers_queue(web, inv.capability) {
@@ -1205,7 +1317,8 @@ impl Decision {
             }) } else { json!({
                 "key": row.key(),
                 "group": row.group.key(),
-                "kind": if row.group == Group::NeedsPerson { "label" } else { "hand-back" },
+                "kind": if row.question.is_some() { "question" } else if row.group == Group::NeedsPerson { "label" } else { "hand-back" },
+                "question": row.question.as_ref().map(|q| json!({"iri": q.iri, "holder": q.holder, "text": q.text})),
                 "ledger": row.ledger_name(),
                 "number": row.number,
                 "display": row.display,
@@ -1377,6 +1490,9 @@ impl Decision {
         if let Some(queue) = &row.queue {
             return self.queue_row_html(row, queue);
         }
+        if let Some(question) = &row.question {
+            return self.question_row_html(row, question);
+        }
         let (verb, kind) = match row.group {
             Group::NeedsPerson => ("Decide", format!("Labeled {}", self.label)),
             Group::Review => (
@@ -1414,7 +1530,7 @@ impl Decision {
             Since::FiledHandbackUnrecorded => {
                 format!("handed back, date not recorded; {}", at("filed"))
             }
-            Since::Undated | Since::OldestFinding => "date not recorded".to_string(),
+            Since::Undated | Since::OldestFinding | Since::Asked => "date not recorded".to_string(),
         });
         format!(
             "<li class=\"decision-row\"><a href=\"{}\">{verb} {}: {}</a>\
@@ -1425,6 +1541,31 @@ impl Decision {
             html_text(&row.title),
             facts.join(" · "),
             html_text(&row.why),
+            html_text(row.ledger_name())
+        )
+    }
+}
+
+impl Decision {
+    /// A question's row (ledger #5265): who asks, since when, the question, and a link to the
+    /// item's page, where the answer is written. This page gains no way to act.
+    fn question_row_html(&self, row: &Row, question: &QuestionRow) -> String {
+        format!(
+            "<li class=\"decision-row decision-question\"><a href=\"{}\">Answer the question on {}: {}</a>\
+             <p class=\"decision-facts\">Question from {} · ledger {} · waiting since \
+             <time datetime=\"{}\">{}</time> ({}) · holds up 1 claimed item</p>\
+             <blockquote class=\"decision-question-text\"><p>{}</p></blockquote>\
+             <p class=\"decision-why\">Questions come first: the item's holder keeps its claim \
+             and waits for an answer. You may answer: you can close items in {}.</p></li>",
+            attr(&row.href()),
+            html_text(&row.display),
+            html_text(&row.title),
+            html_text(&question.holder),
+            html_text(row.ledger_name()),
+            attr(&row.since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+            html_text(&clock(&row.since)),
+            html_text(&ago(&self.as_of, &row.since)),
+            html_text(&question.text),
             html_text(row.ledger_name())
         )
     }
@@ -1716,6 +1857,7 @@ mod tests {
             may_decide,
             labeled: Ok(labeled(l)),
             handbacks: Ok(handbacks(x)),
+            questions: Ok(Vec::new()),
         }
     }
 
@@ -1725,6 +1867,7 @@ mod tests {
             may_decide: false,
             labeled: Err(failure),
             handbacks: Err(failure),
+            questions: Err(failure),
         }
     }
 
@@ -2111,6 +2254,7 @@ mod tests {
             may_decide: true,
             labeled: Ok(Labeled::default()),
             handbacks: Ok(h),
+            questions: Ok(Vec::new()),
         }]);
         assert_eq!(decision.rows[0].since, at("2026-12-24T12:00:00Z"));
         let html = decision.to_html();
@@ -2159,12 +2303,14 @@ mod tests {
                 may_decide: true,
                 labeled: Ok(short),
                 handbacks: Ok(handbacks(vec![])),
+                questions: Ok(Vec::new()),
             },
             Input {
                 ledger: ledger("b"),
                 may_decide: true,
                 labeled: Ok(broken),
                 handbacks: Ok(handbacks(vec![])),
+                questions: Ok(Vec::new()),
             },
         ]);
         let html = decision.to_html();
@@ -2195,6 +2341,7 @@ mod tests {
                 "2026-12-01T00:00:00Z",
             )])),
             handbacks: Err(Failure::Cycle),
+            questions: Ok(Vec::new()),
         }]);
         let html = decision.to_html();
         assert!(html.contains("labeled"), "{html}");
@@ -2616,5 +2763,64 @@ mod tests {
             &a
         ));
         assert!(!may_decide(&Capability::scoped(Vec::<String>::new()), &a));
+    }
+
+    fn asking(number: i64, questions: Vec<(&str, &str)>) -> Value {
+        let mut asked = item(number, "Migrate", None, "2026-12-01T09:00:00Z");
+        asked["awaiting_at"] = json!("2026-12-26T13:00:00Z");
+        asked["comments"] = json!(questions
+            .iter()
+            .enumerate()
+            .map(
+                |(at, (state, text))| json!({"id": format!("urn:iki:ledger:a:comment:q{at}"),
+                "kind": "question", "state": state, "holder": "worker-1", "epoch": 1,
+                "time": "2026-12-26T13:00:00Z", "text": text})
+            )
+            .collect::<Vec<_>>());
+        asked
+    }
+
+    #[test]
+    fn each_waiting_question_is_its_own_first_row_and_its_text_is_escaped() {
+        let mut with_questions = input(
+            "a",
+            true,
+            vec![item(4, "Labeled", Some(0), "2026-12-01T09:00:00Z")],
+            vec![],
+        );
+        with_questions.questions = Ok(vec![asking(
+            7,
+            vec![
+                ("waiting", "First <script>alert(1)</script>?"),
+                ("waiting", "Second?"),
+                ("answered", "Old"),
+                ("withdrawn", "Gone"),
+            ],
+        )]);
+        let decision = signed_in(vec![with_questions]);
+        let questions: Vec<&Row> = decision
+            .rows
+            .iter()
+            .filter(|r| r.question.is_some())
+            .collect();
+        assert_eq!(questions.len(), 2, "only the waiting ones, one row each");
+        assert!(decision.rows[0].question.is_some() && decision.rows[1].question.is_some());
+        assert_eq!(decision.rows[0].blocks, Some(1));
+        let html = decision.to_html();
+        assert!(!html.contains("<script>alert"), "{html}");
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("Question from worker-1"));
+        assert!(html.contains("href=\"/l/a/item/7\""));
+        assert!(!html.contains("<form"), "the page gains no way to act");
+        assert_eq!(decision.to_json()["rows"][0]["kind"], "question");
+    }
+
+    #[test]
+    fn a_reader_who_may_not_decide_gets_no_question_row() {
+        let mut reader = input("a", false, vec![], vec![]);
+        reader.questions = Ok(vec![asking(7, vec![("waiting", "Hidden?")])]);
+        let decision = signed_in(vec![reader]);
+        assert!(decision.rows.iter().all(|r| r.question.is_none()));
+        assert!(!decision.to_html().contains("Hidden?"));
     }
 }

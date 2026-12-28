@@ -3370,6 +3370,26 @@
         <xsl:when test="view:rendered"><div class="body markdown as-written"><xsl:copy-of select="view:rendered/node()"/></div></xsl:when>
         <xsl:otherwise><div class="body"><xsl:attribute name="data-linkify"><xsl:value-of select="view:linkify"/></xsl:attribute><xsl:value-of select="ledger:body"/></div></xsl:otherwise>
       </xsl:choose>
+      <!-- Ledger #5265: a question's state in the ledger's own words, and, only while it waits
+           and the reader may answer, one form per question (src/web.rs::enrich_questions). -->
+      <xsl:if test="view:questionSays">
+        <p class="question-state"><xsl:value-of select="view:questionSays"/></p>
+      </xsl:if>
+      <xsl:if test="view:canAnswer = 'true'">
+        <form data-ui-write="" class="stack answer" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
+          <input type="hidden" name="_action" value="note"/>
+          <input type="hidden" name="_verb" value="Sink"/>
+          <input type="hidden" name="_then" value="card"/>
+          <input type="hidden" name="_ledger"><xsl:attribute name="value"><xsl:value-of select="view:ledger"/></xsl:attribute></input>
+          <input type="hidden" name="_id"><xsl:attribute name="value"><xsl:value-of select="view:id"/></xsl:attribute></input>
+          <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:item"/></xsl:attribute></input>
+          <input type="hidden" name="epoch"><xsl:attribute name="value"><xsl:value-of select="view:questionEpoch"/></xsl:attribute></input>
+          <input type="hidden" name="answers"><xsl:attribute name="value"><xsl:value-of select="@rdf:about"/></xsl:attribute></input>
+          <label><xsl:attribute name="for"><xsl:value-of select="view:questionId"/></xsl:attribute>Your answer to this question</label>
+          <textarea name="content" rows="3" required="required"><xsl:attribute name="id"><xsl:value-of select="view:questionId"/></xsl:attribute></textarea>
+          <button type="submit">Answer</button>
+        </form>
+      </xsl:if>
     </li>
   </xsl:template>
 

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
+  claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
+  `/decision`, one row per waiting question, saying who asks, since when and what, and linking
+  to the item; only a reader who may close or write in its ledger gets the row. The item's page
+  says each question's state in the ledger's words and, to a reader who may answer, offers one
+  form per waiting question that sends `note answers=`. The dispatcher view
+  (`urn:iki:gonk:dispatch:{ledger}`) lists each waiting question as an `asked` attention record,
+  once per reader's acknowledged cursor.
+  - **Upgrade:** a host at ikigai-ledger 0.28.1 or older has no questions; this version needs
+    0.28.2. A question asked under an older host has no `asked` feed entry; it still gets its
+    row and form here, since both are read from the item, not the feed.
+
 - **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools,
   with current-page marks and reserved count slots.
   - **Upgrade:** page links are no longer direct children of `header.top`. Check deployment

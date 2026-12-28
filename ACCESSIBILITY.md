@@ -629,3 +629,17 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 - [WAI: Evaluating Web Accessibility](https://www.w3.org/WAI/test-evaluate/)
 - [axe-core rule descriptions](https://github.com/dequelabs/axe-core/blob/develop/doc/rule-descriptions.md)
 - [The ACCESSIBILITY.md template](https://github.com/mgifford/ACCESSIBILITY.md)
+
+## Questions (ledger #5265)
+
+New sentences, each said in words, never by color or a sign alone:
+
+- On `/decision`: "Answer the question on {item}: {title}", "Question from {holder} · ledger
+  {ledger} · waiting since {time} ({ago}) · holds up 1 claimed item", and the question's own
+  text, escaped. Test: `decision::tests::each_waiting_question_is_its_own_first_row_and_its_text_is_escaped`;
+  axe fixture: `examples/axe_site.rs` (`decision_fixture`, a question whose text holds markup).
+- On the item's page, under a question comment: "Question from {holder} at epoch {n}, waiting
+  for an answer.", "…, answered by {principal} at {time}.", "…, withdrawn, no longer waiting
+  for an answer." and "…, ended: the wait stopped with no answer, and the ledger cannot say
+  why." (`src/web.rs::question_sentence`). The answer form's field is labeled "Your answer to
+  this question" and has its own id per question.
