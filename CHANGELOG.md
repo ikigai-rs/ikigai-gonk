@@ -26,12 +26,12 @@
   grant on its own ledger, and the tests ask what B can read, change or tell of A's.
   `tests/tenant_isolation_1552.rs` asks the kernel; `tests/tenant_doors_1552.rs` asks a real
   gonk through its HTTP and QUIC doors, and checks who can open its local socket. Each sweep
-  takes its names from the running host, so a new route or name is swept without an edit, and
-  each check has a control that shows A the same thing. `docs/tenant-isolation.md` says what is
-  covered and what is not. The suite found two leaks: a stored script run (fixed by
-  ikigai-script 0.7.3) and passkey names (ledger #5398). Both are now checks that must pass.
-  One known limit is an ignored test: item ids count every ledger's writes (ledger #5399),
-  fixed in ikigai-ledger 0.28.4, which this server does not use yet.
+  takes its names from the running host: the door's route table and the caller's own action
+  list. Nearly every check has a control that shows A the same thing.
+  `docs/tenant-isolation.md` says what is covered, what has no control and what is not checked.
+  The suite found two leaks: a stored script run (fixed by ikigai-script 0.7.3) and passkey
+  names (ledger #5398). Both are now checks that must pass. One known limit is an ignored test:
+  item ids count every ledger's writes (ledger #5399); a fix is in review for ikigai-ledger.
   - **Upgrade from older versions:** nothing to do. Tests, a document and one hidden helper
     (`doors::route_patterns()`).
 

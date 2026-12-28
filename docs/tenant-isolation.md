@@ -20,7 +20,7 @@ reverse.
 | --- | --- | --- | --- |
 | The result of a script run A kept, with A's ledger content in it | A script grant on A's scripts, and no grant on A's ledger | Fixed by ikigai-script 0.7.3 | `a_kept_run_of_as_withholds_its_result_from_b` |
 | Whether a named person has a passkey here | Nothing: any caller of the web door | Fixed (ledger #5398) | `a_passkey_label_is_not_told_without_an_invite` |
-| How many writes other ledgers made between two of B's own | A `write` grant on B's own ledger | **Open here.** Ids come from one counter for all ledgers. Fixed in ikigai-ledger 0.28.4, which this server does not use yet (ledger #5399) | `bs_own_ids_do_not_count_as_writes`, ignored until then |
+| How many writes other ledgers made between two of B's own | A `write` grant on B's own ledger | **Open here.** Ids come from one counter for all ledgers. A fix is in review for ikigai-ledger (ledger #5399) | `bs_own_ids_do_not_count_as_writes`, ignored until this server uses it |
 
 No way was found for B to change anything of A's.
 
@@ -36,19 +36,28 @@ name they choose is taken.
   certificate, an invite for a passkey.
 - **More of A's people.** A also has a delegate, an importer, and an office that may audit and
   delete.
-- **Markers.** A writes a random string into every place its grants let it write: titles, bodies,
+- **Markers.** A writes a random string into most places its grants let it write: titles, bodies,
   labels, comments, a hand-back, a claim, a session summary, a deleted item, scripts and drafts, a
-  saved workspace, and a passkey label. The host's own identifiers for A (item ids, certificate
-  fingerprints, the person id) count as markers too. The seed is fixed and printed.
+  saved workspace, and a passkey label. The host's own identifiers for A (item ids, the
+  fingerprints of two of its certificates, the person id) count as markers too. The seed is fixed
+  and printed.
+- **Some places hold no marker.** Among them are questions and answers, revisit reasons, close
+  conditions, evidence and aliases. The office certificate's fingerprint is not a marker either.
 
 ## How a check is kept honest
 
-- **Each check has a control.** The same request as A must show the marker or do the write. A
-  marker that no request shows A fails the sweep, unless it is on a list with its reason.
-- **Each sweep takes its names from the running host.** It reads the door's route table and the
-  caller's own action list, so a new route or name is swept without an edit.
+- **Checks have a control.** The same request as A must show the marker or do the write. A
+  marker that no request shows A fails the sweep, unless it is on a list with its reason. Two
+  checks have no control: the raw store update, which the network doors refuse to every tenant,
+  and B's identical refusals over QUIC for a real, a deleted and a made-up item.
+- **Each sweep takes its names from the running host.** The HTTP sweep sends a `GET` to
+  every route in the door's table and every readable name in the caller's own action list. The
+  write checks take their names from A's action list. A new route or name is asked without an
+  edit, with two exceptions that stop the test until somebody adds a value: a name with a variable
+  the tests do not know, and a route that only takes a form.
 - **A request that reaches nothing fails.** A path or name that never answers A is either on a
-  list with its reason or an error. An entry that starts answering is an error too.
+  list with its reason or an error. An entry that starts answering is an error too. Over HTTP a
+  path that refuses A as well is listed apart, with the grant A lacks.
 - **Each sweep is shown to fail.** B is given A's read grants, and the same sweeps must then find
   the markers.
 
@@ -59,7 +68,7 @@ name they choose is taken.
 | Sweep: no marker of A's in any answer or refusal, and A's data unchanged | `the_canary_sweep_finds_no_marker_of_as` | `the_http_door_sweep_finds_no_marker_of_as` (B and anonymous; status line, headers and body) | `the_sweep_through_the_quic_door_finds_no_marker_of_as` |
 | Reads of A's ledger are refused | `b1_…` | `reads_of_as_ledger_are_refused_over_http` | `directed_checks_through_the_quic_door` |
 | SPARQL names no graph of A's; naming one is refused, not empty | `b2_b5_…`, `b3_…`, `b4_…` | `sparql_over_http_names_no_graph_of_as` | same test as above |
-| Every write to A's ledger is refused and changes nothing | `b7_…` | `writes_to_as_ledger_are_refused_over_http` | same test as above |
+| Every write to A's ledger is refused and changes nothing | `b7_…` | `writes_to_as_ledger_are_refused_over_http`, `every_write_a_is_offered_is_refused_to_b_over_http`, `every_form_route_is_refused_to_b` | same test as above |
 | The anonymous caller sees only the public ledger | `b8_…` | the sweep and most tests in this column | not applicable: QUIC admits no anonymous caller |
 | A cached answer does not cross | `b9_…` | `a_grant_removed_while_signed_in_refuses_the_next_request` | same test |
 | A grant removed while A is signed in ends A's access at the next request | not applicable | same test | same test |
@@ -95,4 +104,7 @@ Two more checks stand alone:
 - **Load.** One tenant slowing another down is a different question, and not asked here.
 - **Optional modules a deployment adds.** The sweep covers what the scratch host mounts. The
   harness pages have no repository to read here, so they answer nobody.
+- **Pages that refuse A too.** The queue, layers, feeds, saved views and the operator's pages need
+  grants neither tenant holds here. B is refused on them, and so is A, so that says nothing about
+  what separates two tenants who both hold such a grant.
 - **Backups.** A backup of a shared gonk holds every tenant's data.
