@@ -193,8 +193,13 @@ fn the_page_redraw_holds_for_a_decision_in_progress() {
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
         "if (midDecision(part.elt)) return true;",
-        "i.value !== i.defaultValue",
-        "if (!pageHeld) announce(\"New changes to this page are waiting.",
+        // Ledger #5265: a text box's unsent text holds too, and the item's page says so in its
+        // own words.
+        "f.value !== f.defaultValue",
+        "querySelectorAll(\"input, textarea\"), unsent)",
+        "if (!pageHeld) announce(heldWords(part));",
+        "\"New changes to this page are waiting.",
+        "\"This item changed.",
         "if (pageRev === null) {",
         "if (rev === pageRev) return;",
         "if (!next || !now || now.elt !== part.elt || pageBusy(now)) {",

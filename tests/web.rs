@@ -1238,9 +1238,18 @@ fn a_person_files_edits_comments_and_closes_through_forms() {
     );
     assert_eq!(edited.status, 200, "{edited:?}");
     assert!(
+        edited.body.starts_with("<article class='item-page' "),
+        "{edited:?}"
+    );
+    // Ledger #5265: the card carries the token it was drawn at, which web/gonk.js polls from.
+    assert!(
         edited
             .body
-            .starts_with("<article class='item-page' id='item'>"),
+            .split('>')
+            .next()
+            .unwrap()
+            .contains(" id='item'")
+            && edited.body.contains("data-rev-src='/l/default/rev'"),
         "{edited:?}"
     );
     assert!(
