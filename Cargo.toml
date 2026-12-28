@@ -1633,6 +1633,8 @@ signal-hook = "0.4"
 libc = "0.2"
 
 [dev-dependencies]
+# Parse endpoint reads and declarations in tests/declared_arguments.rs.
+syn = { version = "2", features = ["full", "visit"] }
 # Discover first-load requests in the served HTML (already in the graph).
 html5ever = "0.40.1"
 # The authz benchmark reads the Linux thread CPU clock outside latency samples.

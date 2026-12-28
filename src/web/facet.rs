@@ -504,7 +504,7 @@ impl Endpoint for Facet {
         "gonk-fragment-facet"
     }
     fn describe(&self) -> Description {
-        Description::new(self.name()).title("Labels and priorities in the whole match")
+        crate::web::page_description(self.name()).title("Labels and priorities in the whole match")
             .summary("One grouped count over one ledger's filtered items, or a ledgers= union's, under the viewer's grant; independent of the list's page.")
             .verb(Verb::Source).verb(Verb::Meta)
             .requires(ikigai_ledger::CAP_READ).requires(ikigai_store::CAP_READ_GRAPH)

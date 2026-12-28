@@ -887,6 +887,26 @@ fn not_configured(web: &Web, inv: &Invocation<'_>, view: View) -> Result<Represe
     )
 }
 
+/// Both the view and the answer to its form read the same position in the list.
+fn view_description(id: &str) -> Description {
+    crate::web::page_description(id)
+        .input(web::arg("day", "the spam view's day, YYYY-MM-DD; today by default").optional())
+        .input(
+            web::arg(
+                "before",
+                "the confirmed view: rows older than this place in the examples channel",
+            )
+            .optional(),
+        )
+        .input(
+            web::arg(
+                "after",
+                "the confirmed view: rows newer than this place in the examples channel",
+            )
+            .optional(),
+        )
+}
+
 /// Where in `view` the request asks for: `day` on the spam view, `before` or `after` on the
 /// confirmed view, each checked in form; any of them elsewhere is ignored, as `day` always was.
 fn place(inv: &Invocation<'_>, view: View) -> Result<At> {
@@ -997,7 +1017,7 @@ impl Endpoint for ViewPage {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-inquiry-view")
+        view_description("gonk-inquiry-view")
             .title("Inquiries")
             .summary(
                 "The inquiry client's view (`pending`, `spam` with an optional `day`, or \
@@ -1007,21 +1027,6 @@ impl Endpoint for ViewPage {
             .verb(Verb::Source)
             .verb(Verb::Meta)
             .input(web::arg("view", "pending, spam or confirmed").binding())
-            .input(web::arg("day", "the spam view's day, YYYY-MM-DD; today by default").optional())
-            .input(
-                web::arg(
-                    "before",
-                    "the confirmed view: rows older than this place in the examples channel",
-                )
-                .optional(),
-            )
-            .input(
-                web::arg(
-                    "after",
-                    "the confirmed view: rows newer than this place in the examples channel",
-                )
-                .optional(),
-            )
             .input(web::as_html_arg())
             .output("text/html")
     }
@@ -1080,7 +1085,7 @@ impl Endpoint for ActionPost {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-inquiry-action")
+        view_description("gonk-inquiry-action")
             .title("Act on an inquiry")
             .summary(
                 "A view's button (the form's `inquiry` field) → the inquiry client's action, \
@@ -1098,13 +1103,6 @@ impl Endpoint for ActionPost {
             )
             .input(web::arg("action", "the action's name").binding())
             .input(web::arg("content", "the form, url-encoded: inquiry"))
-            .input(
-                web::arg(
-                    "day",
-                    "the spam view's day to return to, YYYY-MM-DD; today by default",
-                )
-                .optional(),
-            )
             .output("text/html")
     }
 }

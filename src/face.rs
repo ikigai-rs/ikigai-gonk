@@ -428,6 +428,7 @@ impl Endpoint for FaceFile {
             )
             .verb(Verb::Source)
             .verb(Verb::Meta)
+            .input(crate::web::safe_arg())
             .input(
                 ArgSpec::new("path")
                     .summary("the file's path in the face's directory, `:` for `/`")

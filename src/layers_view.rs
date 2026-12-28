@@ -3652,23 +3652,24 @@ impl Endpoint for Overview {
     }
 
     fn describe(&self) -> Description {
-        let description = if self.by_kind {
-            Description::new("gonk-layers-kind")
-                .title("Layers, one kind")
-                .summary(
-                    "One tab of the Layers page: the layers of one kind (`ik:layerKind`'s \
+        let description =
+            if self.by_kind {
+                crate::web::page_description("gonk-layers-kind")
+                    .title("Layers, one kind")
+                    .summary(
+                        "One tab of the Layers page: the layers of one kind (`ik:layerKind`'s \
                      `skos:notation`, or `other` for a layer whose definition names none) that \
                      the configured identity may read, with what is new since this viewer last \
                      looked. A kind none of whose layers this viewer sees has no tab: 404.",
-                )
-                .input(arg("key", "the kind's `skos:notation`, or `other`").binding())
-        } else {
-            Description::new("gonk-layers").title("Layers").summary(
+                    )
+                    .input(arg("key", "the kind's `skos:notation`, or `other`").binding())
+            } else {
+                crate::web::page_description("gonk-layers").title("Layers").summary(
                 "The layers the configured identity may read at its layer door, as one tab per \
                  kind: the first tab with unread entries, else the first. Shows the grant it \
                  needs to a caller without urn:cap:gonk:layers:read.",
             )
-        };
+            };
         description
             .verb(Verb::Source)
             .verb(Verb::Meta)
@@ -3902,7 +3903,7 @@ impl Endpoint for LayerPage {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-layer")
+        crate::web::page_description("gonk-layer")
             .title("A layer")
             .summary(
                 "One layer as the configured identity reads it: a channel's newest entries, \
@@ -4830,7 +4831,7 @@ impl Endpoint for FeedsPage {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-feeds")
+        crate::web::page_description("gonk-feeds")
             .title("Feeds")
             .summary(
                 "Every layer the configured identity reads whose definition is typed ik:Feed: \
@@ -5030,7 +5031,7 @@ impl Endpoint for Subscribe {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-feeds-subscribe")
+        crate::web::page_description("gonk-feeds-subscribe")
             .title("Subscribe to a feed")
             .summary(
                 "A form (`feed`, `action` subscribe, unsubscribe or filter, and for a filter \
@@ -5095,7 +5096,7 @@ impl Endpoint for JoinFeeds {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-feeds-join")
+        crate::web::page_description("gonk-feeds-join")
             .title("Join the public feeds")
             .summary(
                 "Reads the host's descriptor over web PKI, checks its door's certificate against \
@@ -5150,7 +5151,7 @@ impl Endpoint for LeaveFeeds {
     }
 
     fn describe(&self) -> Description {
-        Description::new("gonk-feeds-leave")
+        crate::web::page_description("gonk-feeds-leave")
             .title("Leave the public feeds")
             .summary(
                 "Deletes the identity this server joined the public feeds with and stops \
