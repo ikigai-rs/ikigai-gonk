@@ -649,3 +649,47 @@ off nothing changes: the name is not shown, as before.
 - [WAI: Evaluating Web Accessibility](https://www.w3.org/WAI/test-evaluate/)
 - [axe-core rule descriptions](https://github.com/dequelabs/axe-core/blob/develop/doc/rule-descriptions.md)
 - [The ACCESSIBILITY.md template](https://github.com/mgifford/ACCESSIBILITY.md)
+
+## Questions (ledger #5265)
+
+New sentences, each said in words, never by color or a sign alone. Each names its test.
+
+- On `/decision`: "Answer the question on {item}: {title}", "Question from {holder} · ledger
+  {ledger} · waiting since {time} ({ago}) · holds up 1 claimed item", and the question's own
+  text, escaped. Test: `decision::tests::each_waiting_question_is_its_own_first_row_and_its_text_is_escaped`
+  (unit), `tests/questions_5265.rs::the_pages_form_answers_the_question_and_its_decision_row_goes`
+  (the row goes once answered); axe fixture: `examples/axe_site.rs` (`decision_fixture`, a question
+  whose text holds markup).
+- On the item's page, under a question comment (`src/web.rs::question_sentence`):
+  - "Question from {holder} at epoch {n}, waiting for an answer." Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`.
+  - "…, answered by {who} at {time}." where {who} is the answering person's label as a comment's
+    author is shown (the IRI only when there is none) and {time} is the page's own format
+    ("2026-12-27 10:00 UTC"). Test: `tests/questions_5265.rs::answered_withdrawn_and_ended_questions_have_no_form`.
+  - "…, withdrawn, no longer waiting for an answer." Test: the same.
+  - "…, ended: the wait stopped with no answer, and the ledger cannot say why." Test: the same.
+  - The answer form's field is labeled "Your answer to this question" and has its own id per
+    question; a reader who may only read gets no form. Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`;
+    keyboard and axe: `tests/browser/questions_5265.mjs`.
+- In `#status`, when THIS item changes while the page is open (`web/gonk.js`). Only a change to
+  what the card shows counts: the card's `data-digest` (`src/web.rs::with_card_digest`) is taken
+  over its markup without the ledger's token, so a write to another item in the ledger redraws
+  nothing and says nothing. Test: `tests/questions_5265.rs::the_cards_digest_moves_for_this_item_only`,
+  and `tests/browser/questions_5265.mjs` (5b, 5c).
+  - "This item was updated." when the card is redrawn, once per redraw. Test:
+    `tests/browser/questions_5265.mjs` (5a).
+  - "This item changed. The new version shows when you send or clear what you typed." when a
+    field holds text that was typed and not sent, so the redraw is held; clearing the text shows
+    the new version and puts focus back in the same box. Test: `tests/browser/questions_5265.mjs` (5c).
+  - "This item changed. The new version shows when you leave the form." when focus alone holds it,
+    with nothing typed. If the reader then types, the first sentence is said once. Source check:
+    `tests/page_rev_4682.rs::the_page_redraw_holds_for_a_decision_in_progress`.
+  - An untouched page is never held: a text box counts as typed only when it differs from what the
+    server drew (`defaultValue`), so the edit form's body box, drawn full, holds nothing. "Edit
+    title, body and priority" stays open across a redraw and across the swap after another form
+    is sent. Test: `tests/browser/questions_5265.mjs` (5a, 5d).
+- A second answer to a question already answered is refused with the ledger's own sentence, which
+  names who answered and when; the text typed stays in its box (htmx swaps nothing on a
+  refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
+  and the two-tab case in `tests/browser/questions_5265.mjs`.

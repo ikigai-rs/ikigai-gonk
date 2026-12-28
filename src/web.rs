@@ -1838,6 +1838,133 @@ fn enrich_items(
     }
 }
 
+/// A question's words on the item's page (ledger #5265, step 5 of the question design).
+///
+/// The Turtle face names a question (`ledger:question`) but not its state, so the item's JSON
+/// face is read once, under the reader's own capability, and only when the page holds a
+/// question: each question comment gets `view:questionState` (the ledger's own word),
+/// `view:questionSays` (the sentence the page shows), and, only while it waits and the reader
+/// may answer, `view:canAnswer` with the claim epoch the answer is sent at.
+///
+/// ★ The form is OFFERED by [`crate::admit::offers`], as every other form on the page: a
+/// browser's navigation carries no proof of the passkey. The note itself is checked by the
+/// ledger against the grant (`close:{ledger}` or `write:{ledger}`).
+async fn enrich_questions(
+    graph: &mut Graph,
+    inv: &Invocation<'_>,
+    passkeys: &Passkeys,
+    ledger: &Ledger,
+    id: &str,
+) {
+    let marked = graph
+        .subjects_of_type(&format!("{LEDGER_NS}Comment"))
+        .into_iter()
+        .filter(|c| graph.value(c, &format!("{LEDGER_NS}question")).is_some())
+        .count();
+    if marked == 0 {
+        return;
+    }
+    let Ok(read) = request(Verb::Source, &ledger.item(id)) else {
+        return;
+    };
+    let Ok(bytes) = fetch(inv, with(read, "as", "application/json")).await else {
+        return;
+    };
+    let Ok(document) = serde_json::from_slice::<ikigai_ledger::json::ItemDocument>(&bytes) else {
+        return;
+    };
+    let may_answer = crate::decision::may_decide(inv.capability, ledger);
+    // Who answered is named the way a comment's author is: a person's current label, read
+    // from `clients.json` only when an answer names a passkey or a person.
+    let labels = document
+        .item
+        .comments
+        .iter()
+        .filter_map(|c| c.answer.as_ref()?.by.as_deref())
+        .any(|by| identity::passkey_credential(by).is_some() || identity::person_id(by).is_some())
+        .then(|| passkeys.labels());
+    for comment in &document.item.comments {
+        if comment.kind != "question" {
+            continue;
+        }
+        let state = comment.state.clone().unwrap_or_else(|| "ended".to_string());
+        graph.view(&comment.id, "questionState", state.clone());
+        graph.view(
+            &comment.id,
+            "questionSays",
+            question_sentence(comment, |who| principal_label(who, labels.as_ref())),
+        );
+        if state == "waiting" && may_answer {
+            graph.view(&comment.id, "canAnswer", "true");
+            // The question's own IRI, which the form sends as `answers=` (ledger #5265 rework:
+            // `@rdf:about` is empty where the form is drawn).
+            graph.view(&comment.id, "iri", comment.id.clone());
+            graph.view(&comment.id, "questionId", question_dom_id(&comment.id));
+            if let Some(epoch) = comment.epoch {
+                graph.view(&comment.id, "questionEpoch", epoch.to_string());
+            }
+            graph.view(&comment.id, "ledger", ledger.name());
+            graph.view(&comment.id, "id", id.to_string());
+            graph.view(&comment.id, "item", document.item.iri.clone());
+        }
+    }
+}
+
+/// A principal as the page names a comment's author: a passkey's or person's current label, a
+/// QUIC client in its current spelling, and the IRI itself only when there is no label.
+fn principal_label(who: &str, labels: Option<&BTreeMap<String, String>>) -> String {
+    if let Some(label) = labels.and_then(|l| l.get(who)) {
+        return label.clone();
+    }
+    match quic::client_fingerprint(who) {
+        Some(fingerprint) => quic::client_iri(fingerprint),
+        None => who.to_string(),
+    }
+}
+
+/// A question's state in words, never by color or a sign alone. `name` says who answered, as
+/// the page names a comment's author; the time is in the page's own format ([`when`]).
+pub(crate) fn question_sentence(
+    comment: &ikigai_ledger::json::Comment,
+    name: impl Fn(&str) -> String,
+) -> String {
+    let from = comment
+        .holder
+        .as_deref()
+        .map_or_else(String::new, |h| format!(" from {h}"));
+    let epoch = comment
+        .epoch
+        .map_or_else(String::new, |e| format!(" at epoch {e}"));
+    match comment.state.as_deref() {
+        Some("waiting") => format!("Question{from}{epoch}, waiting for an answer."),
+        Some("answered") => match &comment.answer {
+            Some(answer) => format!(
+                "Question{from}{epoch}, answered by {} at {}.",
+                answer
+                    .by
+                    .as_deref()
+                    .map_or_else(|| "an unnamed principal".to_string(), &name),
+                when(&answer.at)
+            ),
+            None => format!("Question{from}{epoch}, answered."),
+        },
+        Some("withdrawn") => format!("Question{from}{epoch}, withdrawn, no longer waiting for an answer."),
+        _ => format!(
+            "Question{from}{epoch}, ended: the wait stopped with no answer, and the ledger cannot say why."
+        ),
+    }
+}
+
+/// An HTML id for a question's form, from its IRI: letters, digits and dashes only.
+fn question_dom_id(iri: &str) -> String {
+    let tail = iri.rsplit(':').next().unwrap_or(iri);
+    let safe: String = tail
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("answer-{safe}")
+}
+
 /// `view:stateInFlight` for every item whose lifecycle state the lifecycle document declares
 /// in flight, in place (ledger [#3195](http://localhost:1062/l/default/item/3195)).
 ///
@@ -4124,6 +4251,10 @@ async fn item_card(
     flash: Option<(&str, &str)>,
 ) -> Result<Representation> {
     require_read(inv.capability, ledger)?;
+    // The ledger's change token, taken BEFORE the reads (ledger #5265): the card carries it as
+    // `data-rev-at`, so `web/gonk.js` polls `/l/{ledger}/rev` from it and a write that lands
+    // between these reads and the first poll is not lost.
+    let rev_at = rev::ledger_rev(web, ledger).await.unwrap_or_default();
     let read = with(
         request(Verb::Source, &ledger.item(id))?,
         "as",
@@ -4132,6 +4263,7 @@ async fn item_card(
     let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
     enrich_states(&mut graph, inv).await;
+    enrich_questions(&mut graph, inv, &web.passkeys, ledger, id).await;
     enrich_blocked(vec![&mut graph], inv).await;
     enrich_close_reasons(&mut graph, &web.hub, ledger);
     enrich_git_links(&mut graph, inv).await;
@@ -4211,14 +4343,75 @@ async fn item_card(
             ("title", &title),
             ("ledger", ledger.name()),
             ("page-url", &ledger_href(ledger)),
+            ("rev-at", &rev_at),
+            ("digest", CARD_DIGEST),
         ],
         &children,
     );
     let shell = render::render(&doc, full).map_err(render_err)?;
-    Ok(html(
-        render::splice(shell, &linked.slots).map_err(render_err)?,
-    ))
+    let page = render::splice(shell, &linked.slots).map_err(render_err)?;
+    Ok(html(with_card_digest(page)))
 }
+
+/// The item's card (`<article id="item">`) as the page and its `/card` fragment draw it, with
+/// `data-digest`: what the card shows, hashed, without its change token (rework 2 of ledger
+/// #5265). The token covers the whole ledger, so it moves for a write to any item; the digest
+/// moves only when what this card shows moves, including what it shows from elsewhere (a
+/// blocking item's state, a linked pull request, a question's state), because it is taken over
+/// the drawn markup itself. `web/gonk.js` fetches the card on a new token and redraws, or says
+/// anything, only when the digest differs. The card holds nothing that changes by itself: no
+/// "minutes ago", no nonce.
+fn with_card_digest(mut page: String) -> String {
+    let Some(mark) = page.find(CARD_DIGEST) else {
+        return page;
+    };
+    let Some(start) = page[..mark].rfind("<article") else {
+        return page;
+    };
+    // The card's end: its own `</article>`, past any article nested inside it.
+    let mut depth = 0usize;
+    let mut at = start;
+    let mut end = page.len();
+    loop {
+        let open = page[at..].find("<article").map(|i| at + i);
+        let Some(close) = page[at..].find("</article>").map(|i| at + i) else {
+            break;
+        };
+        match open {
+            Some(open) if open < close => {
+                depth += 1;
+                at = open + "<article".len();
+            }
+            _ => {
+                depth = depth.saturating_sub(1);
+                at = close + "</article>".len();
+                if depth == 0 {
+                    end = at;
+                    break;
+                }
+            }
+        }
+    }
+    // What the card says: its markup, without the token and without the digest's own mark.
+    let mut said = page[start..end].replacen(CARD_DIGEST, "", 1);
+    let tag_end = said.find('>').unwrap_or(said.len());
+    if let Some(from) = said[..tag_end].find(" data-rev-at=") {
+        let value = from + " data-rev-at=".len();
+        let quote = &said[value..value + 1];
+        if let Some(len) = said[value + 1..].find(quote) {
+            said.replace_range(from..value + 1 + len + 1, "");
+        }
+    }
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(said.as_bytes());
+    let digest: String = hash.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    page.replace_range(mark..mark + CARD_DIGEST.len(), &digest);
+    page
+}
+
+/// The placeholder `web/gonk.xsl` writes as the card's `data-digest`, replaced by
+/// [`with_card_digest`].
+const CARD_DIGEST: &str = "gonk-card-digest-placeholder";
 
 #[async_trait]
 impl Endpoint for ItemView {
@@ -4270,8 +4463,9 @@ impl Endpoint for ItemView {
 
 /// The ledger actions a form may name. Everything else is refused before the manifold is
 /// even consulted — the adapter reaches the ledger and nothing else.
-const ACTIONS: [&str; 10] = [
+const ACTIONS: [&str; 11] = [
     "append", "comment", "close", "reopen", "claim", "defer", "link", "label", "purge", "item",
+    "note",
 ];
 
 struct Act {

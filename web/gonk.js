@@ -260,14 +260,19 @@
   // Is a human in the middle of deciding? Focus is the obvious half; the other half is a
   // control they have already changed and not yet submitted, which survives losing focus.
   function midDecision(queue) {
-    // ★ A form drawn back after a refusal (ledger #657) IS a decision in progress, though
-    // nothing on it differs from what the server drew: what the server drew was the person's
-    // own submission. A refresh would put the source's defaults back over it.
-    if (queue.querySelector("form[data-refused]")) return true;
     const active = document.activeElement;
     if (active && queue.contains(active) && active.matches("select, textarea, input, button")) {
       return true;
     }
+    return changedInside(queue);
+  }
+
+  // The half of `midDecision` that survives losing focus: something changed and not yet sent.
+  function changedInside(queue) {
+    // ★ A form drawn back after a refusal (ledger #657) IS a decision in progress, though
+    // nothing on it differs from what the server drew: what the server drew was the person's
+    // own submission. A refresh would put the source's defaults back over it.
+    if (queue.querySelector("form[data-refused]")) return true;
     const changed = (sel) => {
       const rendered = sel.querySelector("option[selected]");
       const initial = rendered ? rendered.value : sel.options.length ? sel.options[0].value : "";
@@ -280,7 +285,9 @@
     if (Array.prototype.some.call(queue.querySelectorAll("input[type=checkbox]"), flipped)) {
       return true;
     }
-    return Array.prototype.some.call(queue.querySelectorAll("textarea"), (t) => t.value !== "");
+    // ★ Against what the server drew (`defaultValue`), never against "": the item's edit form
+    // draws its body box full, and an untouched page is no decision (ledger #5265, rework 2).
+    return Array.prototype.some.call(queue.querySelectorAll("textarea"), (t) => t.value !== t.defaultValue);
   }
 
   function deliver() {
@@ -524,10 +531,39 @@
 
   function pageBusy(part) {
     if (scrolledPast(part)) return true;
-    if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
-    if (midDecision(part.elt)) return true;
-    const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
-    return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
+    if (typedInside(part)) return true;
+    const focused = part.elt.contains(document.activeElement) && document.activeElement !== part.elt;
+    // ★ The item's page (ledger #5265, rework 2): a change held over typed text was promised to
+    // show "when you send or clear what you typed", so once the text is cleared, focus left in
+    // the box no longer holds it; the redraw puts focus back in the same box.
+    if (part.id === "item" && pageHeld && pageHoldWhy === "typed") return false;
+    return focused;
+  }
+
+  // Something changed in the part and not yet sent: a text, a choice, a box, a refused form.
+  function typedInside(part) {
+    if (changedInside(part.elt)) return true;
+    // Ledger #5265: a text box counts as much as an input (the item's comment and answer forms).
+    return Array.prototype.some.call(part.elt.querySelectorAll("input, textarea"), unsent);
+  }
+
+  // Why the item's change is held: "typed" (text not yet sent) or "focus" (focus alone).
+  let pageHoldWhy = null;
+
+  // A field holding text its person typed and has not sent.
+  function unsent(f) {
+    return f.type !== "hidden" && f.type !== "checkbox" && f.type !== "radio" && f.type !== "submit" && f.value !== f.defaultValue;
+  }
+
+  // The words for a held change: the item's page names what changed (ledger #5265).
+  function heldWords(part) {
+    if (part.id === "item") {
+      pageHoldWhy = typedInside(part) ? "typed" : "focus";
+      return pageHoldWhy === "typed"
+        ? "This item changed. The new version shows when you send or clear what you typed."
+        : "This item changed. The new version shows when you leave the form.";
+    }
+    return "New changes to this page are waiting. They show when you finish what you are doing.";
   }
 
   // The list a `data-digest` part says, without its times.
@@ -543,7 +579,7 @@
     // fetch that fails leaves the change held.
     const digested = !!digestOf(part.elt);
     if (!digested && pageBusy(part)) {
-      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
+      if (!pageHeld) announce(heldWords(part));
       pageHeld = true;
       return;
     }
@@ -579,6 +615,7 @@
         // show, hold or say.
         if (next && now && digestOf(now.elt) && digestOf(next) === digestOf(now.elt)) {
           pageHeld = false;
+          pageHoldWhy = null;
           return;
         }
         // Checked again: the person may have started something while the answer was on its way.
@@ -588,7 +625,7 @@
               announce(
                 scrolledPast(now)
                   ? "The list changed. Check again to see it, or go back to the top."
-                  : "New changes to this page are waiting. They show when you finish what you are doing."
+                  : heldWords(now)
               );
             }
             pageHeld = true;
@@ -597,6 +634,7 @@
         }
         const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
         pageHeld = false;
+        pageHoldWhy = null;
         if (fresh !== null && fresh === pageSeen) return;
         pageSeen = fresh;
         // The facet counts' placeholder (group 2): the counts it had, until the new ones come.
@@ -612,19 +650,84 @@
         // A role a script gave the part (the Dashboard's tab panel) is not in the page's markup.
         const role = part.elt.getAttribute("role");
         if (role && drawn.length === 1 && drawn[0] === next && !next.hasAttribute("role")) next.setAttribute("role", role);
+        // The item's card keeps what the reader opened, and the box focus was left in.
+        const kept = part.id === "item" ? cardState(part.elt, null) : null;
         part.elt.replaceWith(...drawn);
+        if (kept) cardRestore(next, kept);
         for (const elt of drawn) {
           if (elt.nodeType !== 1) continue;
           markWrites(elt);
           if (window.htmx) window.htmx.process(elt);
         }
         window.scrollTo(x, y);
-        announce("This page was updated.");
+        announce(part.id === "item" ? "This item was updated." : "This page was updated.");
       })
       .catch(() => {
         pageAsking = false;
       });
   }
+
+  // ------------------------------- the item's card keeps unsent text (ledger #5265)
+  //
+  // A form on the item's page (an answer, a comment) swaps the whole card (`hx-target="#item"`).
+  // Every OTHER form's unsent text is carried into the new card, and focus with it when it was
+  // in one of them: a second question's answer, or the comment box, is never emptied by the
+  // first answer. The form just sent starts empty, as its answer is on the record.
+  function cardFieldKey(f) {
+    if (!f || !f.name) return null;
+    if (f.id) return "#" + f.id;
+    const form = f.form;
+    const pick = (name) => {
+      const input = form && form.querySelector('input[name="' + name + '"]');
+      return input ? input.value : "";
+    };
+    return [pick("_action"), pick("answers"), f.name].join("|");
+  }
+  // What a card holds that its markup does not: unsent text, the field with focus, and the
+  // sections opened (`details[id]`, "Edit title, body and priority"; rework 2). `sent` is the
+  // form just sent, whose text and section are not kept.
+  function cardState(card, sent) {
+    const values = [];
+    card.querySelectorAll("input, textarea").forEach((f) => {
+      if (sent && f.form === sent) return;
+      const key = cardFieldKey(f);
+      if (key && unsent(f)) values.push([key, f.value]);
+    });
+    const active = document.activeElement;
+    const focus = active && card.contains(active) && !(sent && active.form === sent) ? cardFieldKey(active) : null;
+    const open = Array.from(card.querySelectorAll("details[id][open]"))
+      .filter((d) => !(sent && d.contains(sent)))
+      .map((d) => d.id);
+    return values.length || focus || open.length ? { values, focus, open } : null;
+  }
+  function cardRestore(card, kept) {
+    if (!card || !kept) return;
+    for (const id of kept.open) {
+      const d = card.querySelector("details#" + CSS.escape(id));
+      if (d) d.open = true;
+    }
+    const fields = Array.from(card.querySelectorAll("input, textarea"));
+    const find = (key) => fields.find((f) => cardFieldKey(f) === key);
+    for (const [key, value] of kept.values) {
+      const f = find(key);
+      if (f && f.value === f.defaultValue) f.value = value;
+    }
+    const f = kept.focus && find(kept.focus);
+    if (f) f.focus();
+  }
+  let cardKept = null;
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || target.id !== "item" || !e.detail.shouldSwap) return;
+    const sent = e.detail.elt && e.detail.elt.closest ? e.detail.elt.closest("form") : null;
+    cardKept = cardState(target, sent);
+  });
+  document.addEventListener("htmx:afterSettle", () => {
+    if (!cardKept) return;
+    const kept = cardKept;
+    cardKept = null;
+    cardRestore($("item"), kept);
+  });
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
   // what was last drawn, only while the region shows this URL's view, and never over a decision.
@@ -685,6 +788,7 @@
     pageRev = null;
     pageSeen = null;
     pageHeld = false;
+    pageHoldWhy = null;
     pagePoll();
   }
 
@@ -735,6 +839,12 @@
   // A held redraw, let through the moment the decision is over (on a tick, as `retry` above).
   const pageRetry = () => {
     if (!pageHeld || pageAsking) return;
+    // The item's hold began over focus alone, and the reader has since typed: what shows the
+    // new version is now sending or clearing it, and that is said once (rework 2).
+    if (pageHoldWhy === "focus") {
+      const part = pagePart();
+      if (part && part.id === "item" && typedInside(part)) announce(heldWords(part));
+    }
     window.setTimeout(() => {
       const part = pagePart();
       if (pageHeld && !pageAsking && part && !pageBusy(part)) pageRedraw();
@@ -752,7 +862,10 @@
   // A swap of the page's own part (a search, a filing) is fresh: what is held is delivered by it.
   document.addEventListener("htmx:afterSwap", (e) => {
     const part = pagePart();
-    if (part && e.detail && e.detail.target && (e.detail.target === part.elt || e.detail.target.id === part.id)) pageHeld = false;
+    if (part && e.detail && e.detail.target && (e.detail.target === part.elt || e.detail.target.id === part.id)) {
+      pageHeld = false;
+      pageHoldWhy = null;
+    }
   });
   // Coming back to the tab asks at once, as the Dashboard does (`gonk:refresh`).
   document.addEventListener("visibilitychange", () => {
