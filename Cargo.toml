@@ -366,7 +366,8 @@ ikigai-ledger = "0.28.2"
 # gonk fills it from core's `Error::lacking` (ikigai-core 0.4.0, ledger #3840).
 # 0.15.1 (ledger #4721, #4729): `WaitTally`, so a door line carries `wait=`, the milliseconds a
 # request's store evaluations queued. `"0.15.1"` is `<0.16.0`.
-ikigai-log = "0.15.1"
+# 0.16.0 (ledger #5368): opt-in [retention] for closed access log segments.
+ikigai-log = "0.16.0"
 # ★ Scripts as resources (ledger #939): `urn:script:*` — a published SPARQL query or plan is a
 # resource with content-addressed versions, run as a READ at `…:result` and for EFFECTS at
 # `…:runs`, every run recorded with the principal the door minted (`crate::script`). 0.2.1 is the

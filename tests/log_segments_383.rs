@@ -313,3 +313,171 @@ fn the_log_is_the_owners_and_refused_at_every_network_door() {
         "the QUIC door reads no segment: {refused:?}"
     );
 }
+
+/// Age starts when the segment closes. Set each rotation time ourselves so no
+/// amount of time spent running the test can push a segment over the limit.
+#[test]
+fn retention_moves_only_expired_segments() {
+    use ikigai_core::{Capability, Kernel};
+    use ikigai_gonk::access::{self, Door, Record};
+    use ikigai_log::Timestamp;
+    use std::fs;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path();
+    let dir = config.join("log");
+    let archive = config.join("archive");
+    fs::write(
+        config.join("gonk.log.toml"),
+        format!("[retention]\nmax_age_millis = 10000\narchive = {archive:?}\n"),
+    )
+    .unwrap();
+    let record = Record::open(config, &dir).unwrap().unwrap();
+    let handle = record.handle();
+    let path = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "log"))
+        .unwrap();
+    let at = access::now().as_millis();
+    let owner = Capability::root();
+    record.access(&access::access(
+        at,
+        Door::Socket,
+        &request(Verb::Source, "urn:log:segments", &[]),
+        &owner,
+        Ok(0),
+        1,
+    ));
+    let rotate = |ms| {
+        handle
+            .rotate(Timestamp::from_millis(at + ms))
+            .unwrap()
+            .unwrap()
+    };
+    let second = rotate(2_000);
+    let closed = fs::read(&path).unwrap();
+    let third = rotate(12_000);
+    assert!(path.exists(), "exactly ten seconds old");
+    let live = rotate(13_000);
+    assert!(!path.exists());
+    assert_eq!(
+        fs::read(archive.join(path.file_name().unwrap())).unwrap(),
+        closed
+    );
+
+    let kernel = Kernel::new(record.space());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let source = |iri| {
+        let response = runtime
+            .block_on(kernel.issue(request(Verb::Source, iri, &[]), &owner))
+            .unwrap();
+        String::from_utf8(response.bytes).unwrap()
+    };
+    let listed = source("urn:log:segments");
+    assert_eq!(listed.lines().collect::<Vec<_>>(), [second, third, live]);
+    let report = source("urn:log:verify");
+    assert!(
+        report.contains(", 0 broken") && report.contains("@prev equals the last recorded seal"),
+        "{report}"
+    );
+}
+
+/// These are the original bytes written by 0.15.1's LogHandle with instance
+/// "gonk": open, write a socket access, rotate at +2 s, close at +3 s.
+fn on_old_log(enable_retention: bool) -> Gonk {
+    Gonk::with_quic_prepared("", &|config, _| {
+        let dir = ikigai_gonk::quic::Layout::in_config_home(config).log_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in std::fs::read_dir("tests/fixtures/ikigai-log-0.15.1").unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), dir.join(file.file_name())).unwrap();
+        }
+        if enable_retention {
+            let archive = dir.join("archive");
+            std::fs::write(
+                config.join("gonk.log.toml"),
+                format!(
+                    r#"[rotation]
+max_age_millis = 3600000
+[retention]
+max_age_millis = 1209600000
+max_segments = "never"
+max_bytes = "never"
+archive = {archive:?}
+"#
+                ),
+            )
+            .unwrap();
+        }
+    })
+}
+
+fn socket_text(gonk: &Gonk, iri: &str) -> String {
+    String::from_utf8(
+        over_socket(gonk, request(Verb::Source, iri, &[]))
+            .unwrap()
+            .bytes,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_binary_reads_verifies_and_extends_a_0_15_1_log_by_default() {
+    let gonk = on_old_log(false);
+    let list = socket_text(&gonk, "urn:log:segments");
+    let names: Vec<_> = list.lines().collect();
+    assert_eq!(names.len(), 3, "{list}");
+    assert_eq!(names[0], "urn:log:gonk:2024-01-01T00-00-00Z");
+    assert_eq!(names[1], "urn:log:gonk:2024-01-01T00-00-02Z");
+    let raw = |iri| {
+        over_socket(
+            &gonk,
+            request(Verb::Source, iri, &[("as", ikigai_log::LOG_MEDIA_TYPE)]),
+        )
+        .unwrap()
+        .bytes
+    };
+    assert_eq!(
+        raw(names[0]),
+        include_bytes!("fixtures/ikigai-log-0.15.1/gonk-2024-01-01T00-00-00Z.log")
+    );
+    let previous = String::from_utf8(raw(names[1])).unwrap();
+    let seal = previous.split_whitespace().last().unwrap();
+    let live = String::from_utf8(raw(names[2])).unwrap();
+    let prev = live
+        .lines()
+        .find_map(|line| line.strip_prefix("@prev"))
+        .unwrap();
+    assert_eq!(prev.trim(), seal);
+    assert!(live.contains(" log:Access urn:log:segments "), "{live}");
+    let report = socket_text(&gonk, "urn:log:verify");
+    assert_eq!(report.matches(" OK entries=").count(), 3, "{report}");
+    assert!(report.contains(", 0 broken"), "{report}");
+}
+
+#[test]
+fn the_binary_archives_old_segments_on_startup_when_configured() {
+    let gonk = on_old_log(true);
+    let dir = gonk.layout.log_dir();
+    let file = "gonk-2024-01-01T00-00-00Z.log";
+    assert!(!dir.join(file).exists());
+    assert_eq!(
+        std::fs::read(dir.join("archive").join(file)).unwrap(),
+        include_bytes!("fixtures/ikigai-log-0.15.1/gonk-2024-01-01T00-00-00Z.log")
+    );
+    let list = socket_text(&gonk, "urn:log:segments");
+    assert_eq!(list.lines().count(), 2, "{list}");
+    assert!(
+        list.starts_with("urn:log:gonk:2024-01-01T00-00-02Z\n"),
+        "{list}"
+    );
+    let report = socket_text(&gonk, "urn:log:verify");
+    assert!(
+        report.contains(", 0 broken") && report.contains("@prev equals the last recorded seal"),
+        "{report}"
+    );
+}

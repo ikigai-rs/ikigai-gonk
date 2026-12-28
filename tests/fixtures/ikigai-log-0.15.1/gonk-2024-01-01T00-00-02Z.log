@@ -1,0 +1,13 @@
+# ikigai-log v1
+@prefix log:  <https://ikigai-rs.dev/ns/log#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@name     urn:log:gonk:2024-01-01T00-00-02Z
+@instance urn:ikigai:instance:gonk
+@level    log:info
+@started  2024-01-01T00:00:02.000Z
+@prev     sha256:0ecb89918ad1c7dc094a8195574d00aa4b86afdba1dfe93ee634ff732b96582f
+
+
+2024-01-01T00:00:02.000Z log:ProcessStart urn:ikigai:instance:gonk seq=1 pid=91955
+2024-01-01T00:00:03.000Z log:ProcessStop urn:ikigai:instance:gonk seq=2
+#seal 1-2 sha256:62d661e9c2695054de89d738498a8515023f271b5a72677cc8b5cd344f64cc52
