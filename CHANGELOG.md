@@ -6,7 +6,11 @@
   checks, on a shared host with two `write` tenants, that B reads and changes nothing of A's:
   a canary sweep of every name the host lists, and directed checks for SPARQL, writes,
   anonymous reads, caching and existence. `docs/tenant-isolation.md` says what it covers and
-  what it does not. No leak was found in what it drives.
+  what it does not. `tests/tenant_doors_1552.rs` drives a real child gonk: every route in the
+  HTTP door's table (`doors::route_patterns()`, a new test-only helper) as B and anonymously,
+  with an A control; the directed checks over HTTP and QUIC; a grant removed from
+  `grants.json` while A is signed in; the socket's mode; and a process per tenant. No leak was
+  found in what it drives.
   - **Upgrade:** test and docs only; no behavior changes.
 
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a

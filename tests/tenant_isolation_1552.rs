@@ -2,9 +2,9 @@
 //!
 //! The shared-host arrangement: ONE kernel, two ledgers `alpha` (A's) and `beta` (B's), and
 //! two principals each holding exactly what `ikigai-gonk client add NAME --ledger L=write`
-//! grants ([`grants_for`] with [`Authority::Write`]). Every door (HTTP, QUIC, socket) mints a
-//! capability from those scopes and hands it to this kernel, so a refusal here is the refusal
-//! every door gives; what this file does NOT drive is listed in `docs/tenant-isolation.md`.
+//! grants ([`grants_for`] with [`Authority::Write`]). Each door adds checks of its own
+//! (`src/admit.rs`, `src/doors.rs`), so a result here does not settle a door in either
+//! direction: `tests/tenant_doors_1552.rs` drives the doors themselves.
 //!
 //! Each check is a function returning `Err(what leaked)`, so the same check runs twice: as B,
 //! where it must pass, and as B holding ONE of A's tokens, where it must fail
