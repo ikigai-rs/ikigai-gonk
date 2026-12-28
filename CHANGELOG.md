@@ -31,6 +31,15 @@
   embedding source declares `model` and `text`, and SPARQL POST declares the fallback
   `query`. Rendering and defaults are unchanged.
 
+- **Security: a script run's result is shown only to a caller who holds what the run held (ledger
+  #1552).** Moves to ikigai-script 0.7.3. A run record (`urn:script:{name}:run:{id}`) showed its
+  result, its error and its grants to anyone who may read or run the script, so a person or client
+  granted a script and not the ledger it reads could read that ledger's items there. They now see
+  that the run happened, who ran it, when, and whether it succeeded; the rest is withheld, and
+  says so. If you granted someone a script without its ledger, install this version. Upgrading
+  needs no step: nothing stored changes, and runs recorded by older versions follow the rule too.
+  A teammate who should read a run's result needs the ledgers it read (`--ledger <name>=read`).
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking
