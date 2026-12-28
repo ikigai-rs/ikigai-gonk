@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Time to resume after an answer (ledger #5360).** With ikigai-ledger 0.28.3, a worker
+  whose lease ran out while waiting for a person gets one full claim period from the last
+  answer to resume. During that time, `next` keeps the item claimed and the Stalled claims
+  panel leaves it out. Older gonk versions marked the lease expired and listed the item as
+  stalled as soon as the answer arrived.
+
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on
   `/decision`, one row per waiting question, saying who asks, since when and what, and linking
