@@ -1720,9 +1720,10 @@ fn redeem(layout: &Layout, code: &str, now: u64) -> Result<String, String> {
         .to_string();
     quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
     if expires <= now {
+        // Read by the person who opened the link, who may never have seen gonk: who to ask,
+        // not the command the box's owner runs (ledger #5369).
         return Err(
-            "this invite has expired — ask for a new one (`ikigai-gonk passkey invite`)"
-                .to_string(),
+            "this invite has expired — ask the person who sent it to you for a new one".to_string(),
         );
     }
     Ok(grant)
