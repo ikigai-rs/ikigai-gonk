@@ -644,14 +644,18 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
             awaiting_at: [(1, "2026-12-22T09:14:00Z".to_string())].into(),
         }),
         // Ledger #5265: a question waiting, whose text tries to inject markup.
-        questions: Ok(vec![{
-            let mut asked = item(5, "Migrate the column", None, vec![]);
-            asked["awaiting_at"] = json!("2026-12-26T13:00:00Z");
-            asked["comments"] = json!([{"id": "urn:iki:ledger:default:comment:q1", "kind": "question",
+        questions: Some(Ok(Labeled {
+            total: 1,
+            unreadable: 0,
+            items: vec![{
+                let mut asked = item(5, "Migrate the column", None, vec![]);
+                asked["awaiting_at"] = json!("2026-12-26T13:00:00Z");
+                asked["comments"] = json!([{"id": "urn:iki:ledger:default:comment:q1", "kind": "question",
                 "state": "waiting", "holder": "worker-1", "epoch": 1, "time": "2026-12-26T13:00:00Z",
                 "text": "Keep the old column? <script>alert(1)</script>"}]);
-            asked
-        }]),
+                asked
+            }],
+        })),
     };
     let (inputs, queue) = if rows {
         (
@@ -671,7 +675,7 @@ fn decision_fixture(shell: &[u8], rows: bool) -> Vec<u8> {
             may_decide: true,
             labeled: Err(Failure::Unavailable),
             handbacks: Err(Failure::Unavailable),
-            questions: Ok(Vec::new()),
+            questions: None,
         };
         let counting = QueueInput {
             roots: 1,

@@ -1808,7 +1808,13 @@ fn enrich_items(
 /// ★ The form is OFFERED by [`crate::admit::offers`], as every other form on the page: a
 /// browser's navigation carries no proof of the passkey. The note itself is checked by the
 /// ledger against the grant (`close:{ledger}` or `write:{ledger}`).
-async fn enrich_questions(graph: &mut Graph, inv: &Invocation<'_>, ledger: &Ledger, id: &str) {
+async fn enrich_questions(
+    graph: &mut Graph,
+    inv: &Invocation<'_>,
+    passkeys: &Passkeys,
+    ledger: &Ledger,
+    id: &str,
+) {
     let marked = graph
         .subjects_of_type(&format!("{LEDGER_NS}Comment"))
         .into_iter()
@@ -1827,15 +1833,31 @@ async fn enrich_questions(graph: &mut Graph, inv: &Invocation<'_>, ledger: &Ledg
         return;
     };
     let may_answer = crate::decision::may_decide(inv.capability, ledger);
+    // Who answered is named the way a comment's author is: a person's current label, read
+    // from `clients.json` only when an answer names a passkey or a person.
+    let labels = document
+        .item
+        .comments
+        .iter()
+        .filter_map(|c| c.answer.as_ref()?.by.as_deref())
+        .any(|by| identity::passkey_credential(by).is_some() || identity::person_id(by).is_some())
+        .then(|| passkeys.labels());
     for comment in &document.item.comments {
         if comment.kind != "question" {
             continue;
         }
         let state = comment.state.clone().unwrap_or_else(|| "ended".to_string());
         graph.view(&comment.id, "questionState", state.clone());
-        graph.view(&comment.id, "questionSays", question_sentence(comment));
+        graph.view(
+            &comment.id,
+            "questionSays",
+            question_sentence(comment, |who| principal_label(who, labels.as_ref())),
+        );
         if state == "waiting" && may_answer {
             graph.view(&comment.id, "canAnswer", "true");
+            // The question's own IRI, which the form sends as `answers=` (ledger #5265 rework:
+            // `@rdf:about` is empty where the form is drawn).
+            graph.view(&comment.id, "iri", comment.id.clone());
             graph.view(&comment.id, "questionId", question_dom_id(&comment.id));
             if let Some(epoch) = comment.epoch {
                 graph.view(&comment.id, "questionEpoch", epoch.to_string());
@@ -1847,8 +1869,24 @@ async fn enrich_questions(graph: &mut Graph, inv: &Invocation<'_>, ledger: &Ledg
     }
 }
 
-/// A question's state in words, never by color or a sign alone.
-pub(crate) fn question_sentence(comment: &ikigai_ledger::json::Comment) -> String {
+/// A principal as the page names a comment's author: a passkey's or person's current label, a
+/// QUIC client in its current spelling, and the IRI itself only when there is no label.
+fn principal_label(who: &str, labels: Option<&BTreeMap<String, String>>) -> String {
+    if let Some(label) = labels.and_then(|l| l.get(who)) {
+        return label.clone();
+    }
+    match quic::client_fingerprint(who) {
+        Some(fingerprint) => quic::client_iri(fingerprint),
+        None => who.to_string(),
+    }
+}
+
+/// A question's state in words, never by color or a sign alone. `name` says who answered, as
+/// the page names a comment's author; the time is in the page's own format ([`when`]).
+pub(crate) fn question_sentence(
+    comment: &ikigai_ledger::json::Comment,
+    name: impl Fn(&str) -> String,
+) -> String {
     let from = comment
         .holder
         .as_deref()
@@ -1861,8 +1899,11 @@ pub(crate) fn question_sentence(comment: &ikigai_ledger::json::Comment) -> Strin
         Some("answered") => match &comment.answer {
             Some(answer) => format!(
                 "Question{from}{epoch}, answered by {} at {}.",
-                answer.by.as_deref().unwrap_or("an unnamed principal"),
-                answer.at
+                answer
+                    .by
+                    .as_deref()
+                    .map_or_else(|| "an unnamed principal".to_string(), &name),
+                when(&answer.at)
             ),
             None => format!("Question{from}{epoch}, answered."),
         },
@@ -4166,6 +4207,10 @@ async fn item_card(
     flash: Option<(&str, &str)>,
 ) -> Result<Representation> {
     require_read(inv.capability, ledger)?;
+    // The ledger's change token, taken BEFORE the reads (ledger #5265): the card carries it as
+    // `data-rev-at`, so `web/gonk.js` polls `/l/{ledger}/rev` from it and a write that lands
+    // between these reads and the first poll is not lost.
+    let rev_at = rev::ledger_rev(web, ledger).await.unwrap_or_default();
     let read = with(
         request(Verb::Source, &ledger.item(id))?,
         "as",
@@ -4174,7 +4219,7 @@ async fn item_card(
     let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
     enrich_states(&mut graph, inv).await;
-    enrich_questions(&mut graph, inv, ledger, id).await;
+    enrich_questions(&mut graph, inv, &web.passkeys, ledger, id).await;
     enrich_blocked(vec![&mut graph], inv).await;
     enrich_close_reasons(&mut graph, &web.hub, ledger);
     enrich_git_links(&mut graph, inv).await;
@@ -4254,6 +4299,7 @@ async fn item_card(
             ("title", &title),
             ("ledger", ledger.name()),
             ("page-url", &ledger_href(ledger)),
+            ("rev-at", &rev_at),
         ],
         &children,
     );

@@ -526,8 +526,21 @@
     if (scrolledPast(part)) return true;
     if (part.elt.contains(document.activeElement) && document.activeElement !== part.elt) return true;
     if (midDecision(part.elt)) return true;
-    const typed = (i) => i.type !== "hidden" && i.type !== "checkbox" && i.type !== "radio" && i.value !== i.defaultValue;
-    return Array.prototype.some.call(part.elt.querySelectorAll("input"), typed);
+    // Ledger #5265: a text box counts as much as an input (the item's comment and answer forms).
+    return Array.prototype.some.call(part.elt.querySelectorAll("input, textarea"), unsent);
+  }
+
+  // A field holding text its person typed and has not sent.
+  function unsent(f) {
+    return f.type !== "hidden" && f.type !== "checkbox" && f.type !== "radio" && f.type !== "submit" && f.value !== f.defaultValue;
+  }
+
+  // The words for a held change: the item's page names what changed (ledger #5265).
+  function heldWords(part) {
+    if (part.id === "item") {
+      return "This item changed. The new version shows when you leave the form; what you typed stays.";
+    }
+    return "New changes to this page are waiting. They show when you finish what you are doing.";
   }
 
   // The list a `data-digest` part says, without its times.
@@ -543,7 +556,7 @@
     // fetch that fails leaves the change held.
     const digested = !!digestOf(part.elt);
     if (!digested && pageBusy(part)) {
-      if (!pageHeld) announce("New changes to this page are waiting. They show when you finish what you are doing.");
+      if (!pageHeld) announce(heldWords(part));
       pageHeld = true;
       return;
     }
@@ -588,7 +601,7 @@
               announce(
                 scrolledPast(now)
                   ? "The list changed. Check again to see it, or go back to the top."
-                  : "New changes to this page are waiting. They show when you finish what you are doing."
+                  : heldWords(now)
               );
             }
             pageHeld = true;
@@ -619,12 +632,59 @@
           if (window.htmx) window.htmx.process(elt);
         }
         window.scrollTo(x, y);
-        announce("This page was updated.");
+        announce(part.id === "item" ? "This item was updated." : "This page was updated.");
       })
       .catch(() => {
         pageAsking = false;
       });
   }
+
+  // ------------------------------- the item's card keeps unsent text (ledger #5265)
+  //
+  // A form on the item's page (an answer, a comment) swaps the whole card (`hx-target="#item"`).
+  // Every OTHER form's unsent text is carried into the new card, and focus with it when it was
+  // in one of them: a second question's answer, or the comment box, is never emptied by the
+  // first answer. The form just sent starts empty, as its answer is on the record.
+  function cardFieldKey(f) {
+    if (!f || !f.name) return null;
+    if (f.id) return "#" + f.id;
+    const form = f.form;
+    const pick = (name) => {
+      const input = form && form.querySelector('input[name="' + name + '"]');
+      return input ? input.value : "";
+    };
+    return [pick("_action"), pick("answers"), f.name].join("|");
+  }
+  let cardKept = null;
+  document.addEventListener("htmx:beforeSwap", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || target.id !== "item" || !e.detail.shouldSwap) return;
+    const sent = e.detail.elt && e.detail.elt.closest ? e.detail.elt.closest("form") : null;
+    const values = [];
+    target.querySelectorAll("input, textarea").forEach((f) => {
+      if (sent && f.form === sent) return;
+      const key = cardFieldKey(f);
+      if (key && unsent(f)) values.push([key, f.value]);
+    });
+    const active = document.activeElement;
+    const focus = active && target.contains(active) && !(sent && active.form === sent) ? cardFieldKey(active) : null;
+    cardKept = values.length || focus ? { values, focus } : null;
+  });
+  document.addEventListener("htmx:afterSettle", () => {
+    if (!cardKept) return;
+    const kept = cardKept;
+    cardKept = null;
+    const card = $("item");
+    if (!card) return;
+    const fields = Array.from(card.querySelectorAll("input, textarea"));
+    const find = (key) => fields.find((f) => cardFieldKey(f) === key);
+    for (const [key, value] of kept.values) {
+      const f = find(key);
+      if (f && f.value === f.defaultValue) f.value = value;
+    }
+    const f = kept.focus && find(kept.focus);
+    if (f) f.focus();
+  });
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
   // what was last drawn, only while the region shows this URL's view, and never over a decision.

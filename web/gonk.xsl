@@ -3191,6 +3191,14 @@
 
   <xsl:template name="item">
     <article id="item" class="item-page">
+      <!-- Ledger #5265: the token this card answers to, and the one it was drawn at, so
+           web/gonk.js redraws it live from /l/{ledger}/item/{id}/card. -->
+      <xsl:if test="@ledger != ''">
+        <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      </xsl:if>
+      <xsl:if test="@rev-at != ''">
+        <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
+      </xsl:if>
       <xsl:apply-templates select="view:flash"/>
       <xsl:apply-templates select="rdf:RDF/ledger:Item" mode="card"/>
       <xsl:if test="view:link-group or view:unavailable-link">
@@ -3386,7 +3394,7 @@
           <input type="hidden" name="_id"><xsl:attribute name="value"><xsl:value-of select="view:id"/></xsl:attribute></input>
           <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:item"/></xsl:attribute></input>
           <input type="hidden" name="epoch"><xsl:attribute name="value"><xsl:value-of select="view:questionEpoch"/></xsl:attribute></input>
-          <input type="hidden" name="answers"><xsl:attribute name="value"><xsl:value-of select="@rdf:about"/></xsl:attribute></input>
+          <input type="hidden" name="answers"><xsl:attribute name="value"><xsl:value-of select="view:iri"/></xsl:attribute></input>
           <label><xsl:attribute name="for"><xsl:value-of select="view:questionId"/></xsl:attribute>Your answer to this question</label>
           <textarea name="content" rows="3" required="required"><xsl:attribute name="id"><xsl:value-of select="view:questionId"/></xsl:attribute></textarea>
           <button type="submit">Answer</button>

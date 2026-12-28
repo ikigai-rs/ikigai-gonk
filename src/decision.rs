@@ -470,9 +470,11 @@ pub struct Input {
     pub may_decide: bool,
     pub labeled: std::result::Result<Labeled, Failure>,
     pub handbacks: std::result::Result<Handbacks, Failure>,
-    /// `items awaiting=person status=open`, with their comments (ledger #5265): each item a
-    /// holder asked about. Read only for a ledger the reader may decide.
-    pub questions: std::result::Result<Vec<Value>, Failure>,
+    /// `items awaiting=person status=open`, with their comments, every page read (ledger
+    /// #5265): each item a holder asked about. `None` when it was not asked: it is read only
+    /// for a ledger the reader may decide, and a read never made is neither a success nor a
+    /// failure, so it counts toward neither [`Part::read_any`] nor a merged failure.
+    pub questions: Option<std::result::Result<Labeled, Failure>>,
 }
 
 /// Whether `capability` may decide what waits in `ledger`: it holds `close:{ledger}` or
@@ -568,17 +570,18 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
     let mut listed = BTreeSet::new();
     let all_same = matches!(
         (&input.labeled, &input.handbacks, &input.questions),
-        (Err(a), Err(b), Err(c)) if a == b && b == c
+        (Err(a), Err(b), Some(Err(c))) if a == b && b == c
     );
     match &input.questions {
-        Err(_) if all_same => {}
-        Err(failure) => gaps.push(format!(
+        None => {}
+        Some(Err(_)) if all_same => {}
+        Some(Err(failure)) => gaps.push(format!(
             "its questions could not be read: {}",
             failure.sentence()
         )),
-        Ok(items) => {
+        Some(Ok(asked)) => {
             let mut skipped = 0;
-            for item in items {
+            for item in &asked.items {
                 if item["status"].as_str().is_some_and(|s| s != "open") {
                     continue;
                 }
@@ -610,10 +613,17 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
                     }
                 }
             }
-            if skipped > 0 {
+            let missing = asked.total.saturating_sub(asked.items.len()) + skipped;
+            if missing > 0 {
                 gaps.push(format!(
                     "{} waiting on a person could not be listed",
-                    items_words(skipped)
+                    items_words(missing)
+                ));
+            }
+            if asked.unreadable > 0 && !matches!(&input.labeled, Ok(l) if l.unreadable > 0) {
+                gaps.push(format!(
+                    "{} in it could not be read at all, so rows may be missing",
+                    items_words(asked.unreadable)
                 ));
             }
         }
@@ -695,7 +705,9 @@ fn ledger_rows(label: &str, input: &Input) -> (Vec<Row>, Part) {
     let part = Part {
         ledger: Some(ledger.clone()),
         counting: false,
-        read_any: input.labeled.is_ok() || input.handbacks.is_ok() || input.questions.is_ok(),
+        read_any: input.labeled.is_ok()
+            || input.handbacks.is_ok()
+            || matches!(input.questions, Some(Ok(_))),
         gaps,
     };
     (rows, part)
@@ -969,29 +981,23 @@ async fn json_of(inv: &Invocation<'_>, read: ikigai_core::Request) -> Result<Val
 /// as not listed.
 const MAX_PAGES: usize = 200;
 
-/// The labeled items, every page of them: `items` answers at most 500 at once.
-async fn read_labeled(inv: &Invocation<'_>, ledger: &Ledger, label: &str) -> Result<Labeled> {
-    let prefix = ledger.prefix();
+/// Every page of an `items` read: `items` answers at most 500 at once, so it is read again from
+/// `offset=` until its `total` is reached (or [`MAX_PAGES`] pages). `page` reads one page at the
+/// offset it is given. Each item is kept once, by number; `total` is what the last answer said
+/// matches, so a short answer shows as `total` above `items.len()`.
+async fn read_pages<F, Fut>(mut page: F) -> Result<Labeled>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Value>>,
+{
     let mut out = Labeled::default();
     let mut seen = BTreeSet::new();
     let mut offset = 0usize;
     for _ in 0..MAX_PAGES {
-        let mut read = request(Verb::Source, &format!("{prefix}items"))?;
-        for (name, value) in [
-            ("labels", label),
-            ("status", "open"),
-            ("limit", "0"),
-            ("offset", &offset.to_string()),
-            ("as", JSON),
-            ("omit", "body"),
-            ("comments", "none"),
-        ] {
-            read = with(read, name, value);
-        }
-        let page = json_of(inv, read).await?;
-        let items = page["items"].as_array().cloned().unwrap_or_default();
-        out.unreadable = page["unreadable"].as_array().map_or(0, Vec::len);
-        out.total = page["total"]
+        let answer = page(offset).await?;
+        let items = answer["items"].as_array().cloned().unwrap_or_default();
+        out.unreadable = answer["unreadable"].as_array().map_or(0, Vec::len);
+        out.total = answer["total"]
             .as_u64()
             .map_or(offset + items.len(), |t| t as usize);
         if items.is_empty() {
@@ -1012,21 +1018,38 @@ async fn read_labeled(inv: &Invocation<'_>, ledger: &Ledger, label: &str) -> Res
     Ok(out)
 }
 
-/// The items whose holder asked a person (`items awaiting=person`), with their comments, so
-/// each waiting question is its own row (ledger #5265).
-async fn read_questions(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Vec<Value>> {
+/// One page of `items` under `filter`, from `offset`.
+async fn items_page(
+    inv: &Invocation<'_>,
+    ledger: &Ledger,
+    filter: &[(&str, &str)],
+    offset: usize,
+) -> Result<Value> {
     let mut read = request(Verb::Source, &format!("{}items", ledger.prefix()))?;
-    for (name, value) in [
-        ("awaiting", "person"),
+    let offset = offset.to_string();
+    for (name, value) in filter.iter().copied().chain([
         ("status", "open"),
-        ("limit", "500"),
+        ("limit", "0"),
+        ("offset", offset.as_str()),
         ("as", JSON),
         ("omit", "body"),
-    ] {
+    ]) {
         read = with(read, name, value);
     }
-    let page = json_of(inv, read).await?;
-    Ok(page["items"].as_array().cloned().unwrap_or_default())
+    json_of(inv, read).await
+}
+
+/// The labeled items, every page of them.
+async fn read_labeled(inv: &Invocation<'_>, ledger: &Ledger, label: &str) -> Result<Labeled> {
+    let filter = [("labels", label), ("comments", "none")];
+    read_pages(|offset| items_page(inv, ledger, &filter, offset)).await
+}
+
+/// The items whose holder asked a person (`items awaiting=person`), with their comments, so
+/// each waiting question is its own row (ledger #5265), every page of them.
+async fn read_questions(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Labeled> {
+    let filter = [("awaiting", "person")];
+    read_pages(|offset| items_page(inv, ledger, &filter, offset)).await
 }
 
 /// `next excluded=all`, and each hand-back's `ledger:awaitingAt`.
@@ -1089,11 +1112,13 @@ pub async fn gather(web: &Web, inv: &Invocation<'_>) -> Decision {
         let may = may_decide(inv.capability, ledger);
         // A reader who may not answer never has the questions read for it.
         let questions = if may {
-            read_questions(inv, ledger)
-                .await
-                .map_err(|e| Failure::of(&e))
+            Some(
+                read_questions(inv, ledger)
+                    .await
+                    .map_err(|e| Failure::of(&e)),
+            )
         } else {
-            Ok(Vec::new())
+            None
         };
         inputs.push(Input {
             ledger: ledger.clone(),
@@ -1857,7 +1882,7 @@ mod tests {
             may_decide,
             labeled: Ok(labeled(l)),
             handbacks: Ok(handbacks(x)),
-            questions: Ok(Vec::new()),
+            questions: None,
         }
     }
 
@@ -1867,7 +1892,7 @@ mod tests {
             may_decide: false,
             labeled: Err(failure),
             handbacks: Err(failure),
-            questions: Err(failure),
+            questions: None,
         }
     }
 
@@ -2254,7 +2279,7 @@ mod tests {
             may_decide: true,
             labeled: Ok(Labeled::default()),
             handbacks: Ok(h),
-            questions: Ok(Vec::new()),
+            questions: None,
         }]);
         assert_eq!(decision.rows[0].since, at("2026-12-24T12:00:00Z"));
         let html = decision.to_html();
@@ -2303,14 +2328,14 @@ mod tests {
                 may_decide: true,
                 labeled: Ok(short),
                 handbacks: Ok(handbacks(vec![])),
-                questions: Ok(Vec::new()),
+                questions: None,
             },
             Input {
                 ledger: ledger("b"),
                 may_decide: true,
                 labeled: Ok(broken),
                 handbacks: Ok(handbacks(vec![])),
-                questions: Ok(Vec::new()),
+                questions: None,
             },
         ]);
         let html = decision.to_html();
@@ -2341,7 +2366,7 @@ mod tests {
                 "2026-12-01T00:00:00Z",
             )])),
             handbacks: Err(Failure::Cycle),
-            questions: Ok(Vec::new()),
+            questions: None,
         }]);
         let html = decision.to_html();
         assert!(html.contains("labeled"), "{html}");
@@ -2765,6 +2790,14 @@ mod tests {
         assert!(!may_decide(&Capability::scoped(Vec::<String>::new()), &a));
     }
 
+    fn asked(items: Vec<Value>) -> Labeled {
+        Labeled {
+            total: items.len(),
+            items,
+            unreadable: 0,
+        }
+    }
+
     fn asking(number: i64, questions: Vec<(&str, &str)>) -> Value {
         let mut asked = item(number, "Migrate", None, "2026-12-01T09:00:00Z");
         asked["awaiting_at"] = json!("2026-12-26T13:00:00Z");
@@ -2788,7 +2821,7 @@ mod tests {
             vec![item(4, "Labeled", Some(0), "2026-12-01T09:00:00Z")],
             vec![],
         );
-        with_questions.questions = Ok(vec![asking(
+        with_questions.questions = Some(Ok(asked(vec![asking(
             7,
             vec![
                 ("waiting", "First <script>alert(1)</script>?"),
@@ -2796,7 +2829,7 @@ mod tests {
                 ("answered", "Old"),
                 ("withdrawn", "Gone"),
             ],
-        )]);
+        )])));
         let decision = signed_in(vec![with_questions]);
         let questions: Vec<&Row> = decision
             .rows
@@ -2818,9 +2851,64 @@ mod tests {
     #[test]
     fn a_reader_who_may_not_decide_gets_no_question_row() {
         let mut reader = input("a", false, vec![], vec![]);
-        reader.questions = Ok(vec![asking(7, vec![("waiting", "Hidden?")])]);
+        reader.questions = Some(Ok(asked(vec![asking(7, vec![("waiting", "Hidden?")])])));
         let decision = signed_in(vec![reader]);
         assert!(decision.rows.iter().all(|r| r.question.is_none()));
         assert!(!decision.to_html().contains("Hidden?"));
+    }
+
+    /// `read_questions` reads on from `offset=` until `total` is reached (ledger #5265): 1001
+    /// matching items, 500 to an answer, are three reads and every item once.
+    #[test]
+    fn every_page_is_read_until_total() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let read = futures::executor::block_on(read_pages(|offset| {
+            asked.borrow_mut().push(offset);
+            let items: Vec<Value> = (offset..(offset + 500).min(1001))
+                .map(|n| json!({"number": n as i64 + 1}))
+                .collect();
+            async move { Ok(json!({"items": items, "total": 1001})) }
+        }))
+        .unwrap();
+        assert_eq!(*asked.borrow(), vec![0, 500, 1000]);
+        assert_eq!(read.items.len(), 1001);
+        assert_eq!(read.total, 1001);
+    }
+
+    /// An answer that stops short of its `total` is a gap on the ledger's part, never an
+    /// all-clear (ledger #5265).
+    #[test]
+    fn a_short_answer_of_questions_is_a_gap() {
+        let mut short = input("a", true, vec![], vec![]);
+        let mut read = asked(vec![asking(7, vec![("waiting", "Kept?")])]);
+        read.total = 3;
+        short.questions = Some(Ok(read));
+        let decision = signed_in(vec![short]);
+        assert_eq!(
+            decision.parts[0].gaps,
+            vec!["2 items waiting on a person could not be listed".to_string()]
+        );
+        assert!(!decision.to_html().contains("Nothing waits"));
+    }
+
+    /// A ledger whose questions were not asked for (the reader may not answer) is not read by
+    /// that: a failure of the other reads stays a ledger that was not read (ledger #5265).
+    #[test]
+    fn questions_not_asked_do_not_count_as_a_read() {
+        let mut unread = failed("a", Failure::TimeBudget);
+        unread.may_decide = false;
+        let decision = signed_in(vec![unread]);
+        assert!(!decision.parts[0].read_any);
+        let mut asked_and_failed = failed("a", Failure::TimeBudget);
+        asked_and_failed.may_decide = true;
+        asked_and_failed.questions = Some(Err(Failure::TimeBudget));
+        let decision = signed_in(vec![asked_and_failed]);
+        assert!(!decision.parts[0].read_any);
+        assert_eq!(
+            decision.parts[0].gaps.len(),
+            1,
+            "{:?}",
+            decision.parts[0].gaps
+        );
     }
 }
