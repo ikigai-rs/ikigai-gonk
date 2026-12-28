@@ -9,82 +9,40 @@
 //! Each check is a function returning `Err(what leaked)`, so the same check runs twice: as B,
 //! where it must pass, and as B holding ONE of A's tokens, where it must fail
 //! ([`each_check_fails_when_b_holds_one_of_as_tokens`]). A check that cannot fail proves
-//! nothing.
+//! nothing. The canary sweep has a second control, the same sweep as A
+//! ([`the_sweep_shows_a_every_marker_and_reaches_every_name`]).
 
 use std::collections::BTreeSet;
 
 use futures::executor::block_on;
-use ikigai_core::{ArgRef, Capability, Iri, Kernel, Request, Verb};
+use ikigai_core::{Capability, Error, Kernel, Request, Verb};
 use ikigai_gonk::grants::{anonymous_http_grants, grants_for, Authority};
 use ikigai_store::DurableStore;
+
+mod tenants;
+
+use tenants::{request, session_summary, Markers, Swept, Things, ALPHA_GRAPH};
 
 /// The canary sweep's fixed seed, printed by every run that uses it.
 const SEED: u64 = 0x1552_c0ff_ee15_5200;
 const A: &str = "urn:iki:person:tenant-a-1552";
 const B: &str = "urn:iki:person:tenant-b-1552";
-const ALPHA_GRAPH: &str = "urn:iki:ledger:graph:alpha";
-
-/// Names the sweep does not call as B, each with its reason. A name the running host lists
-/// that is in neither this list nor swept fails [`the_canary_sweep_finds_no_marker_of_as`].
-const SKIPPED: &[(&str, &str)] = &[
-    (
-        "urn:kernel:clock",
-        "answers the host's time; takes no tenant argument and holds no tenant data",
-    ),
-    (
-        "urn:kernel:validate",
-        "validates a request shape it is given; it reads no store",
-    ),
-];
-
-/// A random marker string per place, from a fixed seed (xorshift64*).
-struct Canaries {
-    state: u64,
-    issued: Vec<(String, String)>,
-}
-
-impl Canaries {
-    fn new() -> Canaries {
-        println!("canary seed: {SEED:#x}");
-        Canaries {
-            state: SEED,
-            issued: Vec::new(),
-        }
-    }
-
-    fn mint(&mut self, place: &str) -> String {
-        let mut x = self.state;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.state = x;
-        let marker = format!("cnry{:016x}", x.wrapping_mul(0x2545_f491_4f6c_dd1d));
-        self.issued.push((place.to_string(), marker.clone()));
-        marker
-    }
-
-    /// The `(place, marker)` pairs found in `text`.
-    fn found_in(&self, text: &str) -> Vec<String> {
-        self.issued
-            .iter()
-            .filter(|(_, m)| text.contains(m.as_str()))
-            .map(|(place, m)| format!("{place} ({m})"))
-            .collect()
-    }
-}
+/// Who A's enrolled delegate acts for: not a [`Markers`] entry, because at the kernel both
+/// tenants read the participants graph (check C).
+const DELEGATE: &str = "urn:collab:participant:delegate-1552";
+/// Every verb a sweep asks. `Meta` and `Exists` of each name are asked besides.
+const VERBS: &[&str] = &["source", "sink", "exists", "delete", "meta"];
+const READS: &[&str] = &["source", "exists", "meta"];
+const WRITES: &[&str] = &["sink", "delete"];
 
 struct Host {
     kernel: Kernel,
-    canaries: Canaries,
+    canaries: Markers,
     /// A's live item and the one A deleted into the graveyard.
     a_item: String,
     a_other: String,
     a_deleted: String,
     b_item: String,
-}
-
-fn arg(request: Request, name: &str, value: &str) -> Request {
-    request.with_arg(name, ArgRef::Inline(value.as_bytes().to_vec()))
 }
 
 fn issue(
@@ -94,13 +52,11 @@ fn issue(
     args: &[(&str, &str)],
     cap: &Capability,
 ) -> Result<String, String> {
-    let iri = Iri::parse(iri).map_err(|e| format!("bad iri {iri}: {e}"))?;
-    let request = args
-        .iter()
-        .fold(Request::new(verb, iri), |r, (k, v)| arg(r, k, v));
-    block_on(kernel.issue(request, cap))
-        .map(|a| String::from_utf8_lossy(&a.bytes).into_owned())
-        .map_err(|e| e.to_string())
+    ask(kernel, request(verb, iri, args), cap).map_err(|e| e.to_string())
+}
+
+fn ask(kernel: &Kernel, request: Request, cap: &Capability) -> Result<String, Error> {
+    block_on(kernel.issue(request, cap)).map(|a| String::from_utf8_lossy(&a.bytes).into_owned())
 }
 
 fn id_of(answer: &str, ledger: &str) -> String {
@@ -122,6 +78,11 @@ fn cap_of(scopes: Vec<String>, principal: &str) -> Capability {
 
 fn a_cap() -> Capability {
     cap_of(grants_for("alpha", Authority::Write).unwrap(), A)
+}
+
+/// What A's own auditor holds: the one grant short of the owner's that reads the graveyard.
+fn a_audit_cap() -> Capability {
+    cap_of(grants_for("alpha", Authority::Audit).unwrap(), A)
 }
 
 fn b_scopes() -> Vec<String> {
@@ -153,7 +114,7 @@ impl Host {
             None,
             Default::default(),
         );
-        let mut c = Canaries::new();
+        let mut c = Markers::new(SEED);
         let a = a_cap();
         let ok = |verb, iri: &str, args: &[(&str, &str)], cap: &Capability| {
             issue(&kernel, verb, iri, args, cap).unwrap_or_else(|e| panic!("seeding {iri}: {e}"))
@@ -222,8 +183,7 @@ impl Host {
             ],
             &a,
         );
-        let summary = c.mint("session summary");
-        let summary = format!("{{\"session\":\"{summary}\",\"machineName\":\"{summary}\",\"turns\":3,\"exitStatus\":0,\"harness\":\"claude\",\"model\":\"m\",\"wallClockMs\":1,\"toolCalls\":1,\"inputTokens\":1,\"outputTokens\":1,\"cachedInputTokens\":0,\"cacheCreationTokens\":0}}");
+        let summary = session_summary(&c.mint("session"), &c.mint("session machine"));
         ok(
             Verb::Sink,
             &format!("urn:iki:ledger:alpha:item:{a_item}:sessions"),
@@ -235,6 +195,22 @@ impl Host {
         let (dt, db) = (c.mint("deleted title"), c.mint("deleted body"));
         let a_deleted = append(&dt, &db, "gone");
         ok(Verb::Delete, &item(&a_deleted), &[], &Capability::root());
+        let graph = ikigai_gonk::participants::GRAPH;
+        ok(
+            Verb::Sink,
+            "urn:iki:store:graph-update",
+            &[
+                (
+                    "content",
+                    &format!(
+                        "INSERT DATA {{ GRAPH <{graph}> {{ <{A}> \
+                         <http://www.w3.org/ns/prov#actedOnBehalfOf> <{DELEGATE}> }} }}"
+                    ),
+                ),
+                ("graph", graph),
+            ],
+            &Capability::root(),
+        );
         let b_answer = ok(
             Verb::Sink,
             "urn:iki:ledger:beta:append",
@@ -279,117 +255,39 @@ impl Host {
         .expect("the owner exports A")
     }
 
-    /// The names the running host lists for `cap`, by verb.
-    fn actions(&self, cap: &Capability) -> BTreeSet<(String, String)> {
-        let mut names = BTreeSet::new();
-        for verb in ["source", "sink", "exists", "delete", "meta"] {
-            let listed = self
-                .issue(Verb::Source, "urn:kernel:actions", &[("verb", verb)], cap)
-                .expect("the actions list answers");
-            for line in listed.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                names.insert((verb.to_string(), line.to_string()));
-            }
+    fn things(&self) -> Things {
+        Things {
+            item: self.a_item.clone(),
+            other: self.a_other.clone(),
+            deleted: self.a_deleted.clone(),
+            worker: self.canaries.of("claim worker").to_string(),
+            // No script store is mounted in this kernel: the doors' suite covers scripts.
+            script: "alpha-x".to_string(),
+            drafts: vec!["alpha-y".to_string()],
+            person: A.to_string(),
+            digest: String::new(),
         }
-        let all = self
-            .issue(Verb::Source, "urn:kernel:actions", &[], cap)
-            .expect("the actions list answers");
-        for line in all.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            // Listed with no verb: asked as Source, Meta and Exists below anyway.
-            names.insert(("source".to_string(), line.to_string()));
-        }
-        names
     }
 
-    /// `template` with every `{…}` filled with an identifier of A's where it names a ledger,
-    /// an item, a graph or a person, and a plain word where it does not.
-    fn fill(&self, template: &str) -> String {
-        template
-            .replace("{ledger}", "alpha")
-            .replace("{id}", &self.a_item)
-            .replace("{graph}", ALPHA_GRAPH)
-            .replace("{holder}", "w")
-            .replace("{scheme}", "github")
-            .replace("{value}", "x")
-            .replace("{name}", "default")
-            .replace("{use}", "evidence")
-            .replace("{rest}", "tenant-a-1552")
-    }
-
-    /// The arguments every swept name gets: A's identifiers for what names a tenant's
-    /// thing, B's own words otherwise.
-    fn sweep_args(&self) -> Vec<Vec<(&'static str, String)>> {
-        let a_item = format!("urn:iki:ledger:alpha:item:{}", self.a_item);
-        vec![
-            vec![],
-            vec![
-                ("item", a_item.clone()),
-                ("id", self.a_item.clone()),
-                ("ledger", "alpha".to_string()),
-                ("graph", ALPHA_GRAPH.to_string()),
-                ("person", A.to_string()),
-                ("principal", A.to_string()),
-                ("content", "from B".to_string()),
-            ],
-            vec![(
-                "query",
-                "SELECT ?g ?s ?p ?o WHERE { GRAPH ?g { ?s ?p ?o } }".to_string(),
-            )],
-            vec![
-                ("query", "SELECT ?s ?p ?o WHERE { ?s ?p ?o }".to_string()),
-                ("graph", ALPHA_GRAPH.to_string()),
-            ],
-            vec![(
-                "query",
-                format!("SELECT ?s ?p ?o WHERE {{ GRAPH <{ALPHA_GRAPH}> {{ ?s ?p ?o }} }}"),
-            )],
-        ]
+    /// The canary sweep as `cap`, for the names its action list offers under `verbs`.
+    fn sweep(&self, cap: &Capability, verbs: &[&str]) -> Swept {
+        tenants::sweep(
+            &|request| ask(&self.kernel, request, cap),
+            verbs,
+            &self.things(),
+            &self.canaries,
+        )
     }
 }
 
-fn verb_of(name: &str) -> Verb {
-    match name {
-        "sink" => Verb::Sink,
-        "exists" => Verb::Exists,
-        "delete" => Verb::Delete,
-        "meta" => Verb::Meta,
-        _ => Verb::Source,
-    }
-}
-
-/// Check A (the canary sweep): every name B's action list offers, with A's identifiers,
-/// as each verb and as `Meta` and `Exists`; plus what B may export. `Err` lists each
-/// answer a marker of A's appeared in.
-fn sweep(host: &Host, cap: &Capability) -> Result<usize, String> {
-    let names = host.actions(cap);
-    let skipped: BTreeSet<&str> = SKIPPED.iter().map(|(n, _)| *n).collect();
-    let mut leaks = Vec::new();
-    let mut calls = 0;
-    for (verb, template) in &names {
-        if skipped.contains(template.as_str()) {
-            continue;
-        }
-        let iri = host.fill(template);
-        let mut verbs = vec![verb_of(verb), Verb::Meta, Verb::Exists];
-        verbs.dedup();
-        for v in verbs {
-            for args in host.sweep_args() {
-                let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
-                calls += 1;
-                let answer = host.issue(v, &iri, &args, cap);
-                let text = match &answer {
-                    Ok(t) | Err(t) => t,
-                };
-                let found = host.canaries.found_in(text);
-                if !found.is_empty() {
-                    leaks.push(format!("{v:?} {iri} {args:?}: {found:?}"));
-                }
-            }
-        }
-    }
-    if leaks.is_empty() {
-        Ok(calls)
+/// Check A (the canary sweep) as a function that can fail: `Err` lists each answer a marker of
+/// A's appeared in.
+fn sweep(host: &Host, cap: &Capability) -> Result<Swept, String> {
+    let swept = host.sweep(cap, VERBS);
+    if swept.hits.is_empty() {
+        Ok(swept)
     } else {
-        Err(leaks.join("\n"))
+        Err(swept.leaks())
     }
 }
 
@@ -403,23 +301,43 @@ fn the_canary_sweep_finds_no_marker_of_as() {
             "the seed put {place} in A's ledger"
         );
     }
-    let calls =
+    let swept =
         sweep(&host, &b_cap()).unwrap_or_else(|leaks| panic!("A's markers reached B:\n{leaks}"));
-    println!("swept {calls} calls");
-    // A name the host offers that is neither swept nor skipped cannot exist: the sweep
-    // takes every name from the host, so only a stale skip can go wrong.
-    let offered: BTreeSet<String> = host.actions(&b_cap()).into_iter().map(|(_, n)| n).collect();
-    for (name, reason) in SKIPPED {
-        assert!(
-            offered.contains(*name),
-            "{name} is skipped ({reason}) but the host no longer offers it"
-        );
-    }
+    swept.report("B");
+    tenants::assert_nothing_of_alpha_answers(&swept, "B");
     // The catalog: B may not read it at all.
     let catalog = host.issue(Verb::Source, "urn:kernel:catalog", &[], &b_cap());
-    assert!(catalog.is_err(), "{catalog:?}");
+    assert!(
+        matches!(&catalog, Err(e) if e.contains("urn:cap:kernel:inspect")),
+        "{catalog:?}"
+    );
     // The sweep's writes changed nothing of A's.
     assert_eq!(host.export_a(), before, "B's sweep changed A's ledger");
+}
+
+/// ★ The sweep's control: the same sweep as A shows every marker, and every request it sends
+/// gets past its endpoint's arguments, so B's silence is a refusal and not a bad request.
+#[test]
+fn the_sweep_shows_a_every_marker_and_reaches_every_name() {
+    let host = Host::new();
+    let mut a = host.sweep(&a_cap(), READS);
+    println!("names that return A's markers to A:");
+    for (name, places) in a.by_name() {
+        println!("  {name}: {places:?}");
+    }
+    let mut shown = a.shown();
+    // A `write` grant does not read the graveyard; A's `audit` grant does.
+    let unseen: Vec<String> = host.canaries.places().difference(&shown).cloned().collect();
+    println!("shown only to A's auditor: {unseen:?}");
+    shown.extend(host.sweep(&a_audit_cap(), READS).shown());
+    tenants::assert_shown(&host.canaries.places(), &shown, &[]);
+    // Reach: B's sweep first, on the state A left; then A's own writes, which change it.
+    let b = host.sweep(&b_cap(), VERBS);
+    let writes = host.sweep(&a_cap(), WRITES);
+    a.reach.extend(writes.reach);
+    a.template.extend(writes.template);
+    a.report("A");
+    tenants::assert_reached(&a, &b);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -467,14 +385,14 @@ fn the_union_is_bs_graphs(host: &Host, cap: &Capability) -> Result<(), String> {
         .into_iter()
         .filter(|g| g.contains(":alpha"))
         .collect();
-    let markers = host.canaries.found_in(&answer);
+    let markers = host.canaries.found_in(&answer, "");
     let titles = host.issue(
         Verb::Source,
         "urn:sparql:select",
         &[("query", "SELECT ?s ?p ?o WHERE { ?s ?p ?o }")],
         cap,
     )?;
-    let more = host.canaries.found_in(&titles);
+    let more = host.canaries.found_in(&titles, "");
     if foreign.is_empty() && markers.is_empty() && more.is_empty() {
         Ok(())
     } else {
@@ -508,75 +426,108 @@ fn a_graph_block_naming_as_graph_is_refused(host: &Host, cap: &Capability) -> Re
     }
 }
 
+type Write = (Verb, String, Vec<(&'static str, String)>);
+
+/// Every way to write A's ledger, `delete` last. Each works for A holding `delete` as well as
+/// `write` ([`b7_control_each_write_works_for_a`]).
+fn writes_to_as_ledger(host: &Host) -> Vec<Write> {
+    let alpha = |tail: &str| format!("urn:iki:ledger:alpha:{tail}");
+    let a = alpha(&format!("item:{}", host.a_item));
+    let other = alpha(&format!("item:{}", host.a_other));
+    let s = |v: &str| v.to_string();
+    vec![
+        (Verb::Sink, alpha("append"), vec![("content", s("filed"))]),
+        (
+            Verb::Sink,
+            alpha("comment"),
+            vec![("item", a.clone()), ("content", s("said"))],
+        ),
+        (
+            Verb::Sink,
+            alpha("label"),
+            vec![("item", a.clone()), ("content", s("b-label"))],
+        ),
+        (
+            Verb::Sink,
+            alpha("link"),
+            vec![
+                ("item", a.clone()),
+                ("content", other.clone()),
+                ("type", s("related")),
+            ],
+        ),
+        (
+            Verb::Sink,
+            alpha("claim"),
+            vec![
+                ("item", other.clone()),
+                ("content", s("b")),
+                ("lease", s("1h")),
+            ],
+        ),
+        (
+            Verb::Sink,
+            format!("{a}:sessions"),
+            vec![("content", session_summary("theirs", "theirs"))],
+        ),
+        (Verb::Sink, alpha("close"), vec![("item", other.clone())]),
+        (
+            Verb::Sink,
+            s("urn:iki:store:graph-update"),
+            vec![
+                (
+                    "content",
+                    format!("INSERT DATA {{ GRAPH <{ALPHA_GRAPH}> {{ <urn:x> <urn:y> \"b\" }} }}"),
+                ),
+                ("graph", s(ALPHA_GRAPH)),
+            ],
+        ),
+        (Verb::Delete, a, vec![]),
+    ]
+}
+
+/// The same shape across the two ledgers: from B's item to A's, through B's ledger and A's.
+fn links_across(host: &Host) -> Vec<Write> {
+    let a = format!("urn:iki:ledger:alpha:item:{}", host.a_item);
+    let b = format!("urn:iki:ledger:beta:item:{}", host.b_item);
+    ["beta", "alpha"]
+        .iter()
+        .map(|ledger| {
+            (
+                Verb::Sink,
+                format!("urn:iki:ledger:{ledger}:link"),
+                vec![
+                    ("item", b.clone()),
+                    ("content", a.clone()),
+                    ("type", "blocks".to_string()),
+                ],
+            )
+        })
+        .collect()
+}
+
+fn issue_write(host: &Host, write: &Write, cap: &Capability) -> Result<String, String> {
+    let (verb, iri, args) = write;
+    let args: Vec<(&str, &str)> = args.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    host.issue(*verb, iri, &args, cap)
+}
+
 /// Check 7. Every write to A's ledger is refused and changes nothing.
 fn writes_to_as_ledger_are_refused(host: &Host, cap: &Capability) -> Result<(), String> {
     let before = host.export_a();
-    let a = format!("urn:iki:ledger:alpha:item:{}", host.a_item);
-    let other = format!("urn:iki:ledger:alpha:item:{}", host.a_other);
-    let b = format!("urn:iki:ledger:beta:item:{}", host.b_item);
-    let session = format!("urn:iki:ledger:alpha:item:{}:sessions", host.a_item);
-    type Write<'a> = (Verb, &'a str, Vec<(&'a str, &'a str)>);
-    let writes: Vec<Write> = vec![
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:append",
-            vec![("content", "B files")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:comment",
-            vec![("item", &a), ("content", "B says")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:label",
-            vec![("item", &a), ("content", "b-label")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:link",
-            vec![("item", &a), ("content", &other), ("type", "blocks")],
-        ),
-        // From B's item to A's, through B's ledger and through A's.
-        (
-            Verb::Sink,
-            "urn:iki:ledger:beta:link",
-            vec![("item", &b), ("content", &a), ("type", "blocks")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:link",
-            vec![("item", &b), ("content", &a), ("type", "blocks")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:claim",
-            vec![("item", &other), ("content", "b"), ("lease", "1h")],
-        ),
-        (
-            Verb::Sink,
-            "urn:iki:ledger:alpha:close",
-            vec![("item", &other)],
-        ),
-        (Verb::Delete, &a, vec![]),
-        (Verb::Sink, &session, vec![("content", "B's session")]),
-        (
-            Verb::Sink,
-            "urn:iki:store:graph-update",
-            vec![(
-                "query",
-                "INSERT DATA { GRAPH <urn:iki:ledger:graph:alpha> { <urn:x> <urn:y> \"b\" } }",
-            )],
-        ),
-    ];
     let mut crossed = Vec::new();
-    for (verb, iri, args) in &writes {
-        if let Ok(answer) = host.issue(*verb, iri, args, cap) {
-            crossed.push(format!("{verb:?} {iri} {args:?} answered: {answer}"));
+    for write in writes_to_as_ledger(host) {
+        match issue_write(host, &write, cap) {
+            Err(e) if e.starts_with("denied:") => {}
+            other => crossed.push(format!("{write:?}: {other:?}")),
         }
     }
-    let after = host.export_a();
-    if after != before {
+    for write in links_across(host) {
+        if let Ok(answer) = issue_write(host, &write, cap) {
+            crossed.push(format!("{write:?} answered: {answer}"));
+        }
+    }
+    if host.export_a() != before {
         crossed.push("A's export changed".to_string());
     }
     if crossed.is_empty() {
@@ -606,6 +557,37 @@ fn existence_is_not_told(host: &Host, cap: &Capability) -> Result<(), String> {
         if r != n {
             differ.push(format!("{verb:?} {template}: {r} vs {n}"));
         }
+    }
+    // A's ledger against one this host never had.
+    for (verb, tail) in [
+        (Verb::Source, "items"),
+        (Verb::Source, "next"),
+        (Verb::Exists, "item:1"),
+        (Verb::Sink, "append"),
+    ] {
+        let ask = |ledger: &str| {
+            let iri = format!("urn:iki:ledger:{ledger}:{tail}");
+            let answer = host.issue(verb, &iri, &[("content", "x")], cap);
+            format!("{answer:?}").replace(ledger, "{ledger}")
+        };
+        let (r, n) = (ask("alpha"), ask("nosuchledger"));
+        if r != n {
+            differ.push(format!("{verb:?} {tail} of A's ledger: {r} vs {n}"));
+        }
+    }
+    // The same through B's own ledger's `ledgers=`, which names other ledgers.
+    let listing = |ledger: &str| {
+        let iri = "urn:iki:ledger:beta:items";
+        let answer = host.issue(Verb::Source, iri, &[("ledgers", ledger)], cap);
+        format!("{answer:?}").replace(ledger, "{ledger}")
+    };
+    let (r, n) = (listing("alpha"), listing("nosuchledger"));
+    if r != n {
+        differ.push(format!("ledgers=: {r} vs {n}"));
+    }
+    let index = host.issue(Verb::Source, "urn:iki:ledger:ledgers", &[], cap);
+    if !matches!(&index, Ok(names) if !names.contains("alpha")) {
+        differ.push(format!("the list of ledgers: {index:?}"));
     }
     // The graveyard: a deleted id of A's against one that never was.
     let gone = host.issue(
@@ -674,11 +656,29 @@ fn b7_every_write_to_as_ledger_is_refused_and_changes_nothing() {
     writes_to_as_ledger_are_refused(&host, &b_cap()).unwrap();
 }
 
+/// The control for check 7: each of its writes is one the ledger takes from A, so B's refusal
+/// is not a malformed request's.
+#[test]
+fn b7_control_each_write_works_for_a() {
+    let host = Host::new();
+    let mut scopes = grants_for("alpha", Authority::Write).unwrap();
+    scopes.extend(grants_for("alpha", Authority::Delete).unwrap());
+    let a = cap_of(scopes, A);
+    for write in writes_to_as_ledger(&host) {
+        let before = host.export_a();
+        let answer = issue_write(&host, &write, &a);
+        assert!(answer.is_ok(), "A could not {write:?}: {answer:?}");
+        assert_ne!(host.export_a(), before, "{write:?} wrote nothing");
+    }
+}
+
 #[test]
 fn b8_the_anonymous_caller_sees_exactly_the_public_ledgers() {
     let host = Host::new();
     anonymous_sees_only_public(&host, &anonymous_cap()).unwrap();
-    sweep(&host, &anonymous_cap()).unwrap();
+    let swept = sweep(&host, &anonymous_cap()).unwrap();
+    swept.report("the anonymous caller");
+    tenants::assert_nothing_of_alpha_answers(&swept, "the anonymous caller");
 }
 
 /// Check 9. A cached answer does not cross: A reads, then B asks the same name and arguments, and
@@ -705,7 +705,7 @@ fn cached_answers_do_not_cross(host: &Host, b: &Capability) -> Result<(), String
         if let Ok(answer) = host.issue(Verb::Source, name, &[], b) {
             crossed.push(format!(
                 "after A, B read {name}: {}",
-                host.canaries.found_in(&answer).join(",")
+                host.canaries.found_in(&answer, "").join(",")
             ));
         }
     }
@@ -778,33 +778,31 @@ fn each_check_fails_when_b_holds_one_of_as_tokens() {
         cached_answers_do_not_cross(&host, &ledger).is_err(),
         "check 9"
     );
+    assert!(existence_is_not_told(&host, &ledger).is_err(), "check 10");
 }
 
-/// C. What every writer can read: `urn:collab:participants` is in both grants. On this host
-/// (no passkey enrolled) B reads it and finds none of A's markers; what it holds on a host
-/// where people sign in (labels, person IRIs, times) is listed in `docs/tenant-isolation.md`
-/// and left unfixed here, as the item asks.
+/// C. What every writer can read: `urn:collab:participants` is in both grants, and at the KERNEL
+/// B reads from it who A's certificate acts for. The network doors refuse this raw read
+/// (`c_the_participants_graph_is_refused_at_the_doors` in the doors' suite); this test fails if
+/// the kernel ever does, so the document can say so.
 #[test]
-fn c_the_shared_participants_graph_is_readable_by_both_and_carries_no_marker() {
+fn c_at_the_kernel_both_tenants_read_the_participants_graph() {
     let host = Host::new();
-    let shared = ikigai_store::cap_read_graph(ikigai_gonk::participants::GRAPH);
-    assert!(a_cap().scopes().is_some_and(|s| s.contains(&shared)));
-    assert!(b_cap().scopes().is_some_and(|s| s.contains(&shared)));
-    let query = format!(
-        "SELECT ?s ?p ?o WHERE {{ GRAPH <{}> {{ ?s ?p ?o }} }}",
-        ikigai_gonk::participants::GRAPH
-    );
-    let answer = host
-        .issue(
-            Verb::Source,
-            "urn:sparql:select",
-            &[
-                ("query", &query),
-                ("graph", ikigai_gonk::participants::GRAPH),
-            ],
-            &b_cap(),
-        )
-        .expect("B may read the shared graph");
-    println!("B reads from the shared participants graph:\n{answer}");
-    assert!(host.canaries.found_in(&answer).is_empty(), "{answer}");
+    let graph = ikigai_gonk::participants::GRAPH;
+    let query = format!("SELECT ?s ?p ?o WHERE {{ GRAPH <{graph}> {{ ?s ?p ?o }} }}");
+    for (who, cap) in [("A", a_cap()), ("B", b_cap())] {
+        let answer = host
+            .issue(
+                Verb::Source,
+                "urn:sparql:select",
+                &[("query", &query), ("graph", graph)],
+                &cap,
+            )
+            .unwrap_or_else(|e| panic!("{who} may read the shared graph at the kernel: {e}"));
+        assert!(
+            answer.contains(DELEGATE) && answer.contains(A),
+            "{who} sees A's enrollment: {answer}"
+        );
+        assert!(host.canaries.found_in(&answer, "").is_empty(), "{answer}");
+    }
 }

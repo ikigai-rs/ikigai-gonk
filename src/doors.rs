@@ -1747,6 +1747,7 @@ pub fn edge_config_with(door: HttpDoor, access: Option<AccessLog>) -> EdgeConfig
 
 /// The patterns of [`edge_config`]'s route table, in order: what the HTTP door serves as its
 /// own pages, for a test that must visit every one (ledger #1552's door sweep).
+#[doc(hidden)]
 pub fn route_patterns() -> Vec<String> {
     routes().into_iter().map(|r| r.pattern).collect()
 }
