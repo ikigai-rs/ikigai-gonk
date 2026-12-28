@@ -1595,7 +1595,8 @@
     </section>
   </xsl:template>
 
-  <!-- The inquiry client's views (ledger #3695, src/inquiry.rs): the two views as links, the
+  <!-- The inquiry client's views (ledger #3695, src/inquiry.rs): the three views as links (confirmed
+       spam since ledger #5306), the
        spam view's day, and the view's body, which ikigai-inquiry draws and src/inquiry.rs
        splices into the slot. Unconfigured, the line to add instead. -->
   <xsl:template name="inquiry">
@@ -1612,6 +1613,7 @@
           <ul>
             <li><a><xsl:attribute name="href"><xsl:value-of select="@pending-href"/></xsl:attribute><xsl:if test="@inquiry-view = 'pending'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Pending</a></li>
             <li><a><xsl:attribute name="href"><xsl:value-of select="@spam-href"/></xsl:attribute><xsl:if test="@inquiry-view = 'spam'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Spam</a></li>
+            <li><a><xsl:attribute name="href"><xsl:value-of select="@confirmed-href"/></xsl:attribute><xsl:if test="@inquiry-view = 'confirmed'"><xsl:attribute name="aria-current">page</xsl:attribute></xsl:if>Confirmed spam</a></li>
           </ul>
         </nav>
         <xsl:if test="@inquiry-view = 'spam'">
