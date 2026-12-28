@@ -387,10 +387,13 @@ fn answered_withdrawn_and_ended_questions_have_no_form() {
             ],
         )
         .unwrap();
-    let state = server.questions()[0]["state"].clone();
-    assert_ne!(state, "waiting");
+    assert_eq!(server.questions()[0]["state"], "withdrawn");
     let page = server.item_page(&closer());
     assert!(answer_forms(&page).is_empty(), "{page}");
+    assert!(
+        page.contains(", withdrawn, no longer waiting for an answer."),
+        "{page}"
+    );
 
     // Ended: the wait was cleared with no answer by a host before 0.28.2 (a hand edit here).
     let server = Server::start();

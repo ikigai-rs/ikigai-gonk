@@ -1,7 +1,8 @@
 //! **Waiting for your decision** (ledger [#5268](http://localhost:1062/l/default/item/5268),
 //! the first build step of the design in `docs/design/decision-page.md`): one page that lists,
-//! across every ledger the reader may read, the items labeled `needs-person` and the hand-backs
-//! awaiting their dispatcher that the reader may decide.
+//! across every ledger the reader may read, the questions a claim's holder asked a person
+//! (ledger [#5265](http://localhost:1062/l/default/item/5265)), the items labeled
+//! `needs-person` and the hand-backs awaiting their dispatcher that the reader may decide.
 //!
 //! ```text
 //! /decision       urn:iki:gonk:page:decision          Source  the page, or the same rows as JSON (as=application/json)
@@ -17,13 +18,21 @@
 //!   `items labels={label} status=open`, every page of it (`items` answers at most 500 at once,
 //!   so it is read again from `offset=` until its `total` is reached); `next excluded=all` (the
 //!   hand-backs, and every open item, which is what a row's `blocks` links are counted
-//!   against); and one SELECT of `ledger:awaitingAt` (when each hand-back began waiting, which
-//!   the JSON face does not carry).
+//!   against); one SELECT of `ledger:awaitingAt` (when each hand-back began waiting, which
+//!   the JSON face does not carry); and, only for a ledger the reader may decide,
+//!   `items awaiting=person status=open` with comments, every page of it the same way (ledger
+//!   #5265). A ledger whose questions were not asked for holds [`Input::questions`] `None`: not
+//!   a read, so it counts neither as one that succeeded nor as one that failed.
 //! - **The ledgers are `readable_ledgers`**, the set the header and the Dashboard use. A ledger
 //!   the grant cannot read is never asked for, never named and never counted.
 //! - **A row is shown only to a reader who may decide it:** one holding `close:{ledger}` or
 //!   `write:{ledger}` (`write` covers `close`). That rule holds for both kinds, as the accepted
 //!   design's first correction set it for questions.
+//! - **Questions are the first rows under "Needs a person"** (ledger #5265): one row per
+//!   question whose `state` is `waiting`, saying who asks (the question's `holder`, which the
+//!   ledger wrote from the claim), since when (`awaiting_at`), and the question's text, escaped,
+//!   and linking to the item's page, where the answer form is. This page gains no way to act. A
+//!   question counts as blocking one item: the claimed one it holds up.
 //! - **Two groups** (the design's second correction): "Needs a person" (the labeled items), then
 //!   "Waiting for review" (the hand-backs). An item that is both is listed once, in the first.
 //!   Inside each group: blocks more open items of its own ledger first, then priority (unset
@@ -33,8 +42,9 @@
 //!   gap: a read that failed (in one of [`Failure`]'s classes), items the answer said match but
 //!   that could not be listed, items nothing could read. The page then says one of four things
 //!   ([`Decision::summary`]), and never "Nothing waits" when any part has a gap.
-//! - **It counts and ranks work, never people.** No holder, author or principal is read into a
-//!   row, and nothing is counted per person.
+//! - **It counts and ranks work, never people.** Nothing is counted or ranked per person. The
+//!   one name read into a row is a question's holder, because "who asks" is part of the
+//!   question; it never orders a row.
 //! - **The review Queue is one more part, and one row** (ledger
 //!   [#5269](http://localhost:1062/l/default/item/5269), the design's decision D4), only for a
 //!   reader the header offers the Queue to (`queue::offers_queue`: it may read a repository and
@@ -754,6 +764,12 @@ fn open_items(n: usize) -> String {
 /// the row before it (the row after it, for the first). Each line says only what was compared.
 fn why(rows: &[Row], at: usize) -> String {
     let row = &rows[at];
+    // A question holds up its own claimed item; it blocks no other one (ledger #5265).
+    if row.question.is_some() {
+        return "Questions come first. It holds up its claimed item, whose holder keeps the claim \
+                and waits for an answer; it does not block another item."
+            .to_string();
+    }
     let other = if at == 0 {
         rows.get(1)
     } else {
@@ -1691,10 +1707,11 @@ impl Endpoint for DecisionPage {
         Description::new(self.name())
             .title("Waiting for your decision")
             .summary(
-                "Across every ledger this caller may read: the open items labeled with \
-                 gonk.decision.label (needs-person by default), then the hand-backs awaiting \
-                 their dispatcher, each only where the caller holds close or write on its \
-                 ledger. Most urgent first inside each group: blocks more open work, then \
+                "Across every ledger this caller may read: the questions a claim's holder asked \
+                 a person (items awaiting=person, one row per waiting question, first), the \
+                 open items labeled with gonk.decision.label (needs-person by default), then \
+                 the hand-backs awaiting their dispatcher, each only where the caller holds \
+                 close or write on its ledger. Most urgent first inside each group: blocks more open work, then \
                  priority, then the earliest date. Each ledger is a part, read or not read; a \
                  ledger the caller may not read is never named or counted. Holds no state.",
             )
@@ -2846,6 +2863,12 @@ mod tests {
         assert!(html.contains("href=\"/l/a/item/7\""));
         assert!(!html.contains("<form"), "the page gains no way to act");
         assert_eq!(decision.to_json()["rows"][0]["kind"], "question");
+        let why = decision.to_json()["rows"][0]["why"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(why.contains("holds up its claimed item"), "{why}");
+        assert!(why.contains("does not block another item"), "{why}");
     }
 
     #[test]

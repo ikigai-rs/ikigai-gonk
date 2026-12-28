@@ -633,14 +633,31 @@ and Layers reserve space for their counts. The sign-in text remains unchanged.
 
 ## Questions (ledger #5265)
 
-New sentences, each said in words, never by color or a sign alone:
+New sentences, each said in words, never by color or a sign alone. Each names its test.
 
 - On `/decision`: "Answer the question on {item}: {title}", "Question from {holder} · ledger
   {ledger} · waiting since {time} ({ago}) · holds up 1 claimed item", and the question's own
-  text, escaped. Test: `decision::tests::each_waiting_question_is_its_own_first_row_and_its_text_is_escaped`;
-  axe fixture: `examples/axe_site.rs` (`decision_fixture`, a question whose text holds markup).
-- On the item's page, under a question comment: "Question from {holder} at epoch {n}, waiting
-  for an answer.", "…, answered by {principal} at {time}.", "…, withdrawn, no longer waiting
-  for an answer." and "…, ended: the wait stopped with no answer, and the ledger cannot say
-  why." (`src/web.rs::question_sentence`). The answer form's field is labeled "Your answer to
-  this question" and has its own id per question.
+  text, escaped. Test: `decision::tests::each_waiting_question_is_its_own_first_row_and_its_text_is_escaped`
+  (unit), `tests/questions_5265.rs::the_pages_form_answers_the_question_and_its_decision_row_goes`
+  (the row goes once answered); axe fixture: `examples/axe_site.rs` (`decision_fixture`, a question
+  whose text holds markup).
+- On the item's page, under a question comment (`src/web.rs::question_sentence`):
+  - "Question from {holder} at epoch {n}, waiting for an answer." Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`.
+  - "…, answered by {who} at {time}." where {who} is the answering person's label as a comment's
+    author is shown (the IRI only when there is none) and {time} is the page's own format
+    ("2026-12-27 10:00 UTC"). Test: `tests/questions_5265.rs::answered_withdrawn_and_ended_questions_have_no_form`.
+  - "…, withdrawn, no longer waiting for an answer." Test: the same.
+  - "…, ended: the wait stopped with no answer, and the ledger cannot say why." Test: the same.
+  - The answer form's field is labeled "Your answer to this question" and has its own id per
+    question; a reader who may only read gets no form. Test:
+    `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`;
+    keyboard and axe: `tests/browser/questions_5265.mjs`.
+- In `#status`, when the item changes while the page is open (`web/gonk.js`): "This item was
+  updated." when the card is redrawn, and "This item changed. The new version shows when you leave
+  the form; what you typed stays." when a field holds unsent text or focus is inside the card, so
+  the redraw is held. Test: `tests/browser/questions_5265.mjs`.
+- A second answer to a question already answered is refused with the ledger's own sentence, which
+  names who answered and when; the text typed stays in its box (htmx swaps nothing on a
+  refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
+  and the two-tab case in `tests/browser/questions_5265.mjs`.

@@ -346,6 +346,10 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # they do not declare. `"0.28.0"` is `<0.29.0`.
 # 0.28.1 (ledger #5212), a BEHAVIOR floor: 0.28.0 refused every item delete sent from a command line,
 # which carries an empty `content`. `"0.28.1"` is `<0.29.0`.
+# 0.28.2 (ledger #5265): questions. `items awaiting=person`, a question comment's `kind`, `state`,
+# `holder`, `epoch` and `answer` in JSON, `note answers=`, and the doctor's `question-stale`, which
+# `/decision`, the item page's answer form and the dispatcher view read. 0.28.1 has none of them,
+# so 0.28.2 is the true floor. `"0.28.2"` is `<0.29.0`.
 ikigai-ledger = "0.28.2"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
