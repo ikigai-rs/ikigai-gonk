@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Tenant isolation conformance suite (ledger #1552).** `tests/tenant_isolation_1552.rs`
+  checks, on a shared host with two `write` tenants, that B reads and changes nothing of A's:
+  a canary sweep of every name the host lists, and directed checks for SPARQL, writes,
+  anonymous reads, caching and existence. `docs/tenant-isolation.md` says what it covers and
+  what it does not. No leak was found in what it drives.
+  - **Upgrade:** test and docs only; no behavior changes.
+
 - **Grouped header (ledger #5297).** Pages are grouped under Work, Outside and Tools,
   with current-page marks and reserved count slots.
   - **Upgrade:** page links are no longer direct children of `header.top`. Check deployment
