@@ -837,7 +837,11 @@ socket and QUIC doors and at `/l/{ledger}/dispatch` and
 `as=application/json` returns `{schema, ledger, item, cursor_reset, items, note, cursor}`.
 Each changed item has its current status, claim, awaiting value and open blocker IRIs,
 then `attention`, `events` and `routine`. Attention holds hand-backs, stored hand-back
-rejections, expired current claims and blocking links; routine claims are counts.
+rejections, expired current claims, blocking links and, since ledger #5265, each waiting question
+(`"kind": "asked"`, with `holder`, `epoch` and the `question` text); routine claims are counts. A
+question is keyed by its IRI and state, so it reaches each reader's acknowledged cursor once, also
+across a restart (`tests/questions_5265.rs`). ⚠ gonk does not know who dispatched an item, so
+this view and `/decision` are where a question is told: to whoever reads them with the grant.
 An unchanged comment tail and body are omitted. A changed body's digest signals the
 change; the full item remains the place to read that body.
 
@@ -1006,8 +1010,30 @@ One page of what waits for a person's word, across every ledger your grant may r
 state: each load reads, for each of those ledgers in turn and under your own grant, the open items
 labeled `gonk.decision.label` (default `needs-person`), every page of them (`items` answers at
 most 500 at once, so it reads on with `offset=` until it has the answer's `total`);
-`next excluded=all` (the hand-backs, and every open item); and when each hand-back was handed back
-(`ledger:awaitingAt`). The ledgers are read one after another, so one slow ledger delays the page.
+`next excluded=all` (the hand-backs, and every open item); when each hand-back was handed back
+(`ledger:awaitingAt`); and, only where you may decide, `items awaiting=person` (the items whose
+holder asked a question, ledger #5265), every page of it the same way. The ledgers are read one
+after another, so one slow ledger delays the page.
+
+- **Questions first** (ledger #5265, ikigai-ledger 0.28.2). Each question a claim's holder asked
+  (`comment asks=true`) whose state is `waiting` is its own row, the first ones under "Needs a
+  person": "Answer the question on {item}: {title}", who asks, since when (`awaiting_at`), the
+  question's text, escaped, and a link to the item's page. Two questions on one item are two rows.
+  A question counts as blocking one item: the claimed one it holds up, which its `why` says. The
+  page only links; the answer is a form on the item's page that sends `note answers=`, offered to a
+  reader who holds (or, signed in, would hold with the passkey's proof) `close:{ledger}` or
+  `write:{ledger}`. A reader who may only read sees the question on the item's page with no form,
+  and no row here. A short `items awaiting=person` answer is a gap on that ledger's part. Both
+  pages update live: the item's page polls `/l/{ledger}/rev` and redraws its card from
+  `/l/{ledger}/item/{id}/card`. The token covers the whole ledger, so the card carries a
+  `data-digest` of what it shows (its own state, comments and questions, and what it shows from
+  elsewhere: a blocking item's state, a linked pull request); the card is fetched on a new token
+  and redrawn, and anything said, only when that digest differs. While a field holds text typed
+  and not sent, the redraw is held and the page says "This item changed. The new version shows
+  when you send or clear what you typed."; while focus alone holds it, "… when you leave the
+  form." An untouched page (the edit form's body box drawn full) is never held. Sending one form
+  keeps every other form's text, and an open "Edit title, body and priority" stays open across a
+  redraw and a swap.
 
 - **Two groups.** "Needs a person" (the labeled items) comes first, then "Waiting for review"
   (the hand-backs). An item that is both is listed once, in the first. An empty group is left out.
@@ -1033,12 +1059,14 @@ most 500 at once, so it reads on with `offset=` until it has the answer's `total
 - **How to reach it.** The header has a "Decisions" link beside Dashboard for a reader who may
   decide something: close or write on a ledger they may read, or the review Queue (ledger #5283).
   It has no count. `/decisions` redirects here (`308`, query kept).
-- **It counts and ranks work, never people:** no holder, author or per-person figure appears.
+- **It counts and ranks work, never people:** no per-person figure appears, and nothing is
+  ranked by who. The one name on a row is a question's holder: who asks is part of a question.
 - `/decision?as=application/json`, or `urn:iki:gonk:decision` in the HTTP door, is the same
   content as `{schema, as_of, label, summary, read, ledgers, parts[], rows[]}`. A part has
   `outcome` (`read`, `partly read`, `not read`) and, when not read in full, `gaps`. A row's
-  `since_is` is `filed`, `awaiting` or `filed-handback-unrecorded`; its `blocks` is `null` when
-  its ledger's open items could not be read.
+  `since_is` is `filed`, `awaiting`, `filed-handback-unrecorded` or `asked`; its `blocks` is `null`
+  when its ledger's open items could not be read. A question's row has `"kind": "question"` and
+  `question: {iri, holder, text}`.
 - **The review Queue is one more part, and one row** (ledger #5269), for a reader the header
   offers the Queue to (one who may read a repository and holds `urn:cap:annotate`). For anyone
   else the page has no trace of it. The row, "Decide {n} findings in the review Queue", is the

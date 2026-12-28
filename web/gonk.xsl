@@ -3191,6 +3191,19 @@
 
   <xsl:template name="item">
     <article id="item" class="item-page">
+      <!-- Ledger #5265: the token this card answers to, and the one it was drawn at, so
+           web/gonk.js redraws it live from /l/{ledger}/item/{id}/card. -->
+      <xsl:if test="@ledger != ''">
+        <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      </xsl:if>
+      <xsl:if test="@rev-at != ''">
+        <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
+      </xsl:if>
+      <!-- Rework 2: what the card shows, hashed without the token (src/web.rs::with_card_digest),
+           so only a change to THIS item redraws it or says anything. -->
+      <xsl:if test="@digest != ''">
+        <xsl:attribute name="data-digest"><xsl:value-of select="@digest"/></xsl:attribute>
+      </xsl:if>
       <xsl:apply-templates select="view:flash"/>
       <xsl:apply-templates select="rdf:RDF/ledger:Item" mode="card"/>
       <xsl:if test="view:link-group or view:unavailable-link">
@@ -3372,6 +3385,26 @@
         <xsl:when test="view:rendered"><div class="body markdown as-written"><xsl:copy-of select="view:rendered/node()"/></div></xsl:when>
         <xsl:otherwise><div class="body"><xsl:attribute name="data-linkify"><xsl:value-of select="view:linkify"/></xsl:attribute><xsl:value-of select="ledger:body"/></div></xsl:otherwise>
       </xsl:choose>
+      <!-- Ledger #5265: a question's state in the ledger's own words, and, only while it waits
+           and the reader may answer, one form per question (src/web.rs::enrich_questions). -->
+      <xsl:if test="view:questionSays">
+        <p class="question-state"><xsl:value-of select="view:questionSays"/></p>
+      </xsl:if>
+      <xsl:if test="view:canAnswer = 'true'">
+        <form data-ui-write="" class="stack answer" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
+          <input type="hidden" name="_action" value="note"/>
+          <input type="hidden" name="_verb" value="Sink"/>
+          <input type="hidden" name="_then" value="card"/>
+          <input type="hidden" name="_ledger"><xsl:attribute name="value"><xsl:value-of select="view:ledger"/></xsl:attribute></input>
+          <input type="hidden" name="_id"><xsl:attribute name="value"><xsl:value-of select="view:id"/></xsl:attribute></input>
+          <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:item"/></xsl:attribute></input>
+          <input type="hidden" name="epoch"><xsl:attribute name="value"><xsl:value-of select="view:questionEpoch"/></xsl:attribute></input>
+          <input type="hidden" name="answers"><xsl:attribute name="value"><xsl:value-of select="view:iri"/></xsl:attribute></input>
+          <label><xsl:attribute name="for"><xsl:value-of select="view:questionId"/></xsl:attribute>Your answer to this question</label>
+          <textarea name="content" rows="3" required="required"><xsl:attribute name="id"><xsl:value-of select="view:questionId"/></xsl:attribute></textarea>
+          <button type="submit">Answer</button>
+        </form>
+      </xsl:if>
     </li>
   </xsl:template>
 
@@ -3446,7 +3479,8 @@
           </form>
         </div>
 
-        <details>
+        <!-- Rework 2 of ledger #5265: named, so web/gonk.js keeps it open across a redraw. -->
+        <details id="item-edit">
           <summary>Edit title, body and priority</summary>
           <form data-ui-write="" class="stack" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
             <input type="hidden" name="_action" value="item"/>
