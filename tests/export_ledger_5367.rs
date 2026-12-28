@@ -296,7 +296,7 @@ fn a_reader_is_told_what_its_copy_leaves_out() {
         "{first}"
     );
     assert!(
-        first.contains(GRAVEYARD) && first.contains("audit or purge"),
+        first.contains(GRAVEYARD) && first.contains("a ledger `audit` or `purge` grant"),
         "{first}"
     );
     let graphs = quads(&bytes, RdfFormat::NQuads);
@@ -353,17 +353,15 @@ fn the_three_faces_hold_the_same_quads() {
     );
 }
 
-/// ★ The link is a plain `<a href>` in the ledger's header: reached by Tab, followed by Enter,
-/// with no script, and text that wraps at 320 px.
-#[test]
-fn the_download_link_renders_as_a_plain_link() {
+/// The ledger page's header for one signed-in caller, rendered as a browser gets it.
+fn ledger_head(authority: Authority) -> String {
     use ikigai_gonk::render::{envelope, render};
     let acme = ikigai_ledger::Ledger::parse("acme").unwrap();
-    let signed_in = caller("acme", Authority::Read)
+    let signed_in = caller("acme", authority)
         .with_principal("urn:test:reader")
         .unwrap();
     let link = ikigai_gonk::web::download_link(&signed_in, &acme);
-    let html = render(
+    render(
         &envelope(
             "page",
             &[
@@ -377,10 +375,56 @@ fn the_download_link_renders_as_a_plain_link() {
         true,
     )
     .unwrap()
-    .replace('\'', "\"");
+    .replace('\'', "\"")
+}
+
+/// ★ The link is a plain `<a href>` in the ledger's header: reached by Tab, followed by Enter,
+/// with no script, and text that wraps at 320 px. The file it saves is named for its ledger,
+/// `acme.nq`, so two ledgers' downloads are told apart, and it stands after the status
+/// filters, not among them.
+#[test]
+fn the_download_link_renders_as_a_plain_link() {
+    let html = ledger_head(Authority::Audit);
+    let link = "<a download=\"acme.nq\" href=\"/l/acme/export\">Download this ledger</a>";
+    assert!(html.contains(link), "{html}");
+    assert!(!html.contains("tabindex=\"-1\""), "{html}");
+    let filters = html
+        .find("aria-label=\"Status\"")
+        .expect("the status filters");
+    let after = html[filters..].find("</nav>").expect("their end") + filters;
+    let at = html.find(link).unwrap();
     assert!(
-        html.contains("<a download=\"\" href=\"/l/acme/export\">Download this ledger</a>"),
+        at > after,
+        "the link stands after the status filters: {html}"
+    );
+}
+
+/// ★ A reader whose copy would leave the deleted items out is told so beside the link, in the
+/// same paragraph, by the export's own rule; the link's text does not change.
+#[test]
+fn a_reader_is_told_beside_the_link_that_the_copy_leaves_deleted_items_out() {
+    let html = ledger_head(Authority::Read);
+    assert!(
+        html.contains(
+            "<p class=\"note download\"><a download=\"acme.nq\" href=\"/l/acme/export\">\
+             Download this ledger</a> (deleted items are left out)</p>"
+        ),
         "{html}"
     );
-    assert!(!html.contains("tabindex=\"-1\""), "{html}");
+}
+
+/// ★ A reader whose copy is complete sees only the link.
+#[test]
+fn a_reader_whose_copy_is_complete_sees_only_the_link() {
+    for authority in [Authority::Audit, Authority::Purge] {
+        let html = ledger_head(authority);
+        assert!(
+            html.contains(
+                "<p class=\"note download\"><a download=\"acme.nq\" \
+                 href=\"/l/acme/export\">Download this ledger</a></p>"
+            ),
+            "{authority:?}: {html}"
+        );
+        assert!(!html.contains("left out"), "{authority:?}: {html}");
+    }
 }

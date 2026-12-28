@@ -5425,12 +5425,30 @@ refused past either, pointing at N-Quads.
 
 **A copy that leaves a graph out says so.** The deleted items need an `audit` or `purge` grant.
 Without it, the `Content-Type` carries `complete="no"`, `omitted="<graph>"` and
-`needs="<token>"`, and the first line of the N-Quads and TriG faces is a comment such as
-`# gonk export of the ledger acme, NOT complete: it holds … and leaves out <…:deleted> (needs
-urn:cap:store:read:graph:urn:iki:ledger:graph:acme:deleted, which a ledger `audit or purge`
-grant carries)`. A complete copy's first line says `complete: every graph of it`. Each graph is
-read from its own snapshot, the three taken one after another before the first byte, so a write
-landing between them may show in one graph and not another.
+`needs="<token>"`, and the first line of the N-Quads and TriG faces is a comment such as:
+
+```text
+# gonk export of the ledger acme, NOT complete: it holds <urn:iki:ledger:graph:acme> <urn:iki:ledger:graph:acme:session> and leaves out <urn:iki:ledger:graph:acme:deleted> (needs urn:cap:store:read:graph:urn:iki:ledger:graph:acme:deleted, which a ledger `audit` or `purge` grant carries)
+```
+
+A complete copy's first line says `complete: every graph of it`. The ledger page says the same
+before anyone opens the file: for a reader whose copy would leave the deleted items out, the
+link reads "Download this ledger (deleted items are left out)", from the same rule the export
+uses. The browser saves the file as `{ledger}.nq`. Each graph is read from its own snapshot, the
+three taken one after another before the first byte, so a write landing between them may show
+in one graph and not another.
+
+**What is not in the file, even when it is complete.** Two graphs are kept once for the whole
+host, not per ledger, so no ledger's copy holds them:
+
+- **Aliases** (`urn:iki:alias:graph`): an alias such as `gh:acme/web#12` is unique per scheme
+  across every ledger, so every scheme and every alias of every ledger lives in that one graph,
+  read with its own grant. A copy's items keep their numbers and IRIs, and lose their aliases;
+  an operator who moves a ledger re-registers its schemes and aliases on the target.
+- **The names of people** (`urn:collab:participants`): who acts for whom, and who imports, is
+  the host's enrollment. An entry in the ledger records its committer and author as the
+  principal's identifier (its IRI), so a copy holds a person's identifier and not their name;
+  the target host's own enrollment says who that is there, if anyone.
 
 **Loading it into another gonk** is the operator's, as for the graph export: stop nothing, and
 over the owner's socket at root load the N-Quads file with `urn:iki:store:load`

@@ -49,6 +49,40 @@ const JSON_LD: &str = "application/ld+json";
 pub(super) struct ExportLedger {
     pub(super) dataset: Dataset,
     pub(super) in_flight: Arc<AtomicUsize>,
+    /// The JSON-LD face's limits: [`JsonLdLimit::STATED`] when served, lowered by a test.
+    pub(super) json_ld: JsonLdLimit,
+}
+
+/// How much the JSON-LD face holds before it refuses and points at N-Quads.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct JsonLdLimit {
+    pub(super) quads: u64,
+    pub(super) bytes: u64,
+}
+
+impl JsonLdLimit {
+    /// The stated limits, [`JSON_LD_MAX_QUADS`] and [`JSON_LD_MAX_BYTES`].
+    pub(super) const STATED: JsonLdLimit = JsonLdLimit {
+        quads: JSON_LD_MAX_QUADS,
+        bytes: JSON_LD_MAX_BYTES,
+    };
+}
+
+/// What this caller's whole-ledger export would leave out, in words for the ledger page
+/// ("deleted items"), or `None` when the copy is complete or the caller may not export the
+/// ledger at all. The page takes it from the export's own rule ([`Plan`]), not a second one.
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::backup::export_leaves_out;
+/// use ikigai_gonk::grants::{grants_for, Authority};
+/// let reader = Capability::scoped(grants_for("acme", Authority::Read).unwrap());
+/// assert_eq!(export_leaves_out("acme", &reader).as_deref(), Some("deleted items"));
+/// let auditor = Capability::scoped(grants_for("acme", Authority::Audit).unwrap());
+/// assert_eq!(export_leaves_out("acme", &auditor), None);
+/// ```
+pub fn export_leaves_out(ledger: &str, capability: &Capability) -> Option<String> {
+    Plan::for_caller(ledger, capability).ok()?.left_out()
 }
 
 /// Which graphs one caller's export holds and which it leaves out.
@@ -56,8 +90,9 @@ pub(super) struct ExportLedger {
 pub(super) struct Plan {
     ledger: Ledger,
     held: Vec<String>,
-    /// Each graph left out, with the token that would add it and the grant that carries it.
-    omitted: Vec<(String, String, &'static str)>,
+    /// Each graph left out: the graph, the token that would add it, the grant that carries
+    /// it, and what it holds in a person's words.
+    omitted: Vec<(String, String, &'static str, &'static str)>,
 }
 
 impl Plan {
@@ -86,15 +121,19 @@ impl Plan {
         }
         let mut held = vec![graph];
         let mut omitted = Vec::new();
-        for (graph, grant) in [
-            (ledger.session_graph(), "read"),
-            (ledger.deleted_graph(), "audit or purge"),
+        for (graph, grant, words) in [
+            (ledger.session_graph(), "`read`", "sessions"),
+            (
+                ledger.deleted_graph(),
+                "`audit` or `purge`",
+                "deleted items",
+            ),
         ] {
             if reads(&graph) {
                 held.push(graph);
             } else {
                 let token = ikigai_store::cap_read_graph(&graph);
-                omitted.push((graph, token, grant));
+                omitted.push((graph, token, grant, words));
             }
         }
         Ok(Plan {
@@ -102,6 +141,13 @@ impl Plan {
             held,
             omitted,
         })
+    }
+
+    /// What the copy leaves out in a person's words ("deleted items", "sessions and deleted
+    /// items"), or `None` when it is complete.
+    fn left_out(&self) -> Option<String> {
+        let words: Vec<&str> = self.omitted.iter().map(|o| o.3).collect();
+        (!words.is_empty()).then(|| words.join(" and "))
     }
 
     /// The first line of a face with comments: what the file holds, and what it leaves out.
@@ -121,8 +167,8 @@ impl Plan {
         let omitted = self
             .omitted
             .iter()
-            .map(|(graph, token, grant)| {
-                format!("<{graph}> (needs {token}, which a ledger `{grant}` grant carries)")
+            .map(|(graph, token, grant, _)| {
+                format!("<{graph}> (needs {token}, which a ledger {grant} grant carries)")
             })
             .collect::<Vec<_>>()
             .join("; ");
@@ -215,28 +261,28 @@ impl ExportLedger {
                 ),
             )),
             Face::JsonLd => {
-                let json = json_ld(export)?;
+                let json = json_ld(export, self.json_ld)?;
                 Ok(Representation::from_body(plan.repr_type(JSON_LD), json))
             }
         }
     }
 }
 
-/// The JSON-LD face: the export's N-Quads read whole, within [`JSON_LD_MAX_QUADS`] and
-/// [`JSON_LD_MAX_BYTES`], then written by the graph's JSON-LD serializer.
-fn json_ld(mut export: Export) -> Result<Vec<u8>> {
+/// The JSON-LD face: the export's N-Quads read whole, within `limit` (served as
+/// [`JsonLdLimit::STATED`]), then written by the graph's JSON-LD serializer.
+fn json_ld(mut export: Export, limit: JsonLdLimit) -> Result<Vec<u8>> {
     let too_large = || Error::OverBudget {
         detail: format!(
-            "the JSON-LD face of a ledger export is written whole, so it holds at most \
-             {JSON_LD_MAX_QUADS} quads and {} MiB of N-Quads, and this ledger is larger. The \
-             N-Quads face (`format=nquads`, the default) streams every quad",
-            JSON_LD_MAX_BYTES >> 20
+            "the JSON-LD face of a ledger export is written whole, so it holds at most {} \
+             quads and {} bytes of N-Quads, and this ledger is larger. The N-Quads face \
+             (`format=nquads`, the default) streams every quad",
+            limit.quads, limit.bytes
         ),
     };
     let mut nquads = Vec::new();
     while let Some(chunk) = export.next_chunk()? {
         nquads.extend_from_slice(&chunk);
-        if nquads.len() as u64 > JSON_LD_MAX_BYTES {
+        if nquads.len() as u64 > limit.bytes {
             return Err(too_large());
         }
     }
@@ -248,7 +294,7 @@ fn json_ld(mut export: Export) -> Result<Vec<u8>> {
     for quad in RdfParser::from_format(RdfFormat::NQuads).for_slice(&nquads) {
         let quad = quad.map_err(|e| Error::Endpoint(format!("re-reading the export: {e}")))?;
         quads += 1;
-        if quads > JSON_LD_MAX_QUADS {
+        if quads > limit.quads {
             return Err(too_large());
         }
         writer
@@ -335,5 +381,77 @@ mod tests {
         let plan = Plan::for_caller("acme", &auditor).unwrap();
         assert!(plan.omitted.is_empty());
         assert!(plan.comment().contains(", complete: every graph"));
+    }
+
+    /// One ledger's export endpoint over a store holding `quads` quads in the ledger's graph,
+    /// with the JSON-LD face's limits lowered to `limit`.
+    fn kernel(quads: u64, limit: JsonLdLimit) -> ikigai_core::Kernel {
+        use oxigraph::model::{GraphName, Literal, NamedNode, Quad};
+        let (store, handle) = ikigai_store::DurableStore::in_memory_shared_declaring(
+            ikigai_store::SharerWrites::only_the_default_graph(),
+        )
+        .expect("an in-memory store");
+        let graph = GraphName::NamedNode(NamedNode::new("urn:iki:ledger:graph:acme").unwrap());
+        for n in 0..quads {
+            let quad = Quad::new(
+                NamedNode::new(format!("urn:test:s{n}")).unwrap(),
+                NamedNode::new("urn:test:p").unwrap(),
+                Literal::new_simple_literal("o"),
+                graph.clone(),
+            );
+            handle.insert(&quad).expect("a quad");
+        }
+        let space = EndpointSpace::new().bind(
+            UriTemplate::parse(EXPORT_LEDGER).unwrap(),
+            ExportLedger {
+                dataset: Dataset::new(&store, handle),
+                in_flight: Arc::new(AtomicUsize::new(0)),
+                json_ld: limit,
+            },
+        );
+        ikigai_core::Kernel::new(Arc::new(space))
+    }
+
+    fn json_ld_face(kernel: &ikigai_core::Kernel) -> Result<Representation<Body>> {
+        let request = ikigai_core::Request::new(
+            Verb::Source,
+            ikigai_core::Iri::parse("urn:iki:gonk:export:ledger:acme").unwrap(),
+        )
+        .with_arg("format", ikigai_core::ArgRef::Inline(b"jsonld".to_vec()));
+        futures::executor::block_on(kernel.issue_body(request, &Capability::root()))
+    }
+
+    /// ★ The JSON-LD face over its quad limit is refused, pointing at the N-Quads face; at the
+    /// limit it is served. The limit is lowered to 3 here rather than writing 100,000 quads.
+    #[test]
+    fn the_json_ld_face_over_its_quad_limit_is_refused_pointing_at_n_quads() {
+        let limit = JsonLdLimit {
+            quads: 3,
+            bytes: JSON_LD_MAX_BYTES,
+        };
+        assert!(json_ld_face(&kernel(3, limit)).is_ok(), "at the limit");
+        match json_ld_face(&kernel(4, limit)) {
+            Err(Error::OverBudget { detail }) => {
+                assert!(detail.contains("at most 3 quads"), "{detail}");
+                assert!(detail.contains("`format=nquads`"), "{detail}");
+            }
+            other => panic!("expected OverBudget, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    /// ★ The same past its byte limit.
+    #[test]
+    fn the_json_ld_face_over_its_byte_limit_is_refused_pointing_at_n_quads() {
+        let limit = JsonLdLimit {
+            quads: JSON_LD_MAX_QUADS,
+            bytes: 64,
+        };
+        match json_ld_face(&kernel(4, limit)) {
+            Err(Error::OverBudget { detail }) => {
+                assert!(detail.contains("64 bytes of N-Quads"), "{detail}");
+                assert!(detail.contains("`format=nquads`"), "{detail}");
+            }
+            other => panic!("expected OverBudget, got {:?}", other.map(|_| ())),
+        }
     }
 }

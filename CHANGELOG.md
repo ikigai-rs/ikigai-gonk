@@ -10,9 +10,13 @@
   100,000 quads and 16 MiB of N-Quads, refused past either with a pointer to N-Quads). A graph
   left out for want of a grant is named in the `Content-Type` (`complete="no"`, `omitted`,
   `needs`) and in the first line, a comment, of the N-Quads and TriG faces: a `read` grant's copy
-  says it leaves out the deleted items and that `audit` or `purge` would add them. Another
-  ledger's caller is refused in the same words whether or not the ledger exists. The ledger page
-  shows one link, "Download this ledger", to a signed-in person who may read it.
+  says it leaves out the deleted items and that a ledger `audit` or `purge` grant would add them.
+  Another ledger's caller is refused in the same words whether or not the ledger exists. The
+  ledger page shows one link, "Download this ledger", after the status filters, to a signed-in
+  person who may read it; the browser saves `{ledger}.nq`, and a reader whose copy would leave
+  the deleted items out reads "(deleted items are left out)" beside the link. Aliases
+  (`urn:iki:alias:graph`) and the names of people (`urn:collab:participants`) are the host's,
+  not the ledger's, and are not in the file.
   - **Upgrade:** nothing to do. The new export shares the graph export's two slots, so a ledger
     export and a graph export count against the same limit.
 

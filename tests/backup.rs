@@ -124,7 +124,7 @@ const HUB_IDS: [&str; 7] = [
     "sparql-describe",
 ];
 
-const BACKUP_IDS: [&str; 8] = [
+const BACKUP_IDS: [&str; 9] = [
     "gonk-backup",
     "gonk-backup-status",
     "gonk-backup-archive",
@@ -134,6 +134,8 @@ const BACKUP_IDS: [&str; 8] = [
     "gonk-restore-chunks",
     // A tenant's whole-graph export (ledger #3649), beside the backup that reads the same way.
     "gonk-export-graph",
+    // A whole ledger's export (ledger #5367), every graph of it as one file.
+    "gonk-export-ledger",
 ];
 
 const COMPRESS_IDS: [&str; 4] = [
@@ -493,7 +495,15 @@ fn the_backup_composition_conforms() {
         .fixture(
             Fixture::new("gonk-export-graph", Verb::Source)
                 .arg("graph", "urn:iki:ledger:graph:acme"),
-        );
+        )
+        .opt_out_check(
+            "gonk-export-ledger",
+            Check::Vocabulary,
+            "an export's terms are the tenant's DATA, whatever its graphs hold (here the seed's \
+             test terms), not a vocabulary this module mints",
+        )
+        // A ledger that exists: the seed writes `urn:iki:ledger:graph:acme`.
+        .fixture(Fixture::new("gonk-export-ledger", Verb::Source).binding("ledger", "acme"));
     let (hub, suite) = body_conformance::wire(hub, space, suite);
     let report = suite.run_blocking(&hub);
     println!("--- backup composition ---\n{report}");

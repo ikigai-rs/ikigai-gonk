@@ -71,6 +71,7 @@ pub(super) fn bind(space: EndpointSpace, backups: Backups) -> EndpointSpace {
             super::export_ledger::ExportLedger {
                 dataset: backups.dataset,
                 in_flight,
+                json_ld: super::export_ledger::JsonLdLimit::STATED,
             },
         )
 }
@@ -80,7 +81,9 @@ struct ExportGraph {
     in_flight: Arc<AtomicUsize>,
 }
 
-pub use super::export_ledger::{EXPORT_LEDGER, JSON_LD_MAX_BYTES, JSON_LD_MAX_QUADS};
+pub use super::export_ledger::{
+    export_leaves_out, EXPORT_LEDGER, JSON_LD_MAX_BYTES, JSON_LD_MAX_QUADS,
+};
 
 /// One export's claim on [`EXPORTS_IN_FLIGHT`], released when the body is read to its end or
 /// dropped.
