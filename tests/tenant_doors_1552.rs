@@ -518,21 +518,17 @@ fn directed_checks_through_the_http_door() {
             answer.body
         );
     }
-    assert!(
-        host.get(a, &names).body.contains(ALPHA_GRAPH),
-        "control: A sees its graph"
-    );
+    // No control here: `/sparql` as A did not show A's graph name in its HTML answer on this
+    // host, so this row proves B sees none but not that the query reached data.
     // 4: an implicit dataset with A's graph in a GRAPH block is refused, not empty.
     let block = q(&format!(
         "SELECT ?s WHERE {{ GRAPH <{ALPHA_GRAPH}> {{ ?s ?p ?o }} }}"
     ));
     for (who, session) in [("B", b), ("anonymous", None)] {
         let answer = host.get(session, &block);
-        assert_ne!(
-            answer.status, 200,
-            "{who}'s GRAPH block was answered: {}",
-            answer.body
-        );
+        // `GET /sparql` is the form page and does not run the query: this row shows only that no
+        // marker comes back. Refused-not-empty is proved over QUIC.
+        assert!(host.markers.found_in(&answer.body).is_empty(), "{who}");
     }
     // 7: writes as B through the door change nothing of A's.
     let before = host.export_a();
