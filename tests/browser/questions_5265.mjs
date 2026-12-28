@@ -15,6 +15,16 @@
 //    from the page leaves the comment box's text in place.
 // 4. axe-core (wcag2a, 2aa, 21a, 21aa, 22aa) reports no violation, and nothing scrolls sideways,
 //    at 320 and 1280 CSS px on the item's page and on /decision.
+// 5. Rework 2, the item's live update, on item 4 (the passkey may edit it, so its card holds the
+//    edit form, whose body box is drawn full) beside item 5:
+//    a. Untouched, focus outside the card: a comment on item 4 shows without a reload, and
+//       "This item was updated." is said once.
+//    b. Three comments on item 5: the card is not redrawn and nothing is said.
+//    c. Text typed in the comment box: three comments on item 5 say nothing; one on item 4 says
+//       "This item changed. The new version shows when you send or clear what you typed." once.
+//       Clearing the text shows the new version, focus still in the box.
+//    d. "Edit title, body and priority", opened, stays open across a live redraw and across the
+//       swap after another form (the comment form) is sent.
 //
 // Exits non-zero on any failure.
 import { chromium } from "npm:playwright@1.64.0";
@@ -176,6 +186,67 @@ try {
     (await tabA.locator("form.answer textarea").first().inputValue()) === "Kept across the swap",
     "the second question's unsent text survives the first answer's swap",
   );
+
+  // 5. Rework 2: the item's live update.
+  await act({ _ledger: "default", _action: "append", content: "Rename the table" });
+  await act({ _ledger: "default", _action: "append", content: "Another item" });
+  const live = page;
+  await live.goto(`${base}/l/default/item/4`);
+  check((await live.locator("#item-edit").count()) === 1, "item 4's card has the edit form");
+  await live.evaluate(() => document.activeElement?.blur());
+  const said = async (text) =>
+    await live.evaluate((text) => Array.from(document.querySelectorAll("#status p")).filter((p) => p.textContent === text).length, text);
+  const card = live.locator("#item");
+  const mark = async () => await live.evaluate(() => { document.getElementById("item").dataset.testMark = "kept"; });
+  const marked = async () => await live.evaluate(() => document.getElementById("item")?.dataset.testMark === "kept");
+  const commentOn = async (n, text) => await act({ _ledger: "default", _action: "comment", item: String(n), content: text });
+  const commentBox = live.locator("#comment-content");
+  const UPDATED = "This item was updated.";
+  const TYPED = "This item changed. The new version shows when you send or clear what you typed.";
+  const FOCUS = "This item changed. The new version shows when you leave the form.";
+
+  // a.
+  await commentOn(4, "First word on item 4");
+  check(await until(async () => (await card.innerText()).includes("First word on item 4")), "5a: a comment on this item shows without a reload");
+  await sleep(20_000);
+  check((await said(UPDATED)) === 1, `5a: "${UPDATED}" is said once (${await said(UPDATED)})`);
+  check((await said(TYPED)) + (await said(FOCUS)) === 0, "5a: an untouched page is not held");
+
+  // b.
+  await mark();
+  for (const n of [1, 2, 3]) await commentOn(5, `Elsewhere ${n}`);
+  await sleep(POLL_WAIT);
+  check(await marked(), "5b: three comments on another item do not redraw the card");
+  check((await said(UPDATED)) === 1, "5b: and say nothing");
+
+  // c.
+  await commentBox.fill("Half a thought");
+  for (const n of [4, 5, 6]) await commentOn(5, `Elsewhere ${n}`);
+  await sleep(POLL_WAIT);
+  check((await said(TYPED)) + (await said(FOCUS)) === 0, "5c: with text typed, comments on another item say nothing");
+  await commentOn(4, "Second word on item 4");
+  check(await until(async () => (await said(TYPED)) === 1), `5c: "${TYPED}" is said for this item`);
+  await sleep(20_000);
+  check((await said(TYPED)) === 1, "5c: once");
+  check(await marked(), "5c: the card is held");
+  check((await commentBox.inputValue()) === "Half a thought", "5c: the typed text stays");
+  await commentBox.fill("");
+  check(await until(async () => (await card.innerText()).includes("Second word on item 4"), 10_000), "5c: clearing the text shows the new version");
+  check(await live.evaluate(() => document.activeElement?.matches?.("#item textarea") ?? false), "5c: focus is back in the box");
+
+  // d.
+  await live.evaluate(() => document.activeElement?.blur());
+  await live.locator("#item-edit summary").click();
+  await live.evaluate(() => document.activeElement?.blur());
+  check(await live.evaluate(() => document.getElementById("item-edit").open), "5d: the edit section is open");
+  await mark();
+  await commentOn(4, "Third word on item 4");
+  check(await until(async () => (await card.innerText()).includes("Third word on item 4")), "5d: a live redraw");
+  check(!(await marked()) && await live.evaluate(() => document.getElementById("item-edit").open), "5d: the edit section stays open across it");
+  await commentBox.fill("Sent from the page");
+  await commentBox.locator("xpath=ancestor::form").locator("button[type=submit]").click();
+  check(await until(async () => (await card.innerText()).includes("Sent from the page"), 10_000), "5d: the comment form is sent");
+  check(await live.evaluate(() => document.getElementById("item-edit")?.open === true), "5d: the edit section stays open across that swap");
 } finally {
   await browser.close();
   server.kill();

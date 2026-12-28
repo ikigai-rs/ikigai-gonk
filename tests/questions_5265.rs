@@ -533,3 +533,73 @@ fn an_asked_question_is_shown_once_per_cursor_across_restarts() {
         "seen and acknowledged, not asked again: {again}"
     );
 }
+
+/// The `data-digest` on `<article id="item">` in a page or a `/card` fragment.
+fn card_digest(page: &str) -> String {
+    let tag = page
+        .split("<article")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('>').unwrap()])
+        .find(|tag| attribute(tag, "id").as_deref() == Some("item"))
+        .unwrap_or_else(|| panic!("no card: {page}"));
+    attribute(tag, "data-digest").unwrap_or_else(|| panic!("no digest: {tag}"))
+}
+
+/// Rework 2, point 2: the card's digest says what the card shows, not the ledger's token. A
+/// write to another item leaves it as it was, in the page and the fragment alike; a comment on
+/// this item moves it.
+#[test]
+fn the_cards_digest_moves_for_this_item_only() {
+    let server = Server::start();
+    server.asked(&["Keep the old column for one release?"]);
+    server
+        .sink(
+            &Capability::root(),
+            "append",
+            &[("content", "Another item")],
+        )
+        .unwrap();
+    let card = || server.get(&closer(), "urn:iki:gonk:fragment:item:a:1");
+    let edits = || server.get(&writer(), "urn:iki:gonk:fragment:item:a:1");
+    let page = server.item_page(&closer());
+    let before = card_digest(&card());
+    let edit_form = edits();
+    assert!(
+        edit_form.contains("Edit title, body and priority"),
+        "the writer's card has the edit form: {edit_form}"
+    );
+    let edit_before = card_digest(&edit_form);
+    assert_eq!(
+        card_digest(&page),
+        before,
+        "the page and its fragment show the same card"
+    );
+    for n in 1..=3 {
+        server
+            .sink(
+                &closer(),
+                "comment",
+                &[("item", "2"), ("content", &format!("Elsewhere {n}"))],
+            )
+            .unwrap();
+    }
+    let after_other = card();
+    assert_eq!(
+        card_digest(&after_other),
+        before,
+        "three comments on another item do not change this card: {after_other}"
+    );
+    assert_eq!(
+        card_digest(&edits()),
+        edit_before,
+        "nor a card with the edit form"
+    );
+    server
+        .sink(&closer(), "comment", &[("item", "1"), ("content", "Here")])
+        .unwrap();
+    assert_ne!(
+        card_digest(&card()),
+        before,
+        "a comment on this item changes its card"
+    );
+}

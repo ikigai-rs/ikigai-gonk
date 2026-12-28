@@ -1025,8 +1025,15 @@ after another, so one slow ledger delays the page.
   `write:{ledger}`. A reader who may only read sees the question on the item's page with no form,
   and no row here. A short `items awaiting=person` answer is a gap on that ledger's part. Both
   pages update live: the item's page polls `/l/{ledger}/rev` and redraws its card from
-  `/l/{ledger}/item/{id}/card`, holding the redraw and saying "This item changed." while any of
-  its fields holds unsent text or has focus; sending one form keeps every other form's text.
+  `/l/{ledger}/item/{id}/card`. The token covers the whole ledger, so the card carries a
+  `data-digest` of what it shows (its own state, comments and questions, and what it shows from
+  elsewhere: a blocking item's state, a linked pull request); the card is fetched on a new token
+  and redrawn, and anything said, only when that digest differs. While a field holds text typed
+  and not sent, the redraw is held and the page says "This item changed. The new version shows
+  when you send or clear what you typed."; while focus alone holds it, "… when you leave the
+  form." An untouched page (the edit form's body box drawn full) is never held. Sending one form
+  keeps every other form's text, and an open "Edit title, body and priority" stays open across a
+  redraw and a swap.
 
 - **Two groups.** "Needs a person" (the labeled items) comes first, then "Waiting for review"
   (the hand-backs). An item that is both is listed once, in the first. An empty group is left out.

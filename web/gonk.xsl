@@ -3199,6 +3199,11 @@
       <xsl:if test="@rev-at != ''">
         <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       </xsl:if>
+      <!-- Rework 2: what the card shows, hashed without the token (src/web.rs::with_card_digest),
+           so only a change to THIS item redraws it or says anything. -->
+      <xsl:if test="@digest != ''">
+        <xsl:attribute name="data-digest"><xsl:value-of select="@digest"/></xsl:attribute>
+      </xsl:if>
       <xsl:apply-templates select="view:flash"/>
       <xsl:apply-templates select="rdf:RDF/ledger:Item" mode="card"/>
       <xsl:if test="view:link-group or view:unavailable-link">
@@ -3474,7 +3479,8 @@
           </form>
         </div>
 
-        <details>
+        <!-- Rework 2 of ledger #5265: named, so web/gonk.js keeps it open across a redraw. -->
+        <details id="item-edit">
           <summary>Edit title, body and priority</summary>
           <form data-ui-write="" class="stack" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
             <input type="hidden" name="_action" value="item"/>

@@ -9,9 +9,14 @@
   ledger is read for questions (every page of `items awaiting=person`). The item's page says each
   question's state in words, naming who answered by their label and the page's time format, and,
   to a reader who may answer, offers one form per waiting question that sends `note answers=`.
-  The item's page now updates live from `/l/{ledger}/rev`, holding the redraw and saying "This
-  item changed." while any field holds unsent text or has focus; sending one form keeps every
-  other form's text. The dispatcher view (`urn:iki:gonk:dispatch:{ledger}`) lists each waiting
+  The item's page now updates live from `/l/{ledger}/rev`, but redraws, and says "This item was
+  updated.", only when its card's `data-digest` (what the card shows, without the ledger's token)
+  differs: a write to another item says nothing. While text is typed and not sent it holds the
+  redraw and says "This item changed. The new version shows when you send or clear what you
+  typed."; while focus alone holds it, "… when you leave the form." An untouched page is never
+  held: the Queue's hold (`midDecision`) now compares a text box with what the server drew, not
+  with "", so the edit form's full body box holds nothing. Sending one form keeps every other
+  form's text, and an open "Edit title, body and priority" stays open. The dispatcher view (`urn:iki:gonk:dispatch:{ledger}`) lists each waiting
   question as an `asked` attention record, once per reader's acknowledged cursor, across restarts.
   gonk does not know who dispatched an item, so these two are where a question is told.
   - **Upgrade:** a host at ikigai-ledger 0.28.1 or older has no questions; this version needs

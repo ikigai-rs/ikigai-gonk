@@ -4300,14 +4300,74 @@ async fn item_card(
             ("ledger", ledger.name()),
             ("page-url", &ledger_href(ledger)),
             ("rev-at", &rev_at),
+            ("digest", CARD_DIGEST),
         ],
         &children,
     );
     let shell = render::render(&doc, full).map_err(render_err)?;
-    Ok(html(
-        render::splice(shell, &linked.slots).map_err(render_err)?,
-    ))
+    let page = render::splice(shell, &linked.slots).map_err(render_err)?;
+    Ok(html(with_card_digest(page)))
 }
+
+/// The item's card (`<article id="item">`) as the page and its `/card` fragment draw it, with
+/// `data-digest`: what the card shows, hashed, without its change token (rework 2 of ledger
+/// #5265). The token covers the whole ledger, so it moves for a write to any item; the digest
+/// moves only when what this card shows moves, including what it shows from elsewhere (a
+/// blocking item's state, a linked pull request, a question's state), because it is taken over
+/// the drawn markup itself. `web/gonk.js` fetches the card on a new token and redraws, or says
+/// anything, only when the digest differs. The card holds nothing that changes by itself: no
+/// "minutes ago", no nonce.
+fn with_card_digest(mut page: String) -> String {
+    let Some(mark) = page.find(CARD_DIGEST) else {
+        return page;
+    };
+    let Some(start) = page[..mark].rfind("<article") else {
+        return page;
+    };
+    // The card's end: its own `</article>`, past any article nested inside it.
+    let mut depth = 0usize;
+    let mut at = start;
+    let mut end = page.len();
+    loop {
+        let open = page[at..].find("<article").map(|i| at + i);
+        let Some(close) = page[at..].find("</article>").map(|i| at + i) else {
+            break;
+        };
+        match open {
+            Some(open) if open < close => {
+                depth += 1;
+                at = open + "<article".len();
+            }
+            _ => {
+                depth = depth.saturating_sub(1);
+                at = close + "</article>".len();
+                if depth == 0 {
+                    end = at;
+                    break;
+                }
+            }
+        }
+    }
+    // What the card says: its markup, without the token and without the digest's own mark.
+    let mut said = page[start..end].replacen(CARD_DIGEST, "", 1);
+    let tag_end = said.find('>').unwrap_or(said.len());
+    if let Some(from) = said[..tag_end].find(" data-rev-at=") {
+        let value = from + " data-rev-at=".len();
+        let quote = &said[value..value + 1];
+        if let Some(len) = said[value + 1..].find(quote) {
+            said.replace_range(from..value + 1 + len + 1, "");
+        }
+    }
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(said.as_bytes());
+    let digest: String = hash.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    page.replace_range(mark..mark + CARD_DIGEST.len(), &digest);
+    page
+}
+
+/// The placeholder `web/gonk.xsl` writes as the card's `data-digest`, replaced by
+/// [`with_card_digest`].
+const CARD_DIGEST: &str = "gonk-card-digest-placeholder";
 
 #[async_trait]
 impl Endpoint for ItemView {

@@ -672,10 +672,23 @@ New sentences, each said in words, never by color or a sign alone. Each names it
     question; a reader who may only read gets no form. Test:
     `tests/questions_5265.rs::only_a_reader_who_may_answer_gets_a_form_one_per_waiting_question`;
     keyboard and axe: `tests/browser/questions_5265.mjs`.
-- In `#status`, when the item changes while the page is open (`web/gonk.js`): "This item was
-  updated." when the card is redrawn, and "This item changed. The new version shows when you leave
-  the form; what you typed stays." when a field holds unsent text or focus is inside the card, so
-  the redraw is held. Test: `tests/browser/questions_5265.mjs`.
+- In `#status`, when THIS item changes while the page is open (`web/gonk.js`). Only a change to
+  what the card shows counts: the card's `data-digest` (`src/web.rs::with_card_digest`) is taken
+  over its markup without the ledger's token, so a write to another item in the ledger redraws
+  nothing and says nothing. Test: `tests/questions_5265.rs::the_cards_digest_moves_for_this_item_only`,
+  and `tests/browser/questions_5265.mjs` (5b, 5c).
+  - "This item was updated." when the card is redrawn, once per redraw. Test:
+    `tests/browser/questions_5265.mjs` (5a).
+  - "This item changed. The new version shows when you send or clear what you typed." when a
+    field holds text that was typed and not sent, so the redraw is held; clearing the text shows
+    the new version and puts focus back in the same box. Test: `tests/browser/questions_5265.mjs` (5c).
+  - "This item changed. The new version shows when you leave the form." when focus alone holds it,
+    with nothing typed. If the reader then types, the first sentence is said once. Source check:
+    `tests/page_rev_4682.rs::the_page_redraw_holds_for_a_decision_in_progress`.
+  - An untouched page is never held: a text box counts as typed only when it differs from what the
+    server drew (`defaultValue`), so the edit form's body box, drawn full, holds nothing. "Edit
+    title, body and priority" stays open across a redraw and across the swap after another form
+    is sent. Test: `tests/browser/questions_5265.mjs` (5a, 5d).
 - A second answer to a question already answered is refused with the ledger's own sentence, which
   names who answered and when; the text typed stays in its box (htmx swaps nothing on a
   refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
