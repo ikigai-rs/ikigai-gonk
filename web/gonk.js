@@ -1855,7 +1855,10 @@
     if (err && err.name === "NotAllowedError") {
       return "the passkey prompt was cancelled, timed out, or opened while this window did not have focus. " + retry;
     }
-    return (err && err.message) || String(err);
+    // A refusal's body leads with the argument it names ("invalid argument `content`: …"),
+    // which means nothing to the person reading it, often someone who has never seen gonk;
+    // the sentence after it is theirs (ledger #5369).
+    return ((err && err.message) || String(err)).replace(/^invalid argument `[^`]*`: /, "");
   }
 
   // ★ THE SITE THIS PAGE IS SERVED AS (ledger #4700). The local listener is the `localhost`
