@@ -111,7 +111,9 @@ try {
     await context.close();
   });
 
-  for (const label of ["l".repeat(60), "the laptop on the third floor by the window that faces north"]) {
+  // Sixty narrow letters fit on one line at 320 px; sixty wide ones, with no space to break at,
+  // and sixty characters of words must wrap.
+  for (const label of ["l".repeat(60), "W".repeat(60), "the laptop on the third floor by the window that faces north"]) {
     for (const size of [100, 200]) {
       await check(`a ${label.length}-character label wraps at 320 px and ${size}% text`, async () => {
         const { context, page } = await open({ session: { ...ONE, label }, width: 320, size });
@@ -131,6 +133,17 @@ try {
             width: who.getBoundingClientRect().width,
             limit,
             lines: name.getClientRects().length,
+            fits: [...name.getClientRects()].every((r) => r.left >= who.getBoundingClientRect().left - 0.5
+              && r.right <= who.getBoundingClientRect().right + 0.5),
+            single: (() => {
+              const probe = document.createElement("span");
+              probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font-weight:600";
+              probe.textContent = name.textContent;
+              who.append(probe);
+              const w = probe.getBoundingClientRect().width;
+              probe.remove();
+              return w;
+            })(),
             clipped: name.scrollWidth > name.clientWidth + 1 && getComputedStyle(name).overflow !== "visible",
             ellipsis: getComputedStyle(name).textOverflow,
             title: who.title || name.title,
@@ -138,7 +151,8 @@ try {
         });
         assert.ok(m.scroll[0] <= m.scroll[1], `sideways scroll: ${m.scroll}`);
         assert.ok(m.width <= m.limit + 1, `wider than 36 characters: ${m.width} > ${m.limit}`);
-        assert.ok(m.lines > 1, "the label wraps");
+        assert.ok(m.fits, "every line of the label stays inside the block");
+        if (m.single > m.width) assert.ok(m.lines > 1, `the label wraps: ${JSON.stringify(m)}`);
         assert.equal(m.clipped, false);
         assert.notEqual(m.ellipsis, "ellipsis");
         assert.equal(m.title, "", "not only in a tooltip");
