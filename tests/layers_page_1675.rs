@@ -1967,3 +1967,123 @@ fn the_identitys_own_events_are_not_new_and_an_agents_are_5401() {
     assert_eq!(again.unread("anonymous", None), Some(2));
     assert_eq!(again.tabs("anonymous"), view.tabs("anonymous"));
 }
+
+// ------------------------------------------- own posts and the known end (ledger #5401)
+
+/// On a CHANNEL page, the viewer's own posts are not new: not in the New badge, not in the
+/// "more new entries are older" sentence, not in the live announcement. Somebody else's post,
+/// an agent of the same owner's included, is.
+#[test]
+fn a_channels_own_posts_are_not_new_on_its_page_5401() {
+    let host = Host::open();
+    let view = view_as(&host, "brian", None);
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+    let first = gonk.page("/layers/talk");
+    assert_eq!(first.status, 200, "{first:?}");
+    // Past the newest 50 shown, so the "older" sentence would have something to say.
+    for n in 1..=60 {
+        host.message("brian", "talk", &format!("mine {n}"));
+    }
+    host.message("plasma-gonk", "talk", "the agent's");
+    view.poll().unwrap();
+    let page = gonk.page("/layers/talk");
+    assert_eq!(page.body.matches(">New<").count(), 1, "{}", page.body);
+    assert!(
+        !page.body.contains("more new entries are older"),
+        "{}",
+        page.body
+    );
+    // Live: Brian's posts are handed over, and only the agent's is announced.
+    host.message("brian", "talk", "mine, live");
+    host.message("plasma-gonk", "talk", "the agent's, live");
+    view.poll().unwrap();
+    let wait = gonk.htmx("/layers/~/wait?layer=talk&after=61&door=ok");
+    assert_eq!(wait.status, 200, "{wait:?}");
+    assert!(wait.body.contains("mine, live"), "{}", wait.body);
+    assert!(
+        wait.body.contains("1 new entry in Talk."),
+        "only the agent's is announced: {}",
+        wait.body
+    );
+}
+
+/// A door that says one entry on `talk` as Bobby just before the next read of its entries:
+/// an entry landing between the follower's feed read and its entries read.
+struct Between {
+    inner: Arc<dyn Door>,
+    host: Arc<Host>,
+    armed: std::sync::atomic::AtomicBool,
+}
+
+impl Door for Between {
+    fn call(&self, request: Request) -> Result<Representation, Error> {
+        if request.target.as_str() == "urn:layer:talk:entries"
+            && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.host.message("bobby", "talk", "landed between");
+        }
+        self.inner.call(request)
+    }
+}
+
+/// An entry that lands between the feed read and the entries read is past the known end: it
+/// is kept for the next poll, so an open page is brought it once and announces it once.
+#[test]
+fn an_entry_between_the_feed_and_entries_reads_is_brought_once_5401() {
+    let host = Arc::new(Host::open());
+    host.message("bobby", "talk", "before");
+    let between = Arc::new(Between {
+        inner: host.door("brian"),
+        host: Arc::clone(&host),
+        armed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let view = LayersView::new(
+        Arc::clone(&between) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        None,
+        quick(),
+    );
+    view.refresh().expect("the scratch door answers");
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+    let page = gonk.page("/layers/talk");
+    assert!(page.body.contains("after=1&amp;"), "{}", page.body);
+    host.message("bobby", "talk", "polled");
+    between
+        .armed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    view.poll().unwrap();
+    assert!(!between.armed.load(std::sync::atomic::Ordering::SeqCst));
+    // Follow the page's watcher, as the browser does, polling between: every entry is
+    // brought, "landed between" once and announced once.
+    let mut after = 1;
+    let mut bodies = String::new();
+    for _ in 0..4 {
+        let wait = gonk.htmx(&format!("/layers/~/wait?layer=talk&after={after}&door=ok"));
+        assert_eq!(wait.status, 200, "{wait:?}");
+        let at = wait.body.find("after=").expect("the next watcher") + "after=".len();
+        let next: u64 = wait.body[at..].split('&').next().unwrap().parse().unwrap();
+        bodies.push_str(&wait.body);
+        after = next;
+        view.poll().unwrap();
+    }
+    assert_eq!(after, 3, "{bodies}");
+    assert!(bodies.contains("polled"), "{bodies}");
+    // Each entry's row once, and the live sentences add up to the two entries.
+    assert_eq!(
+        bodies.matches("landed between").count(),
+        1,
+        "brought once: {bodies}"
+    );
+    let announced: usize = bodies.matches("<p class='ui-sr-only'>").count();
+    let said_two = bodies
+        .matches("<p class='ui-sr-only'>2 new entries in Talk.")
+        .count();
+    let said_one = bodies
+        .matches("<p class='ui-sr-only'>1 new entry in Talk.")
+        .count();
+    assert_eq!(
+        said_two * 2 + said_one,
+        2,
+        "two entries, each announced once ({announced} sentences): {bodies}"
+    );
+}

@@ -3783,8 +3783,8 @@ inquiry and holding layers seen; opening the spam page (any day) marks spam seen
 never new, and nor are examples and intents, so Confirm as spam, Not spam, Remove and Mark
 handled never raise the count. A message something else moves to another layer after you saw
 it counts once more, in its new place. It is counted from the pending messages the page's
-copy holds, the first 100 of each layer; past that, every later feed position of that layer
-counts as new.
+copy holds, read to their end up to 10,000 of each layer; past that, the waiting words say
+"or more", and every feed position after the newest message read counts as new.
 
 ```toml
 gonk.layers.view = "quic://ikigai-rs.dev:4434 ~/.ikigai/layers-client/brian"

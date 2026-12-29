@@ -1963,7 +1963,9 @@ fn a_layers_own_page_does_not_call_the_viewers_own_posts_new_5401() {
         let (gonk, view) = brians_gonk(&host, &dir.path().join("cursors.json"));
         let brian = signed_in_brian(&gonk);
         let page = layer_html(&gonk, &format!("/layers/{INQUIRY}"), Some(&brian));
-        assert!(page.contains("Could you speak"), "{page}");
+        assert!(page.contains("Inquiry from edge"), "feed={feed}: {page}");
+        // The held arrival is new on this first opening, which marks it seen.
+        assert_eq!(page.matches("New</span>").count(), 1, "feed={feed}: {page}");
         for n in 1..=3 {
             host.out_as_brian(INQUIRY, &format!("mine{n}"));
         }
@@ -1976,8 +1978,47 @@ fn a_layers_own_page_does_not_call_the_viewers_own_posts_new_5401() {
         );
         view.poll().unwrap();
         let page = layer_html(&gonk, &format!("/layers/{INQUIRY}"), Some(&brian));
-        let news = page.matches("New</").count() + page.matches(">new<").count();
-        assert!(news <= 1, "feed={feed}: {news} marked new: {page}");
-        assert!(!page.contains("older-unread"), "{page}");
+        // Somebody else's arrival is the one New badge; Brian's three are not.
+        assert_eq!(page.matches("New</span>").count(), 1, "feed={feed}: {page}");
+        assert!(
+            !page.contains("more new entries are older"),
+            "feed={feed}: {page}"
+        );
+    }
+}
+
+/// Past the bound a catch-up reads pending tuples to (10,000; here 2, set small), the row says
+/// "or more", and with the feed grant every later position counts as new, never "nothing new"
+/// (ledger #5401).
+#[test]
+fn past_the_pending_bound_the_row_says_or_more_5401() {
+    for feed in [true, false] {
+        let host = Host::open_with(feed);
+        let dir = tempfile::tempdir().unwrap();
+        let (gonk, view) = brians_gonk(&host, &dir.path().join("cursors.json"));
+        let brian = signed_in_brian(&gonk);
+        all_say(&gonk, &brian, 0);
+        view.bound_pending(2, 1);
+        for n in 1..=5 {
+            host.arrive(
+                INQUIRY,
+                &format!("q{n}"),
+                "b.example",
+                "An invented question.",
+                "2026-11-14T10:00:00.000Z",
+            );
+        }
+        view.poll().unwrap();
+        let said = said(&gonk, &brian);
+        let row = said.row.clone().expect("an Inquiries row");
+        assert!(row.contains("2 or more"), "feed={feed}: {said:?}");
+        assert!(!row.contains("nothing new"), "feed={feed}: {said:?}");
+        if feed {
+            // The three positions past what was read count as new.
+            all_say(&gonk, &brian, 5);
+        } else {
+            // Without the feed there is no later position to count: the two read are new.
+            all_say(&gonk, &brian, 2);
+        }
     }
 }

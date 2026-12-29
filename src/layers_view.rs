@@ -1277,6 +1277,9 @@ pub struct LayersView {
     /// Whether the view's own host answers `entries last=` as a host older than ikigai-layers
     /// 0.14.1 does (see [`LayersView::read_entries`]). Decided once, for the process.
     no_last: AtomicBool,
+    /// How far a catch-up reads a tuplespace's pending tuples: pages of this many, at most
+    /// this many pages ([`PENDING_LIMIT`], [`PENDING_PAGES`]; ledger #5401).
+    pending_bound: Mutex<(u64, usize)>,
     /// This copy's random id, chosen when it is made: `/rev/feed` folds it in ([`FeedsRev`]),
     /// so a `feeds leave` then `feeds join`, whose fresh copy counts its epoch from 0 again,
     /// still reads as a change (ledger #5080).
@@ -1305,6 +1308,14 @@ impl Default for Waits {
 }
 
 impl LayersView {
+    /// Read a tuplespace's pending tuples `limit` at a time, at most `pages` pages, in place of
+    /// [`PENDING_LIMIT`] and [`PENDING_PAGES`]: for tests of what a count says past that bound
+    /// without writing 10,000 messages (ledger #5401).
+    #[doc(hidden)]
+    pub fn bound_pending(&self, limit: u64, pages: usize) {
+        *lock(&self.pending_bound) = (limit.max(1), pages.max(1));
+    }
+
     /// A view over `door`, named `origin` in what the page says. `cursors` is where the unread
     /// cursors are kept (`None`: in memory only).
     pub fn new(
@@ -1403,6 +1414,7 @@ impl LayersView {
             sync: Mutex::new(()),
             local: Mutex::new(BTreeSet::new()),
             no_last: AtomicBool::new(false),
+            pending_bound: Mutex::new((PENDING_LIMIT, PENDING_PAGES)),
             copy: {
                 let mut bytes = [0u8; 8];
                 getrandom::fill(&mut bytes).expect("the operating system's random source");
@@ -2408,14 +2420,15 @@ impl LayersView {
         let prefix = format!("urn:layer:{}:", info.name);
         let mut tuples: Vec<Entry> = Vec::new();
         let mut after = 0;
-        for _ in 0..PENDING_PAGES {
+        let (limit, pages) = *lock(&self.pending_bound);
+        for _ in 0..pages {
             let answer = self
                 .door
                 .call(get(
                     &iri,
                     &[
                         ("after", after.to_string()),
-                        ("limit", PENDING_LIMIT.to_string()),
+                        ("limit", limit.to_string()),
                         ("as", "text/turtle".into()),
                     ],
                 ))
@@ -2428,7 +2441,7 @@ impl LayersView {
                 top,
                 graph.continue_after(),
                 page.is_empty(),
-                page.len() as u64 >= PENDING_LIMIT,
+                page.len() as u64 >= limit,
                 false,
             )?;
             for tuple in page {
@@ -2471,9 +2484,11 @@ impl LayersView {
                     (0, to) => Start::After(to.saturating_sub(WINDOW as u64)),
                     (from, _) => Start::After(from),
                 };
-                let (read, after) = self.read_entries(&info.name, start, &[])?;
-                // A known end is the end: an entry past it, read here, comes again with the
-                // next poll's events (ledger #5401).
+                let (mut read, after) = self.read_entries(&info.name, start, &[])?;
+                // A known end is the end: an entry past it, read here, is left for the next
+                // poll, which brings it with its own events. Kept now, it would be past the
+                // page's `after` twice and brought, and announced, twice (ledger #5401).
+                read.retain(|e| e.seq <= to);
                 let last = if to == u64::MAX { after } else { to };
                 self.changed_with(|s| {
                     let Some(layer) = s.layers.get_mut(&info.name) else {
@@ -5870,6 +5885,26 @@ impl Endpoint for File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A feed read that answered no events, while the layer's position moved on two, counts
+    /// those two positions as new: nothing is known about them (ledger #5401).
+    #[test]
+    fn a_short_feed_read_counts_what_it_did_not_answer_as_new_5401() {
+        let mut kept = Kept::default();
+        kept.keep(10, 12, Vec::new());
+        assert_eq!(kept.new_after(10, 12, Some("urn:me")), 2);
+        // One answered as the page's own identity's is not new; the other still is.
+        kept.keep(
+            12,
+            14,
+            vec![FeedEvent {
+                seq: 13,
+                by: "urn:me".to_string(),
+            }],
+        );
+        assert_eq!(kept.new_after(10, 14, Some("urn:me")), 3);
+        assert_eq!(Kept::default().new_after(0, 2, Some("urn:me")), 2);
+    }
 
     #[test]
     fn entries_cursor_must_advance() {
