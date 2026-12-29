@@ -905,7 +905,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 194
+Content-Length: 187
 Connection: close
 body:
 denied: grant `reader` was NOT added: its line could not be written to <config>/gonk/passkeys.log: Is a directory (os error 21). The invite was spent; ask for a new one, and sign in again

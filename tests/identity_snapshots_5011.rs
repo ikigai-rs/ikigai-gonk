@@ -715,7 +715,15 @@ impl<'a> Record<'a> {
             }
         }
         self.out.push_str(&format!("### {step}\nstatus {status}\n"));
+        let shown = durations(&self.normal.apply(&body));
         for h in &headers {
+            // A body that names the temp directory is as long as that directory's path, which
+            // differs per machine: the length printed is the printed body's.
+            if shown.contains("<config>") && h.to_ascii_lowercase().starts_with("content-length:") {
+                self.out
+                    .push_str(&format!("Content-Length: {}\n", shown.len()));
+                continue;
+            }
             // An entity tag digests a body holding clock-derived values: its digest is named,
             // its form (weak or strong, quoted) kept.
             if h.to_ascii_lowercase().starts_with("etag:") {
@@ -727,7 +735,7 @@ impl<'a> Record<'a> {
             self.out.push('\n');
         }
         self.out.push_str("body:\n");
-        self.out.push_str(&durations(&self.normal.apply(&body)));
+        self.out.push_str(&shown);
         self.out.push('\n');
         challenge
     }
