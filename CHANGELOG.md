@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Security: a private script keeps its description to itself, and one ledger's writes no longer
+  show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
+  - Anyone who could reach the door and knew the name of a published query or plan could ask what
+    it takes, and the answer repeated its opening comment, its parameters' notes and defaults, and
+    the graphs it reads. That is now said only for a script published `public=true`. For a private
+    one the answer keeps the parameters' names and types and the grant to run it. Whoever may read
+    the script finds the rest at `urn:script:{name}`. That a name is published can still be learned
+    by asking for it.
+  - A ledger's doctor, and the JSON of its stalled list and of an item's waiting line, say when they
+    were checked. A write to any ledger on the server moved that time, so someone granted one ledger
+    could see that another was written. Now only their own ledger's writes move it.
+  - **Upgrade from older versions:** nothing to do; nothing stored changes, and scripts already
+    published follow the new rule. An assistant choosing among private scripts sees less about each:
+    publish a script `public=true`, or let the assistant read it, to give it the description. A plan
+    that runs another script must now be published by someone who may read or run that script.
+
 - **The web door no longer tells anyone whether a named person has a passkey (ledger
   #5398).** `POST /auth/register-options` checked a label before its invite, and so did `POST
   /auth/register`: with no invite or a made-up one, a taken label answered "another passkey is
