@@ -2007,35 +2007,48 @@ fn a_channels_own_posts_are_not_new_on_its_page_5401() {
     );
 }
 
-/// A door that says one entry on `talk` as Bobby just before the next read of its entries:
-/// an entry landing between the follower's feed read and its entries read.
+/// A door that, armed, says one entry on `talk` as Bobby just before the next read of its
+/// entries, then holds the feed until released: an entry that lands between the follower's
+/// feed read and its entries read, before the next feed read answers.
 struct Between {
     inner: Arc<dyn Door>,
     host: Arc<Host>,
     armed: std::sync::atomic::AtomicBool,
+    held: std::sync::atomic::AtomicBool,
 }
 
 impl Door for Between {
     fn call(&self, request: Request) -> Result<Representation, Error> {
-        if request.target.as_str() == "urn:layer:talk:entries"
-            && self.armed.swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            self.host.message("bobby", "talk", "landed between");
+        use std::sync::atomic::Ordering::SeqCst;
+        match request.target.as_str() {
+            "urn:layer:talk:entries" if self.armed.swap(false, SeqCst) => {
+                self.held.store(true, SeqCst);
+                self.host.message("bobby", "talk", "landed between");
+            }
+            "urn:layers:feed" => {
+                let until = std::time::Instant::now() + Duration::from_secs(30);
+                while self.held.load(SeqCst) && std::time::Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            _ => {}
         }
         self.inner.call(request)
     }
 }
 
 /// An entry that lands between the feed read and the entries read is past the known end: it
-/// is kept for the next poll, so an open page is brought it once and announces it once.
+/// is left for the next poll, so an open page is brought it once and announces it once.
 #[test]
 fn an_entry_between_the_feed_and_entries_reads_is_brought_once_5401() {
+    use std::sync::atomic::Ordering::SeqCst;
     let host = Arc::new(Host::open());
     host.message("bobby", "talk", "before");
     let between = Arc::new(Between {
         inner: host.door("brian"),
         host: Arc::clone(&host),
-        armed: std::sync::atomic::AtomicBool::new(false),
+        armed: Default::default(),
+        held: Default::default(),
     });
     let view = LayersView::new(
         Arc::clone(&between) as Arc<dyn Door>,
@@ -2047,43 +2060,42 @@ fn an_entry_between_the_feed_and_entries_reads_is_brought_once_5401() {
     let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
     let page = gonk.page("/layers/talk");
     assert!(page.body.contains("after=1&amp;"), "{}", page.body);
+    // The page's watcher starts the follower. Settle it before arming the door.
+    assert!(eventually(Duration::from_secs(10), || {
+        view.mark(&["talk"]).starts_with("up.")
+    }));
+    between.armed.store(true, SeqCst);
     host.message("bobby", "talk", "polled");
-    between
-        .armed
-        .store(true, std::sync::atomic::Ordering::SeqCst);
-    view.poll().unwrap();
-    assert!(!between.armed.load(std::sync::atomic::Ordering::SeqCst));
-    // Follow the page's watcher, as the browser does, polling between: every entry is
-    // brought, "landed between" once and announced once.
-    let mut after = 1;
-    let mut bodies = String::new();
-    for _ in 0..4 {
+    // Follow the page's watcher, as the browser does. The first answer comes while the feed is
+    // held, so it can bring only what the follower took as known.
+    let follow = |after: u64| {
         let wait = gonk.htmx(&format!("/layers/~/wait?layer=talk&after={after}&door=ok"));
         assert_eq!(wait.status, 200, "{wait:?}");
         let at = wait.body.find("after=").expect("the next watcher") + "after=".len();
         let next: u64 = wait.body[at..].split('&').next().unwrap().parse().unwrap();
-        bodies.push_str(&wait.body);
+        (wait.body, next)
+    };
+    let mut after = 1;
+    let mut bodies = String::new();
+    while after < 2 {
+        let (body, next) = follow(after);
+        bodies.push_str(&body);
         after = next;
-        view.poll().unwrap();
     }
-    assert_eq!(after, 3, "{bodies}");
+    assert!(between.held.load(SeqCst), "the entry landed between");
     assert!(bodies.contains("polled"), "{bodies}");
-    // Each entry's row once, and the live sentences add up to the two entries.
+    between.held.store(false, SeqCst);
+    while after < 3 {
+        let (body, next) = follow(after);
+        bodies.push_str(&body);
+        after = next;
+    }
+    assert_eq!(bodies.matches("landed between").count(), 1, "{bodies}");
     assert_eq!(
-        bodies.matches("landed between").count(),
-        1,
-        "brought once: {bodies}"
-    );
-    let announced: usize = bodies.matches("<p class='ui-sr-only'>").count();
-    let said_two = bodies
-        .matches("<p class='ui-sr-only'>2 new entries in Talk.")
-        .count();
-    let said_one = bodies
-        .matches("<p class='ui-sr-only'>1 new entry in Talk.")
-        .count();
-    assert_eq!(
-        said_two * 2 + said_one,
+        bodies
+            .matches("<p class='ui-sr-only'>1 new entry in Talk.")
+            .count(),
         2,
-        "two entries, each announced once ({announced} sentences): {bodies}"
+        "each entry announced once: {bodies}"
     );
 }

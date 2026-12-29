@@ -868,6 +868,36 @@ fn unread_counts_respect_the_filter() {
     assert!(overview.contains("1 new"), "{overview}");
 }
 
+/// On a FILTERED feed too, what the page's own identity published is not new; the same entry is
+/// new to somebody else (ledger #5401).
+#[test]
+fn own_posts_on_a_filtered_feed_are_not_new_5401() {
+    let host = Host::open();
+    host.publish("Before subscribing", &[FEATURE]);
+    // Bobby publishes; Brian only reads.
+    for (who, new) in [("bobby", 0), ("brian", 1)] {
+        let view = view_as(&host, who, None);
+        let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+        subscribe(&gonk);
+        gonk.post(
+            "/feed/subscribe",
+            &[
+                ("feed", "releases"),
+                ("action", "filter"),
+                ("concept", FEATURE),
+            ],
+        );
+        let title = format!("A feature, as {who} reads");
+        host.publish(&title, &[FEATURE]);
+        view.poll().unwrap();
+        assert_eq!(view.unread("anonymous", None), Some(new), "{who}");
+        let page = gonk.page("/layers/releases").body;
+        assert!(page.contains("Showing only Feature"), "{who}: {page}");
+        assert!(page.contains(&title), "{who}: {page}");
+        assert_eq!(page.matches("New<").count() as u64, new, "{who}: {page}");
+    }
+}
+
 #[test]
 fn an_unsubscribed_feed_is_absent_from_layers_and_the_followers_wait() {
     let host = Host::open();
