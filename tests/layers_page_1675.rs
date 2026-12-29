@@ -29,6 +29,12 @@
 //! - [`the_overview_and_an_open_layer_do_not_announce_twice`]
 //! - [`only_a_reader_of_the_layers_gets_a_count`]
 //! - [`the_layers_polls_write_sampled_lines`]
+//!
+//! And a layer host that comes back at an earlier position (ledger #5406):
+//!
+//! - [`a_host_back_at_an_earlier_position_is_followed_without_a_restart_5406`]
+//! - [`a_refusing_feed_is_polled_at_most_twice_a_second_5406`]
+//! - [`the_counts_are_right_while_a_refused_follower_waits_5406`]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -2098,4 +2104,184 @@ fn an_entry_between_the_feed_and_entries_reads_is_brought_once_5401() {
         2,
         "each entry announced once: {bodies}"
     );
+}
+
+// ------------------------------------------- a host back at an earlier position (ledger #5406)
+
+/// A door to whichever host it holds now: the host can be replaced under a running follower,
+/// as a restore from a backup does. Counts the long polls at the feed door.
+struct Swapped {
+    host: std::sync::Mutex<Arc<Host>>,
+    polls: std::sync::atomic::AtomicU64,
+}
+
+impl Door for Swapped {
+    fn call(&self, request: Request) -> Result<Representation, Error> {
+        if request.target.as_str() == "urn:layers:feed" {
+            self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        let host = Arc::clone(&self.host.lock().unwrap());
+        host.door("brian").call(request)
+    }
+}
+
+/// A host followed at 9 is replaced by one at 3: the follower takes the host's position,
+/// reads the layer again, and counts a message posted after it without a restart. The cursor
+/// file was written before ledger #5406, as gonk has always written it.
+#[test]
+fn a_host_back_at_an_earlier_position_is_followed_without_a_restart_5406() {
+    let old = Arc::new(Host::open());
+    for n in 1..=9 {
+        old.message("bobby", "talk", &format!("old {n}"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    // A cursor file as gonk wrote it before the change: the viewer has seen all nine.
+    std::fs::write(&cursors, r#"{ "anonymous": { "talk": 9, "notes": 0 } }"#).unwrap();
+    let swapped = Arc::new(Swapped {
+        host: std::sync::Mutex::new(Arc::clone(&old)),
+        polls: Default::default(),
+    });
+    let view = LayersView::new(
+        Arc::clone(&swapped) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        Some(cursors.clone()),
+        quick(),
+    );
+    view.refresh().expect("the scratch door answers");
+    assert_eq!(
+        view.cursor("anonymous", "talk"),
+        9,
+        "the old cursor file reads"
+    );
+    assert_eq!(view.mark(&["talk"]), "up.9");
+    assert_eq!(view.unread("anonymous", None), Some(0));
+    view.start();
+
+    // Restored from an older backup: three entries, and then a new one.
+    let restored = Arc::new(Host::open());
+    for n in 1..=3 {
+        restored.message("bobby", "talk", &format!("restored {n}"));
+    }
+    *swapped.host.lock().unwrap() = Arc::clone(&restored);
+    restored.message("bobby", "talk", "after the restore");
+    assert!(
+        eventually(Duration::from_secs(20), || view.mark(&["talk"]) == "up.4"),
+        "the follower takes the host's position: {}",
+        view.mark(&["talk"])
+    );
+    let talk = view.snapshot().layers["talk"].clone();
+    let bodies: Vec<String> = talk.entries.iter().map(|e| format!("{e:?}")).collect();
+    assert!(
+        bodies.iter().any(|b| b.contains("after the restore")),
+        "{bodies:?}"
+    );
+    assert!(
+        !bodies.iter().any(|b| b.contains("old ")),
+        "the old host's copy is replaced: {bodies:?}"
+    );
+    // Positions the cursor passed on the old numbering say nothing of the new one: everything
+    // on the restored layer is new again rather than the new message missed.
+    assert_eq!(view.cursor("anonymous", "talk"), 0);
+    assert_eq!(view.unread("anonymous", None), Some(4));
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&cursors).unwrap()).unwrap();
+    assert_eq!(kept["anonymous"]["talk"], 0, "{kept}");
+}
+
+/// A door whose feed refuses every long poll as a conflict, as a host restored behind the
+/// follower's cursor does for as long as it is refused.
+struct Refusing {
+    inner: Arc<dyn Door>,
+    polls: std::sync::atomic::AtomicU64,
+}
+
+impl Door for Refusing {
+    fn call(&self, request: Request) -> Result<Representation, Error> {
+        if request.target.as_str() == "urn:layers:feed" {
+            self.polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            return Err(Error::Conflict("a cursor past the layer's end".into()));
+        }
+        self.inner.call(request)
+    }
+}
+
+/// While the feed keeps refusing, the follower backs off as for a lost connection: over four
+/// seconds it polls at most 2 times a second (8 in all; a backoff of 1, 2, 4 s makes it 3).
+/// Before ledger #5406 it polled at once, about 1,500 times a second.
+#[test]
+fn a_refusing_feed_is_polled_at_most_twice_a_second_5406() {
+    let host = Host::open();
+    host.message("bobby", "talk", "one");
+    let refusing = Arc::new(Refusing {
+        inner: host.door("brian"),
+        polls: Default::default(),
+    });
+    let view = LayersView::new(
+        Arc::clone(&refusing) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        None,
+        quick(),
+    );
+    view.refresh().expect("the scratch door answers");
+    view.start();
+    let window = Duration::from_secs(4);
+    std::thread::sleep(window);
+    let polls = refusing.polls.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(polls >= 1, "the follower polls");
+    assert!(
+        polls <= 2 * window.as_secs(),
+        "{polls} polls in {window:?}: refusals must back off"
+    );
+    // Refused is not down: the door answers.
+    assert!(
+        view.mark(&["talk"]).starts_with("up."),
+        "{}",
+        view.mark(&["talk"])
+    );
+}
+
+/// After a refusal the copy is read again before the follower waits: while it waits, the counts
+/// are right (one's own messages are not new), and a layer the refusal was not about keeps what
+/// was seen of it (ledger #5406).
+#[test]
+fn the_counts_are_right_while_a_refused_follower_waits_5406() {
+    let old = Arc::new(Host::open());
+    let restored = Arc::new(Host::open());
+    for n in 1..=9 {
+        old.message("bobby", "notes", &format!("old {n}"));
+    }
+    for host in [&old, &restored] {
+        for n in 1..=5 {
+            host.message("brian", "talk", &format!("mine {n}"));
+        }
+    }
+    for n in 1..=3 {
+        restored.message("bobby", "notes", &format!("restored {n}"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    std::fs::write(&cursors, r#"{ "anonymous": { "notes": 9, "talk": 0 } }"#).unwrap();
+    let swapped = Arc::new(Swapped {
+        host: std::sync::Mutex::new(Arc::clone(&old)),
+        polls: Default::default(),
+    });
+    let view = LayersView::new(
+        Arc::clone(&swapped) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        Some(cursors),
+        quick(),
+    );
+    view.refresh().expect("the scratch door answers");
+    assert_eq!(view.unread("anonymous", None), Some(0));
+    *swapped.host.lock().unwrap() = restored;
+    // One round by hand: refused, and the wait the follower would make has not begun.
+    view.poll().expect("a refusal is not an error");
+    assert_eq!(
+        view.unread("anonymous", None),
+        Some(3),
+        "the restored messages are new, one's own on the other layer are not"
+    );
+    assert_eq!(view.mark(&["notes"]), "up.3");
+    assert_eq!(view.cursor("anonymous", "notes"), 0);
 }

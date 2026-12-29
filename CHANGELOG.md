@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
+  interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
+  once, and an action clears every copy you saw. If two people act on one inquiry at the same
+  moment, no message is lost.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **Security: a private script keeps its description to itself, and one ledger's writes no longer
   show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
   - Anyone who could reach the door and knew the name of a published query or plan could ask what
@@ -17,6 +23,25 @@
     published follow the new rule. An assistant choosing among private scripts sees less about each:
     publish a script `public=true`, or let the assistant read it, to give it the description. A plan
     that runs another script must now be published by someone who may read or run that script.
+
+- **Layers: a layer host back at an earlier position is followed again without a restart
+  (ledger #5406).** When a layer host came back at an earlier feed position (restored from a
+  backup, or a layer cleared), gonk kept the old, higher position, so every long poll was
+  refused and retried at once: about 1,500 polls a second, and nothing new was counted until
+  gonk restarted.
+  - gonk now takes the host's position, reads that layer again from the start of its window in
+    place of the old copy, and says so once in its log, naming the layer and the old and new
+    positions.
+  - What a person had seen on that layer counts as new again: their unread cursor on it goes
+    back to 0, because positions on the old numbering say nothing about the new one. Some
+    messages they had already seen may be counted again, but no waiting message is missed.
+  - A refused long poll is never retried at once. It waits like a lost connection: 1 second,
+    doubling while the refusals go on, at most 60. The layers are read again before the wait, so
+    the counts are right during it.
+  - **Upgrade from older versions:** nothing to do. The cursor file keeps its format, and a file
+    written by an older gonk still reads. A host that went back while gonk was stopped, or that
+    had already passed the old position again when gonk reached it, is not detected: as before,
+    the person's cursor is held at the host's position.
 
 - **The web door no longer tells anyone whether a named person has a passkey (ledger
   #5398).** `POST /auth/register-options` checked a label before its invite, and so did `POST
