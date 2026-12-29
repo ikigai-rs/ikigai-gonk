@@ -2681,3 +2681,443 @@ fn the_servers_own_stderr() {
     }
     assert_snapshot("stderr.txt", &out);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Ledger #5215: the command-line success cases
+// ---------------------------------------------------------------------------------------------
+
+/// One command-line run of the success cases (ledger #5215): its exit status, stdout, stderr
+/// and the identity files after it, as [`the_identity_commands_as_a_subprocess`] records them.
+/// `minutes` is what an invite the step makes asks for, checked by [`Normal::relations`].
+///
+/// ★ Each step must reach its COMMAND: a parser refusal (whose stderr carries the usage text,
+/// recorded once in `cli.txt`) fails the test instead of being recorded.
+fn cli_success_step(homes: &Homes, normal: &mut Normal, args: &[&str], minutes: u64) -> String {
+    let started = identity::now_seconds();
+    let (code, stdout, stderr) = homes.run(args);
+    normal.relations(
+        &homes.root.join("cfg"),
+        identity::SESSION_SECONDS,
+        minutes,
+        (started, identity::now_seconds()),
+    );
+    assert!(
+        !stderr.contains(USAGE_STARTS),
+        "`{}` was refused by the parser, not run:\n{stderr}",
+        args.join(" ")
+    );
+    name_cli_values(&stdout, normal);
+    name_cli_values(&stderr, normal);
+    let files = tree(&homes.root.join("cfg"), normal);
+    name_cli_values(&files, normal);
+    format!(
+        "$ ikigai-gonk {}\nexit {code}\nstdout:\n{}stderr:\n{}files:\n{}\n",
+        normal.apply(&args.join(" ")),
+        normal.apply(&stdout),
+        normal.apply(&stderr),
+        tree(&homes.root.join("cfg"), normal)
+    )
+}
+
+/// Two passkeys enrolled in `homes`' config home in-process, through the relying party with
+/// fixed random bytes, before any subprocess runs: `software` under grant `writer`, signed in
+/// once (an open session for `logout --all` to end), and `software-tablet` under `viewer`.
+/// Grant `extra` is defined for `passkey grant add` to add. Returns the relying party, for
+/// a later sign-in, and the two authenticators.
+fn seed_two_passkeys(homes: &Homes) -> (Passkeys, Authenticator, Authenticator) {
+    let layout = quic::Layout::in_config_home(&homes.root.join("cfg"));
+    let random = fixed_random();
+    let now = identity::now_seconds();
+    let passkeys = Passkeys::with_random(layout.clone(), 1062, now, Arc::clone(&random));
+    let (first, second) = (Authenticator::new(), Authenticator::named("tablet"));
+    for (auth, grant, authority) in [
+        (&first, "writer", Authority::Write),
+        (&second, "viewer", Authority::Read),
+    ] {
+        let scopes = grants_for("default", authority).unwrap();
+        let code =
+            identity::invite_with_random(&layout, grant, &scopes, true, 30, now, &random).unwrap();
+        let c = passkeys.challenge(Purpose::Register, now).unwrap();
+        passkeys
+            .register(
+                auth.register_body(&c, &code, passkeys.origin()).as_bytes(),
+                now,
+            )
+            .expect("enrolls");
+    }
+    let scopes = grants_for("default", Authority::Audit).unwrap();
+    quic::put_grant(&layout, "extra", &scopes, false).unwrap();
+    sign_in(&passkeys, &first, 1);
+    (passkeys, first, second)
+}
+
+/// Sign `auth` in at `passkeys`, with its `count`-th signature: one more open session.
+fn sign_in(passkeys: &Passkeys, auth: &Authenticator, count: u32) {
+    let now = identity::now_seconds();
+    let c = passkeys.challenge(Purpose::Login, now).unwrap();
+    let mut body = json_body(&auth.login_body(&c, passkeys.origin(), count));
+    body["proofKey"] = ProofKey::new().public().into();
+    passkeys
+        .login(body.to_string().as_bytes(), now)
+        .expect("signs in");
+}
+
+/// The person IRI `clients.json` names for the passkey `label`.
+fn person_of(homes: &Homes, label: &str) -> String {
+    let layout = quic::Layout::in_config_home(&homes.root.join("cfg"));
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(layout.clients_json()).unwrap()).unwrap();
+    doc["passkeys"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|p| p["label"] == label)
+        .and_then(|p| p["person"].as_str())
+        .unwrap_or_else(|| panic!("passkey {label} names no person: {doc}"))
+        .to_string()
+}
+
+/// Ledger #5215, part 1: every `passkey` command as it SUCCEEDS on enrolled passkeys, each
+/// spelling the parser accepts for naming one (`<label>` and `--credential <id>`, the grant as
+/// a word and as `--grant`), and `passkey invite` with `--person` and `--minutes`.
+#[test]
+fn the_passkey_commands_as_they_succeed() {
+    let homes = Homes::new();
+    let mut normal = Normal::new();
+    normal.name(homes.root.display().to_string(), "<root>");
+    let (passkeys, first, second) = seed_two_passkeys(&homes);
+    let (one, two) = (b64url(&first.id), b64url(&second.id));
+    let tablet_person = person_of(&homes, "software-tablet");
+    let mut out = String::from(
+        "### seeded in-process: passkey `software` (grant `writer`, one open session), passkey \
+         `software-tablet` (grant `viewer`), grant `extra`\n\n",
+    );
+    let steps: Vec<Vec<String>> = [
+        vec!["passkey", "list"],
+        // `grant add` / `grant remove` and `remove-grant`, by label and by credential, the
+        // grant as a word and as `--grant`.
+        vec!["passkey", "grant", "add", "software", "extra"],
+        vec!["passkey", "grant", "remove", "software", "extra"],
+        vec!["passkey", "grant", "add", "--credential", &one, "extra"],
+        vec!["passkey", "remove-grant", "software", "--grant", "extra"],
+        vec!["passkey", "grant", "add", "software", "--grant", "extra"],
+        vec![
+            "passkey",
+            "remove-grant",
+            "--credential",
+            &one,
+            "--grant",
+            "extra",
+        ],
+        vec![
+            "passkey",
+            "grant",
+            "add",
+            "--credential",
+            &one,
+            "--grant",
+            "extra",
+        ],
+        vec!["passkey", "grant", "remove", "--credential", &one, "extra"],
+        vec!["passkey", "list"],
+        vec!["passkey", "logout", "--all", "software"],
+    ]
+    .iter()
+    .map(|s| s.iter().map(|a| a.to_string()).collect())
+    .collect();
+    for args in &steps {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        out.push_str(&cli_success_step(&homes, &mut normal, &args, 30));
+    }
+    sign_in(&passkeys, &first, 2);
+    out.push_str("### signed `software` in again in-process: one open session\n\n");
+    let later: Vec<(Vec<String>, u64)> = [
+        (vec!["passkey", "logout", "--all", "--credential", &one], 30),
+        // `attach` by label, naming the person by label; then back by credential, naming the
+        // person by IRI.
+        (
+            vec![
+                "passkey",
+                "attach",
+                "software-tablet",
+                "--person",
+                "software",
+            ],
+            30,
+        ),
+        (vec!["passkey", "list"], 30),
+        (
+            vec![
+                "passkey",
+                "attach",
+                "--credential",
+                &two,
+                "--person",
+                &tablet_person,
+            ],
+            30,
+        ),
+        (vec!["passkey", "invite", "--person", "software"], 30),
+        (
+            vec![
+                "passkey",
+                "invite",
+                "--person",
+                "software",
+                "--minutes",
+                "5",
+            ],
+            5,
+        ),
+        (
+            vec![
+                "passkey",
+                "invite",
+                "newcomer",
+                "--ledger",
+                "default=write",
+                "--minutes",
+                "90",
+            ],
+            90,
+        ),
+        (vec!["passkey", "revoke", "software-tablet"], 30),
+        (vec!["passkey", "revoke", "--credential", &one], 30),
+    ]
+    .iter()
+    .map(|(s, m)| (s.iter().map(|a| a.to_string()).collect(), *m))
+    .collect();
+    for (args, minutes) in &later {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        out.push_str(&cli_success_step(&homes, &mut normal, &args, *minutes));
+    }
+    assert_snapshot("cli-passkey-success.txt", &out);
+}
+
+/// Ledger #5215, part 1: `client add` importing a certificate committed as a test fixture
+/// (`tests/fixtures/identity_snapshots/`), `--print`, a widening refused without `--force`,
+/// `--force`, a minted client and its `--rotate`, and `client remove --fingerprint`.
+#[test]
+fn the_client_commands_as_they_succeed() {
+    let homes = Homes::new();
+    let mut normal = Normal::new();
+    normal.name(homes.root.display().to_string(), "<root>");
+    // Copied into the temp directory, so no output names the checkout's path.
+    let fixture = homes.root.join("home/test-fixture-client.crt");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/identity_snapshots/test-fixture-client.crt"),
+        &fixture,
+    )
+    .unwrap();
+    let fixture = fixture.display().to_string();
+    let mut out = String::new();
+    let steps: &[&[&str]] = &[
+        &[
+            "client",
+            "add",
+            "imported",
+            "--cert",
+            &fixture,
+            "--ledger",
+            "default=read",
+        ],
+        &[
+            "client",
+            "add",
+            "imported",
+            "--ledger",
+            "default=write",
+            "--print",
+        ],
+        // A widening, refused without --force: nothing is written.
+        &["client", "add", "imported", "--ledger", "default=write"],
+        &[
+            "client",
+            "add",
+            "imported",
+            "--ledger",
+            "default=write",
+            "--force",
+        ],
+        &["client", "add", "minted", "--ledger", "default=read"],
+        &["client", "add", "minted", "--rotate"],
+        &["client", "list"],
+    ];
+    for args in steps {
+        out.push_str(&cli_success_step(&homes, &mut normal, args, 30));
+    }
+    // The fixture's fingerprint, as `client list` prints it.
+    let layout = quic::Layout::in_config_home(&homes.root.join("cfg"));
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(layout.clients_json()).unwrap()).unwrap();
+    let fingerprint = doc["clients"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, c)| c["grant"] == "imported")
+        .map(|(fp, _)| fp.clone())
+        .expect("the imported certificate is enrolled");
+    for args in [
+        &["client", "remove", "--fingerprint", &fingerprint][..],
+        &["client", "list"],
+    ] {
+        out.push_str(&cli_success_step(&homes, &mut normal, args, 30));
+    }
+    assert_snapshot("cli-client-success.txt", &out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ledger #5215, part 2: the backups that migrations and writers leave beside older shapes
+// ---------------------------------------------------------------------------------------------
+
+/// The fixed clock part 2 starts the code at: the fixtures' sessions and invites are written
+/// around it (`tests/upgrade_from_tags.rs` uses the same), so no time in them is the run's.
+const FIXTURE_NOW: u64 = 1_790_000_000;
+
+/// The backups a write at [`FIXTURE_NOW`] names (`2026-09-21T14:13:20Z`, UTC).
+const FIXTURE_EXEC_SPLIT: &str = "grants.json.bak-2026-09-21T141320Z-exec-split";
+const FIXTURE_REFRESH: &str = "grants.json.bak-2026-09-21T141320Z-refresh";
+
+/// A config home holding `tests/fixtures/identity_snapshots/{fixture}/*` as its `gonk/`, each
+/// file mode 0600 and the directory 0700 as gonk writes them (so the umask does not show).
+fn fixture_home(fixture: &str) -> (tempfile::TempDir, PathBuf, quic::Layout) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().canonicalize().unwrap();
+    let layout = quic::Layout::in_config_home(&config);
+    let gonk = layout.clients_json().parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&gonk).unwrap();
+    std::fs::set_permissions(&gonk, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/identity_snapshots")
+        .join(fixture);
+    for entry in std::fs::read_dir(&from).unwrap() {
+        let path = entry.unwrap().path();
+        let to = gonk.join(path.file_name().unwrap());
+        std::fs::copy(&path, &to).unwrap();
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    (tmp, config, layout)
+}
+
+/// What gonk's start runs on the identity files, in `main`'s order: the exec respelling, then
+/// the relying party (the people migration and the sessions restore), at [`FIXTURE_NOW`].
+fn start_at_fixture_now(layout: &quic::Layout) -> String {
+    let respelled = ikigai_gonk::refresh::respell_exec(layout, FIXTURE_NOW * 1000).unwrap();
+    let _ = Passkeys::with_random(layout.clone(), 1062, FIXTURE_NOW, fixed_random());
+    match respelled {
+        Some((_, backup)) => format!(
+            "exec respelling backed grants.json up to {}\n",
+            backup.file_name().unwrap().to_string_lossy()
+        ),
+        None => "exec respelling: nothing to respell\n".to_string(),
+    }
+}
+
+/// A part 2 record: the files as the fixture holds them, then after each step, a tree equal to
+/// the one printed before said as `unchanged`.
+struct Backups {
+    config: PathBuf,
+    normal: Normal,
+    out: String,
+    last: Option<String>,
+}
+
+impl Backups {
+    fn new(config: &Path) -> Backups {
+        // A start of 0 names no time (each is a fixed fixture's, or [`FIXTURE_NOW`]'s): only
+        // the config home and a stamp the wall clock makes are replaced.
+        let mut normal = Normal {
+            start: 0,
+            slack: u64::MAX,
+            names: Vec::new(),
+            invites: Default::default(),
+        };
+        normal.name(config.display().to_string(), "<config>");
+        Backups {
+            config: config.to_path_buf(),
+            normal,
+            out: String::new(),
+            last: None,
+        }
+    }
+
+    fn step(&mut self, step: &str, said: &str) {
+        self.out.push_str(&format!("### {step}\n"));
+        self.out.push_str(&self.normal.apply(said));
+        let now = tree(&self.config, &self.normal);
+        if self.last.as_deref() == Some(now.as_str()) {
+            self.out.push_str("files: unchanged\n\n");
+        } else {
+            self.out.push_str("files:\n");
+            self.out.push_str(&now);
+            self.out.push('\n');
+            self.last = Some(now);
+        }
+    }
+}
+
+/// Ledger #5215, part 2: gonk started on each older shape it has shipped, and every file and
+/// backup it leaves, with its mode.
+///
+/// - `v0.24.2/`: passkeys with one `grant` and no person (`clients.json.before-people`),
+///   format-1 sessions with `grant` (`sessions.json.format-1.bak`) and `urn:cap:exec:git`
+///   (`grants.json.bak-<stamp>-exec-split`). Then the old server's own write over the migrated
+///   file (a rollback: the fixture's `clients.json` with one more signature), and the next
+///   start keeps the first backup and writes a stamped `clients.json.before-people-<stamp>`.
+/// - `v0.25.0/`: passkeys and format-1 sessions with `grants` lists, before people.
+/// - `before-refresh/`: a grant minted before `ikigai-ledger` 0.23.0 (no session graph), and
+///   `client refresh --write` over it (`grants.json.bak-<stamp>-refresh`).
+///
+/// The fixtures are written by hand from the shapes `tests/upgrade_from_tags.rs` records for
+/// those tags: no old tag's binary was built to write them (the design note's decision 10).
+#[test]
+fn the_backups_older_shapes_leave() {
+    let mut out = String::new();
+    for tag in ["v0.24.2", "v0.25.0"] {
+        let (_tmp, config, layout) = fixture_home(tag);
+        let mut record = Backups::new(&config);
+        record.step(&format!("the fixture {tag}, as committed"), "");
+        let said = start_at_fixture_now(&layout);
+        // The tree names every stamp `<stamp>`; these two come from the clock the start was
+        // given, so their names are asserted whole.
+        assert_eq!(
+            said,
+            format!("exec respelling backed grants.json up to {FIXTURE_EXEC_SPLIT}\n")
+        );
+        record.step("gonk starts", &said);
+        let said = start_at_fixture_now(&layout);
+        record.step("gonk starts again: nothing is written", &said);
+        if tag == "v0.24.2" {
+            // The rolled-back server signed in once more and wrote its own shape back.
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/identity_snapshots/v0.24.2/clients.json");
+            let old = std::fs::read_to_string(fixture)
+                .unwrap()
+                .replace("\"sign_count\": 7", "\"sign_count\": 8");
+            std::fs::write(layout.clients_json(), old).unwrap();
+            record.step(
+                "a rolled-back v0.24.2 writes clients.json in its own shape (sign_count 8)",
+                "",
+            );
+            let said = start_at_fixture_now(&layout);
+            record.step("gonk starts after the rollback", &said);
+        }
+        out.push_str(&record.out);
+    }
+    let (_tmp, config, layout) = fixture_home("before-refresh");
+    let mut record = Backups::new(&config);
+    record.step("the fixture before-refresh, as committed", "");
+    let refreshed = ikigai_gonk::refresh::refresh(&layout, true, FIXTURE_NOW * 1000).unwrap();
+    assert!(
+        config.join("gonk").join(FIXTURE_REFRESH).is_file(),
+        "{FIXTURE_REFRESH} is written"
+    );
+    record.step(
+        "client refresh --write",
+        &ikigai_gonk::refresh::render(&refreshed),
+    );
+    out.push_str(&record.out);
+    assert_snapshot("backups.txt", &out);
+}

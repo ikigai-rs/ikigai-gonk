@@ -1,0 +1,2206 @@
+### seeded in-process: passkey `software` (grant `writer`, one open session), passkey `software-tablet` (grant `viewer`), grant `extra`
+
+$ ikigai-gonk passkey list
+exit 0
+stdout:
+software         grant  writer       credential c29mdHdhcmUtY3JlZGVudGlhbC0x  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x
+  person software  urn:iki:gonk:person:id:XV5fYGFiY2Rl
+  scope urn:cap:ledger:read:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:ledger:write:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:collab:participants  (grant `writer`)
+software-tablet  grant  viewer       credential c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ
+  person software-tablet  urn:iki:gonk:person:id:uru8vb6_wMHC
+  scope urn:cap:ledger:read:default  (grant `viewer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `viewer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `viewer`)
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant add software extra
+exit 0
+stdout:
+added grant `extra` to passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer, extra — effective at its next request, and its sessions stay signed in (`passkey logout --all` ends them)
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant remove software extra
+exit 0
+stdout:
+removed grant `extra` from passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer — effective at its next request
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant add --credential c29mdHdhcmUtY3JlZGVudGlhbC0x extra
+exit 0
+stdout:
+added grant `extra` to passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer, extra — effective at its next request, and its sessions stay signed in (`passkey logout --all` ends them)
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey remove-grant software --grant extra
+exit 0
+stdout:
+removed grant `extra` from passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer — effective at its next request
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant add software --grant extra
+exit 0
+stdout:
+added grant `extra` to passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer, extra — effective at its next request, and its sessions stay signed in (`passkey logout --all` ends them)
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey remove-grant --credential c29mdHdhcmUtY3JlZGVudGlhbC0x --grant extra
+exit 0
+stdout:
+removed grant `extra` from passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer — effective at its next request
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant add --credential c29mdHdhcmUtY3JlZGVudGlhbC0x --grant extra
+exit 0
+stdout:
+added grant `extra` to passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer, extra — effective at its next request, and its sessions stay signed in (`passkey logout --all` ends them)
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer",
+        "extra"
+      ]
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey grant remove --credential c29mdHdhcmUtY3JlZGVudGlhbC0x extra
+exit 0
+stdout:
+removed grant `extra` from passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x); it holds writer — effective at its next request
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json and every other passkey are unchanged
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey list
+exit 0
+stdout:
+software         grant  writer       credential c29mdHdhcmUtY3JlZGVudGlhbC0x  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x
+  person software  urn:iki:gonk:person:id:XV5fYGFiY2Rl
+  scope urn:cap:ledger:read:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:ledger:write:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:collab:participants  (grant `writer`)
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+software-tablet  grant  viewer       credential c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ
+  person software-tablet  urn:iki:gonk:person:id:uru8vb6_wMHC
+  scope urn:cap:ledger:read:default  (grant `viewer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `viewer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `viewer`)
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey logout --all software
+exit 0
+stdout:
+every session of passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x, grants `writer`) ends at the server's next signed-in request or sign-in; the passkey stays enrolled and can sign in again
+  recorded in <root>/cfg/gonk/passkeys.log, which the running server reads
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "<fingerprint-1>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+### signed `software` in again in-process: one open session
+
+$ ikigai-gonk passkey logout --all --credential c29mdHdhcmUtY3JlZGVudGlhbC0x
+exit 0
+stdout:
+every session of passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x, grants `writer`) ends at the server's next signed-in request or sign-in; the passkey stays enrolled and can sign in again
+  recorded in <root>/cfg/gonk/passkeys.log, which the running server reads
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey attach software-tablet --person software
+exit 0
+stdout:
+passkey `software-tablet` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ) now names person `software` (urn:iki:gonk:person:id:XV5fYGFiY2Rl) and holds its grants writer — effective at its next request
+  person `software-tablet` (urn:iki:gonk:person:id:uru8vb6_wMHC) is kept: what it wrote still reads as it
+  recorded in <root>/cfg/gonk/passkeys.log
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey list
+exit 0
+stdout:
+software         grant  writer       credential c29mdHdhcmUtY3JlZGVudGlhbC0x  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x
+  person software  urn:iki:gonk:person:id:XV5fYGFiY2Rl
+  scope urn:cap:ledger:read:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:ledger:write:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:collab:participants  (grant `writer`)
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+  <stamp>  added grant `extra` by the owner (command line)
+  <stamp>  removed grant `extra`
+software-tablet  grant  writer       credential c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ  urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ
+  person software  urn:iki:gonk:person:id:XV5fYGFiY2Rl
+  scope urn:cap:ledger:read:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:ledger:write:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default  (grant `writer`)
+  scope urn:cap:store:write:graph:urn:iki:ledger:graph:default:session  (grant `writer`)
+  scope urn:cap:store:read:graph:urn:collab:participants  (grant `writer`)
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey attach --credential c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ --person urn:iki:gonk:person:id:uru8vb6_wMHC
+exit 0
+stdout:
+passkey `software-tablet` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ) now names person `software-tablet` (urn:iki:gonk:person:id:uru8vb6_wMHC) and holds its grants viewer — effective at its next request
+  person `software` (urn:iki:gonk:person:id:XV5fYGFiY2Rl) is kept: what it wrote still reads as it
+  recorded in <root>/cfg/gonk/passkeys.log
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey invite --person software
+exit 0
+stdout:
+passkey invite for a new passkey of person `software` (urn:iki:gonk:person:id:XV5fYGFiY2Rl) — it holds that person's grants writer
+  valid for 30 minutes, once
+  open  http://localhost:1062/#invite=<code-3>
+  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-4>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+1800>
+  }
+}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey invite --person software --minutes 5
+exit 0
+stdout:
+passkey invite for a new passkey of person `software` (urn:iki:gonk:person:id:XV5fYGFiY2Rl) — it holds that person's grants writer
+  valid for 5 minutes, once
+  open  http://localhost:1062/#invite=<code-5>
+  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-4>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+1800>
+  },
+  "<fingerprint-6>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+300>
+  }
+}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey invite newcomer --ledger default=write --minutes 90
+exit 0
+stdout:
+passkey invite for `newcomer` — grant `newcomer` (7 scopes) in <root>/cfg/gonk/grants.json
+  valid for 90 minutes, once
+  open  http://localhost:1062/#invite=<code-7>
+  in a browser on this machine (localhost, not 127.0.0.1); the passkey is enrolled in <root>/cfg/gonk/clients.json
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ": {
+      "person": "urn:iki:gonk:person:id:uru8vb6_wMHC",
+      "rp_id": "localhost",
+      "label": "software-tablet",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfmkkMb2nq4GGc8qDLRUkQ7kT93Qa1_Cf6j8N3574nletrwBggZF8Cdb0J1tVHy4iUfZGl-NXVQ_PQVClFhBJeA",
+      "sign_count": 0,
+      "grants": [
+        "viewer"
+      ],
+      "grant": "viewer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ],
+  "newcomer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-4>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+1800>
+  },
+  "<fingerprint-6>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+300>
+  },
+  "<fingerprint-8>": {
+    "grant": "newcomer",
+    "expires": <now+5400>
+  }
+}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey revoke software-tablet
+exit 0
+stdout:
+revoked passkey `software-tablet` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ, grants `viewer`) from <root>/cfg/gonk/clients.json — refused from its next request, and its live sessions are deleted
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json is unchanged: a grant name may be shared by other passkeys and certificates
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 2,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ],
+  "newcomer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-4>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+1800>
+  },
+  "<fingerprint-6>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+300>
+  },
+  "<fingerprint-8>": {
+    "grant": "newcomer",
+    "expires": <now+5400>
+  }
+}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+<stamp> gonk:PasskeyRevoked urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
+$ ikigai-gonk passkey revoke --credential c29mdHdhcmUtY3JlZGVudGlhbC0x
+exit 0
+stdout:
+revoked passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x, grants `writer`) from <root>/cfg/gonk/clients.json — refused from its next request, and its live sessions are deleted
+  recorded in <root>/cfg/gonk/passkeys.log. grants.json is unchanged: a grant name may be shared by other passkeys and certificates
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "XV5fYGFiY2Rl": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "uru8vb6_wMHC": {
+      "label": "software-tablet",
+      "grants": [
+        "viewer"
+      ]
+    }
+  },
+  "passkeys": {}
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "extra": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:deleted"
+  ],
+  "newcomer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{
+  "<fingerprint-4>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+1800>
+  },
+  "<fingerprint-6>": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "expires": <now+300>
+  },
+  "<fingerprint-8>": {
+    "grant": "newcomer",
+    "expires": <now+5400>
+  }
+}
+== gonk/passkeys.log 600
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantAdded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer,extra added=extra by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyGrantRemoved urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer removed=extra person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeySessionsEnded urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=writer person=urn:iki:gonk:person:id:XV5fYGFiY2Rl before=urn:iki:gonk:person:id:uru8vb6_wMHC by=owner
+<stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
+<stamp> gonk:PasskeyRevoked urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer
+<stamp> gonk:PasskeyRevoked urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 1653,
+  "sessions": {
+    "<fingerprint-2>": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+
