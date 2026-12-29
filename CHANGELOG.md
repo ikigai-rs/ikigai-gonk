@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
+  interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
+  once, and an action clears every copy you saw. If two people act on one inquiry at the same
+  moment, no message is lost.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **Security: a private script keeps its description to itself, and one ledger's writes no longer
   show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
   - Anyone who could reach the door and knew the name of a published query or plan could ask what
