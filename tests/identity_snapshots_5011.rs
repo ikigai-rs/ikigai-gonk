@@ -13,7 +13,8 @@
 //! side answers:
 //!
 //! - [`each_remaining_refusal_of_the_passkey_resource`], [`a_sign_in_past_the_open_sessions_bound`]
-//!   and [`an_invite_redeemed_twice_at_once`]: the refusals `refusals.txt` does not hold.
+//!   and [`an_invite_redeemed_twice_at_once`]: the refusals `refusals.txt` does not hold;
+//!   [`each_refusal_the_first_review_found`], the ones its first review found missing.
 //! - [`a_person_invite_redeemed_end_to_end`], [`the_passkey_resource_through_its_other_doors`]
 //!   (`/iki/gonk/passkey/{op}`, `/k`, `OPTIONS`, `?description`) and
 //!   [`a_sequence_at_a_public_origin`].
@@ -431,6 +432,9 @@ struct Server {
     host: String,
     /// The page's origin: `http://localhost:<port>`, or the public origin.
     origin: String,
+    /// The passkey resource as the HTTP door's kernel serves it, without the door: a request
+    /// issued here carries the capability the test gives it.
+    kernel: ikigai_core::Kernel,
     _home: tempfile::TempDir,
 }
 
@@ -497,7 +501,12 @@ impl Server {
             workspaces: None,
             revs: Default::default(),
         });
-        let http = Arc::new(doors::http_kernel(Arc::clone(&hub), web::space(face)));
+        let http = Arc::new(doors::http_kernel(
+            Arc::clone(&hub),
+            web::space(Arc::clone(&face)),
+        ));
+        // The same pages behind a kernel of their own, for a request a test issues there.
+        let kernel = doors::http_kernel(Arc::clone(&hub), web::space(face));
         let door = doors::HttpDoor {
             anonymous: Vec::new(),
             bind: addr,
@@ -536,6 +545,7 @@ impl Server {
             audit,
             host,
             origin,
+            kernel,
             _home: home,
         }
     }
@@ -604,6 +614,28 @@ impl Server {
             extra.push(proof);
         }
         self.post(path, &extra, body)
+    }
+
+    /// A request issued on the kernel with the capability the HTTP door stamps a signed-in
+    /// request with, its principal `principal` and no session key: the answer's bytes as text,
+    /// or the refusal.
+    fn issue(
+        &self,
+        principal: &str,
+        verb: ikigai_core::Verb,
+        target: &str,
+        content: &str,
+    ) -> Result<String, ikigai_core::Error> {
+        let capability = ikigai_core::Capability::scoped(Vec::<String>::new())
+            .with_principal(principal)
+            .unwrap();
+        let request = ikigai_core::Request::new(verb, ikigai_core::Iri::parse(target).unwrap())
+            .with_arg(
+                "content",
+                ikigai_core::ArgRef::Inline(content.as_bytes().to_vec()),
+            );
+        futures::executor::block_on(self.kernel.issue(request, &capability))
+            .map(|r| String::from_utf8_lossy(&r.bytes).into_owned())
     }
 
     /// The `Gonk-Proof` header line the page signs for a POST to `path`, from a nonce asked
@@ -753,6 +785,18 @@ impl Record<'_> {
         self.out.push('\n');
     }
 
+    /// A request issued on the kernel ([`Server::issue`]): its answer or its refusal (the
+    /// error's kind and its text), then the files and log lines as [`Record::step`] gives them.
+    fn kernel_step(&mut self, step: &str, answer: Result<String, ikigai_core::Error>) {
+        let text = match answer {
+            Ok(bytes) => format!("answer:\n{bytes}"),
+            Err(e) => format!("refused:\n{e:?}\nsays:\n{e}"),
+        };
+        let text = self.normal.apply(&text);
+        self.out.push_str(&format!("### {step}\n{text}\n"));
+        self.files_or_unchanged();
+    }
+
     /// A note in the record, between steps: what the test did outside HTTP.
     fn note(&mut self, text: &str) {
         let text = self.normal.apply(text);
@@ -772,6 +816,12 @@ fn etag_form(line: &str) -> String {
             format!("{name}: <digest, unquoted>")
         }
     }
+}
+
+/// `bytes` in base64url without padding, as the page sends binary fields.
+fn b64url(bytes: impl AsRef<[u8]>) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 fn json_body(body: &str) -> serde_json::Value {
@@ -1877,12 +1927,19 @@ fn each_remaining_refusal_of_the_passkey_resource() {
         ),
     );
 
-    // A sign-out that cannot read whose passkeys to end ("the sign-out did not happen"). The
-    // proof is signed before the file goes, as the page signs it before it sends. NOT the
-    // refusal: with `clients.json` unreadable the door finds no live session for the cookie,
-    // so the request names no person and is answered `signedOut`, ending nothing. That
-    // refusal needs a person whose passkeys go unreadable between the door's read and the
-    // resource's, which no request can arrange; this step pins what the same request does.
+    // A sign-out that cannot read whose passkeys to end ("the sign-out did not happen"). Over
+    // HTTP the door reads `clients.json` too: with it unreadable, the door finds no live session
+    // for the cookie and names no person, so `/auth/logout` is answered `signedOut` and ends
+    // nothing. That answer is pinned first (the proof is signed before the file goes, as the
+    // page signs before it sends). The refusal itself is reached as
+    // `tests/person_sessions_4363.rs` reaches it: `logout` issued on the kernel with the
+    // capability the door stamps a signed-in request with, its principal the person.
+    let person = json_body(&std::fs::read_to_string(server.layout.clients_json()).unwrap())
+        ["passkeys"][b64url(&auth.id)]["person"]
+        .as_str()
+        .expect("the person of `software`")
+        .to_string();
+    let good = std::fs::read_to_string(server.layout.clients_json()).unwrap();
     let proof = server.proof(&token, "/auth/logout").expect("a proof");
     std::fs::write(server.layout.clients_json(), "not json\n").unwrap();
     r.note("clients.json overwritten with text that is not JSON");
@@ -1891,8 +1948,299 @@ fn each_remaining_refusal_of_the_passkey_resource() {
         "logout when clients.json cannot be read (not the refusal: no person is named)",
         server.post("/auth/logout", &[cookie(&token), proof], ""),
     );
+    r.kernel_step(
+        &format!("logout on the kernel as {person}, when clients.json cannot be read"),
+        server.issue(
+            &person,
+            ikigai_core::Verb::Sink,
+            "urn:iki:gonk:passkey:logout",
+            "",
+        ),
+    );
+    std::fs::write(server.layout.clients_json(), good).unwrap();
+    r.note("clients.json written back");
+    r.files_or_unchanged();
+    r.step(
+        "session (GET) after: the session it did not end is live",
+        server.get("/auth/session", &[cookie(&token)]),
+    );
 
     assert_snapshot("refusals-2.txt", &r.out);
+}
+
+/// [`common::Authenticator::login_body_at`] with the authenticator data's flags byte `flags`
+/// (`0x05` is user present and verified), signed as an authenticator signs it.
+fn login_body_flagged(auth: &Authenticator, challenge: &str, origin: &str, flags: u8) -> String {
+    use p256::ecdsa::{signature::Signer, Signature};
+    use sha2::{Digest, Sha256};
+    let client = format!(
+        r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{origin}","crossOrigin":false}}"#
+    );
+    let mut data = Sha256::digest(b"localhost").to_vec();
+    data.push(flags);
+    data.extend_from_slice(&9u32.to_be_bytes());
+    let mut signed = data.clone();
+    signed.extend_from_slice(&Sha256::digest(client.as_bytes()));
+    let signature: Signature = auth.key.sign(&signed);
+    serde_json::json!({
+        "challenge": challenge,
+        "id": b64url(&auth.id),
+        "authenticatorData": b64url(&data),
+        "clientDataJSON": b64url(&client),
+        "signature": b64url(signature.to_der().as_bytes()),
+        "proofKey": ProofKey::new().public(),
+    })
+    .to_string()
+}
+
+/// The first review of ledger #5214's pull request: the refusals and the answers it found with
+/// no snapshot. Each step is one request, then the files and log lines after it.
+#[test]
+fn each_refusal_the_first_review_found() {
+    let server = Server::start(|_| {});
+    let mut r = Record::new(&server);
+    let origin = server.origin();
+    let codes = fixed_random();
+    let write = grants_for("default", Authority::Write).unwrap();
+    let read = grants_for("default", Authority::Read).unwrap();
+    let invite = |grant: &str, scopes: &[String]| {
+        identity::invite_with_random(
+            &server.layout,
+            grant,
+            scopes,
+            false,
+            30,
+            identity::now_seconds(),
+            &codes,
+        )
+        .unwrap()
+    };
+    let auth = Authenticator::new();
+    let first = invite("writer", &write);
+    register_over_http(&server, &auth, &first);
+    let token = login_over_http(&server, &auth, 1);
+    r.normal.name(token.clone(), "<token-a>");
+    r.note("`software` enrolled under `writer` and signed in (<token-a>), unrecorded");
+    r.files_or_unchanged();
+    let json = |value: serde_json::Value| value.to_string();
+    const UNKNOWN: &str = "an-invite-never-issued";
+
+    // An invite that is not valid is answered about the invite, whatever the label: a stranger
+    // must not learn which labels have a passkey.
+    r.step(
+        "register-options with an unknown invite",
+        server.post(
+            "/auth/register-options",
+            &[],
+            &json(serde_json::json!({ "invite": UNKNOWN })),
+        ),
+    );
+    r.step(
+        "register-options with an unknown invite and a taken label",
+        server.post(
+            "/auth/register-options",
+            &[],
+            &json(serde_json::json!({ "invite": UNKNOWN, "label": "software" })),
+        ),
+    );
+    r.step(
+        "register-options with an unknown invite and a free label",
+        server.post(
+            "/auth/register-options",
+            &[],
+            &json(serde_json::json!({ "invite": UNKNOWN, "label": "nobody" })),
+        ),
+    );
+
+    // Registrations refused before the invite is read: it is still good after each.
+    let second_code = invite("writer", &write);
+    r.out
+        .push_str(&format!("### invite\ncode {second_code}\n\n"));
+    let second = Authenticator::named("second");
+    let c = r.step(
+        "register-options",
+        server.post("/auth/register-options", &[], "{}"),
+    );
+    r.step(
+        "register whose ceremony ran at another origin",
+        server.post(
+            "/auth/register",
+            &[],
+            &second.register_body(&c, &second_code, "https://elsewhere.example.test"),
+        ),
+    );
+    let registration = |field: &str, value: serde_json::Value| {
+        let mut body = json_body(&second.register_body(&c, &second_code, &origin));
+        body[field] = value;
+        body.to_string()
+    };
+    // An Ed25519 public key (RFC 8410 SubjectPublicKeyInfo) of synthetic bytes.
+    let mut ed25519 = vec![
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+    ];
+    ed25519.extend_from_slice(&[0x11; 32]);
+    r.step(
+        "register with an Ed25519 key",
+        server.post(
+            "/auth/register",
+            &[],
+            &registration("publicKey", b64url(&ed25519).into()),
+        ),
+    );
+    r.step(
+        "register with a credential id of 1,000 characters",
+        server.post(
+            "/auth/register",
+            &[],
+            &registration("id", "A".repeat(1000).into()),
+        ),
+    );
+    r.step(
+        "register whose `publicKey` is not base64url",
+        server.post(
+            "/auth/register",
+            &[],
+            &registration("publicKey", "!!".into()),
+        ),
+    );
+
+    // A sign-in's own refusals.
+    let c = r.step(
+        "login-options",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    r.step(
+        "login whose body is not JSON",
+        server.post("/auth/login", &[], "not json"),
+    );
+    for field in ["challenge", "id", "signature"] {
+        let mut body = json_body(&auth.login_body(&c, &origin, 2));
+        body.as_object_mut().unwrap().remove(field);
+        r.step(
+            &format!("login with `{field}` missing"),
+            server.post("/auth/login", &[], &body.to_string()),
+        );
+    }
+    r.step(
+        "login without user verification (flags: user present only)",
+        server.post(
+            "/auth/login",
+            &[],
+            &login_body_flagged(&auth, &c, &origin, 0x01),
+        ),
+    );
+
+    // Re-asserting with no session, and with a body that is not JSON.
+    r.step(
+        "reassert with no session",
+        server.post("/auth/reassert", &[], "{}"),
+    );
+    r.step(
+        "reassert whose body is not JSON",
+        server.post_signed(&token, "/auth/reassert", "not json"),
+    );
+
+    // A session token in the body, refused on every route that takes one over HTTP.
+    const BODY_TOKEN: &str = "a-session-token-in-the-body";
+    let named = json(serde_json::json!({ "session": BODY_TOKEN }));
+    for (op, body) in [
+        ("logout", BODY_TOKEN.to_string()),
+        ("logout-all", BODY_TOKEN.to_string()),
+        (
+            "add-grant",
+            json(serde_json::json!({ "session": BODY_TOKEN, "invite": UNKNOWN })),
+        ),
+        ("reassert-options", named.clone()),
+        ("reassert", named.clone()),
+    ] {
+        r.step(
+            &format!("{op} with a session token in its body"),
+            server.post_signed(&token, &format!("/auth/{op}"), &body),
+        );
+    }
+    r.step(
+        "session by /k source with `content=` naming a token",
+        server.get(
+            &k_command(&format!(
+                "source urn:iki:gonk:passkey:session content={BODY_TOKEN}"
+            )),
+            &[cookie(&token)],
+        ),
+    );
+
+    // Adding a grant: no session, an unknown invite.
+    let reader = invite("reader", &read);
+    r.out.push_str(&format!("### invite\nreader {reader}\n\n"));
+    r.step(
+        "add-grant with no session",
+        server.post(
+            "/auth/add-grant",
+            &[],
+            &json(serde_json::json!({ "invite": reader })),
+        ),
+    );
+    r.step(
+        "add-grant-options with an unknown invite",
+        server.post_signed(
+            &token,
+            "/auth/add-grant-options",
+            &json(serde_json::json!({ "invite": UNKNOWN })),
+        ),
+    );
+
+    // A sign-in whose grant has left grants.json.
+    let gone = invite("gone", &read);
+    let third = Authenticator::named("third");
+    register_over_http(&server, &third, &gone);
+    let path = server.layout.grants_json();
+    let mut grants = json_body(&std::fs::read_to_string(&path).unwrap());
+    grants.as_object_mut().unwrap().remove("gone");
+    std::fs::write(&path, serde_json::to_string_pretty(&grants).unwrap() + "\n").unwrap();
+    r.note(&format!(
+        "invite {gone} under `gone`, redeemed by `software-third`, unrecorded; then `gone` \
+         removed from grants.json by hand"
+    ));
+    r.files_or_unchanged();
+    let c = r.step(
+        "login-options 2",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    r.step(
+        "login whose grant has left grants.json",
+        server.post("/auth/login", &[], &third.login_body(&c, &origin, 1)),
+    );
+
+    // A grant added whose line cannot be written: undone, and the invite spent.
+    let c = r.step(
+        "add-grant-options",
+        server.post_signed(
+            &token,
+            "/auth/add-grant-options",
+            &json(serde_json::json!({ "invite": reader })),
+        ),
+    );
+    let log = identity::audit_log(&server.layout);
+    if log.exists() {
+        std::fs::remove_file(&log).unwrap();
+    }
+    std::fs::create_dir(&log).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    r.note("passkeys.log removed and made a directory");
+    r.files_or_unchanged();
+    let mut body = json_body(&auth.login_body(&c, &origin, 2));
+    body["invite"] = reader.clone().into();
+    r.step(
+        "add-grant whose line cannot be written to passkeys.log",
+        server.post_signed(&token, "/auth/add-grant", &body.to_string()),
+    );
+    r.step(
+        "session (GET) after: the add-grant ended the session",
+        server.get("/auth/session", &[cookie(&token)]),
+    );
+    assert_snapshot("refusals-3.txt", &r.out);
 }
 
 /// Part 1: a sign-in refused because [`identity::MAX_PENDING`] sessions are open, reached by
@@ -2089,6 +2437,20 @@ fn a_person_invite_redeemed_end_to_end() {
         "session (GET)",
         server.get("/auth/session", &[cookie(&token)]),
     );
+    // A sign-out from one device ends the sessions of every passkey of the person.
+    let laptop = login_over_http(&server, &Authenticator::new(), 1);
+    r.normal.name(token.clone(), "<token-phone>");
+    r.normal.name(laptop.clone(), "<token-software>");
+    r.note("`software` signed in too (<token-software>), unrecorded: two passkeys of one person");
+    r.files_or_unchanged();
+    r.step(
+        "logout by the phone, signed in",
+        server.post_signed(&token, "/auth/logout", ""),
+    );
+    r.step(
+        "session (GET) of `software` after",
+        server.get("/auth/session", &[cookie(&laptop)]),
+    );
     assert_snapshot("person-invite.txt", &r.out);
 }
 
@@ -2239,8 +2601,9 @@ fn a_sequence_at_a_public_origin() {
 }
 
 /// Part 3: the tests above whose in-process server's stderr is snapshot.
-const STDERR_OF: [&str; 6] = [
+const STDERR_OF: [&str; 7] = [
     "each_remaining_refusal_of_the_passkey_resource",
+    "each_refusal_the_first_review_found",
     "a_sign_in_past_the_open_sessions_bound",
     "an_invite_redeemed_twice_at_once",
     "a_person_invite_redeemed_end_to_end",

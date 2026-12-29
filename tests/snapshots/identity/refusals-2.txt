@@ -1439,3 +1439,144 @@ files: unchanged
 access log:
 <stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout seq=18 door=http outcome=ok principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=- sessions=0 why=logout
 
+### logout on the kernel as urn:iki:gonk:person:id:Pj9AQUJDREVG, when clients.json cannot be read
+refused:
+Unavailable("the sign-out did not happen: the passkeys of this person could not be read, so no session was ended. Try again; if it keeps failing, the operator can end them with `ikigai-gonk passkey logout --all <label>`")
+says:
+unavailable: the sign-out did not happen: the passkeys of this person could not be read, so no session was ended. Try again; if it keeps failing, the operator can end them with `ikigai-gonk passkey logout --all <label>`
+files: unchanged
+access log:
+
+### clients.json written back
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 3,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "late": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:iki:gonk:door:forged"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    },
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### session (GET) after: the session it did not end is live
+status 200
+Content-Type: application/json
+Etag: "<digest>"
+Cache-Control: no-store
+Vary: Authorization, Cookie
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 638
+Connection: close
+body:
+{"label":"software","grant":"writer","grants":["writer"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 43200>","writeSeconds":"<about 43200>","restore":[],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"proofNonce":"<proof-nonce-6>"}
+files: unchanged
+access log:
+
