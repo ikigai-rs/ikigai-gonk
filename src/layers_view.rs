@@ -1580,7 +1580,7 @@ impl LayersView {
                 reader.routes(name)
             }) {
                 Ok(Polled::Answered) => backoff = Duration::from_secs(1),
-                // Refused: read again after a wait, never at once (ledger #5406).
+                // Refused: polled again after a wait, never at once (ledger #5406).
                 Ok(Polled::Refused) => {
                     std::thread::sleep(backoff);
                     backoff = (backoff * 2).min(Duration::from_secs(60));
@@ -2513,6 +2513,8 @@ impl LayersView {
                 layer.last = 0;
                 layer.entries.clear();
                 layer.events = Kept::default();
+                // Before the change is told: a page woken by it counts with the cursor it finds.
+                self.cursors.rebase(&info.name);
             }
         };
         let keep = |layer: &mut LayerView| {
@@ -2613,7 +2615,7 @@ impl LayersView {
                 });
             }
             Model::Other(_) => {
-                // Nothing this page can show; the overview says what the model is: no position.
+                // Nothing this page can show; the overview says what the model is.
                 self.changed_with(|s| match s.layers.get_mut(&info.name) {
                     Some(layer) if !layer.synced => {
                         layer.synced = true;
@@ -2631,7 +2633,6 @@ impl LayersView {
                  its readers had seen there counts as new again",
                 info.name
             );
-            self.cursors.rebase(&info.name);
         }
         Ok(())
     }
@@ -2642,7 +2643,7 @@ impl LayersView {
         loop {
             match self.step() {
                 Ok(Polled::Answered) => backoff = Duration::from_secs(1),
-                // A refused long poll is read again after the wait a lost connection gets, and
+                // A refused feed is polled again after the wait a lost connection gets, and
                 // the wait grows while the refusals go on (ledger #5406). The door answered, so
                 // the view is not down.
                 Ok(Polled::Refused) => {
@@ -2720,8 +2721,9 @@ impl LayersView {
         let answer = match answer {
             Ok(answer) => answer,
             // A cursor past a layer's end: the host was restored or replaced. Read every
-            // layer again from its feed, after the follower's wait (ledger #5406): a layer
-            // whose host is now at an earlier position is read again from its start.
+            // layer again from its feed, now, so the counts are right while the follower waits
+            // to poll again (ledger #5406): a layer whose host is at an earlier position is
+            // read again from its start. A read that fails is a lost connection.
             Err(Error::Conflict(_)) => {
                 self.changed_with(|s| {
                     for layer in s.layers.values_mut() {
@@ -2731,6 +2733,7 @@ impl LayersView {
                     }
                     true
                 });
+                self.refresh()?;
                 return Ok(Polled::Refused);
             }
             Err(e) => return Err(format!("following urn:layers:feed: {e}")),

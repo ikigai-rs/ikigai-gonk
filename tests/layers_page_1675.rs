@@ -34,6 +34,7 @@
 //!
 //! - [`a_host_back_at_an_earlier_position_is_followed_without_a_restart_5406`]
 //! - [`a_refusing_feed_is_polled_at_most_twice_a_second_5406`]
+//! - [`the_counts_are_right_while_a_refused_follower_waits_5406`]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -2238,4 +2239,49 @@ fn a_refusing_feed_is_polled_at_most_twice_a_second_5406() {
         "{}",
         view.mark(&["talk"])
     );
+}
+
+/// After a refusal the copy is read again before the follower waits: while it waits, the counts
+/// are right (one's own messages are not new), and a layer the refusal was not about keeps what
+/// was seen of it (ledger #5406).
+#[test]
+fn the_counts_are_right_while_a_refused_follower_waits_5406() {
+    let old = Arc::new(Host::open());
+    let restored = Arc::new(Host::open());
+    for n in 1..=9 {
+        old.message("bobby", "notes", &format!("old {n}"));
+    }
+    for host in [&old, &restored] {
+        for n in 1..=5 {
+            host.message("brian", "talk", &format!("mine {n}"));
+        }
+    }
+    for n in 1..=3 {
+        restored.message("bobby", "notes", &format!("restored {n}"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    std::fs::write(&cursors, r#"{ "anonymous": { "notes": 9, "talk": 0 } }"#).unwrap();
+    let swapped = Arc::new(Swapped {
+        host: std::sync::Mutex::new(Arc::clone(&old)),
+        polls: Default::default(),
+    });
+    let view = LayersView::new(
+        Arc::clone(&swapped) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        Some(cursors),
+        quick(),
+    );
+    view.refresh().expect("the scratch door answers");
+    assert_eq!(view.unread("anonymous", None), Some(0));
+    *swapped.host.lock().unwrap() = restored;
+    // One round by hand: refused, and the wait the follower would make has not begun.
+    view.poll().expect("a refusal is not an error");
+    assert_eq!(
+        view.unread("anonymous", None),
+        Some(3),
+        "the restored messages are new, one's own on the other layer are not"
+    );
+    assert_eq!(view.mark(&["notes"]), "up.3");
+    assert_eq!(view.cursor("anonymous", "notes"), 0);
 }
