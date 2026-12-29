@@ -38,6 +38,20 @@
     with an unknown invite and an already-enrolled credential id now answers "this invite is not
     valid" rather than "this credential is already enrolled".
 
+- **Tenant isolation suite (ledger #1552).** Two tenants share one host, each with a `write`
+  grant on its own ledger, and the tests ask what B can read, change or tell of A's.
+  `tests/tenant_isolation_1552.rs` asks the kernel; `tests/tenant_doors_1552.rs` asks a real
+  gonk through its HTTP and QUIC doors, and checks who can open its local socket. Each sweep
+  takes its names from the running host: the door's route table and the caller's own action
+  list. Nearly every check has a control that shows A the same thing.
+  `docs/tenant-isolation.md` says what is covered, what has no control and what is not checked.
+  Five leaks were found, and all five are fixed: a stored script run (ikigai-script 0.7.3),
+  passkey names (ledger #5398), item ids that counted every ledger's writes (ledger #5399,
+  ikigai-ledger 0.28.4), a private script's description (ikigai-script 0.7.4), and the time a
+  ledger was last checked (ikigai-ledger 0.28.5). Each is now a check that must pass.
+  - **Upgrade from older versions:** nothing to do. Tests, a document and one hidden helper
+    (`doors::route_patterns()`).
+
 - **A brand-new person accepts an invite at the public address (ledger #5369).** A new browser
   test, `tests/browser/public_invite_5369.mjs`, starts a real gonk with
   `gonk.http.public_origin` and `gonk.http.public_bind` behind a small TLS proxy. It makes its
