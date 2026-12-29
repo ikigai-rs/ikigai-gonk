@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod common;
 mod scratch_gonk;
@@ -1037,8 +1037,17 @@ impl Host {
                     let Some((key, path, accept)) = asks.get(at) else {
                         break;
                     };
-                    let answer = self.get_as(session, accept, path);
-                    let text = format!("{}\n{}", answer.head, answer.body);
+                    let mut answer = self.get_as(session, accept, path);
+                    let mut text = format!("{}\n{}", answer.head, answer.body);
+                    // The host answers so many queries at once, two on a small machine, and
+                    // these sweeps send more. Past that it answers 503 and asks for a retry: ask
+                    // again, as a client would. A 503 is read for markers like any answer.
+                    let until = Instant::now() + PATIENCE;
+                    while answer.status == 503 && Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(250));
+                        answer = self.get_as(session, accept, path);
+                        text.push_str(&format!("\n{}\n{}", answer.head, answer.body));
+                    }
                     answers.lock().unwrap().push(Asked {
                         key: key.clone(),
                         path: path.clone(),
