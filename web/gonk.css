@@ -552,6 +552,7 @@ a.cell-link:hover { text-decoration-thickness: 2px; }
 .layer-row .layer-name { margin: 0 0 0.25rem; }
 .layer-facts { margin: 0 0 0.25rem; }
 .unread.has-unread { font-weight: 700; color: var(--fg); }
+.inquiry-pages { margin: 0.25rem 0 0; padding-left: 1.25rem; }
 .entry { border-bottom: 1px solid var(--rule); padding: 0.6rem 0; overflow-wrap: anywhere; }
 .entry article { min-width: 0; }
 .entry-head { font-size: 1rem; margin: 0 0 0.2rem; }

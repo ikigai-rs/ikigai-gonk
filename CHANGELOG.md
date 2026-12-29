@@ -50,6 +50,26 @@
   passkey refusal with "invalid argument `content`:". The README's public-origin section now
   covers a brand-new person as well as a second device.
 
+- **Layers: one Inquiries row that counts only messages waiting for you (ledger #5401).** For a
+  reader of the inquiry views, the five layers the inquiry client names are one row,
+  "Inquiries", linking to Waiting inquiries, Spam and Confirmed spam, saying in words how many
+  messages wait in each of inquiries, holding and spam and how many are new. A message is new
+  when it is pending, arrived after the viewer last opened the page that shows it (the
+  waiting page marks inquiries and holding seen, the spam page spam), and the page's own
+  identity did not put it there: Confirm as spam, Not spam, Remove and Mark handled no longer
+  raise the count. A viewer without the read token sees none of the five, and they add nothing
+  to the count. Examples and intents are not listed; their pages still answer, the examples
+  page linking to Confirmed spam and the intents page saying nothing there is to be done. On
+  every other layer an event stamped with the page's own identity is no longer new; the
+  follower keeps the newest 1000 feed events per layer (position and principal) to tell,
+  reading a feed page by page to its end, and counts older ones, and any position a read did
+  not answer, as new. A layer's own page leaves your own posts out of its New marks, its
+  "older" sentence and its live announcement. The row reads each layer's pending messages to
+  their end, up to 10,000 (past that it says "or more"). `LayersView::poll` reads the door
+  once without waiting. `inquiry::bind` takes the Layers pages' `Views`.
+  - **Upgrade:** nothing to do. `layers-view/cursors.json` keeps its format: an older gonk
+    reads it after a downgrade, and no layer becomes unread (counts only fall).
+
 - **`/decision` reads hand-backs with the ledger's filter (ledger #5270).** The hand-back part
   is `items awaiting=dispatcher status=open`, every page of it, in place of `next
   excluded=all` and a SELECT of `ledger:awaitingAt`: "waiting since" is the row's

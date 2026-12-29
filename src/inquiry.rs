@@ -588,6 +588,12 @@ impl Inquiry {
         &self.owner
     }
 
+    /// The five layers this client works on, for gonk's own use only: the Layers page leaves
+    /// them out for a viewer without the read token (ledger #5401), and says nothing of them.
+    pub(crate) fn layers(&self) -> &Layers {
+        &self.layers
+    }
+
     /// Only a reader of this owner's views may see which layers belong to them.
     pub(crate) fn readable_layers(&self, capability: &Capability) -> Option<&Layers> {
         capability
@@ -966,7 +972,15 @@ fn view_binding(inv: &Invocation<'_>) -> Result<View> {
 
 /// Bind the client's pages into the HTTP face's page space. `None` binds them all the same, and
 /// they say the client is not configured.
-pub fn bind(space: EndpointSpace, web: &Arc<Web>, inquiry: Option<Arc<Inquiry>>) -> EndpointSpace {
+///
+/// `layers` is the Layers page's view: opening the pending view marks the inquiry and holding
+/// layers seen there, and the spam view the spam layer (ledger #5401).
+pub fn bind(
+    space: EndpointSpace,
+    web: &Arc<Web>,
+    inquiry: Option<Arc<Inquiry>>,
+    layers: crate::layers_view::Views,
+) -> EndpointSpace {
     let template = |t: &str| UriTemplate::parse(t).expect("a constant template");
     space
         .bind(
@@ -974,6 +988,7 @@ pub fn bind(space: EndpointSpace, web: &Arc<Web>, inquiry: Option<Arc<Inquiry>>)
             ViewPage {
                 web: Arc::clone(web),
                 inquiry: inquiry.clone(),
+                layers: layers.clone(),
             },
         )
         .bind(
@@ -981,14 +996,43 @@ pub fn bind(space: EndpointSpace, web: &Arc<Web>, inquiry: Option<Arc<Inquiry>>)
             ActionPost {
                 web: Arc::clone(web),
                 inquiry,
+                layers,
             },
         )
+}
+
+/// The Layers page's copy, and the feed positions of the layers a view shows.
+type Shown = (Arc<crate::layers_view::LayersView>, Vec<(String, u64)>);
+
+/// What `view` shows, as the Layers page's copy holds it now: the feed positions to mark seen
+/// once the view is drawn (ledger #5401). The pending view shows the inquiry and holding
+/// layers, the spam view the spam layer; the confirmed view marks nothing.
+fn shown_now(layers: &crate::layers_view::Views, inquiry: &Inquiry, view: View) -> Option<Shown> {
+    let names: Vec<&str> = match view {
+        View::Pending => vec![&inquiry.layers.inquiry, &inquiry.layers.holding],
+        View::Spam => vec![&inquiry.layers.spam],
+        _ => return None,
+    }
+    .into_iter()
+    .map(String::as_str)
+    .collect();
+    let copy = layers.current()?;
+    let lasts = copy.lasts(&names);
+    Some((copy, lasts))
+}
+
+/// Mark what [`shown_now`] read as seen by the caller.
+fn mark_seen(inv: &Invocation<'_>, shown: Option<Shown>) {
+    if let Some((copy, lasts)) = shown {
+        copy.seen_inquiries(&crate::layers_view::viewer(inv), &lasts);
+    }
 }
 
 /// `urn:iki:gonk:page:inquiry:view:name:{view}`.
 struct ViewPage {
     web: Arc<Web>,
     inquiry: Option<Arc<Inquiry>>,
+    layers: crate::layers_view::Views,
 }
 
 #[async_trait]
@@ -1006,10 +1050,13 @@ impl Endpoint for ViewPage {
         };
         inquiry.require(inv.capability, Some(&[Token::Read]), "read the inquiries")?;
         let at = place(inv, view)?;
+        let shown = shown_now(&self.layers, inquiry, view);
         let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
         let body = at.mark(view, &title, body);
-        page(&self.web, inv, view, &title, Some(body), "", None)
+        let answer = page(&self.web, inv, view, &title, Some(body), "", None)?;
+        mark_seen(inv, shown);
+        Ok(answer)
     }
 
     fn name(&self) -> &str {
@@ -1036,6 +1083,7 @@ impl Endpoint for ViewPage {
 struct ActionPost {
     web: Arc<Web>,
     inquiry: Option<Arc<Inquiry>>,
+    layers: crate::layers_view::Views,
 }
 
 #[async_trait]
@@ -1074,10 +1122,13 @@ impl Endpoint for ActionPost {
             }
             Err(e) => return Err(e),
         };
+        let shown = shown_now(&self.layers, inquiry, view);
         let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
         let body = at.mark(view, &title, body);
-        page(&self.web, inv, view, &title, Some(body), "", Some(&status))
+        let answer = page(&self.web, inv, view, &title, Some(body), "", Some(&status))?;
+        mark_seen(inv, shown);
+        Ok(answer)
     }
 
     fn name(&self) -> &str {

@@ -789,7 +789,7 @@
       <xsl:if test="@empty"><p class="empty"><xsl:value-of select="@empty"/></p></xsl:if>
       <ul id="layers-list" class="layer-list">
         <xsl:if test="@tab"><xsl:attribute name="aria-label"><xsl:value-of select="@tab"/> layers</xsl:attribute></xsl:if>
-        <xsl:apply-templates select="view:layer-row"/>
+        <xsl:apply-templates select="view:inquiries-row | view:layer-row"/>
       </ul>
       <p id="layers-live" class="note live"></p>
       <p id="layers-reconnect" class="note live"></p>
@@ -830,6 +830,26 @@
 
   <xsl:template match="view:inquiry-note">
     <p><xsl:value-of select="."/></p>
+  </xsl:template>
+
+  <!-- The inquiry client's five layers as one row (ledger #5401): the three pages a person
+       uses, each link named by where it goes, and the counts in words, never by color alone. -->
+  <xsl:template match="view:inquiries-row">
+    <li class="layer-row inquiries-row">
+      <h2 class="layer-name">Inquiries</h2>
+      <p class="layer-facts">
+        <span>
+          <xsl:attribute name="class">unread <xsl:if test="@has-unread = 'true'">has-unread</xsl:if></xsl:attribute>
+          <xsl:value-of select="@unread"/>
+        </span>
+      </p>
+      <p class="note"><xsl:value-of select="@waiting"/></p>
+      <ul class="inquiry-pages">
+        <li><a><xsl:attribute name="href"><xsl:value-of select="@pending-href"/></xsl:attribute>Waiting inquiries</a></li>
+        <li><a><xsl:attribute name="href"><xsl:value-of select="@spam-href"/></xsl:attribute>Spam</a></li>
+        <li><a><xsl:attribute name="href"><xsl:value-of select="@confirmed-href"/></xsl:attribute>Confirmed spam</a></li>
+      </ul>
+    </li>
   </xsl:template>
 
   <xsl:template match="view:layer-row">
@@ -1173,7 +1193,7 @@
       <ol id="layer-receipts" class="entries" aria-labelledby="receipts-title" hx-swap-oob="true"><xsl:apply-templates select="view:slot[@name = 'receipts']"/></ol>
     </xsl:if>
     <xsl:if test="@rows">
-      <ul id="layers-list" class="layer-list" hx-swap-oob="true"><xsl:apply-templates select="view:layer-row"/></ul>
+      <ul id="layers-list" class="layer-list" hx-swap-oob="true"><xsl:apply-templates select="view:inquiries-row | view:layer-row"/></ul>
     </xsl:if>
   </xsl:template>
 
