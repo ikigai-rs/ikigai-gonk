@@ -45,9 +45,10 @@
   takes its names from the running host: the door's route table and the caller's own action
   list. Nearly every check has a control that shows A the same thing.
   `docs/tenant-isolation.md` says what is covered, what has no control and what is not checked.
-  The suite found two leaks: a stored script run (fixed by ikigai-script 0.7.3) and passkey
-  names (ledger #5398). Both are now checks that must pass. One known limit is an ignored test:
-  item ids count every ledger's writes (ledger #5399); a fix is in review for ikigai-ledger.
+  Five leaks were found, and all five are fixed: a stored script run (ikigai-script 0.7.3),
+  passkey names (ledger #5398), item ids that counted every ledger's writes (ledger #5399,
+  ikigai-ledger 0.28.4), a private script's description (ikigai-script 0.7.4), and the time a
+  ledger was last checked (ikigai-ledger 0.28.5). Each is now a check that must pass.
   - **Upgrade from older versions:** nothing to do. Tests, a document and one hidden helper
     (`doors::route_patterns()`).
 

@@ -204,6 +204,7 @@ const HTTP_HIDDEN: &[(&str, &str)] = &[
         "certificate's draft name",
         "a draft is its author's, and the author is A's certificate",
     ),
+    ("certificate's draft first line", "as its name"),
     ("certificate's draft text", "as its name"),
 ];
 
@@ -221,6 +222,7 @@ const QUIC_HIDDEN: &[(&str, &str)] = &[
         "person's draft name",
         "a draft is its author's, and the author is the person",
     ),
+    ("person's draft first line", "as its name"),
     ("person's draft text", "as its name"),
 ];
 
@@ -792,11 +794,12 @@ impl Host {
             ),
         );
         // A script over A's graph, published by the person, run, and a second one drafted by
-        // the certificate.
-        let source = |marker: &str| {
+        // the certificate. Each has a marker on its first line, a comment, which is what a
+        // script's description repeats, and another at its end, which only its text shows.
+        let source = |first: &str, last: &str| {
             format!(
-                "SELECT ?s ?t WHERE {{ GRAPH <{ALPHA_GRAPH}> \
-                 {{ ?s <http://purl.org/dc/terms/title> ?t }} }} # {marker}"
+                "# {first}\nSELECT ?s ?t WHERE {{ GRAPH <{ALPHA_GRAPH}> \
+                 {{ ?s <http://purl.org/dc/terms/title> ?t }} }} # {last}"
             )
         };
         let script = format!("alpha-{}", m.mint("script name"));
@@ -805,7 +808,7 @@ impl Host {
             host.post(
                 a,
                 &format!("/script/{script}?language=sparql"),
-                &source(&m.mint("script text")),
+                &source(&m.mint("script first line"), &m.mint("script text")),
             ),
         );
         let digest = version
@@ -824,7 +827,13 @@ impl Host {
             Verb::Sink,
             &format!("urn:script:{draft}"),
             &[
-                ("content", &source(&m.mint("certificate's draft text"))),
+                (
+                    "content",
+                    &source(
+                        &m.mint("certificate's draft first line"),
+                        &m.mint("certificate's draft text"),
+                    ),
+                ),
                 ("language", "sparql"),
                 ("state", "draft"),
             ],
@@ -836,7 +845,10 @@ impl Host {
             host.post(
                 a,
                 &format!("/script/{web_draft}?language=sparql&state=draft"),
-                &source(&m.mint("person's draft text")),
+                &source(
+                    &m.mint("person's draft first line"),
+                    &m.mint("person's draft text"),
+                ),
             ),
         );
         // A saved workspace, which belongs to the person.
@@ -915,7 +927,8 @@ impl Host {
     /// - every route in the door's own table and in its two optional families, filled with A's
     ///   identifiers, with and without a query naming A's things;
     /// - every name `session`'s own action list offers as `Source`, at the path the door maps
-    ///   it to, with what its contract declares, and through `/k?c=`.
+    ///   it to, with what its contract declares, and through `/k?c=`; and the description of
+    ///   each, under a key of its own, since a description that answers says nothing of the name.
     fn door_paths(&self, session: Option<&str>) -> Vec<(String, String, bool)> {
         let item = enc(&self.things.item_iri());
         let mut paths = Vec::new();
@@ -950,6 +963,8 @@ impl Host {
             }
             for name in tenants::fills(template, &self.things) {
                 let path = path_of(&name);
+                let described = format!("{path}?description");
+                paths.push(("?description".to_string(), described, false));
                 let inputs = self.http_inputs(&path);
                 let sets = tenants::arg_sets(&name, Verb::Source, &inputs, &self.things);
                 for (at, args) in sets.iter().enumerate() {
@@ -1836,9 +1851,24 @@ impl Drop for Stop<'_> {
 /// Live routes. Every live part of a page is a poll of a change token; the door holds no
 /// connection open. So the check: B and the anonymous caller poll every such route WHILE A
 /// writes, and nothing they are told moves; A's own polls see each write.
+///
+/// B's ledger's doctor, stalled list and waiting line are polled too. Each says when it was
+/// checked, so an answer computed again shows, and before ikigai-ledger 0.28.5 a write to any
+/// ledger had them computed again. The lapse sweep says it as well, but it is a write.
 #[test]
 fn a_write_of_as_moves_nothing_b_is_polling() {
     let host = Host::new();
+    let bs = "urn:iki:ledger:beta:items";
+    let bs = host.quic("tenant-b", Verb::Source, bs, &[("as", "application/json")]);
+    let bs = id_in(&bs.expect("B lists its own"), "beta");
+    // The plain faces of the last two give no time.
+    let checked = [
+        "/iki/ledger/beta/doctor".to_string(),
+        "/iki/ledger/beta/doctor?as=application/json".to_string(),
+        "/l/beta/doctor".to_string(),
+        "/iki/ledger/beta/stalled?as=application/json".to_string(),
+        format!("/iki/ledger/beta/wait/item/{bs}?as=application/json"),
+    ];
     let mut live: BTreeSet<String> = ikigai_gonk::doors::route_patterns()
         .into_iter()
         .filter(|p| {
@@ -1854,6 +1884,7 @@ fn a_write_of_as_moves_nothing_b_is_polling() {
         ]
         .map(String::from),
     );
+    live.extend(checked.clone());
     println!("polled: {live:?}");
     let a_token = || {
         let answer = host.get(Some(&host.a_session), "/l/alpha/rev");
@@ -1956,6 +1987,130 @@ fn a_write_of_as_moves_nothing_b_is_polling() {
         "A's writes were told:\n{}",
         moved.join("\n")
     );
+    // The control for the times: they do move, for each caller, when B's own ledger is written.
+    let callers = [("B", Some(host.b_session.as_str())), ("anonymous", None)];
+    let times = || {
+        callers.map(|(who, session)| {
+            checked.clone().map(|path| {
+                let answer = host.get(session, &path);
+                assert_eq!(answer.status, 200, "{who} {path}: {}", answer.body);
+                (format!("{who} {path}"), answer.body)
+            })
+        })
+    };
+    let before = times();
+    let args = [("content", "another of B's own")];
+    host.quic("tenant-b", Verb::Sink, "urn:iki:ledger:beta:append", &args)
+        .expect("B files");
+    for (was, now) in before.iter().flatten().zip(times().iter().flatten()) {
+        assert_ne!(was, now, "a write in B's own ledger did not move this");
+    }
+}
+
+/// A description is answered to whoever asks, so what matters is what it says.
+///
+/// - Asked of the script itself, of one of its runs, or of a draft of A's, it tells B and the
+///   anonymous caller what it tells of a name nobody holds.
+/// - Asked of a private published script's `:result` or `:runs`, it tells that the name is
+///   published, the script's kind, and its parameters' names and types: a limit of ikigai-script
+///   0.7.4 that the document lists. So A's is compared with a private script of B's own that has
+///   those in common with it and nothing else, and must read the same.
+///
+/// Before 0.7.4 the second also told the leading comment, the parameters' notes and defaults and
+/// the graphs. The control is the same text published `public=true`, which tells them still.
+fn descriptions_tell_only_what_a_private_script_says(host: &Host) {
+    let (a, b) = (Some(host.a_session.as_str()), Some(host.b_session.as_str()));
+    let source = |[about, default, note]: [&str; 3], graph: &str| {
+        format!(
+            "# {about}\n# @param after xsd:string default {default} -- {note}\n\
+             SELECT ?s WHERE {{ GRAPH <{graph}> {{ ?s ?p ?t FILTER(?t > ?after) }} }}"
+        )
+    };
+    let words = ["about-the-merger", "default-merger", "note-the-merger"];
+    let tells = |text: &str| words.iter().filter(|w| text.contains(**w)).count();
+    // Names of one length, so a `Content-Length` compares too.
+    let (private, public) = ("alpha-described-1", "alpha-described-2");
+    let (twin, open) = ("beta-described-01", "beta-described-02");
+    let plain = ["another", "x", "something else"];
+    for (session, name, more, text) in [
+        (a, private, "", source(words, ALPHA_GRAPH)),
+        (a, public, "&public=true", source(words, ALPHA_GRAPH)),
+        (b, twin, "", source(plain, BETA_GRAPH)),
+        (b, open, "&public=true", source(words, BETA_GRAPH)),
+    ] {
+        let path = format!("/script/{name}?language=sparql{more}");
+        let answer = host.post(session, &path, &text);
+        assert_eq!(answer.status, 200, "{name}: {}", answer.body);
+    }
+    // The name asked for, and the family of its namespace, made the same.
+    let level = |text: String, name: &str| {
+        let family = format!("{}-*", name.split('-').next().unwrap());
+        // An OpenAPI `operationId` spells the name with `_`.
+        text.replace(name, "{name}")
+            .replace(&name.replace('-', "_"), "{name}")
+            .replace(&family, "{family}")
+    };
+    let quic = |name: &str, part: &str, face: &str| {
+        let iri = format!("urn:script:{name}{part}");
+        let answer = host.quic("tenant-b", Verb::Meta, &iri, &[("as", face)]);
+        level(
+            answer.unwrap_or_else(|e| panic!("B asks what {iri} is, as {face}: {e}")),
+            name,
+        )
+    };
+    let http = |session: Option<&str>, name: &str, part: &str| {
+        let path = format!("/script/{name}{}?description", part.replace(':', "/"));
+        level(leveled(&host.get(session, &path), &[]), name)
+    };
+    let (json, turtle) = ("application/json", "text/turtle");
+    let script = host.things.script.as_str();
+    let mut as_nobodys = vec![("", script), (":run:1", script), ("", private)];
+    for draft in &host.things.drafts {
+        as_nobodys.extend(["", ":result", ":runs", ":run:1"].map(|part| (part, draft.as_str())));
+    }
+    for (part, name) in as_nobodys {
+        let never = format!("{}zzz", &name[..name.len() - 3]);
+        for face in [json, turtle] {
+            let told = quic(name, part, face);
+            assert_eq!(told, quic(&never, part, face), "{name}{part}");
+        }
+        for session in [b, None] {
+            let told = http(session, name, part);
+            assert_eq!(told, http(session, &never, part), "{name}{part}");
+        }
+    }
+    for part in [":result", ":runs"] {
+        let told = quic(private, part, json);
+        assert_eq!(told, quic(twin, part, json), "A's {part}, and B's");
+        // The Turtle names a contract by its digest, which covers the name, so it is not compared.
+        let graph = quic(private, part, turtle);
+        assert!(
+            tells(&graph) == 0 && !graph.contains(ALPHA_GRAPH),
+            "{graph}"
+        );
+        // The door describes what it would offer the caller: neither may run the script.
+        let unoffered = http(None, twin, part);
+        for session in [b, None] {
+            assert_eq!(http(session, private, part), unoffered, "A's {part}");
+        }
+        assert_ne!(
+            told,
+            quic("alpha-described-3", part, json),
+            "a published name reads as one nobody holds: take it off the document's list of what \
+             tenants share"
+        );
+        // The controls: B is told all of the public one, its graph too, and so is the anonymous
+        // caller over HTTP of one it may run.
+        for face in [json, turtle] {
+            let told = quic(public, part, face);
+            assert!(tells(&told) == 3 && told.contains(ALPHA_GRAPH), "{told}");
+        }
+        let told = http(None, open, part);
+        assert_eq!(tells(&told), 3, "{told}");
+    }
+    // And whoever may read the private one finds it all where the script is.
+    let answer = host.get(a, &format!("/script/{private}"));
+    assert_eq!(tells(&answer.body), 3, "{}", answer.body);
 }
 
 /// Check 6: saved scripts, their runs and their drafts. A report is a saved script run on
@@ -2024,6 +2179,7 @@ fn as_scripts_and_runs_are_refused_to_b() {
         assert_eq!(catalog.status, 200, "{}", catalog.body);
         assert!(!catalog.body.contains("alpha-"), "{}", catalog.body);
     }
+    descriptions_tell_only_what_a_private_script_says(&host);
     // B publishes in its own namespace, but not a script over A's graph, and not over A's name.
     let over = |graph: &str| format!("SELECT ?s WHERE {{ GRAPH <{graph}> {{ ?s ?p ?o }} }}");
     let publish = |session: Option<&str>, name: &str, graph: &str| {
@@ -2762,48 +2918,54 @@ fn a_process_per_tenant_refuses_as_credentials_at_bs_door() {
     register(a_host.http, &stranger, &code, "s").expect("control: the invite works at A's");
 }
 
-// ---------------------------------------------------------------------------------------
-// What a tenant CAN tell of another today. It fails until its item is fixed; run it with
-// `cargo test --test tenant_doors_1552 -- --ignored`.
-
-/// The ids of one process come from one counter for all ledgers, so the distance between two of
-/// B's own ids is one more than the number of ids A's writes took in between.
+/// The distance between two of B's own ids does not grow with what A writes in between (ledger
+/// #5399). Before ikigai-ledger 0.28.4 every ledger's ids came from one counter, so it was one
+/// more than the number of ids A's writes took.
+///
+/// The comparison is exact, and nothing in it is left to chance. An id's last thirteen
+/// characters are its ledger's own counter plus an offset, both 64-bit: the offset is drawn once
+/// for each ledger in a process, at random, and subtracting two ids of one ledger cancels it,
+/// whatever it was and wherever it wraps. So each distance here is the number of ids B's ledger
+/// took, which this test alone decides. The control: B's own writes in between are counted.
 #[test]
-#[ignore = "ledger #5399: item ids come from one counter shared by every ledger, so B counts A's writes"]
 fn bs_own_ids_do_not_count_as_writes() {
     let host = Host::new();
     let item = host.things.item_iri();
-    // An id is ten characters of time, then a counter in Crockford's base 32.
+    // Ten characters of time, then the counter, in Crockford's base 32.
     let counter = |id: &str| {
-        id[10..].chars().fold(0i128, |n, c| {
+        assert_eq!(id.len(), 23, "{id}");
+        id[10..].chars().fold(0u64, |n, c| {
             let digit = "0123456789abcdefghjkmnpqrstvwxyz".find(c);
-            n * 32 + digit.expect("a base 32 digit") as i128
+            n << 5 | digit.expect("a base 32 digit") as u64
         })
     };
     let b_files = || {
         let args = [("content", "B's")];
         let answer = host.quic("tenant-b", Verb::Sink, "urn:iki:ledger:beta:append", &args);
-        counter(&id_in(&answer.expect("B files"), "beta"))
+        id_in(&answer.expect("B files"), "beta")
     };
-    let gap_over = |writes: i128| {
+    let gap_over = |who: &str, ledger: &str, item: &str, writes: u64| {
         let first = b_files();
         for n in 0..writes {
-            let args = [("item", item.as_str()), ("content", &format!("c{n}"))];
-            host.quic(
-                "tenant-a",
-                Verb::Sink,
-                "urn:iki:ledger:alpha:comment",
-                &args,
-            )
-            .expect("A comments");
+            let args = [("item", item), ("content", &format!("c{n}"))];
+            let name = format!("urn:iki:ledger:{ledger}:comment");
+            host.quic(who, Verb::Sink, &name, &args)
+                .unwrap_or_else(|e| panic!("{who} comments: {e}"));
         }
-        b_files() - first
+        counter(&b_files()).wrapping_sub(counter(&first))
     };
-    let quiet = gap_over(0);
-    let told: Vec<i128> = [3, 5, 11].map(|n| gap_over(n) - quiet).to_vec();
-    assert_ne!(
-        told,
-        [3, 5, 11],
-        "the gap between B's own ids counted A's writes"
+    let quiet = gap_over("tenant-a", "alpha", &item, 0);
+    let bs = format!("urn:iki:ledger:beta:item:{}", b_files());
+    assert_eq!(
+        gap_over("tenant-b", "beta", &bs, 3),
+        quiet + 3,
+        "the control: B's own three comments are three ids"
     );
+    for writes in [3, 5, 11] {
+        assert_eq!(
+            gap_over("tenant-a", "alpha", &item, writes),
+            quiet,
+            "the gap between B's own ids moved with A's {writes} writes"
+        );
+    }
 }

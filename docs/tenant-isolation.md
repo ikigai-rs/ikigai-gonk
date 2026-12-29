@@ -16,11 +16,15 @@ reverse.
 
 ## Leaks found, and where each stands
 
+Five were found, and all five are fixed. Each has a check that fails if it comes back.
+
 | What B could learn | Needs | Now | Test |
 | --- | --- | --- | --- |
 | The result of a script run A kept, with A's ledger content in it | A script grant on A's scripts, and no grant on A's ledger | Fixed by ikigai-script 0.7.3 | `a_kept_run_of_as_withholds_its_result_from_b` |
 | Whether a named person has a passkey here | Nothing: any caller of the web door | Fixed (ledger #5398) | `a_passkey_label_is_not_told_without_an_invite` |
-| How many writes other ledgers made between two of B's own | A `write` grant on B's own ledger | **Open here.** Ids come from one counter for all ledgers. A fix is in review for ikigai-ledger (ledger #5399) | `bs_own_ids_do_not_count_as_writes`, ignored until this server uses it |
+| How many writes other ledgers made between two of B's own | A `write` grant on B's own ledger | Fixed by ikigai-ledger 0.28.4 (ledger #5399): each ledger counts its own ids | `bs_own_ids_do_not_count_as_writes` |
+| What a private script of A's says of itself: its opening comment, its parameters' notes and defaults, and the graphs it reads | The script's name, and any certificate enrolled here | Fixed by ikigai-script 0.7.4 | `as_scripts_and_runs_are_refused_to_b`, and the QUIC sweep |
+| That another ledger was just written: the "checked at" time on the doctor of B's own ledger moved | Reading one ledger, so nothing where one is public | Fixed by ikigai-ledger 0.28.5 | `a_write_of_as_moves_nothing_b_is_polling` |
 
 No way was found for B to change anything of A's.
 
@@ -37,10 +41,10 @@ name they choose is taken.
 - **More of A's people.** A also has a delegate, an importer, and an office that may audit and
   delete.
 - **Markers.** A writes a random string into most places its grants let it write: titles, bodies,
-  labels, comments, a hand-back, a claim, a session summary, a deleted item, scripts and drafts, a
-  saved workspace, and a passkey label. The host's own identifiers for A (item ids, the
-  fingerprints of two of its certificates, the person id) count as markers too. The seed is fixed
-  and printed.
+  labels, comments, a hand-back, a claim, a session summary, a deleted item, scripts and drafts
+  (the first line and the last), a saved workspace, and a passkey label. The host's own
+  identifiers for A (item ids, the fingerprints of two of its certificates, the person id) count
+  as markers too. The seed is fixed and printed.
 - **Some places hold no marker.** Among them are questions and answers, revisit reasons, close
   conditions, evidence and aliases. The office certificate's fingerprint is not a marker either.
 
@@ -51,10 +55,10 @@ name they choose is taken.
   checks have no control: the raw store update, which the network doors refuse to every tenant,
   and B's identical refusals over QUIC for a real, a deleted and a made-up item.
 - **Each sweep takes its names from the running host.** The HTTP sweep sends a `GET` to
-  every route in the door's table and every readable name in the caller's own action list. The
-  write checks take their names from A's action list. A new route or name is asked without an
-  edit, with two exceptions that stop the test until somebody adds a value: a name with a variable
-  the tests do not know, and a route that only takes a form.
+  every route in the door's table and every readable name in the caller's own action list, and
+  asks for each name's description. The write checks take their names from A's action list. A new
+  route or name is asked without an edit, with two exceptions that stop the test until somebody
+  adds a value: a name with a variable the tests do not know, and a route that only takes a form.
 - **A request that reaches nothing fails.** A path or name that never answers A is either on a
   list with its reason or an error. An entry that starts answering is an error too. Over HTTP a
   path that refuses A as well is listed apart, with the grant A lacks.
@@ -73,8 +77,8 @@ name they choose is taken.
 | A cached answer does not cross | `b9_…` | `a_grant_removed_while_signed_in_refuses_the_next_request` | same test |
 | A grant removed while A is signed in ends A's access at the next request | not applicable | same test | same test |
 | A real, a deleted and a made-up item get B the same refusal | `b10_…` | `existence_is_not_told_over_http` | `directed_checks_through_the_quic_door` |
-| B's polls and live reads do not move when A writes | not applicable | `a_write_of_as_moves_nothing_b_is_polling` | not checked |
-| Scripts, runs and drafts | not checked | `as_scripts_and_runs_are_refused_to_b`, `a_kept_run_of_as_withholds_its_result_from_b` | same tests |
+| B's polls and live reads do not move when A writes, nor does the time B's own ledger was last checked | not applicable | `a_write_of_as_moves_nothing_b_is_polling` | not checked |
+| Scripts, runs, drafts, and what a script's description says | not checked | `as_scripts_and_runs_are_refused_to_b`, `a_kept_run_of_as_withholds_its_result_from_b` | same tests |
 | A saved workspace | not checked | `as_workspace_is_refused_to_b` | not applicable |
 | B naming A's item in its own ledger changes nothing A reads | `b7_…` | not checked | `naming_as_item_in_bs_ledger_changes_nothing_of_as` |
 
@@ -93,6 +97,10 @@ Two more checks stand alone:
   the host, and every writer's grant can read it at the kernel. The network doors refuse that raw
   read in every form tried (`c_the_participants_graph_is_refused_at_the_doors`). A program embedded
   in the host, below the doors, could read it.
+- **That a script's name is taken.** Whoever asks for the description of a private script's result
+  is told that the name is published, what kind of script it is, and its parameters' names and
+  types. So a script's name is no place for a secret. A draft's description reads as that of a
+  name nobody holds.
 - **That a run happened.** Somebody with a grant on A's scripts is told that a run was made, when,
   and by whom. That is what the grant is for. The result is withheld.
 
