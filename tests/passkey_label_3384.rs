@@ -135,12 +135,29 @@ fn register_options_refuses_a_used_label_before_the_authenticator_is_asked() {
     let (status, body) = post("/auth/register", &registration);
     assert_eq!(status, 200, "{body}");
 
-    let (status, body) = post("/auth/register-options", r#"{"label":"laptop"}"#);
+    // The label is checked with the invite that would enroll it, as the page sends both: a
+    // label alone is not looked at (ledger #5398, `tests/passkey_label_oracle_5398.rs`).
+    let next = identity::invite(
+        &gonk.layout,
+        "ada",
+        &scopes,
+        false,
+        5,
+        identity::now_seconds(),
+    )
+    .unwrap();
+    let (status, body) = post(
+        "/auth/register-options",
+        &format!(r#"{{"label":"laptop","invite":"{next}"}}"#),
+    );
     assert!(
         (400..500).contains(&status) && body.contains("`laptop`"),
         "a used label is refused before any challenge: {status} {body}"
     );
-    let (status, body) = post("/auth/register-options", r#"{"label":"phone"}"#);
+    let (status, body) = post(
+        "/auth/register-options",
+        &format!(r#"{{"label":"phone","invite":"{next}"}}"#),
+    );
     assert_eq!(status, 200, "{body}");
     let (status, body) = post("/auth/register-options", "{}");
     assert_eq!(status, 200, "no label, no check: {body}");

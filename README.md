@@ -4506,6 +4506,13 @@ query's dataset must follow.
 - **The record names the door's principal.** `urn:script:{name}:run:{id}` (`as=application/json`
   or `text/turtle`, PROV-O) carries the passkey's IRI, the certificate's
   `urn:iki:host:gonk:client:<fingerprint>`, or `unstamped` from the socket.
+- **A run's result is shown only to a caller who holds what the run held** (ikigai-script 0.7.3,
+  ledger #1552). A grant on a script is not a grant on the ledgers it reads. So whoever may read
+  or run a script sees that a run happened: who ran it, which version, when, and whether it
+  succeeded. Its result, its error and its grants are withheld, in words, from a caller missing
+  any grant the run held. To let a teammate read a run's result, grant them the ledgers it read
+  (`--ledger <name>=read`). A plan the owner runs may hold every ledger's read, so its result can
+  stay the owner's.
 
 ### The ceiling: the ledgers' reads, and nothing else
 
