@@ -1061,6 +1061,14 @@ fn larger(mine: &mut u64, theirs: &u64) {
 /// A feed both subscribe to: the person keeps its own concepts.
 fn keep_mine(_: &mut Vec<String>, _: &Vec<String>) {}
 
+/// How a long poll at the feed door ended.
+enum Polled {
+    /// With an answer, or nothing to poll.
+    Answered,
+    /// Refused as a conflict: a cursor past a layer's end. Polled again only after a wait.
+    Refused,
+}
+
 /// The per-viewer, per-layer feed position each viewer was last shown.
 struct Cursors {
     path: Option<PathBuf>,
@@ -1111,7 +1119,29 @@ impl Cursors {
             return;
         }
         *slot = seq;
-        if let Some(path) = &self.path {
+        Cursors::save(self.path.as_deref(), &mut keyed);
+    }
+
+    /// Every viewer's cursor on `layer` back to 0 (ledger #5406): its host came back at an
+    /// earlier position, so what a cursor passed on the old numbering says nothing of the new
+    /// one. Everything kept of the layer counts as new again rather than a waiting message
+    /// being missed.
+    fn rebase(&self, layer: &str) {
+        let mut keyed = lock(&self.map);
+        let mut moved = false;
+        for cursors in keyed.map.values_mut() {
+            if let Some(slot) = cursors.get_mut(layer) {
+                moved |= *slot != 0;
+                *slot = 0;
+            }
+        }
+        if moved {
+            Cursors::save(self.path.as_deref(), &mut keyed);
+        }
+    }
+
+    fn save(path: Option<&Path>, keyed: &mut Keyed<u64>) {
+        if let Some(path) = path {
             // Best effort, and said when it fails: an unread marker is a convenience, and a page
             // must not fail because its directory is read-only.
             match write_atomically(
@@ -1549,7 +1579,12 @@ impl LayersView {
             match self.long_poll(&reader.feed_door, Some(self.feed_wait), |name| {
                 reader.routes(name)
             }) {
-                Ok(()) => backoff = Duration::from_secs(1),
+                Ok(Polled::Answered) => backoff = Duration::from_secs(1),
+                // Refused: polled again after a wait, never at once (ledger #5406).
+                Ok(Polled::Refused) => {
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(60));
+                }
                 Err(why) => {
                     // With an identity of its own the view is not down because of this one.
                     if !self.own {
@@ -2469,6 +2504,19 @@ impl LayersView {
         given: Option<Vec<FeedEvent>>,
     ) -> std::result::Result<(), String> {
         let events = self.events_for(info, from, to, given)?;
+        // A read from the start that finds the host at an earlier position than the copy holds
+        // (ledger #5406): the old position, when the copy was replaced.
+        let renumbered = std::cell::Cell::new(None);
+        let renumber = |layer: &mut LayerView| {
+            if from == 0 && to != u64::MAX && to < layer.last {
+                renumbered.set(Some(layer.last));
+                layer.last = 0;
+                layer.entries.clear();
+                layer.events = Kept::default();
+                // Before the change is told: a page woken by it counts with the cursor it finds.
+                self.cursors.rebase(&info.name);
+            }
+        };
         let keep = |layer: &mut LayerView| {
             if let Some((start, read)) = events.clone() {
                 layer.events.keep(start, to, read);
@@ -2495,6 +2543,7 @@ impl LayersView {
                         return false;
                     };
                     let before = (layer.last, layer.entries.len(), layer.synced);
+                    renumber(layer);
                     for entry in read {
                         if !layer.entries.iter().any(|e| e.iri == entry.iri) {
                             layer.entries.push(entry);
@@ -2544,7 +2593,10 @@ impl LayersView {
                     let Some(layer) = s.layers.get_mut(&info.name) else {
                         return false;
                     };
+                    let held = layer.last;
+                    renumber(layer);
                     let changed = !layer.synced
+                        || layer.last != held
                         || layer.last != last.max(layer.last)
                         || layer.tuples.len() != tuples.len()
                         || layer.receipts.len() != receipts.len()
@@ -2574,6 +2626,14 @@ impl LayersView {
                 });
             }
         }
+        if let Some(old) = renumbered.get() {
+            eprintln!(
+                "gonk: layers view: layer {} came back at feed position {to}, earlier than the \
+                 {old} it was followed at; read again from the start of its window, and what \
+                 its readers had seen there counts as new again",
+                info.name
+            );
+        }
         Ok(())
     }
 
@@ -2582,7 +2642,14 @@ impl LayersView {
         let mut backoff = Duration::from_secs(1);
         loop {
             match self.step() {
-                Ok(()) => backoff = Duration::from_secs(1),
+                Ok(Polled::Answered) => backoff = Duration::from_secs(1),
+                // A refused feed is polled again after the wait a lost connection gets, and
+                // the wait grows while the refusals go on (ledger #5406). The door answered, so
+                // the view is not down.
+                Ok(Polled::Refused) => {
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(Duration::from_secs(60));
+                }
                 Err(why) => {
                     self.set_down(Some(why));
                     std::thread::sleep(backoff);
@@ -2592,12 +2659,12 @@ impl LayersView {
         }
     }
 
-    fn step(&self) -> std::result::Result<(), String> {
+    fn step(&self) -> std::result::Result<Polled, String> {
         self.refresh()?;
         if !self.own {
             // The joined reader's own follower holds the long poll.
             std::thread::sleep(Duration::from_secs(self.feed_wait.max(1)));
-            return Ok(());
+            return Ok(Polled::Answered);
         }
         let reader = lock(&self.public).clone();
         self.long_poll(&self.feed_door, Some(self.feed_wait), |name| {
@@ -2618,6 +2685,7 @@ impl LayersView {
         self.long_poll(&self.feed_door, None, |name| {
             !reader.as_ref().is_some_and(|r| r.routes(name))
         })
+        .map(|_| ())
     }
 
     /// One long poll at `door`, over the layers `reads` says that door reads, waiting `wait`
@@ -2627,7 +2695,7 @@ impl LayersView {
         door: &Confined,
         wait: Option<u64>,
         reads: impl Fn(&str) -> bool,
-    ) -> std::result::Result<(), String> {
+    ) -> std::result::Result<Polled, String> {
         let cursor: Vec<String> = lock(&self.state)
             .layers
             .values()
@@ -2640,7 +2708,7 @@ impl LayersView {
             if let Some(wait) = wait {
                 std::thread::sleep(Duration::from_secs(wait.max(1)));
             }
-            return Ok(());
+            return Ok(Polled::Answered);
         }
         let answer = door.call(get(
             "urn:layers:feed",
@@ -2653,7 +2721,9 @@ impl LayersView {
         let answer = match answer {
             Ok(answer) => answer,
             // A cursor past a layer's end: the host was restored or replaced. Read every
-            // layer again from its feed.
+            // layer again from its feed, now, so the counts are right while the follower waits
+            // to poll again (ledger #5406): a layer whose host is at an earlier position is
+            // read again from its start. A read that fails is a lost connection.
             Err(Error::Conflict(_)) => {
                 self.changed_with(|s| {
                     for layer in s.layers.values_mut() {
@@ -2663,7 +2733,8 @@ impl LayersView {
                     }
                     true
                 });
-                return Ok(());
+                self.refresh()?;
+                return Ok(Polled::Refused);
             }
             Err(e) => return Err(format!("following urn:layers:feed: {e}")),
         };
@@ -2687,7 +2758,7 @@ impl LayersView {
                 self.catch_up_with(&info, last, seq, Some(given))?;
             }
         }
-        Ok(())
+        Ok(Polled::Answered)
     }
 
     /// Post one message or question to `layer`, as the configured identity. Answers the new
