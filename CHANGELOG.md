@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Layers: a layer host back at an earlier position is followed again without a restart
+  (ledger #5406).** When a layer host came back at an earlier feed position (restored from a
+  backup, or a layer cleared), gonk kept the old, higher position, so every long poll was
+  refused and retried at once: about 1,500 polls a second, and nothing new was counted until
+  gonk restarted.
+  - gonk now takes the host's position, reads that layer again from the start of its window in
+    place of the old copy, and says so once in its log, naming the layer and the old and new
+    positions.
+  - What a person had seen on that layer counts as new again: their unread cursor on it goes
+    back to 0, because positions on the old numbering say nothing about the new one. Some
+    messages they had already seen may be counted again, but no waiting message is missed.
+  - A refused long poll is never retried at once. It waits like a lost connection: 1 second,
+    doubling while the refusals go on, at most 60.
+  - **Upgrade from older versions:** nothing to do. The cursor file keeps its format, and a file
+    written by an older gonk still reads. A host that went back while gonk was stopped is not
+    detected: as before, the person's cursor is held at the host's position.
+
 - **Security: a private script keeps its description to itself, and one ledger's writes no longer
   show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
   - Anyone who could reach the door and knew the name of a published query or plan could ask what
