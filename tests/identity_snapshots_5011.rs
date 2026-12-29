@@ -9,6 +9,16 @@
 //! - [`an_expired_challenge_at_the_passkeys_level`]: the route cannot reach it without waiting.
 //! - [`the_identity_commands_as_a_subprocess`]: `passkey`, `client` and `grant set`.
 //!
+//! Ledger [#5214](http://localhost:1062/l/default/item/5214) adds the rest of what the HTTP
+//! side answers:
+//!
+//! - [`each_remaining_refusal_of_the_passkey_resource`], [`a_sign_in_past_the_open_sessions_bound`]
+//!   and [`an_invite_redeemed_twice_at_once`]: the refusals `refusals.txt` does not hold.
+//! - [`a_person_invite_redeemed_end_to_end`], [`the_passkey_resource_through_its_other_doors`]
+//!   (`/iki/gonk/passkey/{op}`, `/k`, `OPTIONS`, `?description`) and
+//!   [`a_sequence_at_a_public_origin`].
+//! - [`the_servers_own_stderr`]: what the in-process server writes to stderr in each of those.
+//!
 //! The random bytes a `Passkeys` method draws are fixed ([`Passkeys::with_random`]); the wall
 //! clock is not. Every clock-derived value is replaced by a stable name, `<now+K>`: K is the
 //! whole minute at or below the value minus the test's start, which holds while the run lasts
@@ -417,6 +427,10 @@ struct Server {
     max_seconds: u64,
     door: doors::HttpDoor,
     audit: Arc<Mutex<Vec<String>>>,
+    /// The `Host` a page's request carries: `localhost:<port>`, or the public origin's host.
+    host: String,
+    /// The page's origin: `http://localhost:<port>`, or the public origin.
+    origin: String,
     _home: tempfile::TempDir,
 }
 
@@ -427,6 +441,17 @@ impl Server {
 
     /// A server whose sessions last at most `max_seconds` (`gonk.http.session_max_hours`).
     fn lasting(max_seconds: u64, seed: impl FnOnce(&quic::Layout)) -> Server {
+        Server::serving(max_seconds, None, seed)
+    }
+
+    /// A server whose listener is the PUBLIC one for `public` (`gonk.http.public_origin`, an
+    /// `https://` origin behind a TLS proxy), as `serve` builds it: the door's `public_origin`
+    /// and the relying party's public site, both from [`identity::Site::public`].
+    fn public(public: &str, seed: impl FnOnce(&quic::Layout)) -> Server {
+        Server::serving(identity::SESSION_SECONDS, Some(public), seed)
+    }
+
+    fn serving(max_seconds: u64, public: Option<&str>, seed: impl FnOnce(&quic::Layout)) -> Server {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let listener = runtime
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -439,18 +464,20 @@ impl Server {
         let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
         let audit = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&audit);
-        let passkeys = Arc::new(
-            Passkeys::with_random(
-                layout.clone(),
-                addr.port(),
-                identity::now_seconds(),
-                fixed_random(),
-            )
-            .with_max_seconds(max_seconds)
-            .auditing(ikigai_gonk::access::Record::to(Arc::new(
-                move |line: &str| into.lock().unwrap().push(line.to_string()),
-            ))),
-        );
+        let passkeys = Passkeys::with_random(
+            layout.clone(),
+            addr.port(),
+            identity::now_seconds(),
+            fixed_random(),
+        )
+        .with_max_seconds(max_seconds);
+        let passkeys = match public {
+            Some(public) => passkeys.with_public_site(identity::Site::public(public)),
+            None => passkeys,
+        };
+        let passkeys = Arc::new(passkeys.auditing(ikigai_gonk::access::Record::to(Arc::new(
+            move |line: &str| into.lock().unwrap().push(line.to_string()),
+        ))));
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
             ledgers: vec!["default".to_string()],
@@ -477,7 +504,7 @@ impl Server {
             passkeys: Some(Arc::clone(&passkeys)),
             public: Vec::new(),
             anonymous_sparql_budget_ms: ikigai_gonk::budget::DEFAULT_ANONYMOUS_SPARQL_BUDGET_MS,
-            public_origin: None,
+            public_origin: public.map(identity::Site::public),
             workspaces: None,
         };
         let kept = door.clone();
@@ -489,6 +516,16 @@ impl Server {
                 doors::edge_config(door),
             ))
         });
+        let (host, origin) = match public {
+            Some(public) => {
+                let site = identity::Site::public(public);
+                (site.rp_id.clone(), site.origin.clone())
+            }
+            None => (
+                format!("localhost:{}", addr.port()),
+                format!("http://localhost:{}", addr.port()),
+            ),
+        };
         Server {
             addr,
             config,
@@ -497,12 +534,14 @@ impl Server {
             max_seconds,
             door: kept,
             audit,
+            host,
+            origin,
             _home: home,
         }
     }
 
     fn origin(&self) -> String {
-        format!("http://localhost:{}", self.addr.port())
+        self.origin.clone()
     }
 
     /// One request, raw: `(status, head lines after the status line, body)`.
@@ -529,9 +568,9 @@ impl Server {
     /// A same-origin JSON POST as the page makes one, with `extra` header lines.
     fn post(&self, path: &str, extra: &[String], body: &str) -> (u16, Vec<String>, String) {
         let mut head = format!(
-            "POST {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: application/json\r\n\
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n\
              Content-Type: application/json\r\nOrigin: {}\r\nSec-Fetch-Site: same-origin\r\n",
-            self.addr.port(),
+            self.host,
             self.origin()
         );
         for line in extra {
@@ -547,8 +586,8 @@ impl Server {
 
     fn get(&self, path: &str, extra: &[String]) -> (u16, Vec<String>, String) {
         let mut head = format!(
-            "GET {path} HTTP/1.1\r\nHost: localhost:{}\r\nAccept: application/json\r\n",
-            self.addr.port()
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\n",
+            self.host
         );
         for line in extra {
             head.push_str(line);
@@ -561,14 +600,26 @@ impl Server {
     /// A same-origin POST from a page signed in with `token`, carrying the page's proof.
     fn post_signed(&self, token: &str, path: &str, body: &str) -> (u16, Vec<String>, String) {
         let mut extra = vec![format!("Cookie: {}={token}", identity::SESSION_COOKIE)];
-        if let Some(nonce) = common::proof_nonce(self.addr, token) {
-            extra.push(format!(
-                "{}: {}",
-                identity::PROOF_HEADER,
-                ProofKey::new().sign("POST", path, &nonce)
-            ));
+        if let Some(proof) = self.proof(token, path) {
+            extra.push(proof);
         }
         self.post(path, &extra, body)
+    }
+
+    /// The `Gonk-Proof` header line the page signs for a POST to `path`, from a nonce asked
+    /// for as the page asks (a GET of `/auth/session` with the cookie, at this server's own
+    /// `Host`); `None` when no live session answers one.
+    fn proof(&self, token: &str, path: &str) -> Option<String> {
+        let cookie = format!("Cookie: {}={token}", identity::SESSION_COOKIE);
+        let (_, _, body) = self.get("/auth/session", &[cookie]);
+        let nonce = serde_json::from_str::<serde_json::Value>(&body).ok()?["proofNonce"]
+            .as_str()?
+            .to_string();
+        Some(format!(
+            "{}: {}",
+            identity::PROOF_HEADER,
+            ProofKey::new().sign("POST", path, &nonce)
+        ))
     }
 }
 
@@ -579,6 +630,8 @@ struct Record<'a> {
     out: String,
     logged: usize,
     challenges: usize,
+    /// The files [`Record::step`] last printed, so an unchanged tree is said in one line.
+    last_tree: Option<String>,
 }
 
 impl<'a> Record<'a> {
@@ -603,6 +656,7 @@ impl<'a> Record<'a> {
             out: String::new(),
             logged: 0,
             challenges: 0,
+            last_tree: None,
         }
     }
 
@@ -662,6 +716,47 @@ impl<'a> Record<'a> {
         }
         self.logged = lines.len();
         self.out.push('\n');
+    }
+}
+
+impl Record<'_> {
+    /// One request of the remaining refusals and routes (ledger #5214): its answer, then the
+    /// identity files and their modes (or, when they are byte for byte the files the previous
+    /// step printed, `files: unchanged`), then the access-log lines it wrote. Returns the
+    /// challenge the answer carries, if any.
+    fn step(&mut self, step: &str, answer: (u16, Vec<String>, String)) -> String {
+        let challenge = self.answer(step, answer);
+        self.files_or_unchanged();
+        challenge
+    }
+
+    /// [`Record::files`], with a tree equal to the last one printed said as `unchanged`.
+    fn files_or_unchanged(&mut self) {
+        let window = (self.normal.start, identity::now_seconds());
+        self.normal
+            .relations(&self.server.config, self.server.max_seconds, 30, window);
+        let now = tree(&self.server.config, &self.normal);
+        if self.last_tree.as_deref() == Some(now.as_str()) {
+            self.out.push_str("files: unchanged\n");
+        } else {
+            self.out.push_str("files:\n");
+            self.out.push_str(&now);
+            self.last_tree = Some(now);
+        }
+        let lines = self.server.audit.lock().unwrap().clone();
+        self.out.push_str("access log:\n");
+        for line in &lines[self.logged..] {
+            self.out.push_str(&self.normal.apply(line));
+            self.out.push('\n');
+        }
+        self.logged = lines.len();
+        self.out.push('\n');
+    }
+
+    /// A note in the record, between steps: what the test did outside HTTP.
+    fn note(&mut self, text: &str) {
+        let text = self.normal.apply(text);
+        self.out.push_str(&format!("### {text}\n\n"));
     }
 }
 
@@ -1404,4 +1499,814 @@ fn the_identity_commands_as_a_subprocess() {
     out.push_str("### the usage text\n");
     out.push_str(&normal.apply(&usage.expect("a parser refusal prints the usage text")));
     assert_snapshot("cli.txt", &out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ledger #5214: the remaining refusals and routes of the passkey resource, and the server's
+// own stderr
+// ---------------------------------------------------------------------------------------------
+
+/// The `challenge` an options answer carries.
+fn challenge_of(answer: &(u16, Vec<String>, String)) -> String {
+    json_body(&answer.2)["challenge"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no challenge: {answer:?}"))
+        .to_string()
+}
+
+/// Enroll `auth` with the invite `code` over HTTP, unrecorded.
+fn register_over_http(server: &Server, auth: &Authenticator, code: &str) {
+    let c = challenge_of(&server.post("/auth/register-options", &[], "{}"));
+    let (status, _, body) = server.post(
+        "/auth/register",
+        &[],
+        &auth.register_body(&c, code, &server.origin()),
+    );
+    assert_eq!(status, 200, "{body}");
+}
+
+/// Sign `auth` in over HTTP (its signature counter at `count`), binding [`ProofKey::new`],
+/// unrecorded: the session token.
+fn login_over_http(server: &Server, auth: &Authenticator, count: u32) -> String {
+    let c = challenge_of(&server.post("/auth/login-options", &[], "{}"));
+    let rp_id = server.host.split(':').next().unwrap();
+    let answer = server.post(
+        "/auth/login",
+        &[],
+        &auth.login_body_at(&c, &server.origin(), rp_id, count),
+    );
+    assert_eq!(answer.0, 200, "{answer:?}");
+    token_of(&answer.1)
+}
+
+fn cookie(token: &str) -> String {
+    format!("Cookie: {}={token}", identity::SESSION_COOKIE)
+}
+
+/// A `/k` command, its spaces percent-encoded as the page's links encode them.
+fn k_command(command: &str) -> String {
+    format!("/k?c={}", command.replace(' ', "%20"))
+}
+
+/// Part 1: one request per refusal of the passkey resource that `refusals.txt` does not hold.
+#[test]
+fn each_remaining_refusal_of_the_passkey_resource() {
+    let server = Server::start(|_| {});
+    let mut r = Record::new(&server);
+    let origin = server.origin();
+    let codes = fixed_random();
+    let write = grants_for("default", Authority::Write).unwrap();
+    let read = grants_for("default", Authority::Read).unwrap();
+    let invite = |grant: &str, scopes: &[String]| {
+        identity::invite_with_random(
+            &server.layout,
+            grant,
+            scopes,
+            false,
+            30,
+            identity::now_seconds(),
+            &codes,
+        )
+        .unwrap()
+    };
+    let auth = Authenticator::new();
+    let first = invite("writer", &write);
+    register_over_http(&server, &auth, &first);
+    let token = login_over_http(&server, &auth, 1);
+    r.normal.name(token.clone(), "<token-a>");
+    r.note("`software` enrolled under `writer` and signed in (<token-a>), unrecorded");
+    r.files_or_unchanged();
+
+    // Ops and verbs the resource does not answer.
+    r.step("an unknown op", server.post("/auth/frobnicate", &[], "{}"));
+    r.step(
+        "a GET of an op that is Sink only",
+        server.get("/auth/login", &[]),
+    );
+    r.step("a POST to site", server.post("/auth/site", &[], ""));
+
+    // No session; a session the route does not say.
+    r.step(
+        "logout-all with no session",
+        server.post("/auth/logout-all", &[], ""),
+    );
+    r.step(
+        "session (POST) with no session",
+        server.post("/auth/session", &[], ""),
+    );
+    r.step(
+        "logout-all by /iki/gonk/passkey, signed in",
+        server.post_signed(&token, "/iki/gonk/passkey/logout-all", ""),
+    );
+    r.step(
+        "session (POST) by /iki/gonk/passkey, signed in",
+        server.post_signed(&token, "/iki/gonk/passkey/session", ""),
+    );
+
+    // Enrollment.
+    let second_code = invite("writer", &write);
+    r.out
+        .push_str(&format!("### invite\ncode {second_code}\n\n"));
+    r.step(
+        "register-options with an invite and a taken label",
+        server.post(
+            "/auth/register-options",
+            &[],
+            &serde_json::json!({ "invite": second_code, "label": "software" }).to_string(),
+        ),
+    );
+    r.step(
+        "register-options whose body is not JSON",
+        server.post("/auth/register-options", &[], "not json"),
+    );
+    let second = Authenticator::named("second");
+    let c = r.step(
+        "register-options",
+        server.post("/auth/register-options", &[], "{}"),
+    );
+    r.step(
+        "register under a taken label",
+        server.post(
+            "/auth/register",
+            &[],
+            &second.register_body_labeled(&c, &second_code, &origin, "software"),
+        ),
+    );
+    r.step(
+        "register a credential already enrolled",
+        server.post(
+            "/auth/register",
+            &[],
+            &auth.register_body(&c, &second_code, &origin),
+        ),
+    );
+    r.step(
+        "register whose body is not JSON",
+        server.post("/auth/register", &[], "not json"),
+    );
+    let mut body = json_body(&second.register_body(&c, &second_code, &origin));
+    body.as_object_mut().unwrap().remove("invite");
+    r.step(
+        "register with `invite` missing",
+        server.post("/auth/register", &[], &body.to_string()),
+    );
+    // gonk's own checks of `clientDataJSON` (`check_client_data`), which a registration
+    // reaches; a sign-in's are the WebAuthn library's (below).
+    let b64 = |text: &str| {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text)
+    };
+    let other_challenge = challenge_of(&server.post("/auth/register-options", &[], "{}"));
+    r.normal
+        .name(other_challenge.clone(), "<challenge-register-other>");
+    for (what, client_data) in [
+        ("not JSON", b64("not json")),
+        (
+            "of another ceremony",
+            b64(&format!(
+                r#"{{"type":"webauthn.get","challenge":"{c}","origin":"{origin}","crossOrigin":false}}"#
+            )),
+        ),
+        (
+            "an answer to another challenge",
+            b64(&format!(
+                r#"{{"type":"webauthn.create","challenge":"{other_challenge}","origin":"{origin}","crossOrigin":false}}"#
+            )),
+        ),
+    ] {
+        let mut body = json_body(&second.register_body(&c, &second_code, &origin));
+        body["clientDataJSON"] = client_data.into();
+        r.step(
+            &format!("register whose `clientDataJSON` is {what}"),
+            server.post("/auth/register", &[], &body.to_string()),
+        );
+    }
+    r.step(
+        "register (another person, `software-second`)",
+        server.post(
+            "/auth/register",
+            &[],
+            &second.register_body(&c, &second_code, &origin),
+        ),
+    );
+
+    // Adding a grant while signed in.
+    let reader = invite("reader", &read);
+    let held = invite("writer", &write);
+    let (person_code, _, _) = identity::invite_person_with_random(
+        &server.layout,
+        "software",
+        30,
+        identity::now_seconds(),
+        &codes,
+    )
+    .unwrap();
+    r.out.push_str(&format!(
+        "### invites\nreader {reader}\nwriter {held}\nperson of `software` {person_code}\n\n"
+    ));
+    let add = |invite: &str| serde_json::json!({ "invite": invite }).to_string();
+    r.step(
+        "add-grant-options whose body is not JSON",
+        server.post_signed(&token, "/auth/add-grant-options", "not json"),
+    );
+    r.step(
+        "add-grant-options with `invite` missing",
+        server.post_signed(&token, "/auth/add-grant-options", "{}"),
+    );
+    r.step(
+        "add-grant-options with no session",
+        server.post("/auth/add-grant-options", &[], &add(&reader)),
+    );
+    r.step(
+        "add-grant-options for a grant already held",
+        server.post_signed(&token, "/auth/add-grant-options", &add(&held)),
+    );
+    r.step(
+        "add-grant-options with a person's invite",
+        server.post_signed(&token, "/auth/add-grant-options", &add(&person_code)),
+    );
+    let c = r.step(
+        "add-grant-options",
+        server.post_signed(&token, "/auth/add-grant-options", &add(&reader)),
+    );
+    let assertion = |who: &Authenticator, count: u32, invite: Option<&str>| {
+        let mut body = json_body(&who.login_body(&c, &origin, count));
+        if let Some(invite) = invite {
+            body["invite"] = invite.into();
+        }
+        body.to_string()
+    };
+    r.step(
+        "add-grant whose body is not JSON",
+        server.post_signed(&token, "/auth/add-grant", "not json"),
+    );
+    r.step(
+        "add-grant with `invite` missing",
+        server.post_signed(&token, "/auth/add-grant", &assertion(&auth, 2, None)),
+    );
+    r.step(
+        "add-grant answered by a passkey of another person",
+        server.post_signed(
+            &token,
+            "/auth/add-grant",
+            &assertion(&second, 1, Some(&reader)),
+        ),
+    );
+    r.step(
+        "add-grant for a grant already held",
+        server.post_signed(&token, "/auth/add-grant", &assertion(&auth, 2, Some(&held))),
+    );
+    r.step(
+        "add-grant with a person's invite",
+        server.post_signed(
+            &token,
+            "/auth/add-grant",
+            &assertion(&auth, 2, Some(&person_code)),
+        ),
+    );
+
+    // Re-asserting.
+    r.step(
+        "reassert-options whose body is not JSON",
+        server.post_signed(&token, "/auth/reassert-options", "not json"),
+    );
+    r.step(
+        "reassert-options with no session",
+        server.post("/auth/reassert-options", &[], "{}"),
+    );
+    r.step(
+        "reassert-options naming a session not yours",
+        server.post_signed(
+            &token,
+            "/auth/reassert-options",
+            &serde_json::json!({ "sessionId": "0".repeat(64) }).to_string(),
+        ),
+    );
+    let c = r.step(
+        "reassert-options",
+        server.post_signed(&token, "/auth/reassert-options", "{}"),
+    );
+    r.step(
+        "reassert answered by another passkey",
+        server.post_signed(&token, "/auth/reassert", &second.login_body(&c, &origin, 2)),
+    );
+    let token_b = login_over_http(&server, &auth, 3);
+    r.normal.name(token_b.clone(), "<token-b>");
+    r.note("`software` signed in again (<token-b>), unrecorded: two sessions of one passkey");
+    r.files_or_unchanged();
+    r.step(
+        "reassert-options by /iki/gonk/passkey, with two sessions",
+        server.post_signed(&token, "/iki/gonk/passkey/reassert-options", "{}"),
+    );
+    r.step(
+        "reassert by /iki/gonk/passkey, with two sessions",
+        server.post_signed(
+            &token,
+            "/iki/gonk/passkey/reassert",
+            &auth.login_body(&c, &origin, 4),
+        ),
+    );
+
+    // The shapes of `proofKey` and `clientDataJSON` in a sign-in.
+    let c = r.step(
+        "login-options",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    for (what, key) in [
+        ("not base64url", serde_json::json!("!!")),
+        ("not a P-256 public key", serde_json::json!("AAAA")),
+        ("not a string", serde_json::json!(7)),
+    ] {
+        let mut body = json_body(&auth.login_body(&c, &origin, 5));
+        body["proofKey"] = key;
+        r.step(
+            &format!("login whose `proofKey` is {what}"),
+            server.post("/auth/login", &[], &body.to_string()),
+        );
+    }
+    for (what, client_data) in [
+        ("not base64url", "!!".to_string()),
+        ("not JSON", b64("not json")),
+        (
+            "of another ceremony",
+            b64(&format!(
+                r#"{{"type":"webauthn.create","challenge":"{c}","origin":"{origin}","crossOrigin":false}}"#
+            )),
+        ),
+    ] {
+        let mut body = json_body(&auth.login_body(&c, &origin, 5));
+        body["clientDataJSON"] = client_data.into();
+        r.step(
+            &format!("login whose `clientDataJSON` is {what}"),
+            server.post("/auth/login", &[], &body.to_string()),
+        );
+    }
+    let other = challenge_of(&server.post("/auth/login-options", &[], "{}"));
+    r.normal.name(other.clone(), "<challenge-other>");
+    let mut body = json_body(&auth.login_body(&other, &origin, 5));
+    body["challenge"] = c.clone().into();
+    r.step(
+        "login whose `clientDataJSON` answers another challenge",
+        server.post("/auth/login", &[], &body.to_string()),
+    );
+
+    // The grant check (`quic::grant_refusal`): a grant edited by hand to name a door's marker.
+    let late = invite("late", &read);
+    let path = server.layout.grants_json();
+    let mut grants = json_body(&std::fs::read_to_string(&path).unwrap());
+    grants["late"]
+        .as_array_mut()
+        .unwrap()
+        .push("urn:iki:gonk:door:forged".into());
+    std::fs::write(&path, serde_json::to_string_pretty(&grants).unwrap() + "\n").unwrap();
+    r.note(&format!(
+        "invite {late} under `late`; then grants.json edited by hand: `late` names a door's marker"
+    ));
+    r.files_or_unchanged();
+    let third = Authenticator::named("third");
+    let c = r.step(
+        "register-options 2",
+        server.post("/auth/register-options", &[], "{}"),
+    );
+    r.step(
+        "register under a grant the grant check refuses",
+        server.post(
+            "/auth/register",
+            &[],
+            &third.register_body(&c, &late, &origin),
+        ),
+    );
+
+    // A sign-out that cannot read whose passkeys to end ("the sign-out did not happen"). The
+    // proof is signed before the file goes, as the page signs it before it sends. NOT the
+    // refusal: with `clients.json` unreadable the door finds no live session for the cookie,
+    // so the request names no person and is answered `signedOut`, ending nothing. That
+    // refusal needs a person whose passkeys go unreadable between the door's read and the
+    // resource's, which no request can arrange; this step pins what the same request does.
+    let proof = server.proof(&token, "/auth/logout").expect("a proof");
+    std::fs::write(server.layout.clients_json(), "not json\n").unwrap();
+    r.note("clients.json overwritten with text that is not JSON");
+    r.files_or_unchanged();
+    r.step(
+        "logout when clients.json cannot be read (not the refusal: no person is named)",
+        server.post("/auth/logout", &[cookie(&token), proof], ""),
+    );
+
+    assert_snapshot("refusals-2.txt", &r.out);
+}
+
+/// Part 1: a sign-in refused because [`identity::MAX_PENDING`] sessions are open, reached by
+/// SEEDING that many live sessions of another passkey (a sign-in trims only its own passkey's).
+#[test]
+fn a_sign_in_past_the_open_sessions_bound() {
+    use sha2::{Digest, Sha256};
+    let seeded_at = identity::now_seconds();
+    let server = Server::start(|layout| {
+        let path = layout.sessions_json();
+        let dir = path.parent().unwrap();
+        std::fs::create_dir_all(dir).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let sessions: serde_json::Map<String, serde_json::Value> = (0..identity::MAX_PENDING)
+            .map(|i| {
+                let hash: String = Sha256::digest(format!("seeded-{i}").as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                let session = serde_json::json!({
+                    "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+                    "grants": ["writer"],
+                    "issued": seeded_at - 60,
+                    "last_seen": seeded_at - 60,
+                    "expires": seeded_at + 3600,
+                });
+                (hash, session)
+            })
+            .collect();
+        let doc = serde_json::json!({ "format": 2, "log_seen": 0, "sessions": sessions });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    });
+    let mut r = Record::since(&server, seeded_at);
+    let auth = Authenticator::new();
+    let code = identity::invite_with_random(
+        &server.layout,
+        "writer",
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+        30,
+        identity::now_seconds(),
+        &fixed_random(),
+    )
+    .unwrap();
+    register_over_http(&server, &auth, &code);
+    r.note(&format!(
+        "{} live sessions of another passkey seeded; `software` enrolled, unrecorded",
+        identity::MAX_PENDING
+    ));
+    r.files_or_unchanged();
+    let c = r.step(
+        "login-options",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    r.step(
+        "login with the session table full",
+        server.post(
+            "/auth/login",
+            &[],
+            &auth.login_body(&c, &server.origin(), 1),
+        ),
+    );
+    assert_snapshot("open-sessions-bound.txt", &r.out);
+}
+
+/// Part 1: one invite redeemed by two enrollments at once. Which one wins is the scheduler's
+/// choice, so the winner's and the loser's values are named by their role.
+#[test]
+fn an_invite_redeemed_twice_at_once() {
+    let server = Server::start(|_| {});
+    let mut r = Record::new(&server);
+    let origin = server.origin();
+    let code = identity::invite_with_random(
+        &server.layout,
+        "writer",
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+        30,
+        identity::now_seconds(),
+        &fixed_random(),
+    )
+    .unwrap();
+    r.out.push_str(&format!("### invite\ncode {code}\n"));
+    r.files_or_unchanged();
+    // Names of one length, so the winner's answer is the same length whichever wins.
+    let both = [Authenticator::named("one"), Authenticator::named("two")];
+    // The challenges are taken in order, so each has its name whoever wins.
+    let challenges: Vec<String> = both
+        .iter()
+        .map(|_| {
+            r.step(
+                "register-options",
+                server.post("/auth/register-options", &[], "{}"),
+            )
+        })
+        .collect();
+    let start = std::sync::Barrier::new(2);
+    let answers: Vec<(u16, Vec<String>, String)> = std::thread::scope(|s| {
+        let handles: Vec<_> = both
+            .iter()
+            .zip(&challenges)
+            .map(|(auth, c)| {
+                let body = auth.register_body(c, &code, &origin);
+                let start = &start;
+                let server = &server;
+                s.spawn(move || {
+                    start.wait();
+                    server.post("/auth/register", &[], &body)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let won: Vec<usize> = (0..2).filter(|&i| answers[i].0 == 200).collect();
+    assert_eq!(won.len(), 1, "exactly one enrollment wins: {answers:?}");
+    let (winner, loser) = (won[0], 1 - won[0]);
+    for (i, role) in [(winner, "winner"), (loser, "loser")] {
+        use base64::Engine;
+        use p256::pkcs8::EncodePublicKey;
+        let auth = &both[i];
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        let spki = p256::ecdsa::VerifyingKey::from(&auth.key)
+            .to_public_key_der()
+            .unwrap();
+        r.normal
+            .name(b64(spki.as_bytes()), format!("<{role}-public-key>"));
+        r.normal.name(b64(&auth.id), format!("<{role}-credential>"));
+        r.normal.name(auth.label(), format!("<{role}-label>"));
+    }
+    r.answer("register: the winner's answer", answers[winner].clone());
+    r.step("register: the loser's answer", answers[loser].clone());
+    assert_snapshot("invite-race.txt", &r.out);
+}
+
+/// Part 2: a person invite (`passkey invite --person`) redeemed end to end: a second passkey of
+/// the person, signed in.
+#[test]
+fn a_person_invite_redeemed_end_to_end() {
+    let server = Server::start(|_| {});
+    let mut r = Record::new(&server);
+    let origin = server.origin();
+    let codes = fixed_random();
+    let code = identity::invite_with_random(
+        &server.layout,
+        "writer",
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+        30,
+        identity::now_seconds(),
+        &codes,
+    )
+    .unwrap();
+    register_over_http(&server, &Authenticator::new(), &code);
+    r.note("`software` enrolled under `writer`, unrecorded");
+    r.files_or_unchanged();
+    let (code, iri, person) = identity::invite_person_with_random(
+        &server.layout,
+        "software",
+        30,
+        identity::now_seconds(),
+        &codes,
+    )
+    .unwrap();
+    let text = format!("### invite --person software\ncode {code}\nperson {iri}\n{person:?}\n");
+    r.out.push_str(&r.normal.apply(&text));
+    r.files_or_unchanged();
+    let phone = Authenticator::named("phone");
+    let c = r.step(
+        "register-options with the person's invite",
+        server.post(
+            "/auth/register-options",
+            &[],
+            &serde_json::json!({ "invite": code }).to_string(),
+        ),
+    );
+    r.step(
+        "register",
+        server.post(
+            "/auth/register",
+            &[],
+            &phone.register_body(&c, &code, &origin),
+        ),
+    );
+    let c = r.step(
+        "login-options",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    let answer = server.post("/auth/login", &[], &phone.login_body(&c, &origin, 1));
+    let token = token_of(&answer.1);
+    r.step("login", answer);
+    r.step(
+        "session (GET)",
+        server.get("/auth/session", &[cookie(&token)]),
+    );
+    assert_snapshot("person-invite.txt", &r.out);
+}
+
+/// Part 2: the passkey resource through its other doors (`/iki/gonk/passkey/{op}` and the
+/// kernel's `/k` command) and its Meta answers (`OPTIONS`, the `?description` face).
+#[test]
+fn the_passkey_resource_through_its_other_doors() {
+    let server = Server::start(|_| {});
+    let mut r = Record::new(&server);
+    let origin = server.origin();
+    let auth = Authenticator::new();
+    let code = identity::invite_with_random(
+        &server.layout,
+        "writer",
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+        30,
+        identity::now_seconds(),
+        &fixed_random(),
+    )
+    .unwrap();
+    register_over_http(&server, &auth, &code);
+    let token = login_over_http(&server, &auth, 1);
+    r.normal.name(token.clone(), "<token-a>");
+    r.note("`software` enrolled under `writer` and signed in (<token-a>), unrecorded");
+    r.files_or_unchanged();
+
+    r.step(
+        "site (GET) by /iki/gonk/passkey",
+        server.get("/iki/gonk/passkey/site", &[]),
+    );
+    r.step(
+        "session (GET) by /iki/gonk/passkey, signed in",
+        server.get("/iki/gonk/passkey/session", &[cookie(&token)]),
+    );
+    let c = r.step(
+        "login-options by /iki/gonk/passkey",
+        server.post("/iki/gonk/passkey/login-options", &[], "{}"),
+    );
+    let answer = server.post(
+        "/iki/gonk/passkey/login",
+        &[],
+        &auth.login_body(&c, &origin, 2),
+    );
+    r.normal.name(token_of(&answer.1), "<token-b>");
+    r.step("login by /iki/gonk/passkey", answer);
+    r.step(
+        "site by /k source",
+        server.get(&k_command("source urn:iki:gonk:passkey:site"), &[]),
+    );
+    r.step(
+        "session by /k source, signed in",
+        server.get(
+            &k_command("source urn:iki:gonk:passkey:session"),
+            &[cookie(&token)],
+        ),
+    );
+    r.step(
+        "login-options by /k sink",
+        server.post(
+            &k_command("sink urn:iki:gonk:passkey:login-options"),
+            &[],
+            "{}",
+        ),
+    );
+    for path in ["/auth/login", "/iki/gonk/passkey/login"] {
+        r.step(
+            &format!("OPTIONS {path}"),
+            server.raw(&format!(
+                "OPTIONS {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+                server.host
+            )),
+        );
+    }
+    r.step(
+        "the description of /auth/login",
+        server.get("/auth/login?description", &[]),
+    );
+    r.step(
+        "logout by /iki/gonk/passkey, signed in",
+        server.post_signed(&token, "/iki/gonk/passkey/logout", ""),
+    );
+    assert_snapshot("other-doors.txt", &r.out);
+}
+
+/// Part 2: one sequence at a public origin (`gonk.http.public_origin`): the public relying
+/// party in the options answers and a `Secure` session cookie.
+#[test]
+fn a_sequence_at_a_public_origin() {
+    const PUBLIC: &str = "https://gonk.example.test";
+    let server = Server::public(PUBLIC, |_| {});
+    let mut r = Record::new(&server);
+    let auth = Authenticator::new();
+    let code = identity::invite_with_random(
+        &server.layout,
+        "writer",
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+        30,
+        identity::now_seconds(),
+        &fixed_random(),
+    )
+    .unwrap();
+    r.out.push_str(&format!("### invite\ncode {code}\n"));
+    r.files_or_unchanged();
+    r.step("site (GET)", server.get("/auth/site", &[]));
+    let c = r.step(
+        "register-options",
+        server.post("/auth/register-options", &[], "{}"),
+    );
+    r.step(
+        "register",
+        server.post(
+            "/auth/register",
+            &[],
+            &auth.register_body(&c, &code, PUBLIC),
+        ),
+    );
+    let c = r.step(
+        "login-options",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    let answer = server.post(
+        "/auth/login",
+        &[],
+        &auth.login_body_at(&c, PUBLIC, "gonk.example.test", 1),
+    );
+    let token = token_of(&answer.1);
+    r.step("login", answer);
+    r.step(
+        "session (GET)",
+        server.get("/auth/session", &[cookie(&token)]),
+    );
+    let c = r.step(
+        "login-options 2",
+        server.post("/auth/login-options", &[], "{}"),
+    );
+    r.step(
+        "a ceremony that ran at the local origin, at the public listener",
+        server.post(
+            "/auth/login",
+            &[],
+            &auth.login_body_at(&c, "http://localhost:1062", "gonk.example.test", 2),
+        ),
+    );
+    r.step("logout", server.post_signed(&token, "/auth/logout", ""));
+    assert_snapshot("public-origin.txt", &r.out);
+}
+
+/// Part 3: the tests above whose in-process server's stderr is snapshot.
+const STDERR_OF: [&str; 6] = [
+    "each_remaining_refusal_of_the_passkey_resource",
+    "a_sign_in_past_the_open_sessions_bound",
+    "an_invite_redeemed_twice_at_once",
+    "a_person_invite_redeemed_end_to_end",
+    "the_passkey_resource_through_its_other_doors",
+    "a_sequence_at_a_public_origin",
+];
+
+/// `text` with what varies between runs of a child test named: its temp directories
+/// (`<tmp>`), a port after `localhost` or `127.0.0.1`, stamps and times.
+fn stderr_normal(text: &str, start: u64) -> String {
+    let tmp = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .display()
+        .to_string();
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(&tmp) {
+        out.push_str(&rest[..at]);
+        // `/.tmpXXXXXX`, tempfile's own name for a directory.
+        let after = &rest[at + tmp.len()..];
+        let len = after
+            .strip_prefix("/.tmp")
+            .map(|name| 5 + name.bytes().take_while(u8::is_ascii_alphanumeric).count())
+            .unwrap_or(0);
+        out.push_str("<tmp>");
+        rest = &after[len..];
+    }
+    out.push_str(rest);
+    for host in ["localhost:", "127.0.0.1:"] {
+        let mut done = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(host) {
+            let after = at + host.len();
+            let digits = rest[after..].bytes().take_while(u8::is_ascii_digit).count();
+            done.push_str(&rest[..after]);
+            done.push_str(if digits > 0 { "<port>" } else { "" });
+            rest = &rest[after + digits..];
+        }
+        done.push_str(rest);
+        out = done;
+    }
+    Normal::since(start).apply(&out)
+}
+
+/// Part 3: what the in-process server writes to stderr during each sequence above, each run
+/// alone in a child process of this test binary (`--exact --nocapture`), so no other test's
+/// lines mix in and the harness captures none of it.
+#[test]
+fn the_servers_own_stderr() {
+    let mut out = String::new();
+    for name in STDERR_OF {
+        let start = identity::now_seconds();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .output()
+            .expect("run this test binary");
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success(),
+            "{name} failed in its child run:\n{}\n{stderr}",
+            String::from_utf8_lossy(&child.stdout)
+        );
+        out.push_str(&format!("### {name}\n"));
+        out.push_str(&stderr_normal(&stderr, start));
+        out.push_str("### end\n\n");
+    }
+    assert_snapshot("stderr.txt", &out);
 }

@@ -1,0 +1,4743 @@
+### 256 live sessions of another passkey seeded; `software` enrolled, unrecorded
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "015202df1d82ded6b429f7975fea87806de70edef2ebd0ea2fdcf3298e3d0675": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "01a149a620753922582ccc036f83fe3cfc2e2c78e8b98674e13f507b3013cf4a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "01f552a00e67a9b27df6f1f5676896a94ef11775d091037d493bb7307bc46ef8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "03792c67c7b059c959873e2f478f0776fda1fc4610853ea1bd09427cf9d1ae65": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "03d49b321f0cb7042ac3bea0e122d265bae49ee6c945acb0214ff010deeb290c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "054faab1dd981f55f649fa65d1252e831f6d3c42c0e31852ae92a2e0daafa166": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "057fd3a0d3c88358d4cde1f2816b7e8fb118357a77ff0ef173809e328f29a5fc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "064a3425d50b21adb4ad9a72a21c7ee90ba912c402f8f770b89455b3d28381b8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "06dccb3ff2866e3caa12c86f99e7cf5f2f0aeb2b0980f4d051e51f9781bcf41f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0b56fb60ac06f96920e04ccc6b10248853605f4e771f4f2669229c150b58e080": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0b86c526e43cfe6f490a6af384c831e9fd0cef7529bf60a3dabb033056a75fed": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0e5891bddc4c7071c9c8a19815d5e2eee5c1d1a452753c75b3d489b2f8507eff": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0f79e7db8ca4c168e2a7815d31e914426b3df5c5fbec6d4e89c355a0552fddf8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "110dad5b0fbfb03fddedcf6740c8b9990a3018e9c96182d11f071444464449b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1414805263b1b776e8c1b07489c5ff12ada81f6334ae59a54dc9092044d9213b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1956f95b19e4ad4deb6623064252db067470008128a7573ad9faa7075fc1c764": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "19f5f3f34adfe1b42ff19185fd55d0b59ae886c4c8c183845fcde97a9b9d616c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1aafc08bb23662cdb7317a253076b308aee0d44ce3372e58cdd433b89a35be93": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1d359f53f725d06cf2248949d70a599cd5ead8d34909d957255b9ab2c699c39b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1e8dfcf354200f47925af122a94f8d15c1268da16d604ced2c9cfed6007573df": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2013dbe0c1218fcaa8f6651da59a2785ea3059ec0ad951d1cf581058e9e57d54": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "20a488b6f91d8b19aa9d6beaf5129d3497f2074d59cbe32d8a6d224d3bc9dee5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "20f805b86471e1fa67717861c9c57bce9ea2a03349a9539ee2cada70aa0fa129": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "214a7f029be3899dd3e4ca8c28e85f43610c54b687517d3fd685471c555443b5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "22750f5dce076cf2e13534bbdf2ef68dc1936488cb733a91c49bea54327ff6e2": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "23f2313bba5ffe068841c201c676e69377c05c423b1a7d6bdd60914e97dc5eff": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "248516b32f3d56c26dfa7cb5bb5b9cbc932772aa2ce479c476f8b59ad0fee77a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2676d3447db87bbbdd48c4057bc6179a84801f6f25484c7521779df0e099b59b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "27e30d079ba7dc83c2acaeaf627f84b1dbdc7c6ba75038f49f71cdae761f91e1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2848a20436c908d1c3949baafb567d9ce8a8dea43c7f160dd253440e34604a3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2972be48170fe71fac181a48722ec0a1491a5015c6355f18fa64b7eac2f2323a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2b47b7753782c27a7c9b0a94b2c48bfa90d272128c8d51b1964fa903b06889f3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2b81978e68c4d934e8ea2812de37b0dac824414e208d65d4578ca4064b5576ba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2c0b653c0bb0e3b485ccb1e7eb95404328dde6f9aa506e797ccf4ebf7cbc4d97": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2cc843003a696c93743e72be4ea46438ecc20984794bde140113e8d83e86c039": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2de0255c0cffa8512149cabb00060779dd29ab40fd24ed1f9d9fd434edcd1fb3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2de5f74e30f79869d7ae71cfe0ec6df779d926485b3d152f40a3e62d08cbdbb1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2def4481b524a96f8e2efff67cbdd3b04299721e2c2b51f96bb42af1e29eca4c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2f123c5a07d2f9ac91fa5b9ac6c26860ddd84fdec51ef0ec023821a74e9d5476": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "31a4f9c0876c7c729875552dedce53daba3dc3583d720bc06a4eb7452924140f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3289618575018ec9e6fd5a388a7b9154cf0fe4c8ff96349c828d65dea8ec5c48": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3428b0c5d1c73a48c4593d441f9700fa4cc60a3e4f66e8618b390d7a59a0f861": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "349bef6a1e581afeeae98c507537455368e0ddd815648721dea7a8924311df1b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "35f6475bce60987a527c97b237354f3684052bd64c9eebc2ecece27f240adc32": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3665bd76ee2ea792bbad4371d5fa142bd61fcf24c4b587c1dcef787952df7e38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3695f6ce254a61d1c1c49206c19b497c9a8f2ee74cecd64126448e8de4d83c2b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "37e48bb1e23eb7f296510ea104f649f5d58c141cef07895d57e8fcd2142f9387": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "38609f4c428d6576860ce1cd21e24f286dfa273b1eb118e54b8e54c7fdb6b6bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3870a76c40b443882e040f9ac86ce7a87a05e7bce0140974bf528a808fcdedf9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "397addfc684ed06550251d4efa927497ad991e5f16c5083839fe817206b4b512": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3b34591f89bbd52b8cf54471d91106eb6c5cb3127fbbdb630d0258d65ee4fa98": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3bc03fc0dcdee760b2a1b987147471ee12edb489490c4feef2b16ebc682b3834": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3c05b3c75f21c88f7853262252f3cad0151734e87a7c7b3670bb894011fd0322": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3c4792b959a412f574fd69821e19f5a4e89e5aa1d03b41238ce32823ae266b72": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3d3223c63e626e9a234ea43a5be8b70e4a746442e0c189b8a50e98cb8f69e55c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "42082454ce5663c705e566411f5ca3980db28c9bb08d4f2f7b7fa89ba8588619": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "44f0cfef1419ef2aeece45eea7f69024f7286cc4a6e3a2eb1ccb34ed9da92422": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "44f3b03334a7106a3c6746469fb5af38a6e4e40ca5be67214df84ee97ce5cd3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "45ba14e4b5703e3a5c38c14c8bdde54b6d1c7f95ef3a0d08633c394c5996e2c6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "45bf873d6a41098a2a2e0b24c7c017c2b5658a2743001b10e420fc9e592e4151": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "46183781f1158d6d3d4f1472471e201747f512e9d015b907caf4cdcad3c031e1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "462f2368abdfebebf76c6ba86b5aeef97611e356a2c3ab81ea8a6c298f82e3c7": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "478b5a37025439aaac97c8c0da73a44a4f4f5bac73a33d5772d80e1b70aa74e4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "48551b07afeb77ba9faf45ca66271814cb21dcd76742c754ceae353c78f5eb7f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "49bedfdb03de63529e58691bee2bd95e5c759277e95f5062d875bfc07ecb6f1c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4ac5eb1bd3e66f461c951965c827e0efd02c5ade3ad46d7149736d4d5615684b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4bdca2233a3171d582dc15bffc3d8df1bba837190365077e811a9524480d3614": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4c9b80eab7afe8867644a94d0a469d87a097410b39db0d8f5413c541321bc3fa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4df407fa05f14ec60f2b942d9c817c99c20f8be93ee3c182d1c8339eff1b1fed": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4f45df543254a8248d9ef83f65dabc9e50c8192c74c2f6f67e9c1165415034bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "50938187380b9fd4a8743fda12fea3e052f55e41cfc24cb9815efb661e93ad63": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "509658c06cadc0706dda37ef9ef47078644fdb62278ecc5c7d70f0e5205bdb9e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "51107678d3687bd257ac0ead9f286b02c38624c9f6200916c387b52ef8dd39c6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "532cfdd2f30c2453d274f0c0148b6601033b7d3a8580313cccb5bfb65fc3754c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "549de5e89128ca6b800c8e86d7a3b61141d10bb4fb54f8fff61463e98360348d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "58570dbcdaf533bd64c705b7c80b084daba8635ac62b553ebca604782f00fd39": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "593be76740383cf39232237d05afeea709ac426efe5b7ce36165d0437a9caf79": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "594f196e4faef442100b2aac797de43be38257f9b6a36fbbea942363cae05ef3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5af6be4d85fc10d807deed610b6319696503ba97685844ba4e857fe7b668f3cd": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5b0dddadf5ee1d4df8a7bcc53207de200b1421b6c6e311cb6db95d3092b80e2f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5b7343f9a41772b838fe703d00483288cacf356dfc74d5a85e35bd39ed90991e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c01674070039661a483f01c392b8b004bef5a156ed499d27fa74c0729bff02e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c151218ec9e0f3e789d2d4e524182dea555934b2b2e54d25a374250f3bec196": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c79763b11da014e4aa6ba8abaa7f294638317425635fd6de1df404f97fd040d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5ca4e2a4c53821c41ef9e550581efa6f2a479fe8b1529623322e82d1a236d4b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5fa80b9d9ff6b55a857663d9d83da667615e5af7ddb01971b312c7d94fc52c59": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5fb4d02e38712e0ba63f8183a1a7aabc8ed74e64fb9a46cc46ffa82403ef60be": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6258d7ff7c731f75bdc2f777eaae2a1ad6ad9df17b49ac9aca106c75f4c8c4e0": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "62c95ff8474fda9666782cb527810fe31f49369639dd4dc78f6b08ecad4ce373": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "634322a776c319d230c77559487e4723137c422f5011f93e2d4f61c3212465d4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "64db9c581fd92a6fb6a3bb3ff66ba0f607ce3388d81418e5318418c05c3398c4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66bcdb84e02ef16a8b7392342437b24001e1c0cba089d6426b9beb2495182e3f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66e9c0efa233339bb82082e1869d8585f53604160fa11d23b840235241b78457": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66f9034179b7a8e0d7243cdec9a0ee9a3f98c19568974d733d5c5c886dd2aff8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "683a2a3225200e42490e6b1587bd930e5afaa0e7914107ada773ff2afa8ef6ef": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "695d89561c9446fc5f2d0d63cfae4eac60e7688d4ee5f1abf6d20b59651121e8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6d81aadb694bb6c67fffe3315c7c16add70647233ecd063372cf8d597d2ba6b5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6dd8d98d01bd0fc7fbebebdae2a6dade40121c40a272081881623c1b015bc822": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6f44541af8d13fe2435cbba0cd87c76401380997aed9ba91a5c67e707c8b173c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "70bbeb68a36b8340631b428d0059e58d68d1e0b748df80dff27a116fa7272c70": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "70d2e492551193d1274042fed9df1a11a25a997cdb169e3bb1dfd1c80ae0f308": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "71224f614c3879a97ae4a3ef1a6dc8a18e420b5779153fc72350739c80e386f3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "71bec16afa50ce23b448aa02cfa397adeadef32ff28841b06fa38bec1be41c84": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "73867aa147ad6be1fc164e67de5633773a358956887122c255bcbf77b1c9c36d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "74944d7982f385764575545e51f4354d6e93b089fbb45da41338aabd5ec90840": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "75baff76d8ecc644b871212e365a27234a336660b0b77a21e8b12b1b93da5e32": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7670a447c5d4f98935a5ba528acdfa0e8d6087ae4af13fd90b4057972ba7b137": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "773d459b2c1bd884ae968e901d7712c6fd0bc028972e1a980da58aba81509552": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7797f630cf017542530c1875fb64b6030947c73f28bb7bb5922dcec4f4d1ccba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "77a9c9eccdd76d9791a401d548b175b14d772c96d2baf6d6f831377054fcee63": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "77f1831322a49e03f850deee680e4404082eecbcde7790ee919a1076ed5f2d38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "790baaaabc6d8a97a5bc6127feb93cf54a592586b8757bb9be01d52441053b69": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7a226bbdfaf9b22c9a9fddc2a2cb1191bc5f220ffd7a703f2ddead0e9ad57750": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7bb4fd9a4705c3ca9e2c57b8ad1ab328247f8e9d1110ff6afbd5d97a7652dd97": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7bd495ceb6bf9badb4730123bb4dd4b7a0b3cfae91c48841dbcc311aedf422cc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7eb8840d10d5adbde149ad92e4d397071fac8de9084b2cae9a7a108711e4026b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7f6d7ed3f4c2eefeb79a39033eafdf6fc72748b2ee21745ae95f6a037900f21a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "825a9fbfe9b26a38ee37a144880cd305c201327c5fbcef8dab813eff495c3779": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "82e84d2140cd958db51ce2972c0a14965e0d78c009353b79143c566e855af24b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "84f1930ed54fa364f3bccf277db04bcf37e947fc0b359d66420048e6eea211e5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "853f4f1bec3e8c888890c66c2f9608c19a53bf14fc6a8f6b813d9e6c677c8bd3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "870d2d1ecc81dd26e4d20335e01677d9517d9ca3f45c30903ec9657350c0ccab": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8748bf4df6d79d2a65272096c243a4373cd16fd4a1374b6d773dc1901e628e73": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "884be2b2fb6e13fd517f23f8e08159d73a06172042c100ad02b34dd1f5b3a53a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "88f4f45686f1a50e6dea92d06bd2cb23c51196a90a04f356c2e9e683e807e36d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "891e318fc4ede75776efa24be20c491b50a125fc019abff1795989fbe86ff723": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "89cd3612ab888090a9ca1cccf814500b9577272d39f862ebddb5c08b2829880d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8afc8af3cf563b3fa17a0c15aae375dcc933e2a11470c8c091199f2d2c69677c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8ce8e0314c246ae660e9e2ede78f0fa99b7dcadfd8553c5d1b204c13c327b9d9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8dc12174e889543a164f08c046371ee5fefd51a042a604e3d0471c325febd348": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "902bfc1b9926a9a5d28032910b137146a73064a953a32d44585932462c4c4fb6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "908fbf7d2b33057a3c9fc6cea7ad416c1bd2a48f03b97445bfa779d19958f2c5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "91942fb8b562ac5d01e8539701161d9dd77925e241a0ed185bc4308117707049": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "93f7ea5a0fd010e32bfbcda15a17d7879f3f1cca99c68e10045f47fb77f2ed30": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "950c41fddcae081f147e8d4a674c8cc82ba9beb010e0f8e9e39c705735f9afa3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "951835b991270649a94946a44a77d17c6b73f35c272091b56ce18b7520c63939": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "96577064c0fcf8d26d658f16f171db073bf499d08cf6e4c47ec9f85662760e6d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "980a48694b05dc85f862d7010d8e6d3d76380093a045e1bdba2e9e477d59551f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98485e2ee7bcdbab5190e63157b0341e2e88ea89c3f0ad368cffbe65ea4195c7": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "984d26a5febda0ec6255011919a3e0ad460117ad3f0b25a27c78d369c0bf7798": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98ab32107f560669f5a0684e5f87e8a42caa12984a3b2e05481cae135e11dbd8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98c00cbdbf550304c3b5d6c767cf8b8fcc2c7009483ad9a585abfef164f49088": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9a79478922526ce7e8b1dc900ffa02c6e4ebe322e29f9427b172614c277aa40f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9a9f35783ed13ea4ff6fcbe6080ce13e1cbbecc72f6959fb6d36b0ad6de727af": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9ab8b4244de7d48e1665d53426ca5d31bedf37e801ce1850127bfc0af91a2602": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9eb37925398fa406ad16762f418ef4514f00b97286962b13961a78d6bd0bb8ae": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9faa4a0aa00cebd04577f848e02782f8c22645829e7bf163eeb27eeee6c5ae13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a02a172393dfd8272ae280037840505974517c4fee49dde666cd328101b5b33f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a0bf9dae8116d6314be5f737c6e27e8427b97769d3e95cfc329ad8a2ec348d8f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a209fb0e971f314a370f3dde0ed42720c661f596389e5cf87a07a6711e2c253a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a4db0f8727049e12729e4c2ce7f5f077dc667f63165b8663fdb5964123e13c1e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a5d02b34edcd9bc4ceb6184ec7502b78230ca25f3a4eb1e0755b12267f82ecbf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a6f8f3c6a6ce9f3338fe610c3cc883a7f8aa363dc009b2f68b4ddae35cb6c838": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a70433549c27bd8089100d045938cc5479fac3ed0d19105177b434c4a3c55b13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a715f2e7a91c1d2854d91c6ce6f2c426ae4f529e3428ecaadc71ee56c6a6eb38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a71e213ec95bfe4932805b8b717a73edceb822052fefb92614cfc73860754daa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a95c98fb4cb21d991bfd354fa7cbb97ae88dc45656bbc7e67f69f231562debf9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a9b54c4580021f0241075208e97bd425ee8d2e6af316619312f59b649b258c0b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ad3e5ba1d359f532c368c39351b131c551ef1a7447a0e8bfdfb6da8128938505": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "adcf351f9edffd3bfe359a017c97e615a694c915fa17661a51e8490144db2a54": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ae12a643911e20ffc79a823092d7b93b07ad219b18055ac75f6f27c6cd6aeeb9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ae65602387d17afb261b5f4be1e624c92b94a991fc135e4449d82c0fabd2818f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "aee6019c21e4dd1058185ee1927a5724aa0e0b662753c7970cc03abdb29be8be": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "aef15446c8e485b7e5f180ec547cbdc8a1688289c8e1ad7f868b0df98effeabf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "af1f09c075ef3b7e5ca537f17cb1a0d7217e260f7f46470554fd8cc1d941bf1e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b02c5413282f9b8f47aa4956e9062e5e8870b83b01a54de541d69bcbc4463457": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b179cbf73e3d636d1e595b5a146b534896fcbd3b12bb436dbe85739d0180262b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b392ded216fb06a579bc96af93997862c95c882130e5ffb9f82e87e01bfe8467": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b4b0c2ff00d0a2a9acef7b4711258aa9d8a177869f1f32433235adeda1ee82fe": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b50555014d4edcd36e38c04fe93bb281cd46c8a43ec5fad2ddc1de49e7f11f1b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b5f1183e158d512c4d55ab141cc8784dc8e072ef1989273650b6aea2bd6eb04a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b606bf8c148196f07df59ba7f05695c172999b9c5612880f4de557daa3b4780f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b696aa718cc1ad30f77aec39874e9399f99c231d65406b1200cc2f5b1fc49c77": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b6d2097efee3626113446f19a1595aafecbc3c6e7004bedc44b0c22ae2e1f320": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b8418cbcf619e3225d9a35a3a55a3846fcddf4f9e8b909af542cb8e10e6696af": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ba556bd26e36d75c9d132cf82ba4bc7c97f1292a1ca21cc5ba8dacdff77813bb": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "baa62f0adc7f36b46fb9cd1d2b189a00284b9f6736a8bcb732fe447674688164": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bab4edd7de857ac5df3748392f1c15bdbbbbd14e6c8f853e0f9281cea2ccb7e4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb0ce2cba682f37adb600cae6da5e96ce3fbe76ca83beb53f72af7c526d00db1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb25424b14697bef7db823f4df083c4237b3a7ef557cd78a3b75b206388177f8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb92ca5796db2029a0a3b6d0d8541fd564b99ab35a18c838922ca9723b3d8020": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb9b6ed9b8c8165f7b4b8f7bb148e539cba7c7fac291ec7d744b468c17219c3f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bbf6d61802022ea925f4bda1881687a213ecdaf324a6ae616e288f15d035b203": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bd29f5cb4dfb1d6f1172cdbbbca5db8668ce1c17f5a8f1be8ee362faa98d50a2": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bdc5afc0bfd58baf585f39e799934d59806241d6b60e3b3c054036db5fed3381": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bfdd68e557b2d2b7a11a37461f7578984f2442e085a4d644f13201c8518fd06c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c0e294dcf1850ac365c8ce4239e0b9e6eef6543531ac53725d6a86a8d00113e8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c1dd1af4003bd104dd9f54f9324a2f0c7b9f8765747590a25ee33079fcf1f28e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c21773aa83466759bd25c8ac922c9e4e5a95ff0b216117226e5dd9433e8c6d9a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c24b4ea42306d471cb79abddad5bb6b93b8a5c65442be158e45d62a62458382a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c28015f806c51e399df32ec3112fbde0f424dd18a8805455ff9effc14257a96b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3596408cff94f4f0345883fe170de7f3d51c054214efcc35ffdf3872afccda5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3aa68bd7378f2904239928e8c7b31bec3f30987e2786922c6ccd41ef323f703": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3b9e0ad9fe2183e2df2cba9db6dbc2b83fcbfa520e4cc7fb2ff1c85ffef7c0f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3c276976a9d1ae593c50913dc258bc9a53791d68e1a028d005358b51b63d21c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3dd4d7ca7eb019b102ac5b60715a53f05253cc1c75d7ceef02d4fb5487b9253": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c42ffdc22cfd498d4613235c825301328a94473d8fb2b9f3178057186feaae3a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c4576664c2b9d573c32c372d6e61d51730abec7c3227c28e132cab07e41568f4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5a4e987f8d8c0947dd86d0941e287e7a733d2a3ca1d161d14fa355eb25f15b8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5a6bd1694e2fa8e916d4a25cd46058240e7eb39bc9359cbff4294e7a65b6280": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5f92a5d23eab9dfacf3a15c98b6e422df96d95ca8f503f58c060c56c88a1c0b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c6a98824e325cb15f508c84089e8008f70af29754e92e9f1619bd865f171363d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c78ef419df67b8b1a51db02aa4af1cb3c3cb52aee9bb1cde9756f82bb55f7729": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c7d971f8d5714f968690b9aa8b4a9f4d4bbd1e1073d1eade9335b151f57c94ca": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ca5922dd5253ecc8b5bd1ebe7954fde5ba954feff4a82968d9cbc60b8de04bba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cadfc5e662c41841b280ad69e75bee525dee162ce9b4e06e77170b64d5da60f5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cae11f9b1b2b7375c522f8f5833787cd5a48f7f032fc362ad3888a9ff18d9966": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cc6de732c88d827a19cf5d6b3385bfe32c1890b9d330b74c1c7773bc193c0391": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cd48d5a93454d6bc8c753ebc3aea89653a2142769d70d926a2e487e5cf4ff52e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cdda3fb354465c25eed7a3b02de10f893b065deae1057adabd3ba9af5bafe6ae": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cfaabe02ea8cc5ad38fe3ecc911a9736b564c3cf4aaffcf78517a0e937e21c41": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cfac60e432ea53e9e49ed022756b8cb205563d09895cf329c973793fd730b4ca": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cff5898e96afb272c18b75fdbccaed0a4031a705f35bf7372802ef4c33df8a20": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d3002cca3a238c5c0fac75e7b41635363888cd724880978784de33b0558b56bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d4be456faf0e5c773ccfbb461fdc3c48d2a597c41a1cc46579403d5088421328": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d582ac7aa16de4f6a82bf5c8ec783a851f6088c2b6d9261725f48a39f233b854": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d637fa6cf522fea833839d2a9e7f71762167d10f06aa4dc078d3cc6c65a89e9a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d703a090aab9dde62ea330cfd41711dedf84b4437781053fee3395edf74d20aa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d8c7b9649e1cd28dbfa1637b47cf99d11afbb646bd3d4dd4f794dd95b63de978": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d96e25d1c9840d3fce5e688189f173ed6f45de7e6f728f007955391c66e47398": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "da4995ff1b584ddc6f0f6175a52e92c949d3b12f08dae3e9ae2a969dc95d3e0a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "da60e2852f6080e4b03f203079c19b1eb5c3e6905c74d1f6394fa5542e7ac672": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "dac31383c63453f4c4e81d66a5123cf82b5a3ae503a80f3715077fea26cc1b30": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ddf556bf4dd82c8a4a5be08ba5944107ad28be641d663b458394a1035c8ae12f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "de61333fac10287d9c3e5f56e349a8082fe5c6f33fea0cc590e153ec0cb5c6d3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "dec059320d40d260faecc3bb558071eddf655ada0ac38b41217478d1aeba9c13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "df7d0434aed00767566c232aaf401eb00b54b641071d552491f977d2d86e2c5a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e1e5a4f803c57f4c24c7bca0c226c397210c5f42bf2cb7e0f0aa1c1b018e86d4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e2499b07a7e27a3e4731699d6eaa73e0c38b2dacc400d93555704b83721536bf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e2ab5192f672f30066869dca7674ab3325971d04651017246ed5f77af960e678": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e37cd016ce9296c3e2e2ac4c4d19984746b5cf9c492ad792dbdad783e018470f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e49f4bd73d7779d013f1dddd84d74d924f0b69814665c32bb48fa885d2dfe820": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e5b04ce9042203363f201d33cfbcd5ba92d84813e1aa70e4951059c8d97f01dd": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e70bc30fa6a6bccca85c2f2a6ff7832cc724e8af34117c2fd5d973ae41a44720": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e825aafcb24b04a8d6e1636ed4eab38bd3cc18fab8a2623e07040a6ef2bcac04": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "eaa590085ede0814c5058039dcdea4fd13b01dab3290a80bf6821a05868f051e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "eb861e601b2a2cda95c2ebd589535db24637f36de06e25481ee9d5b0718fd78b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebb69ddf2cb450de55dbe7228e31f04925d5f8f39f8eb4056eb5e078c5733e3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebf86513094db08a041e778b22b4a500b534ec2f21b370c878266235afaef293": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebffe00ce9a70e9b72331de881edb1c3a4a04c3ed2954aa219eccfe46fecac2f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ec96cb7d2e210226cdaafa158bf81cdb1a9de3e608dfe34ee968df53908d365e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ed742a1b428b9499b03fe1fd65879335611e6e23dc1bf0b7e1049ab9ab028509": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ef13d69a3f0306736ceb1a60a55a6415619a0ea3ecc1072ae8284d548b4b06a3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ef6996b953019b2922b85be5bd3a0964ae62510b111436e0afbc66d7dc96b2bb": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f2dc47aec2623bb7b7d4cbd639d290f507ad2eef2a7f0a63a678b1b9f7fb63b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f88f3d79c37e67379b50772f61ba0ddb4eb0e85ec8a71dd213034e5183e6ab13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f94314d44096664e85ea01a2c7c08d58a599aea618d427e715243e0aacc8a35b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fb32f46ba94dd11be5f6f865cb5f2c73985c5a9f94805b56f24b3160f7d80c05": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fc1845ba02e35034c8d11afcb80b7385e52a8a11c328e3dbea90b6170be0153f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fca84442a836431128d89cb0f2efbff5837091dc01c11f2be8fe95dabb552d61": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fcc77a58e916aaa4c84e211a13490468b23b7fc7e30fe171f31cbd9783862645": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fd7588790d461eb705ee463a66c7aa1ecbc98547284f615344d10388eed0293f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fd9396497af9a36df2f83fba9f14a817f78cbe01aad745dd6a15f57e221a8246": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fdaf9f7a358b3a707a676488a006441a1ea86cc7963669fc1c061ce8d846020d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fe1416c9c40de86cfeb6ecef12bbe6e0845fa07d2e8a1140d666c9feb82236c5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ff842d351ce354c34acf9f3f25d11ceb799f5dd18986ee2ea92459e435d379d8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    }
+  }
+}
+<no newline at end>
+access log:
+
+### login-options
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 111
+Connection: close
+body:
+{"challenge":"<challenge-1>","rpId":"localhost"}
+files: unchanged
+access log:
+
+### login with the session table full
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 37
+Connection: close
+body:
+denied: 256 sessions are already open
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "015202df1d82ded6b429f7975fea87806de70edef2ebd0ea2fdcf3298e3d0675": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "01a149a620753922582ccc036f83fe3cfc2e2c78e8b98674e13f507b3013cf4a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "01f552a00e67a9b27df6f1f5676896a94ef11775d091037d493bb7307bc46ef8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "03792c67c7b059c959873e2f478f0776fda1fc4610853ea1bd09427cf9d1ae65": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "03d49b321f0cb7042ac3bea0e122d265bae49ee6c945acb0214ff010deeb290c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "054faab1dd981f55f649fa65d1252e831f6d3c42c0e31852ae92a2e0daafa166": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "057fd3a0d3c88358d4cde1f2816b7e8fb118357a77ff0ef173809e328f29a5fc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "064a3425d50b21adb4ad9a72a21c7ee90ba912c402f8f770b89455b3d28381b8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "06dccb3ff2866e3caa12c86f99e7cf5f2f0aeb2b0980f4d051e51f9781bcf41f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0b56fb60ac06f96920e04ccc6b10248853605f4e771f4f2669229c150b58e080": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0b86c526e43cfe6f490a6af384c831e9fd0cef7529bf60a3dabb033056a75fed": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0e5891bddc4c7071c9c8a19815d5e2eee5c1d1a452753c75b3d489b2f8507eff": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "0f79e7db8ca4c168e2a7815d31e914426b3df5c5fbec6d4e89c355a0552fddf8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "110dad5b0fbfb03fddedcf6740c8b9990a3018e9c96182d11f071444464449b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1414805263b1b776e8c1b07489c5ff12ada81f6334ae59a54dc9092044d9213b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1956f95b19e4ad4deb6623064252db067470008128a7573ad9faa7075fc1c764": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "19f5f3f34adfe1b42ff19185fd55d0b59ae886c4c8c183845fcde97a9b9d616c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1aafc08bb23662cdb7317a253076b308aee0d44ce3372e58cdd433b89a35be93": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1d359f53f725d06cf2248949d70a599cd5ead8d34909d957255b9ab2c699c39b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "1e8dfcf354200f47925af122a94f8d15c1268da16d604ced2c9cfed6007573df": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2013dbe0c1218fcaa8f6651da59a2785ea3059ec0ad951d1cf581058e9e57d54": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "20a488b6f91d8b19aa9d6beaf5129d3497f2074d59cbe32d8a6d224d3bc9dee5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "20f805b86471e1fa67717861c9c57bce9ea2a03349a9539ee2cada70aa0fa129": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "214a7f029be3899dd3e4ca8c28e85f43610c54b687517d3fd685471c555443b5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "22750f5dce076cf2e13534bbdf2ef68dc1936488cb733a91c49bea54327ff6e2": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "23f2313bba5ffe068841c201c676e69377c05c423b1a7d6bdd60914e97dc5eff": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "248516b32f3d56c26dfa7cb5bb5b9cbc932772aa2ce479c476f8b59ad0fee77a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2676d3447db87bbbdd48c4057bc6179a84801f6f25484c7521779df0e099b59b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "27e30d079ba7dc83c2acaeaf627f84b1dbdc7c6ba75038f49f71cdae761f91e1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2848a20436c908d1c3949baafb567d9ce8a8dea43c7f160dd253440e34604a3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2972be48170fe71fac181a48722ec0a1491a5015c6355f18fa64b7eac2f2323a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2b47b7753782c27a7c9b0a94b2c48bfa90d272128c8d51b1964fa903b06889f3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2b81978e68c4d934e8ea2812de37b0dac824414e208d65d4578ca4064b5576ba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2c0b653c0bb0e3b485ccb1e7eb95404328dde6f9aa506e797ccf4ebf7cbc4d97": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2cc843003a696c93743e72be4ea46438ecc20984794bde140113e8d83e86c039": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2de0255c0cffa8512149cabb00060779dd29ab40fd24ed1f9d9fd434edcd1fb3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2de5f74e30f79869d7ae71cfe0ec6df779d926485b3d152f40a3e62d08cbdbb1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2def4481b524a96f8e2efff67cbdd3b04299721e2c2b51f96bb42af1e29eca4c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "2f123c5a07d2f9ac91fa5b9ac6c26860ddd84fdec51ef0ec023821a74e9d5476": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "31a4f9c0876c7c729875552dedce53daba3dc3583d720bc06a4eb7452924140f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3289618575018ec9e6fd5a388a7b9154cf0fe4c8ff96349c828d65dea8ec5c48": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3428b0c5d1c73a48c4593d441f9700fa4cc60a3e4f66e8618b390d7a59a0f861": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "349bef6a1e581afeeae98c507537455368e0ddd815648721dea7a8924311df1b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "35f6475bce60987a527c97b237354f3684052bd64c9eebc2ecece27f240adc32": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3665bd76ee2ea792bbad4371d5fa142bd61fcf24c4b587c1dcef787952df7e38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3695f6ce254a61d1c1c49206c19b497c9a8f2ee74cecd64126448e8de4d83c2b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "37e48bb1e23eb7f296510ea104f649f5d58c141cef07895d57e8fcd2142f9387": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "38609f4c428d6576860ce1cd21e24f286dfa273b1eb118e54b8e54c7fdb6b6bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3870a76c40b443882e040f9ac86ce7a87a05e7bce0140974bf528a808fcdedf9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "397addfc684ed06550251d4efa927497ad991e5f16c5083839fe817206b4b512": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3b34591f89bbd52b8cf54471d91106eb6c5cb3127fbbdb630d0258d65ee4fa98": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3bc03fc0dcdee760b2a1b987147471ee12edb489490c4feef2b16ebc682b3834": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3c05b3c75f21c88f7853262252f3cad0151734e87a7c7b3670bb894011fd0322": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3c4792b959a412f574fd69821e19f5a4e89e5aa1d03b41238ce32823ae266b72": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "3d3223c63e626e9a234ea43a5be8b70e4a746442e0c189b8a50e98cb8f69e55c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "42082454ce5663c705e566411f5ca3980db28c9bb08d4f2f7b7fa89ba8588619": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "44f0cfef1419ef2aeece45eea7f69024f7286cc4a6e3a2eb1ccb34ed9da92422": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "44f3b03334a7106a3c6746469fb5af38a6e4e40ca5be67214df84ee97ce5cd3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "45ba14e4b5703e3a5c38c14c8bdde54b6d1c7f95ef3a0d08633c394c5996e2c6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "45bf873d6a41098a2a2e0b24c7c017c2b5658a2743001b10e420fc9e592e4151": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "46183781f1158d6d3d4f1472471e201747f512e9d015b907caf4cdcad3c031e1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "462f2368abdfebebf76c6ba86b5aeef97611e356a2c3ab81ea8a6c298f82e3c7": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "478b5a37025439aaac97c8c0da73a44a4f4f5bac73a33d5772d80e1b70aa74e4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "48551b07afeb77ba9faf45ca66271814cb21dcd76742c754ceae353c78f5eb7f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "49bedfdb03de63529e58691bee2bd95e5c759277e95f5062d875bfc07ecb6f1c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4ac5eb1bd3e66f461c951965c827e0efd02c5ade3ad46d7149736d4d5615684b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4bdca2233a3171d582dc15bffc3d8df1bba837190365077e811a9524480d3614": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4c9b80eab7afe8867644a94d0a469d87a097410b39db0d8f5413c541321bc3fa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4df407fa05f14ec60f2b942d9c817c99c20f8be93ee3c182d1c8339eff1b1fed": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "4f45df543254a8248d9ef83f65dabc9e50c8192c74c2f6f67e9c1165415034bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "50938187380b9fd4a8743fda12fea3e052f55e41cfc24cb9815efb661e93ad63": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "509658c06cadc0706dda37ef9ef47078644fdb62278ecc5c7d70f0e5205bdb9e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "51107678d3687bd257ac0ead9f286b02c38624c9f6200916c387b52ef8dd39c6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "532cfdd2f30c2453d274f0c0148b6601033b7d3a8580313cccb5bfb65fc3754c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "549de5e89128ca6b800c8e86d7a3b61141d10bb4fb54f8fff61463e98360348d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "58570dbcdaf533bd64c705b7c80b084daba8635ac62b553ebca604782f00fd39": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "593be76740383cf39232237d05afeea709ac426efe5b7ce36165d0437a9caf79": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "594f196e4faef442100b2aac797de43be38257f9b6a36fbbea942363cae05ef3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5af6be4d85fc10d807deed610b6319696503ba97685844ba4e857fe7b668f3cd": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5b0dddadf5ee1d4df8a7bcc53207de200b1421b6c6e311cb6db95d3092b80e2f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5b7343f9a41772b838fe703d00483288cacf356dfc74d5a85e35bd39ed90991e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c01674070039661a483f01c392b8b004bef5a156ed499d27fa74c0729bff02e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c151218ec9e0f3e789d2d4e524182dea555934b2b2e54d25a374250f3bec196": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5c79763b11da014e4aa6ba8abaa7f294638317425635fd6de1df404f97fd040d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5ca4e2a4c53821c41ef9e550581efa6f2a479fe8b1529623322e82d1a236d4b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5fa80b9d9ff6b55a857663d9d83da667615e5af7ddb01971b312c7d94fc52c59": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "5fb4d02e38712e0ba63f8183a1a7aabc8ed74e64fb9a46cc46ffa82403ef60be": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6258d7ff7c731f75bdc2f777eaae2a1ad6ad9df17b49ac9aca106c75f4c8c4e0": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "62c95ff8474fda9666782cb527810fe31f49369639dd4dc78f6b08ecad4ce373": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "634322a776c319d230c77559487e4723137c422f5011f93e2d4f61c3212465d4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "64db9c581fd92a6fb6a3bb3ff66ba0f607ce3388d81418e5318418c05c3398c4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66bcdb84e02ef16a8b7392342437b24001e1c0cba089d6426b9beb2495182e3f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66e9c0efa233339bb82082e1869d8585f53604160fa11d23b840235241b78457": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "66f9034179b7a8e0d7243cdec9a0ee9a3f98c19568974d733d5c5c886dd2aff8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "683a2a3225200e42490e6b1587bd930e5afaa0e7914107ada773ff2afa8ef6ef": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "695d89561c9446fc5f2d0d63cfae4eac60e7688d4ee5f1abf6d20b59651121e8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6d81aadb694bb6c67fffe3315c7c16add70647233ecd063372cf8d597d2ba6b5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6dd8d98d01bd0fc7fbebebdae2a6dade40121c40a272081881623c1b015bc822": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "6f44541af8d13fe2435cbba0cd87c76401380997aed9ba91a5c67e707c8b173c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "70bbeb68a36b8340631b428d0059e58d68d1e0b748df80dff27a116fa7272c70": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "70d2e492551193d1274042fed9df1a11a25a997cdb169e3bb1dfd1c80ae0f308": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "71224f614c3879a97ae4a3ef1a6dc8a18e420b5779153fc72350739c80e386f3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "71bec16afa50ce23b448aa02cfa397adeadef32ff28841b06fa38bec1be41c84": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "73867aa147ad6be1fc164e67de5633773a358956887122c255bcbf77b1c9c36d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "74944d7982f385764575545e51f4354d6e93b089fbb45da41338aabd5ec90840": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "75baff76d8ecc644b871212e365a27234a336660b0b77a21e8b12b1b93da5e32": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7670a447c5d4f98935a5ba528acdfa0e8d6087ae4af13fd90b4057972ba7b137": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "773d459b2c1bd884ae968e901d7712c6fd0bc028972e1a980da58aba81509552": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7797f630cf017542530c1875fb64b6030947c73f28bb7bb5922dcec4f4d1ccba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "77a9c9eccdd76d9791a401d548b175b14d772c96d2baf6d6f831377054fcee63": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "77f1831322a49e03f850deee680e4404082eecbcde7790ee919a1076ed5f2d38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "790baaaabc6d8a97a5bc6127feb93cf54a592586b8757bb9be01d52441053b69": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7a226bbdfaf9b22c9a9fddc2a2cb1191bc5f220ffd7a703f2ddead0e9ad57750": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7bb4fd9a4705c3ca9e2c57b8ad1ab328247f8e9d1110ff6afbd5d97a7652dd97": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7bd495ceb6bf9badb4730123bb4dd4b7a0b3cfae91c48841dbcc311aedf422cc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7eb8840d10d5adbde149ad92e4d397071fac8de9084b2cae9a7a108711e4026b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "7f6d7ed3f4c2eefeb79a39033eafdf6fc72748b2ee21745ae95f6a037900f21a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "825a9fbfe9b26a38ee37a144880cd305c201327c5fbcef8dab813eff495c3779": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "82e84d2140cd958db51ce2972c0a14965e0d78c009353b79143c566e855af24b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "84f1930ed54fa364f3bccf277db04bcf37e947fc0b359d66420048e6eea211e5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "853f4f1bec3e8c888890c66c2f9608c19a53bf14fc6a8f6b813d9e6c677c8bd3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "870d2d1ecc81dd26e4d20335e01677d9517d9ca3f45c30903ec9657350c0ccab": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8748bf4df6d79d2a65272096c243a4373cd16fd4a1374b6d773dc1901e628e73": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "884be2b2fb6e13fd517f23f8e08159d73a06172042c100ad02b34dd1f5b3a53a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "88f4f45686f1a50e6dea92d06bd2cb23c51196a90a04f356c2e9e683e807e36d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "891e318fc4ede75776efa24be20c491b50a125fc019abff1795989fbe86ff723": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "89cd3612ab888090a9ca1cccf814500b9577272d39f862ebddb5c08b2829880d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8afc8af3cf563b3fa17a0c15aae375dcc933e2a11470c8c091199f2d2c69677c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8ce8e0314c246ae660e9e2ede78f0fa99b7dcadfd8553c5d1b204c13c327b9d9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "8dc12174e889543a164f08c046371ee5fefd51a042a604e3d0471c325febd348": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "902bfc1b9926a9a5d28032910b137146a73064a953a32d44585932462c4c4fb6": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "908fbf7d2b33057a3c9fc6cea7ad416c1bd2a48f03b97445bfa779d19958f2c5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "91942fb8b562ac5d01e8539701161d9dd77925e241a0ed185bc4308117707049": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "93f7ea5a0fd010e32bfbcda15a17d7879f3f1cca99c68e10045f47fb77f2ed30": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "950c41fddcae081f147e8d4a674c8cc82ba9beb010e0f8e9e39c705735f9afa3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "951835b991270649a94946a44a77d17c6b73f35c272091b56ce18b7520c63939": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "96577064c0fcf8d26d658f16f171db073bf499d08cf6e4c47ec9f85662760e6d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "980a48694b05dc85f862d7010d8e6d3d76380093a045e1bdba2e9e477d59551f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98485e2ee7bcdbab5190e63157b0341e2e88ea89c3f0ad368cffbe65ea4195c7": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "984d26a5febda0ec6255011919a3e0ad460117ad3f0b25a27c78d369c0bf7798": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98ab32107f560669f5a0684e5f87e8a42caa12984a3b2e05481cae135e11dbd8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "98c00cbdbf550304c3b5d6c767cf8b8fcc2c7009483ad9a585abfef164f49088": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9a79478922526ce7e8b1dc900ffa02c6e4ebe322e29f9427b172614c277aa40f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9a9f35783ed13ea4ff6fcbe6080ce13e1cbbecc72f6959fb6d36b0ad6de727af": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9ab8b4244de7d48e1665d53426ca5d31bedf37e801ce1850127bfc0af91a2602": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9eb37925398fa406ad16762f418ef4514f00b97286962b13961a78d6bd0bb8ae": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "9faa4a0aa00cebd04577f848e02782f8c22645829e7bf163eeb27eeee6c5ae13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a02a172393dfd8272ae280037840505974517c4fee49dde666cd328101b5b33f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a0bf9dae8116d6314be5f737c6e27e8427b97769d3e95cfc329ad8a2ec348d8f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a209fb0e971f314a370f3dde0ed42720c661f596389e5cf87a07a6711e2c253a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a4db0f8727049e12729e4c2ce7f5f077dc667f63165b8663fdb5964123e13c1e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a5d02b34edcd9bc4ceb6184ec7502b78230ca25f3a4eb1e0755b12267f82ecbf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a6f8f3c6a6ce9f3338fe610c3cc883a7f8aa363dc009b2f68b4ddae35cb6c838": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a70433549c27bd8089100d045938cc5479fac3ed0d19105177b434c4a3c55b13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a715f2e7a91c1d2854d91c6ce6f2c426ae4f529e3428ecaadc71ee56c6a6eb38": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a71e213ec95bfe4932805b8b717a73edceb822052fefb92614cfc73860754daa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a95c98fb4cb21d991bfd354fa7cbb97ae88dc45656bbc7e67f69f231562debf9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "a9b54c4580021f0241075208e97bd425ee8d2e6af316619312f59b649b258c0b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ad3e5ba1d359f532c368c39351b131c551ef1a7447a0e8bfdfb6da8128938505": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "adcf351f9edffd3bfe359a017c97e615a694c915fa17661a51e8490144db2a54": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ae12a643911e20ffc79a823092d7b93b07ad219b18055ac75f6f27c6cd6aeeb9": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ae65602387d17afb261b5f4be1e624c92b94a991fc135e4449d82c0fabd2818f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "aee6019c21e4dd1058185ee1927a5724aa0e0b662753c7970cc03abdb29be8be": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "aef15446c8e485b7e5f180ec547cbdc8a1688289c8e1ad7f868b0df98effeabf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "af1f09c075ef3b7e5ca537f17cb1a0d7217e260f7f46470554fd8cc1d941bf1e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b02c5413282f9b8f47aa4956e9062e5e8870b83b01a54de541d69bcbc4463457": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b179cbf73e3d636d1e595b5a146b534896fcbd3b12bb436dbe85739d0180262b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b392ded216fb06a579bc96af93997862c95c882130e5ffb9f82e87e01bfe8467": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b4b0c2ff00d0a2a9acef7b4711258aa9d8a177869f1f32433235adeda1ee82fe": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b50555014d4edcd36e38c04fe93bb281cd46c8a43ec5fad2ddc1de49e7f11f1b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b5f1183e158d512c4d55ab141cc8784dc8e072ef1989273650b6aea2bd6eb04a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b606bf8c148196f07df59ba7f05695c172999b9c5612880f4de557daa3b4780f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b696aa718cc1ad30f77aec39874e9399f99c231d65406b1200cc2f5b1fc49c77": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b6d2097efee3626113446f19a1595aafecbc3c6e7004bedc44b0c22ae2e1f320": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "b8418cbcf619e3225d9a35a3a55a3846fcddf4f9e8b909af542cb8e10e6696af": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ba556bd26e36d75c9d132cf82ba4bc7c97f1292a1ca21cc5ba8dacdff77813bb": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "baa62f0adc7f36b46fb9cd1d2b189a00284b9f6736a8bcb732fe447674688164": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bab4edd7de857ac5df3748392f1c15bdbbbbd14e6c8f853e0f9281cea2ccb7e4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb0ce2cba682f37adb600cae6da5e96ce3fbe76ca83beb53f72af7c526d00db1": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb25424b14697bef7db823f4df083c4237b3a7ef557cd78a3b75b206388177f8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb92ca5796db2029a0a3b6d0d8541fd564b99ab35a18c838922ca9723b3d8020": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bb9b6ed9b8c8165f7b4b8f7bb148e539cba7c7fac291ec7d744b468c17219c3f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bbf6d61802022ea925f4bda1881687a213ecdaf324a6ae616e288f15d035b203": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bd29f5cb4dfb1d6f1172cdbbbca5db8668ce1c17f5a8f1be8ee362faa98d50a2": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bdc5afc0bfd58baf585f39e799934d59806241d6b60e3b3c054036db5fed3381": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "bfdd68e557b2d2b7a11a37461f7578984f2442e085a4d644f13201c8518fd06c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c0e294dcf1850ac365c8ce4239e0b9e6eef6543531ac53725d6a86a8d00113e8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c1dd1af4003bd104dd9f54f9324a2f0c7b9f8765747590a25ee33079fcf1f28e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c21773aa83466759bd25c8ac922c9e4e5a95ff0b216117226e5dd9433e8c6d9a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c24b4ea42306d471cb79abddad5bb6b93b8a5c65442be158e45d62a62458382a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c28015f806c51e399df32ec3112fbde0f424dd18a8805455ff9effc14257a96b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3596408cff94f4f0345883fe170de7f3d51c054214efcc35ffdf3872afccda5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3aa68bd7378f2904239928e8c7b31bec3f30987e2786922c6ccd41ef323f703": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3b9e0ad9fe2183e2df2cba9db6dbc2b83fcbfa520e4cc7fb2ff1c85ffef7c0f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3c276976a9d1ae593c50913dc258bc9a53791d68e1a028d005358b51b63d21c": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c3dd4d7ca7eb019b102ac5b60715a53f05253cc1c75d7ceef02d4fb5487b9253": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c42ffdc22cfd498d4613235c825301328a94473d8fb2b9f3178057186feaae3a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c4576664c2b9d573c32c372d6e61d51730abec7c3227c28e132cab07e41568f4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5a4e987f8d8c0947dd86d0941e287e7a733d2a3ca1d161d14fa355eb25f15b8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5a6bd1694e2fa8e916d4a25cd46058240e7eb39bc9359cbff4294e7a65b6280": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c5f92a5d23eab9dfacf3a15c98b6e422df96d95ca8f503f58c060c56c88a1c0b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c6a98824e325cb15f508c84089e8008f70af29754e92e9f1619bd865f171363d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c78ef419df67b8b1a51db02aa4af1cb3c3cb52aee9bb1cde9756f82bb55f7729": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "c7d971f8d5714f968690b9aa8b4a9f4d4bbd1e1073d1eade9335b151f57c94ca": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ca5922dd5253ecc8b5bd1ebe7954fde5ba954feff4a82968d9cbc60b8de04bba": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cadfc5e662c41841b280ad69e75bee525dee162ce9b4e06e77170b64d5da60f5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cae11f9b1b2b7375c522f8f5833787cd5a48f7f032fc362ad3888a9ff18d9966": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cc6de732c88d827a19cf5d6b3385bfe32c1890b9d330b74c1c7773bc193c0391": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cd48d5a93454d6bc8c753ebc3aea89653a2142769d70d926a2e487e5cf4ff52e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cdda3fb354465c25eed7a3b02de10f893b065deae1057adabd3ba9af5bafe6ae": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cfaabe02ea8cc5ad38fe3ecc911a9736b564c3cf4aaffcf78517a0e937e21c41": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cfac60e432ea53e9e49ed022756b8cb205563d09895cf329c973793fd730b4ca": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "cff5898e96afb272c18b75fdbccaed0a4031a705f35bf7372802ef4c33df8a20": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d3002cca3a238c5c0fac75e7b41635363888cd724880978784de33b0558b56bc": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d4be456faf0e5c773ccfbb461fdc3c48d2a597c41a1cc46579403d5088421328": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d582ac7aa16de4f6a82bf5c8ec783a851f6088c2b6d9261725f48a39f233b854": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d637fa6cf522fea833839d2a9e7f71762167d10f06aa4dc078d3cc6c65a89e9a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d703a090aab9dde62ea330cfd41711dedf84b4437781053fee3395edf74d20aa": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d8c7b9649e1cd28dbfa1637b47cf99d11afbb646bd3d4dd4f794dd95b63de978": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "d96e25d1c9840d3fce5e688189f173ed6f45de7e6f728f007955391c66e47398": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "da4995ff1b584ddc6f0f6175a52e92c949d3b12f08dae3e9ae2a969dc95d3e0a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "da60e2852f6080e4b03f203079c19b1eb5c3e6905c74d1f6394fa5542e7ac672": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "dac31383c63453f4c4e81d66a5123cf82b5a3ae503a80f3715077fea26cc1b30": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ddf556bf4dd82c8a4a5be08ba5944107ad28be641d663b458394a1035c8ae12f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "de61333fac10287d9c3e5f56e349a8082fe5c6f33fea0cc590e153ec0cb5c6d3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "dec059320d40d260faecc3bb558071eddf655ada0ac38b41217478d1aeba9c13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "df7d0434aed00767566c232aaf401eb00b54b641071d552491f977d2d86e2c5a": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e1e5a4f803c57f4c24c7bca0c226c397210c5f42bf2cb7e0f0aa1c1b018e86d4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e2499b07a7e27a3e4731699d6eaa73e0c38b2dacc400d93555704b83721536bf": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e2ab5192f672f30066869dca7674ab3325971d04651017246ed5f77af960e678": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e37cd016ce9296c3e2e2ac4c4d19984746b5cf9c492ad792dbdad783e018470f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e49f4bd73d7779d013f1dddd84d74d924f0b69814665c32bb48fa885d2dfe820": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e5b04ce9042203363f201d33cfbcd5ba92d84813e1aa70e4951059c8d97f01dd": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e70bc30fa6a6bccca85c2f2a6ff7832cc724e8af34117c2fd5d973ae41a44720": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "e825aafcb24b04a8d6e1636ed4eab38bd3cc18fab8a2623e07040a6ef2bcac04": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "eaa590085ede0814c5058039dcdea4fd13b01dab3290a80bf6821a05868f051e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "eb861e601b2a2cda95c2ebd589535db24637f36de06e25481ee9d5b0718fd78b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebb69ddf2cb450de55dbe7228e31f04925d5f8f39f8eb4056eb5e078c5733e3b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebf86513094db08a041e778b22b4a500b534ec2f21b370c878266235afaef293": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ebffe00ce9a70e9b72331de881edb1c3a4a04c3ed2954aa219eccfe46fecac2f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ec96cb7d2e210226cdaafa158bf81cdb1a9de3e608dfe34ee968df53908d365e": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ed742a1b428b9499b03fe1fd65879335611e6e23dc1bf0b7e1049ab9ab028509": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ef13d69a3f0306736ceb1a60a55a6415619a0ea3ecc1072ae8284d548b4b06a3": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ef6996b953019b2922b85be5bd3a0964ae62510b111436e0afbc66d7dc96b2bb": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f2dc47aec2623bb7b7d4cbd639d290f507ad2eef2a7f0a63a678b1b9f7fb63b4": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f88f3d79c37e67379b50772f61ba0ddb4eb0e85ec8a71dd213034e5183e6ab13": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "f94314d44096664e85ea01a2c7c08d58a599aea618d427e715243e0aacc8a35b": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fb32f46ba94dd11be5f6f865cb5f2c73985c5a9f94805b56f24b3160f7d80c05": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fc1845ba02e35034c8d11afcb80b7385e52a8a11c328e3dbea90b6170be0153f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fca84442a836431128d89cb0f2efbff5837091dc01c11f2be8fe95dabb552d61": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fcc77a58e916aaa4c84e211a13490468b23b7fc7e30fe171f31cbd9783862645": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fd7588790d461eb705ee463a66c7aa1ecbc98547284f615344d10388eed0293f": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fd9396497af9a36df2f83fba9f14a817f78cbe01aad745dd6a15f57e221a8246": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fdaf9f7a358b3a707a676488a006441a1ea86cc7963669fc1c061ce8d846020d": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "fe1416c9c40de86cfeb6ecef12bbe6e0845fa07d2e8a1140d666c9feb82236c5": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    },
+    "ff842d351ce354c34acf9f3f25d11ceb799f5dd18986ee2ea92459e435d379d8": {
+      "principal": "urn:iki:gonk:passkey:c2VlZGVk",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now-60>,
+      "last_seen": <now-60>,
+      "expires": <now+3600>
+    }
+  }
+}
+<no newline at end>
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=2 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+

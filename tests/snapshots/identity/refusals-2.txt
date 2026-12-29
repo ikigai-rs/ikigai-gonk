@@ -1,0 +1,1441 @@
+### `software` enrolled under `writer` and signed in (<token-a>), unrecorded
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=2 door=http outcome=ok principal=urn:iki:gonk:person:id:Pj9AQUJDREVG credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=1
+
+### an unknown op
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 191
+Connection: close
+body:
+invalid argument `op`: `frobnicate` is not one of register-options, register, login-options, login, add-grant-options, add-grant, reassert-options, reassert, logout, logout-all, session, site
+files: unchanged
+access log:
+
+### a GET of an op that is Sink only
+status 500
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 102
+Connection: close
+body:
+endpoint error: the passkey resources answer Sink only, except `session` and `site`, which are Sources
+files: unchanged
+access log:
+
+### a POST to site
+status 500
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 55
+Connection: close
+body:
+endpoint error: `site` is a Source only: GET /auth/site
+files: unchanged
+access log:
+
+### logout-all with no session
+status 404
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 84
+Connection: close
+body:
+not found: you are not signed in; sign in first, or send a session token as the body
+files: unchanged
+access log:
+
+### session (POST) with no session
+status 404
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 84
+Connection: close
+body:
+not found: you are not signed in; sign in first, or send a session token as the body
+files: unchanged
+access log:
+
+### logout-all by /iki/gonk/passkey, signed in
+status 404
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 188
+Connection: close
+body:
+not found: this request does not say which of your sessions it is: use POST /auth/logout-all, which answers for the session your browser's cookie names, or send a session token as the body
+files: unchanged
+access log:
+
+### session (POST) by /iki/gonk/passkey, signed in
+status 404
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 184
+Connection: close
+body:
+not found: this request does not say which of your sessions it is: use GET /auth/session, which answers for the session your browser's cookie names, or send a session token as the body
+files: unchanged
+access log:
+
+### invite
+code HyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2
+
+### register-options with an invite and a taken label
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 128
+Connection: close
+body:
+invalid argument `content`: another passkey is already labeled `software` — choose a different label; the invite is still good
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{
+  "1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6": {
+    "grant": "writer",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### register-options whose body is not JSON
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 100
+Connection: close
+body:
+invalid argument `content`: expected registration options as JSON: expected ident at line 1 column 2
+files: unchanged
+access log:
+
+### register-options
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 111
+Connection: close
+body:
+{"challenge":"<challenge-1>","rpId":"localhost"}
+files: unchanged
+access log:
+
+### register under a taken label
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 128
+Connection: close
+body:
+invalid argument `content`: another passkey is already labeled `software` — choose a different label; the invite is still good
+files: unchanged
+access log:
+
+### register a credential already enrolled
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 63
+Connection: close
+body:
+invalid argument `content`: this credential is already enrolled
+files: unchanged
+access log:
+
+### register whose body is not JSON
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 71
+Connection: close
+body:
+invalid argument `content`: not JSON: expected ident at line 1 column 2
+files: unchanged
+access log:
+
+### register with `invite` missing
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 47
+Connection: close
+body:
+invalid argument `content`: `invite` is missing
+files: unchanged
+access log:
+
+### register whose `clientDataJSON` is not JSON
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 54
+Connection: close
+body:
+invalid argument `content`: clientDataJSON is not JSON
+files: unchanged
+access log:
+
+### register whose `clientDataJSON` is of another ceremony
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 78
+Connection: close
+body:
+invalid argument `content`: clientDataJSON is not a `webauthn.create` ceremony
+files: unchanged
+access log:
+
+### register whose `clientDataJSON` is an answer to another challenge
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 72
+Connection: close
+body:
+invalid argument `content`: clientDataJSON answers a different challenge
+files: unchanged
+access log:
+
+### register (another person, `software-second`)
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 44
+Connection: close
+body:
+{"label":"software-second","grant":"writer"}
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/invites.json 600
+{}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### invites
+reader Pj9AQUJDREVGR0hJSktMTU5PUFFSU1RV
+writer XV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0
+person of `software` fH1-f4CBgoOEhYaHiImKi4yNjo-QkZKT
+
+### add-grant-options whose body is not JSON
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 71
+Connection: close
+body:
+invalid argument `content`: not JSON: expected ident at line 1 column 2
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 1,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### add-grant-options with `invite` missing
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 47
+Connection: close
+body:
+invalid argument `content`: `invite` is missing
+files: unchanged
+access log:
+
+### add-grant-options with no session
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 108
+Connection: close
+body:
+invalid argument `content`: you are not signed in — sign in first, or create a new passkey with the invite
+files: unchanged
+access log:
+
+### add-grant-options for a grant already held
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 130
+Connection: close
+body:
+invalid argument `content`: the passkey you are signed in with (`software`) already holds grant `writer`; the invite is still good
+files: unchanged
+access log:
+
+### add-grant-options with a person's invite
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 220
+Connection: close
+body:
+invalid argument `content`: this invite enrolls a new passkey of person urn:iki:gonk:person:id:Pj9AQUJDREVG, and adds no grant to one already enrolled — sign out and create the passkey with it; the invite is still good
+files: unchanged
+access log:
+
+### add-grant-options
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 172
+Connection: close
+body:
+{"challenge":"<challenge-2>","rpId":"localhost","grant":"reader","credential":"c29mdHdhcmUtY3JlZGVudGlhbC0x"}
+files: unchanged
+access log:
+
+### add-grant whose body is not JSON
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 51
+Connection: close
+body:
+denied: not JSON: expected ident at line 1 column 2
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:add-grant seq=3 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=- sessions=0
+
+### add-grant with `invite` missing
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 27
+Connection: close
+body:
+denied: `invite` is missing
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:add-grant seq=4 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### add-grant answered by a passkey of another person
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 124
+Connection: close
+body:
+denied: the passkey that answered is not a passkey of the person you are signed in as (`software`); the invite is still good
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:add-grant seq=5 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ sessions=0
+
+### add-grant for a grant already held
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 110
+Connection: close
+body:
+denied: the passkey you are signed in with (`software`) already holds grant `writer`; the invite is still good
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:add-grant seq=6 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### add-grant with a person's invite
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 200
+Connection: close
+body:
+denied: this invite enrolls a new passkey of person urn:iki:gonk:person:id:Pj9AQUJDREVG, and adds no grant to one already enrolled — sign out and create the passkey with it; the invite is still good
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:add-grant seq=7 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### reassert-options whose body is not JSON
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 71
+Connection: close
+body:
+invalid argument `content`: not JSON: expected ident at line 1 column 2
+files: unchanged
+access log:
+
+### reassert-options with no session
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 67
+Connection: close
+body:
+invalid argument `content`: you are not signed in — sign in first
+files: unchanged
+access log:
+
+### reassert-options naming a session not yours
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 73
+Connection: close
+body:
+invalid argument `content`: that session is not one of your live sessions
+files: unchanged
+access log:
+
+### reassert-options
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 185
+Connection: close
+body:
+{"challenge":"<challenge-3>","rpId":"localhost","credential":"c29mdHdhcmUtY3JlZGVudGlhbC0x","userVerification":"required"}
+files: unchanged
+access log:
+
+### reassert answered by another passkey
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 84
+Connection: close
+body:
+denied: the passkey that answered is not the one you are signed in with (`software`)
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:reassert seq=8 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ sessions=0
+
+### `software` signed in again (<token-b>), unrecorded: two sessions of one passkey
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 3,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    },
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=9 door=http outcome=ok principal=urn:iki:gonk:person:id:Pj9AQUJDREVG credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=1
+
+### reassert-options by /iki/gonk/passkey, with two sessions
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 110
+Connection: close
+body:
+invalid argument `content`: you have more than one session; name this one by its `sessionId`, or sign in again
+files: unchanged
+access log:
+
+### reassert by /iki/gonk/passkey, with two sessions
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 90
+Connection: close
+body:
+denied: you have more than one session; name this one by its `sessionId`, or sign in again
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:reassert seq=10 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login-options
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 111
+Connection: close
+body:
+{"challenge":"<challenge-4>","rpId":"localhost"}
+files: unchanged
+access log:
+
+### login whose `proofKey` is not base64url
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 35
+Connection: close
+body:
+denied: `proofKey` is not base64url
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=11 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `proofKey` is not a P-256 public key
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 44
+Connection: close
+body:
+denied: `proofKey` is not a P-256 public key
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=12 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `proofKey` is not a string
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 34
+Connection: close
+body:
+denied: `proofKey` is not a string
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=13 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `clientDataJSON` is not base64url
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 41
+Connection: close
+body:
+denied: `clientDataJSON` is not base64url
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=14 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `clientDataJSON` is not JSON
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 57
+Connection: close
+body:
+denied: the passkey assertion was refused (BadClientData)
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=15 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `clientDataJSON` is of another ceremony
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 53
+Connection: close
+body:
+denied: the passkey assertion was refused (WrongType)
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=16 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### login whose `clientDataJSON` answers another challenge
+status 403
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 58
+Connection: close
+body:
+denied: the passkey assertion was refused (WrongChallenge)
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Login> urn:iki:gonk:passkey:login seq=17 door=http outcome=denied principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=0
+
+### invite m5ydnp-goaKjpKWmp6ipqqusra6vsLGy under `late`; then grants.json edited by hand: `late` names a door's marker
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 3,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "late": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:iki:gonk:door:forged"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  },
+  "43c1fb5e85649d98e88e8555321023deb9a9d332d5987bdba942284fdff6b361": {
+    "grant": "late",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    },
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### register-options 2
+status 200
+Content-Type: application/json
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 111
+Connection: close
+body:
+{"challenge":"<challenge-5>","rpId":"localhost"}
+files: unchanged
+access log:
+
+### register under a grant the grant check refuses
+status 400
+Content-Type: text/plain; charset=utf-8
+Vary: Accept
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 249
+Connection: close
+body:
+invalid argument `content`: grant `late` names urn:iki:gonk:door:forged — a door's marker (a refusal, or the label of a request from another page), which only the door computes. As a grant it would refuse or narrow every request the identity makes
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+{
+  "people": {
+    "Pj9AQUJDREVG": {
+      "label": "software",
+      "grants": [
+        "writer"
+      ]
+    },
+    "FxgZGhscHR4f": {
+      "label": "software-second",
+      "grants": [
+        "writer"
+      ]
+    }
+  },
+  "passkeys": {
+    "c29mdHdhcmUtY3JlZGVudGlhbC0x": {
+      "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+      "rp_id": "localhost",
+      "label": "software",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+      "sign_count": 3,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    },
+    "c29mdHdhcmUtY3JlZGVudGlhbC1zZWNvbmQ": {
+      "person": "urn:iki:gonk:person:id:FxgZGhscHR4f",
+      "rp_id": "localhost",
+      "label": "software-second",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKztKPHcjWXpFyt_l4DYoBD0A7Ern_cSS8Sf0Dlycg8wfMJ2Kvu8lewebAsLEJRgs6mykKI_KBWk8KLbN5pWqyQ",
+      "sign_count": 0,
+      "grants": [
+        "writer"
+      ],
+      "grant": "writer"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "late": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:iki:gonk:door:forged"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    },
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### clients.json overwritten with text that is not JSON
+
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+not json
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "late": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:iki:gonk:door:forged"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {
+    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    },
+    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
+      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
+      "grants": [
+        "writer"
+      ],
+      "issued": <now+0>,
+      "last_seen": <now+0>,
+      "expires": <now+43200>,
+      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
+    }
+  }
+}
+access log:
+
+### logout when clients.json cannot be read (not the refusal: no person is named)
+status 200
+Content-Type: application/json
+Set-Cookie: gonk_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Opener-Policy: same-origin
+Content-Length: 18
+Connection: close
+body:
+{"signedOut":true}
+files: unchanged
+access log:
+<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout seq=18 door=http outcome=ok principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=- sessions=0 why=logout
+
