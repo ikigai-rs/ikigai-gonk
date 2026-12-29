@@ -2,8 +2,8 @@ $ ikigai-gonk client add imported --cert <root>/home/test-fixture-client.crt --l
 exit 0
 stdout:
 client `imported`  <root>/cfg/gonk/quic/clients/imported
-  fingerprint  <fingerprint-1>
-  principal    urn:iki:host:gonk:client:<fingerprint-1>
+  fingerprint  f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  principal    urn:iki:host:gonk:client:f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
   enrolled     grant `imported` (3 scopes) in <root>/cfg/gonk/grants.json
   restart ikigai-gonk: trusted certificates are read at startup
   copy <root>/cfg/gonk/quic/clients/imported/server.crt into the client's own identity directory (beside its client.crt and client.key), then from the client:
@@ -16,7 +16,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     }
@@ -72,7 +72,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     }
@@ -119,7 +119,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     }
@@ -153,8 +153,8 @@ $ ikigai-gonk client add imported --ledger default=write --force
 exit 0
 stdout:
 client `imported`  <root>/cfg/gonk/quic/clients/imported
-  fingerprint  <fingerprint-1>
-  principal    urn:iki:host:gonk:client:<fingerprint-1>
+  fingerprint  f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  principal    urn:iki:host:gonk:client:f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
   enrolled     grant `imported` (7 scopes) in <root>/cfg/gonk/grants.json
   REPLACED     grant `imported` (--force) — every identity enrolled under it holds the new list from its next request or connection:
     adds     urn:cap:ledger:write:default
@@ -172,7 +172,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     }
@@ -224,7 +224,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     },
@@ -296,7 +296,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     },
@@ -352,7 +352,7 @@ files:
 $ ikigai-gonk client list
 exit 0
 stdout:
-imported         <fingerprint-1>  grant imported     trusted and enrolled
+imported         f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24  grant imported     trusted and enrolled
 minted           <fingerprint-3>  grant minted       trusted and enrolled
 stderr:
 files:
@@ -362,7 +362,7 @@ files:
 == gonk/clients.json 600
 {
   "clients": {
-    "<fingerprint-1>": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
       "grant": "imported",
       "label": "imported"
     },
@@ -415,10 +415,10 @@ files:
 <pem: compared by presence and mode>
 <no newline at end>
 
-$ ikigai-gonk client remove --fingerprint <fingerprint-1>
+$ ikigai-gonk client remove --fingerprint f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
 exit 0
 stdout:
-unenrolled <fingerprint-1> from <root>/cfg/gonk/clients.json — refused from its next call
+unenrolled f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24 from <root>/cfg/gonk/clients.json — refused from its next call
   grants.json is unchanged: a grant name may be shared by other certificates and passkeys. Restart ikigai-gonk to stop trusting the certificate at the TLS handshake
 stderr:
 files:
@@ -480,7 +480,7 @@ files:
 $ ikigai-gonk client list
 exit 0
 stdout:
-imported         <fingerprint-1>  grant -            trusted, NOT enrolled (refused at connection)
+imported         f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24  grant -            trusted, NOT enrolled (refused at connection)
 minted           <fingerprint-3>  grant minted       trusted and enrolled
 stderr:
 files:

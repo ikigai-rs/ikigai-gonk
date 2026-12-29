@@ -2894,6 +2894,11 @@ fn the_passkey_commands_as_they_succeed() {
     assert_snapshot("cli-passkey-success.txt", &out);
 }
 
+/// The SHA-256 of `tests/fixtures/identity_snapshots/test-fixture-client.crt`'s DER
+/// (`openssl x509 -outform der | sha256sum`).
+const TEST_FIXTURE_FINGERPRINT: &str =
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24";
+
 /// Ledger #5215, part 1: `client add` importing a certificate committed as a test fixture
 /// (`tests/fixtures/identity_snapshots/`), `--print`, a widening refused without `--force`,
 /// `--force`, a minted client and its `--rotate`, and `client remove --fingerprint`.
@@ -2911,6 +2916,9 @@ fn the_client_commands_as_they_succeed() {
     )
     .unwrap();
     let fixture = fixture.display().to_string();
+    // The fixture's fingerprint is the same every run, so it is shown as it is rather than
+    // named: a `client add --cert` that enrolled any other certificate changes the snapshot.
+    normal.name(TEST_FIXTURE_FINGERPRINT, TEST_FIXTURE_FINGERPRINT);
     let mut out = String::new();
     let steps: &[&[&str]] = &[
         &[
@@ -2958,6 +2966,7 @@ fn the_client_commands_as_they_succeed() {
         .find(|(_, c)| c["grant"] == "imported")
         .map(|(fp, _)| fp.clone())
         .expect("the imported certificate is enrolled");
+    assert_eq!(fingerprint, TEST_FIXTURE_FINGERPRINT);
     for args in [
         &["client", "remove", "--fingerprint", &fingerprint][..],
         &["client", "list"],
