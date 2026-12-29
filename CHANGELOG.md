@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Security: a private script keeps its description to itself, and one ledger's writes no longer
+  show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
+  - Anyone who could reach the door and knew the name of a published query or plan could ask what
+    it takes, and the answer repeated its opening comment, its parameters' notes and defaults, and
+    the graphs it reads. That is now said only for a script published `public=true`. For a private
+    one the answer keeps the parameters' names and types and the grant to run it. Whoever may read
+    the script finds the rest at `urn:script:{name}`. That a name is published can still be learned
+    by asking for it.
+  - A ledger's doctor, and the JSON of its stalled list and of an item's waiting line, say when they
+    were checked. A write to any ledger on the server moved that time, so someone granted one ledger
+    could see that another was written. Now only their own ledger's writes move it.
+  - **Upgrade from older versions:** nothing to do; nothing stored changes, and scripts already
+    published follow the new rule. An assistant choosing among private scripts sees less about each:
+    publish a script `public=true`, or let the assistant read it, to give it the description. A plan
+    that runs another script must now be published by someone who may read or run that script.
+
 - **The web door no longer tells anyone whether a named person has a passkey (ledger
   #5398).** `POST /auth/register-options` checked a label before its invite, and so did `POST
   /auth/register`: with no invite or a made-up one, a taken label answered "another passkey is
@@ -72,6 +88,18 @@
   says so. If you granted someone a script without its ledger, install this version. Upgrading
   needs no step: nothing stored changes, and runs recorded by older versions follow the rule too.
   A teammate who should read a run's result needs the ledgers it read (`--ledger <name>=read`).
+
+- **Time to resume after an answer, and ids that count one ledger (ledger #5360, #5399,
+  #5366).** Moves to ikigai-ledger 0.28.4.
+  - A worker whose lease ran out while waiting for a person gets one full claim period from the
+    last answer to resume. During that time, `next` keeps the item claimed and the Stalled claims
+    panel leaves it out. Older gonk versions marked the lease expired and listed the item as
+    stalled as soon as the answer arrived.
+  - The ids of one ledger's items, comments and events no longer show how many writes other
+    ledgers on the same server made between them.
+  - Sessions are listed in the order they happened. Two that started within one second could be
+    listed the wrong way round.
+  - **Upgrade from older versions:** nothing to do. Ids already written stay valid.
 
 - **Questions reach a person (ledger #5265).** Moves to ikigai-ledger 0.28.2. A question a
   claim's holder asks (`comment asks=true`) is the first row under "Needs a person" on

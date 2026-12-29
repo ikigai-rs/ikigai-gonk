@@ -349,8 +349,16 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # 0.28.2 (ledger #5265): questions. `items awaiting=person`, a question comment's `kind`, `state`,
 # `holder`, `epoch` and `answer` in JSON, `note answers=`, and the doctor's `question-stale`, which
 # `/decision`, the item page's answer form and the dispatcher view read. 0.28.1 has none of them,
-# so 0.28.2 is the true floor. `"0.28.2"` is `<0.29.0`.
-ikigai-ledger = "0.28.2"
+# so the question forms require at least 0.28.2.
+# 0.28.3 (ledger #5360): after the last answer, next and stalled give the holder one claim
+# period to resume before counting the lease as expired.
+# 0.28.4 (ledger #5399, #5366): each ledger has its own id counter, so its ids do not count the
+# writes of the others on this server, and sessions sort by instant. A floor by behavior: 0.28.3
+# compiles and lacks both.
+# ★ 0.28.5 is the floor now, a SECURITY one (ledger #1552): the doctor and the JSON of the stalled
+# list and of an item's waiting line say when they were checked, and 0.28.4 checked them again after
+# a write to ANY ledger here, so a tenant could see that another one wrote. Compiles either way.
+ikigai-ledger = "0.28.5"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -409,7 +417,11 @@ ikigai-log = "0.15.1"
 # run held. 0.7.2 showed them to anyone who may read or run the script.
 # `tests/script_run_records_1552.rs` is the FLOOR TEST: red on 0.7.2. Nothing stored changes, and
 # gonk calls no new API. `"0.7.3"` is `<0.8.0`.
-ikigai-script = "0.7.3"
+# ★ 0.7.4 is the floor now, a SECURITY one (ledger #1552, ikigai-script PR 56): a private query's or
+# plan's contract says its parameters' names and types and its run grant. 0.7.3 repeated its leading
+# comment, notes, defaults and graph names to anyone who could reach the door and knew its name.
+# gonk calls no new API. `"0.7.4"` is `<0.8.0`.
+ikigai-script = "0.7.4"
 # ★ The rate on ANONYMOUS script runs (ledger #1175, `crate::script::ANONYMOUS_RUNS`): one
 # `RateLimit` overlay over the script family, consulted only for a run whose capability carries
 # the anonymous door's marker, which is the advice `ikigai-script`'s README gives a host that
@@ -474,7 +486,7 @@ ikigai-throttle = "0.7.0"
 # release (0.6.0): the transports at 0.6.0 require ikigai-resolve `^0.7.1`, and engine, resolve and
 # intray move together (0.7.0 was never published). 0.7's `Entry` gains `error: Option<Error>`.
 # `"0.7.1"` is `<0.8.0`.
-ikigai-engine = { version = "0.8.0", features = ["plan-reader"] }
+ikigai-engine = { version = "0.8.3", features = ["plan-reader"] }
 # `urn:shacl:validate`, which `urn:plan:validate` composes (a plan is validated against the
 # vocabulary's shapes before it is stored, and again before it runs). It is linked for the plan
 # doors ALONE, and gonk never serves it to a caller: every door refuses `urn:shacl:*` as it
@@ -974,7 +986,7 @@ ikigai-intray = "0.8.0"
 # 0.5.0: Refuse a relative or empty config home (ledger #3375). `"0.5.0"` is `<0.6.0`.
 # ★ 0.7.1 (ledger #4069, the core 0.4.0 cascade): the resolution floor (see `ikigai-engine` above):
 # ipc, quic and web 0.6.0 require `^0.7.1`. `"0.7.1"` is `<0.8.0`.
-ikigai-resolve = "0.8.0"
+ikigai-resolve = "0.8.3"
 # The owner-only socket door. 0.1.18 is the first release whose `ikigai-resolve`
 # requirement admits only versions that compile against the core floor above (through
 # 0.1.17 it admits `ikigai-resolve` 0.1.14–0.1.16, which build `Resolved { .. }` without

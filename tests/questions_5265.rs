@@ -34,9 +34,13 @@ fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
 
 impl Server {
     fn start() -> Server {
+        Self::with_hub(compose(DurableStore::in_memory().unwrap()))
+    }
+
+    fn with_hub(hub: Kernel) -> Server {
         let config = tempfile::tempdir().unwrap();
         let layout = quic::Layout::in_config_home(config.path());
-        let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+        let hub = Arc::new(hub);
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
             ledgers: vec!["a".to_string()],
@@ -110,11 +114,15 @@ impl Server {
     }
 
     fn item_json(&self) -> Value {
+        self.source_json("item:1")
+    }
+
+    fn source_json(&self, action: &str) -> Value {
         let text = futures::executor::block_on(Kernel::issue(
             &self.hub,
             request(
                 Verb::Source,
-                "urn:iki:ledger:a:item:1",
+                &format!("urn:iki:ledger:a:{action}"),
                 &[("as", "application/json")],
             ),
             &Capability::root(),
@@ -281,6 +289,64 @@ fn sent(form: &[(String, String)], content: &str) -> Vec<(String, String)> {
     let mut fields = form.to_vec();
     fields.push(("content".to_string(), content.to_string()));
     fields
+}
+
+/// Ledger #5360. The PT30M claim expires while the worker waits for a person.
+#[test]
+fn an_answer_gives_the_worker_one_full_claim_period() {
+    use ikigai_core::{Clock, Time};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct TestClock(AtomicU64);
+    impl Clock for TestClock {
+        fn now(&self) -> Time {
+            Time::from_millis(self.0.load(Ordering::SeqCst))
+        }
+    }
+
+    const START: u64 = 1_798_070_400_000;
+    const PERIOD: u64 = 30 * 60 * 1000;
+    let clock = Arc::new(TestClock(AtomicU64::new(START)));
+    let server =
+        Server::with_hub(compose(DurableStore::in_memory().unwrap()).with_clock(clock.clone()));
+    server.asked(&["Keep the old column?"]);
+    let question = server.questions()[0]["id"].as_str().unwrap().to_owned();
+
+    let answered = START + 2 * PERIOD;
+    clock.0.store(answered, Ordering::SeqCst);
+    server
+        .sink(
+            &closer(),
+            "note",
+            &[
+                ("item", "1"),
+                ("epoch", "1"),
+                ("answers", &question),
+                ("content", "Keep it."),
+            ],
+        )
+        .unwrap();
+    assert_eq!(server.questions()[0]["state"], "answered");
+
+    for elapsed in [0, PERIOD - 1, PERIOD] {
+        clock.0.store(answered + elapsed, Ordering::SeqCst);
+        let next = server.source_json("next");
+        let stalled = server.source_json("stalled");
+        assert_eq!(next["ranking"], serde_json::json!([]));
+        assert_eq!(next["excluded"][0]["item"]["number"], 1);
+        let why = next["excluded"][0]["why"].as_str().unwrap();
+        let count = stalled["stalled"].as_array().unwrap().len();
+        let expected = if elapsed == PERIOD {
+            ("lease-expired", 1)
+        } else {
+            ("claimed", 0)
+        };
+        assert_eq!(
+            (why, count),
+            expected,
+            "(next, stalled count) {elapsed} ms after the answer"
+        );
+    }
 }
 
 /// Rework point 1: the page's own form answers the question, and its `/decision` row goes.
