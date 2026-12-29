@@ -61,8 +61,12 @@
   to the count. Examples and intents are not listed; their pages still answer, the examples
   page linking to Confirmed spam and the intents page saying nothing there is to be done. On
   every other layer an event stamped with the page's own identity is no longer new; the
-  follower keeps the newest 1000 feed events per layer (position, kind, principal) to tell,
-  and counts older ones as before. `inquiry::bind` takes the Layers pages' `Views`.
+  follower keeps the newest 1000 feed events per layer (position and principal) to tell,
+  reading a feed page by page to its end, and counts older ones, and any position a read did
+  not answer, as new. A layer's own page leaves your own posts out of its New marks, its
+  "older" sentence and its live announcement. The row reads each layer's pending messages to
+  their end, up to 10,000 (past that it says "or more"). `LayersView::poll` reads the door
+  once without waiting. `inquiry::bind` takes the Layers pages' `Views`.
   - **Upgrade:** nothing to do. `layers-view/cursors.json` keeps its format: an older gonk
     reads it after a downgrade, and no layer becomes unread (counts only fall).
 

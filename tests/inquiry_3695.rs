@@ -42,7 +42,11 @@ const DAY: &str = "2026-11-14";
 
 /// One inquiry in each of the two layers a person works through.
 fn seeded() -> Host {
-    let host = Host::open();
+    seeded_in(Host::open())
+}
+
+/// [`seeded`], in `host`.
+fn seeded_in(host: Host) -> Host {
     host.arrive(
         SPAM,
         "s1",
@@ -866,7 +870,12 @@ const HELD_SPAM: &str = "/inquiry/view/name/pending/action/name/held-spam";
 
 /// [`seeded`], and one inquiry the holding stage has not judged.
 fn seeded_with_held() -> Host {
-    let host = seeded();
+    held_in(Host::open())
+}
+
+/// [`seeded_with_held`], in `host`.
+fn held_in(host: Host) -> Host {
+    let host = seeded_in(host);
     host.arrive(
         HOLD,
         "h1",
@@ -1558,7 +1567,7 @@ fn brians_view(host: &Host, cursors: &std::path::Path) -> Arc<LayersView> {
         Some(cursors.to_path_buf()),
         Default::default(),
     );
-    view.refresh().unwrap();
+    view.poll().unwrap();
     view
 }
 
@@ -1642,7 +1651,16 @@ fn the_viewer(cursors: &std::path::Path) -> String {
 
 #[test]
 fn confirming_six_spam_messages_leaves_nothing_new_5401() {
-    let host = Host::open();
+    confirming_six_spam_messages(false);
+}
+
+#[test]
+fn confirming_six_spam_messages_with_the_feed_grant_leaves_nothing_new_5401() {
+    confirming_six_spam_messages(true);
+}
+
+fn confirming_six_spam_messages(feed: bool) {
+    let host = Host::open_with(feed);
     for n in 1..=6 {
         host.arrive(
             SPAM,
@@ -1690,7 +1708,7 @@ fn confirming_six_spam_messages_leaves_nothing_new_5401() {
         assert_eq!(done.status, 200, "{done:?}");
     }
     assert_eq!(host.examples().len(), 6);
-    view.refresh().unwrap();
+    view.poll().unwrap();
     let row = all_say(&gonk, &brian, 0);
     assert!(
         row.contains("Waiting: 1 inquiry, no held message and no spam message."),
@@ -1707,7 +1725,16 @@ fn confirming_six_spam_messages_leaves_nothing_new_5401() {
 
 #[test]
 fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
-    let host = seeded_with_held();
+    each_page_clears_what_it_shows(false);
+}
+
+#[test]
+fn each_page_clears_with_the_feed_grant_and_a_removal_never_counts_5401() {
+    each_page_clears_what_it_shows(true);
+}
+
+fn each_page_clears_what_it_shows(feed: bool) {
+    let host = held_in(Host::open_with(feed));
     let dir = tempfile::tempdir().unwrap();
     let cursors = dir.path().join("cursors.json");
     let (gonk, view) = brians_gonk(&host, &cursors);
@@ -1746,7 +1773,7 @@ fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
         "Another question?",
         "2026-11-14T12:00:00.000Z",
     );
-    view.refresh().unwrap();
+    view.poll().unwrap();
     all_say(&gonk, &brian, 2);
     assert_eq!(gonk.page(PENDING, Some(&brian)).status, 200);
     all_say(&gonk, &brian, 1);
@@ -1754,7 +1781,7 @@ fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
     all_say(&gonk, &brian, 0);
     // A removal by the server does not count.
     host.take_as("plasma-gonk", HOLD, "h2");
-    view.refresh().unwrap();
+    view.poll().unwrap();
     all_say(&gonk, &brian, 0);
     // Not spam, Brian's own move, does not count.
     let moved = gonk.press(
@@ -1764,7 +1791,7 @@ fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
         &gonk.origin(),
     );
     assert_eq!(moved.status, 200, "{moved:?}");
-    view.refresh().unwrap();
+    view.poll().unwrap();
     all_say(&gonk, &brian, 0);
     // A message something else moves after Brian saw it counts once more, in its new place.
     host.take_as("plasma-gonk", HOLD, "h1");
@@ -1775,7 +1802,7 @@ fn each_page_clears_what_it_shows_and_a_removal_never_counts_5401() {
         "Is this a real question?",
         "2026-11-14T11:00:00.000Z",
     );
-    view.refresh().unwrap();
+    view.poll().unwrap();
     all_say(&gonk, &brian, 1);
     // A restart keeps the answer.
     let person = the_viewer(&cursors);
@@ -1823,4 +1850,134 @@ fn without_the_client_every_layer_stays_listed_5401() {
     // Three arrivals by the edge, each an event the auditor's page did not make.
     assert_eq!(said.header, Some(3));
     assert_eq!(said.total, 3);
+}
+
+fn signed_in_brian(gonk: &Gonk) -> String {
+    gonk.sign_in(
+        "brian",
+        &[
+            CAP_READ.into(),
+            Token::Read.iri(OWNER),
+            Token::Triage.iri(OWNER),
+            Token::Curate.iri(OWNER),
+        ],
+    )
+}
+
+/// Confirmed copies stay pending in spam, oldest first: more of them than one page of the
+/// host's must not hide the new messages behind them (ledger #5401).
+fn past_a_page_of_confirmed_copies(feed: bool) {
+    let host = Host::open_with(feed);
+    for n in 1..=120 {
+        host.confirmed_copy(&format!("c{n}"));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (gonk, view) = brians_gonk(&host, &dir.path().join("cursors.json"));
+    let brian = signed_in_brian(&gonk);
+    let row = all_say(&gonk, &brian, 0);
+    assert!(row.contains("no spam message"), "{row}");
+    for n in 1..=3 {
+        host.arrive(
+            SPAM,
+            &format!("s{n}"),
+            "a.example",
+            SPAM_TEXT,
+            "2026-11-14T09:00:00.000Z",
+        );
+    }
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 3);
+    assert!(row.contains("3 spam messages"), "{row}");
+    assert!(!row.contains("or more"), "{row}");
+    for n in 1..=3 {
+        let done = gonk.press(
+            &format!("{CONFIRM_SPAM}?day={DAY}"),
+            &format!("s{n}"),
+            Some(&brian),
+            &gonk.origin(),
+        );
+        assert_eq!(done.status, 200, "{done:?}");
+    }
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 0);
+    assert!(row.contains("no spam message"), "{row}");
+    assert!(!row.contains("or more"), "{row}");
+}
+
+#[test]
+fn past_a_page_of_confirmed_copies_new_spam_counts_5401() {
+    past_a_page_of_confirmed_copies(false);
+}
+
+#[test]
+fn past_a_page_of_confirmed_copies_with_the_feed_grant_new_spam_counts_5401() {
+    past_a_page_of_confirmed_copies(true);
+}
+
+/// A layer longer than one feed page: after a restart, the viewer's own events stay not new
+/// (ledger #5401).
+#[test]
+fn own_events_on_a_long_layer_stay_not_new_after_a_restart_5401() {
+    let host = Host::with_feed();
+    for n in 1..=1100 {
+        host.arrive(
+            INQUIRY,
+            &format!("q{n}"),
+            "b.example",
+            "An invented question.",
+            "2026-11-14T10:00:00.000Z",
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let cursors = dir.path().join("cursors.json");
+    let (gonk, view) = brians_gonk(&host, &cursors);
+    let brian = signed_in_brian(&gonk);
+    for name in [INQUIRY, HOLD, SPAM, EXAMPLE] {
+        layer_html(&gonk, &format!("/layers/{name}"), Some(&brian));
+    }
+    let person = the_viewer(&cursors);
+    assert_eq!(view.unread(&person, None), Some(0));
+    for n in 1..=5 {
+        host.out_as_brian(INQUIRY, &format!("mine{n}"));
+    }
+    host.arrive(
+        INQUIRY,
+        "theirs",
+        "c.example",
+        "Another invented question.",
+        "2026-11-14T11:00:00.000Z",
+    );
+    view.poll().unwrap();
+    assert_eq!(view.unread(&person, None), Some(1));
+    let again = brians_view(&host, &cursors);
+    assert_eq!(again.unread(&person, None), Some(1));
+}
+
+/// A layer's own page: Brian's own posts are not new there, in its badge, its "older" sentence
+/// or its live announcement; somebody else's is (ledger #5401).
+#[test]
+fn a_layers_own_page_does_not_call_the_viewers_own_posts_new_5401() {
+    for feed in [false, true] {
+        let host = held_in(Host::open_with(feed));
+        let dir = tempfile::tempdir().unwrap();
+        let (gonk, view) = brians_gonk(&host, &dir.path().join("cursors.json"));
+        let brian = signed_in_brian(&gonk);
+        let page = layer_html(&gonk, &format!("/layers/{INQUIRY}"), Some(&brian));
+        assert!(page.contains("Could you speak"), "{page}");
+        for n in 1..=3 {
+            host.out_as_brian(INQUIRY, &format!("mine{n}"));
+        }
+        host.arrive(
+            INQUIRY,
+            "theirs",
+            "c.example",
+            "Another invented question.",
+            "2026-11-14T11:00:00.000Z",
+        );
+        view.poll().unwrap();
+        let page = layer_html(&gonk, &format!("/layers/{INQUIRY}"), Some(&brian));
+        let news = page.matches("New</").count() + page.matches(">new<").count();
+        assert!(news <= 1, "feed={feed}: {news} marked new: {page}");
+        assert!(!page.contains("older-unread"), "{page}");
+    }
 }

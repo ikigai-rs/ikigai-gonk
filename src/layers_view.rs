@@ -272,6 +272,14 @@ pub const FIRST_READ: Duration = Duration::from_secs(10);
 /// The largest entries page asked for at once (the door's default).
 const PAGE: u64 = 100;
 
+/// How many pending tuples one read of a tuplespace asks for: the most the host answers.
+const PENDING_LIMIT: u64 = 1000;
+
+/// How many pages of pending tuples a catch-up reads (ledger #5401): past
+/// `PENDING_LIMIT * PENDING_PAGES` (10,000) a layer's waiting count says "or more", and every
+/// feed position after the newest one read counts as new.
+const PENDING_PAGES: usize = 10;
+
 /// Where [`LayersView::read_entries`] starts reading a layer's entries.
 #[derive(Clone, Copy, Debug)]
 enum Start {
@@ -783,8 +791,11 @@ pub struct LayerView {
     pub synced: bool,
     /// A channel's newest entries, ascending by `seq`, at most [`WINDOW`].
     pub entries: Vec<Entry>,
-    /// A tuplespace's pending tuples, ascending.
+    /// A tuplespace's pending tuples, ascending: all of them when [`LayerView::whole`].
     pub tuples: Vec<Entry>,
+    /// Whether `tuples` holds every pending tuple (ledger #5401): false past the bound a
+    /// catch-up reads, and before the first read.
+    pub whole: bool,
     /// A tuplespace's recent takes, ascending.
     pub receipts: Vec<Receipt>,
     /// The layer's newest feed events, who did what, kept to count (ledger #5401).
@@ -801,8 +812,6 @@ pub const EVENTS_KEPT: usize = 1000;
 pub struct FeedEvent {
     /// Its place in the layer's feed.
     pub seq: u64,
-    /// `say`, `out`, `taken`, `returned` or `sweep`.
-    pub kind: String,
     /// The principal that did it.
     pub by: String,
 }
@@ -850,24 +859,22 @@ impl Kept {
         }
     }
 
-    /// How many of `(seen, last]` are new to the page's identity `me`: every event not stamped
-    /// with `me`, and every position no kept event covers.
+    /// How many of `(seen, last]` are new to the page's identity `me` (ledger #5401): every
+    /// position but the kept events stamped with `me`. A position nothing is known about, read
+    /// short or past what is kept, counts as new: never "nothing new" for the unknown.
     fn new_after(&self, seen: u64, last: u64, me: Option<&str>) -> u64 {
         if last <= seen {
             return 0;
         }
-        let Some((after, top)) = self.range else {
+        let Some(me) = me else {
             return last - seen;
         };
-        let (lo, hi) = (seen.max(after), last.min(top));
-        let covered = hi.saturating_sub(lo);
-        let theirs = self
+        let mine = self
             .events
             .iter()
-            .filter(|e| e.seq > lo && e.seq <= hi)
-            .filter(|e| Some(e.by.as_str()) != me)
+            .filter(|e| e.seq > seen && e.seq <= last && e.by == me)
             .count() as u64;
-        (last - seen - covered) + theirs
+        (last - seen).saturating_sub(mine)
     }
 }
 
@@ -881,7 +888,6 @@ fn feed_events(body: &serde_json::Value, layer: Option<&str>) -> Vec<FeedEvent> 
         .filter_map(|e| {
             Some(FeedEvent {
                 seq: e["seq"].as_u64()?,
-                kind: e["kind"].as_str()?.to_string(),
                 by: e["by"].as_str()?.to_string(),
             })
         })
@@ -1528,7 +1534,9 @@ impl LayersView {
             .as_ref()
             .is_some_and(|now| Arc::ptr_eq(now, &reader))
         {
-            match self.long_poll(&reader.feed_door, |name| reader.routes(name)) {
+            match self.long_poll(&reader.feed_door, Some(self.feed_wait), |name| {
+                reader.routes(name)
+            }) {
                 Ok(()) => backoff = Duration::from_secs(1),
                 Err(why) => {
                     // With an identity of its own the view is not down because of this one.
@@ -1687,8 +1695,9 @@ impl LayersView {
     ///
     /// A message is new when it is pending, arrived (`ik:seq`) after the viewer's cursor on its
     /// layer, and was not put there by the page's own identity (`prov:wasAttributedTo`). A
-    /// confirmed copy in spam is not waiting. Read from the copy's pending tuples, the first
-    /// [`PAGE`] of each layer: past them, every later feed position counts as new.
+    /// confirmed copy in spam is not waiting. Read from the copy's pending tuples, every one up
+    /// to [`PENDING_PAGES`] pages of [`PENDING_LIMIT`]: past them the count says "or more", and
+    /// every later feed position counts as new.
     fn inquiry_count(
         &self,
         layers: &BTreeMap<String, LayerView>,
@@ -1717,7 +1726,7 @@ impl LayersView {
                 .iter()
                 .filter(|t| !is_confirmed_copy(&t.iri))
                 .collect();
-            let full = layer.tuples.len() as u64 >= PAGE;
+            let full = !layer.whole;
             count.waiting[i] = (waiting.len() as u64, full);
             if Some(name.as_str()) == except {
                 continue;
@@ -1850,8 +1859,9 @@ impl LayersView {
             self.catch_up(&info, last, u64::MAX)?;
             return Err("channel feed is not readable".to_string());
         }
-        let now = self.feed_last(&info)?;
-        self.catch_up(&info, if synced { last } else { 0 }, now)
+        let from = if synced { last } else { 0 };
+        let (now, events) = self.feed_last(&info, from)?;
+        self.catch_up_with(&info, from, now, events)
     }
 
     /// The concepts `viewer` filters this feed by, leaving out any the scheme no longer has (the
@@ -1879,8 +1889,9 @@ impl LayersView {
         else {
             return Ok(());
         };
-        let now = self.feed_last(&info)?;
-        self.catch_up(&info, if synced { last } else { 0 }, now)
+        let from = if synced { last } else { 0 };
+        let (now, events) = self.feed_last(&info, from)?;
+        self.catch_up_with(&info, from, now, events)
     }
 
     /// The newest entries of `info` whose subject is under one of `concepts`, read at the door
@@ -1920,7 +1931,11 @@ impl LayersView {
     /// feed position there (no feed grant).
     fn newest_of(&self, info: &LayerInfo) -> Option<Entry> {
         let start = if self.without_last(&info.name, false) {
-            match self.feed_last(info).ok()? {
+            let known = lock(&self.state)
+                .layers
+                .get(&info.name)
+                .map_or(0, |l| l.last);
+            match self.feed_last(info, known).ok()?.0 {
                 u64::MAX => Start::After(0),
                 last => Start::After(last.saturating_sub(1)),
             }
@@ -2048,6 +2063,7 @@ impl LayersView {
                             synced: false,
                             entries: Vec::new(),
                             tuples: Vec::new(),
+                            whole: false,
                             receipts: Vec::new(),
                             events: Kept::default(),
                         },
@@ -2065,8 +2081,8 @@ impl LayersView {
             .map(|l| l.info.clone())
             .collect();
         for info in unsynced {
-            let last = self.feed_last(&info)?;
-            self.catch_up(&info, 0, last)?;
+            let (last, events) = self.feed_last(&info, 0)?;
+            self.catch_up_with(&info, 0, last, events)?;
         }
         let unfed: Vec<(LayerInfo, u64)> = lock(&self.state)
             .layers
@@ -2075,7 +2091,7 @@ impl LayersView {
             .map(|l| (l.info.clone(), l.last))
             .collect();
         for (info, last) in unfed {
-            let now = self.feed_last(&info).unwrap_or(last);
+            let now = self.feed_last(&info, last).map_or(last, |(now, _)| now);
             if now != last {
                 self.catch_up(&info, last, now)?;
             }
@@ -2287,25 +2303,48 @@ impl LayersView {
         Ok(Scheme { concepts })
     }
 
-    /// The layer's last feed position, from its own feed's JSON face (`after=0` answers it
-    /// with at most the door's page of events, each a line; it is read once per sync).
-    fn feed_last(&self, info: &LayerInfo) -> std::result::Result<u64, String> {
+    /// The layer's last feed position, from its own feed's JSON face, and the events after
+    /// `from` up to it, the newest [`EVENTS_KEPT`] only (ledger #5401). The feed answers a page
+    /// of at most [`EVENTS_KEPT`] events and the `last` of that page, so it is read page by page
+    /// to its end: one read when the page is short. `(u64::MAX, None)` without the feed grant.
+    fn feed_last(
+        &self,
+        info: &LayerInfo,
+        from: u64,
+    ) -> std::result::Result<(u64, Option<Vec<FeedEvent>>), String> {
         if !info.holds("feed") {
             // Without the feed grant the last position is the newest entry's or tuple's seq;
             // the catch-up reads it from the entries themselves.
-            return Ok(u64::MAX);
+            return Ok((u64::MAX, None));
         }
         let iri = format!("urn:layer:{}:feed", info.name);
-        let answer = self
-            .door
-            .call(get(
-                &iri,
-                &[("after", "0".into()), ("as", "application/json".into())],
-            ))
-            .map_err(|e| format!("reading {iri}: {e}"))?;
-        json(&answer).map_err(|e| format!("{iri}: {e}"))?["last"]
-            .as_u64()
-            .ok_or_else(|| format!("{iri} named no `last`"))
+        let mut after = from;
+        let mut events: Vec<FeedEvent> = Vec::new();
+        loop {
+            let answer = self
+                .door
+                .call(get(
+                    &iri,
+                    &[
+                        ("after", after.to_string()),
+                        ("as", "application/json".into()),
+                    ],
+                ))
+                .map_err(|e| format!("reading {iri}: {e}"))?;
+            let body = json(&answer).map_err(|e| format!("{iri}: {e}"))?;
+            let last = body["last"]
+                .as_u64()
+                .ok_or_else(|| format!("{iri} named no `last`"))?;
+            let page = feed_events(&body, None);
+            let full = page.len() >= EVENTS_KEPT;
+            events.extend(page);
+            let excess = events.len().saturating_sub(EVENTS_KEPT);
+            events.drain(..excess);
+            if !full || last <= after {
+                return Ok((last.max(after), Some(events)));
+            }
+            after = last;
+        }
     }
 
     /// Read what is new on one layer since `from`, up to `to` (`u64::MAX`: whatever there is),
@@ -2361,6 +2400,54 @@ impl LayersView {
         Ok(Some((start, read)))
     }
 
+    /// A tuplespace's pending tuples, ascending, read to the end (ledger #5401) a page of
+    /// [`PENDING_LIMIT`] at a time, at most [`PENDING_PAGES`] pages: and whether that was all
+    /// of them.
+    fn pending_tuples(&self, info: &LayerInfo) -> std::result::Result<(Vec<Entry>, bool), String> {
+        let iri = format!("urn:layer:{}:tuples", info.name);
+        let prefix = format!("urn:layer:{}:", info.name);
+        let mut tuples: Vec<Entry> = Vec::new();
+        let mut after = 0;
+        for _ in 0..PENDING_PAGES {
+            let answer = self
+                .door
+                .call(get(
+                    &iri,
+                    &[
+                        ("after", after.to_string()),
+                        ("limit", PENDING_LIMIT.to_string()),
+                        ("as", "text/turtle".into()),
+                    ],
+                ))
+                .map_err(|e| format!("reading {iri}: {e}"))?;
+            let graph = Graph::parse(&answer.bytes).map_err(|e| format!("{iri}: {e}"))?;
+            let page = entries_of(&graph, &prefix);
+            let top = page.iter().map(|t| t.seq).max().unwrap_or(after);
+            let next = entries_next(
+                after,
+                top,
+                graph.continue_after(),
+                page.is_empty(),
+                page.len() as u64 >= PENDING_LIMIT,
+                false,
+            )?;
+            for tuple in page {
+                if !tuples.iter().any(|t| t.iri == tuple.iri) {
+                    tuples.push(tuple);
+                }
+            }
+            match next {
+                Some(next) => after = next,
+                None => {
+                    tuples.sort_by_key(|t| t.seq);
+                    return Ok((tuples, true));
+                }
+            }
+        }
+        tuples.sort_by_key(|t| t.seq);
+        Ok((tuples, false))
+    }
+
     fn catch_up_with(
         &self,
         info: &LayerInfo,
@@ -2385,7 +2472,9 @@ impl LayersView {
                     (from, _) => Start::After(from),
                 };
                 let (read, after) = self.read_entries(&info.name, start, &[])?;
-                let last = if to == u64::MAX { after } else { to.max(after) };
+                // A known end is the end: an entry past it, read here, comes again with the
+                // next poll's events (ledger #5401).
+                let last = if to == u64::MAX { after } else { to };
                 self.changed_with(|s| {
                     let Some(layer) = s.layers.get_mut(&info.name) else {
                         return false;
@@ -2407,15 +2496,7 @@ impl LayersView {
             }
             Model::Tuplespace => {
                 let iri = format!("urn:layer:{}:tuples", info.name);
-                let pending = self
-                    .door
-                    .call(get(
-                        &iri,
-                        &[("limit", PAGE.to_string()), ("as", "text/turtle".into())],
-                    ))
-                    .map_err(|e| format!("reading {iri}: {e}"))?;
-                let pending = Graph::parse(&pending.bytes).map_err(|e| format!("{iri}: {e}"))?;
-                let tuples = entries_of(&pending, &format!("urn:layer:{}:", info.name));
+                let (tuples, whole) = self.pending_tuples(info)?;
                 let window = if to == u64::MAX {
                     0
                 } else {
@@ -2441,11 +2522,9 @@ impl LayersView {
                     .chain(receipts.iter().map(|r| r.seq))
                     .max()
                     .unwrap_or(0);
-                let last = if to == u64::MAX {
-                    newest
-                } else {
-                    to.max(newest)
-                };
+                // A known end is the end: an event that landed between the reads is past it,
+                // and the next poll brings it with its own events (ledger #5401).
+                let last = if to == u64::MAX { newest } else { to };
                 self.changed_with(|s| {
                     let Some(layer) = s.layers.get_mut(&info.name) else {
                         return false;
@@ -2460,6 +2539,7 @@ impl LayersView {
                             .zip(&tuples)
                             .any(|(a, b)| a.iri != b.iri);
                     layer.tuples = tuples;
+                    layer.whole = whole;
                     layer.receipts = receipts;
                     layer.last = layer.last.max(last);
                     layer.synced = true;
@@ -2505,15 +2585,32 @@ impl LayersView {
             return Ok(());
         }
         let reader = lock(&self.public).clone();
-        self.long_poll(&self.feed_door, |name| {
+        self.long_poll(&self.feed_door, Some(self.feed_wait), |name| {
             !reader.as_ref().is_some_and(|r| r.routes(name))
         })
     }
 
-    /// One long poll at `door`, over the layers `reads` says that door reads.
+    /// Read the door now, the follower's whole step without waiting: [`LayersView::refresh`],
+    /// then one poll of the feeds that answers at once. A test calls it to settle what the
+    /// follower would read (ledger #5401).
+    ///
+    /// # Errors
+    ///
+    /// What the door answered, as a sentence.
+    pub fn poll(&self) -> std::result::Result<(), String> {
+        self.refresh()?;
+        let reader = lock(&self.public).clone();
+        self.long_poll(&self.feed_door, None, |name| {
+            !reader.as_ref().is_some_and(|r| r.routes(name))
+        })
+    }
+
+    /// One long poll at `door`, over the layers `reads` says that door reads, waiting `wait`
+    /// seconds at most (`None`: none, and no sleep when there is nothing to poll).
     fn long_poll(
         &self,
         door: &Confined,
+        wait: Option<u64>,
         reads: impl Fn(&str) -> bool,
     ) -> std::result::Result<(), String> {
         let cursor: Vec<String> = lock(&self.state)
@@ -2525,14 +2622,16 @@ impl LayersView {
             .map(|l| format!("{}:{}", l.info.name, l.last))
             .collect();
         if cursor.is_empty() {
-            std::thread::sleep(Duration::from_secs(self.feed_wait.max(1)));
+            if let Some(wait) = wait {
+                std::thread::sleep(Duration::from_secs(wait.max(1)));
+            }
             return Ok(());
         }
         let answer = door.call(get(
             "urn:layers:feed",
             &[
                 ("after", cursor.join(",")),
-                ("wait", self.feed_wait.to_string()),
+                ("wait", wait.unwrap_or(0).to_string()),
                 ("as", "application/json".into()),
             ],
         ));
@@ -4284,13 +4383,16 @@ impl Endpoint for LayerPage {
                         ));
                     }
                     cx.render_bodies(inv, entries.iter()).await;
+                    // The page's own identity's posts are not new (ledger #5401).
+                    let me = snapshot.me.as_ref().map(|m| m.principal.as_str());
+                    let fresh = |e: &Entry| e.seq > seen && Some(e.who.as_str()) != me;
                     let rows: Vec<String> = entries
                         .iter()
                         .rev()
-                        .map(|e| entry_row("entry", e, &layer, &cx, e.seq > seen, posts, None))
+                        .map(|e| entry_row("entry", e, &layer, &cx, fresh(e), posts, None))
                         .collect();
-                    let unread_shown = entries.iter().filter(|e| e.seq > seen).count() as u64;
-                    let unread = found.last - seen;
+                    let unread_shown = entries.iter().filter(|e| fresh(e)).count() as u64;
+                    let unread = found.events.new_after(seen, found.last, me);
                     if !filtered && unread > unread_shown {
                         attributes.push((
                             "older-unread",
@@ -4369,6 +4471,9 @@ fn tuple_rows(
     seen: u64,
     links: &ItemLinks,
 ) -> (Vec<String>, Vec<String>) {
+    // What the page's own identity did is not new (ledger #5401).
+    let me = cx.me.map(|m| m.principal.as_str());
+    let fresh = |seq: u64, by: &str| seq > seen && Some(by) != me;
     let tuples = layer
         .tuples
         .iter()
@@ -4381,7 +4486,15 @@ fn tuple_rows(
                 t.offer.as_ref()
             };
             let item = offer.and_then(|o| links.get(o));
-            entry_row("tuple", t, &layer.info.name, cx, t.seq > seen, false, item)
+            entry_row(
+                "tuple",
+                t,
+                &layer.info.name,
+                cx,
+                fresh(t.seq, &t.who),
+                false,
+                item,
+            )
         })
         .collect();
     let receipts = layer
@@ -4390,7 +4503,7 @@ fn tuple_rows(
         .rev()
         .map(|r| {
             let offer = r.offer.as_ref().unwrap_or(&r.tuple);
-            receipt_row(r, cx.me, r.seq > seen, links.get(offer))
+            receipt_row(r, cx.me, fresh(r.seq, &r.taker), links.get(offer))
         })
         .collect();
     (tuples, receipts)
@@ -4614,19 +4727,26 @@ impl Endpoint for Wait {
                                 })
                                 .collect();
                             cx.render_bodies(inv, new.iter().copied()).await;
+                            // The page's own identity's posts are shown, never as new
+                            // (ledger #5401).
+                            let me = snapshot.me.as_ref().map(|m| m.principal.as_str());
+                            let theirs = |e: &Entry| Some(e.who.as_str()) != me;
                             let rows: Vec<String> = new
                                 .iter()
                                 .rev()
-                                .map(|e| entry_row("entry", e, name, &cx, true, posts, None))
+                                .map(|e| entry_row("entry", e, name, &cx, theirs(e), posts, None))
                                 .collect();
-                            if !rows.is_empty() {
+                            let fresh = new.iter().filter(|e| theirs(e)).count();
+                            if fresh > 0 {
                                 attributes.push((
                                     "announce",
-                                    match rows.len() {
+                                    match fresh {
                                         1 => format!("1 new entry in {}.", found.info.label),
                                         n => format!("{n} new entries in {}.", found.info.label),
                                     },
                                 ));
+                            }
+                            if !rows.is_empty() {
                                 attributes.push(("entries", "true".to_string()));
                                 children.push_str(&render::slot("entries"));
                                 slots.push(("entries".to_string(), rendered(inv, &rows).await?));
@@ -6153,6 +6273,7 @@ mod tests {
                     synced: true,
                     entries: Vec::new(),
                     tuples: Vec::new(),
+                    whole: false,
                     receipts: Vec::new(),
                     events: Kept::default(),
                 },

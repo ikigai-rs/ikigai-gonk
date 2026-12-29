@@ -45,8 +45,13 @@ fn sender_of(id: &str) -> String {
     format!("{hex:0>64}")
 }
 
-fn verbs(slug: &str, layer: &str) -> &'static [&'static str] {
+fn verbs(slug: &str, layer: &str, feed: bool) -> &'static [&'static str] {
     match (slug, layer) {
+        // What a real host grants the owner's Layers page (ledger #5401): its feeds too.
+        ("brian", INQUIRY | SPAM) if feed => &["read", "out", "take", "feed"],
+        ("brian", HOLD) if feed => &["read", "take", "feed"],
+        ("brian", EXAMPLE) if feed => &["read", "say", "feed"],
+        ("brian", INTENT) if feed => &["out", "feed"],
         ("brian" | "plasma-gonk", INQUIRY | SPAM) => &["read", "out", "take"],
         // ikigai-inquiry 0.4.0's held actions take from the holding layer (ledger #4909).
         ("brian" | "plasma-gonk", HOLD) => &["read", "take"],
@@ -72,11 +77,11 @@ pub fn participant(slug: &str) -> String {
 }
 
 /// What the door's enrollment grants `slug`.
-fn grant(slug: &str) -> Capability {
+fn grant(slug: &str, feed: bool) -> Capability {
     let mut scopes = vec!["urn:cap:collab:read:inquiry".to_string()];
     for layer in LAYERS {
         scopes.extend(
-            verbs(slug, layer)
+            verbs(slug, layer, feed)
                 .iter()
                 .map(|v| format!("urn:cap:layer:{v}:{layer}")),
         );
@@ -114,6 +119,7 @@ pub struct Host {
     kernel: Arc<Kernel>,
     seen: Arc<AtomicUsize>,
     targets: Arc<Mutex<Vec<String>>>,
+    feed: bool,
 }
 
 fn write(dir: &Path, rel: &str, text: &str) {
@@ -124,6 +130,17 @@ fn write(dir: &Path, rel: &str, text: &str) {
 
 impl Host {
     pub fn open() -> Host {
+        Host::open_with(false)
+    }
+
+    /// The scratch host, Brian holding `feed` on the five layers as a real host grants it
+    /// (ledger #5401).
+    pub fn with_feed() -> Host {
+        Host::open_with(true)
+    }
+
+    /// The scratch host, with or without Brian's `feed` grant.
+    pub fn open_with(feed: bool) -> Host {
         let config = tempfile::tempdir().unwrap();
         let dir = config.path();
         write(dir, "layers/inquiry.context.jsonld", vocab::CONTEXT);
@@ -168,7 +185,7 @@ impl Host {
         for layer in LAYERS {
             manifest.push_str(&format!("[[mount]]\nlayer = \"{layer}\"\n"));
             for slug in SLUGS {
-                let held = verbs(slug, layer);
+                let held = verbs(slug, layer, feed);
                 if !held.is_empty() {
                     let held: Vec<String> = held.iter().map(|v| format!("\"{v}\"")).collect();
                     manifest.push_str(&format!("{slug} = [{}]\n", held.join(", ")));
@@ -195,6 +212,7 @@ impl Host {
             kernel,
             seen: Arc::new(AtomicUsize::new(0)),
             targets: Arc::new(Mutex::new(Vec::new())),
+            feed,
         }
     }
 
@@ -202,7 +220,7 @@ impl Host {
     pub fn door(&self, slug: &str) -> Arc<dyn Door> {
         Arc::new(As {
             kernel: Arc::clone(&self.kernel),
-            capability: grant(slug),
+            capability: grant(slug, self.feed),
             seen: Arc::clone(&self.seen),
             targets: Arc::clone(&self.targets),
         })
@@ -212,7 +230,7 @@ impl Host {
     fn quiet(&self, slug: &str) -> As {
         As {
             kernel: Arc::clone(&self.kernel),
-            capability: grant(slug),
+            capability: grant(slug, self.feed),
             seen: Arc::new(AtomicUsize::new(0)),
             targets: Arc::new(Mutex::new(Vec::new())),
         }
@@ -230,9 +248,58 @@ impl Host {
 
     /// What the edge would drop: one inquiry `id` from `site`, into `layer`.
     pub fn arrive(&self, layer: &str, id: &str, site: &str, text: &str, received: &str) {
+        self.drop_as(
+            "edge",
+            layer,
+            &format!("inquiry:id:{id}"),
+            id,
+            site,
+            text,
+            received,
+        );
+    }
+
+    /// What Confirm as spam leaves in the spam layer, put there by Brian himself: a kept copy of
+    /// inquiry `id` (ledger #5401).
+    pub fn confirmed_copy(&self, id: &str) {
+        self.drop_as(
+            OWNER,
+            SPAM,
+            &format!("inquiry:id:{id}:confirmed:1"),
+            id,
+            "a.example",
+            "Invented spam.",
+            "2026-11-13T09:00:00.000Z",
+        );
+    }
+
+    /// Brian's own `out` of inquiry `id` into `layer` (ledger #5401).
+    pub fn out_as_brian(&self, layer: &str, id: &str) {
+        self.drop_as(
+            OWNER,
+            layer,
+            &format!("inquiry:id:{id}"),
+            id,
+            "a.example",
+            "Invented.",
+            "2026-11-13T09:00:00.000Z",
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn drop_as(
+        &self,
+        slug: &str,
+        layer: &str,
+        local: &str,
+        id: &str,
+        site: &str,
+        text: &str,
+        received: &str,
+    ) {
         let inq = vocab::INQ;
         let node = json!({
-            "@id": format!("urn:layer:{layer}:inquiry:id:{id}"),
+            "@id": format!("urn:layer:{layer}:{local}"),
             "@type": format!("{inq}Inquiry"),
             format!("{inq}inquiry"): id,
             format!("{inq}site"): site,
@@ -254,7 +321,7 @@ impl Host {
             Iri::parse(format!("urn:layer:{layer}:tuples")).unwrap(),
         )
         .with_arg("content", ArgRef::Inline(node.to_string().into_bytes()));
-        self.quiet("edge")
+        self.quiet(slug)
             .call(request)
             .expect("the shipped shapes admit what the edge drops");
     }

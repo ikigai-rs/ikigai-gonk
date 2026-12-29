@@ -3839,9 +3839,15 @@ this line.
   post, offer or removal by another person, or by an agent (one acting for the same owner
   included), counts as before, and a filtered feed keeps its filter. To tell them apart the
   follower keeps the newest 1000 feed events of each layer it reads the feed of (their
-  position, kind and principal, no content), read again at start. Events older than that, and
-  every event of a layer without the `feed` grant, count as new as before: a count is never
-  "nothing new" for what it does not know. The header, the tabs' marks, each row and the total
+  position and principal, no content), read again at start, every page of the feed to its
+  end. A layer's count is its feed positions after your cursor less the kept events your own
+  identity made: an event older than the kept 1000, a position a feed read did not answer, and
+  every event of a layer without the `feed` grant count as new as before, so a count is never
+  "nothing new" for what it does not know. A layer's own page follows the same rule: its New
+  marks, its "more new entries are older" sentence and its live announcement leave your own
+  posts out. The Inquiries row reads each layer's pending messages to their end, up to 10,000
+  per layer; past that its waiting words say "or more", and every feed position after the
+  newest message read counts as new. The header, the tabs' marks, each row and the total
   count the same way.
 - **A file is downloaded through gonk only after its size and its `sha256:` digest match the
   bytes** (the door does not check them); a mismatch is a `409` and nothing is sent. It is
