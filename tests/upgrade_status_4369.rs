@@ -161,7 +161,11 @@ fn timing_resource_answers_on_a_fresh_install() {
 
 #[test]
 fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
-    let gonk = Gonk::start("");
+    let browse = tempfile::tempdir().unwrap();
+    let gonk = Gonk::start(&format!(
+        "gonk.browse.root = \"private-root-5470={}\"\n",
+        browse.path().display()
+    ));
     let stamp = chrono::Utc::now().to_rfc3339();
     let mut log = format!("{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version=0.0.0 commit=oldbuild\n");
     let read = |name: &str, duration: u64| {
@@ -173,6 +177,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             20,
         ));
         log.push_str(&read("urn:iki:gonk:page:item:private-ledger-5470:123", 20));
+        log.push_str(&read("urn:iki:gonk:github:private-root-5470:tree:src", 20));
     }
     log.push_str(&format!(
         "{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=3 version={} commit={}\n",
@@ -185,6 +190,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             200,
         ));
         log.push_str(&read("urn:iki:gonk:page:item:private-ledger-5470:456", 200));
+        log.push_str(&read("urn:iki:gonk:github:private-root-5470:tree:src", 200));
     }
     log.push_str(&read("urn:repo:private-root-5470:tree", 900));
     log.push_str(&read("urn:script:private-script-5470", 900));
