@@ -48,12 +48,34 @@ fn fixed_len(t: &UriTemplate) -> usize {
 // Ledger grammars and dispatch are built from constants in their respective modules.
 // Configured roots, scripts, aliases and mounted peers are deliberately not trusted.
 fn safe_pattern(p: &str) -> bool {
-    if p.starts_with("urn:iki:ledger:{ledger}:") {
-        return p.split('{').skip(1).all(|part| {
-            part.split_once('}').is_some_and(|(v, _)| {
-                matches!(v, "ledger" | "id" | "name" | "value" | "key" | "part")
-            })
-        });
+    if let Some(suffix) = p.strip_prefix("urn:iki:ledger:{ledger}:") {
+        return matches!(
+            suffix,
+            "next"
+                | "items"
+                | "count"
+                | "counts"
+                | "item:{id}"
+                | "item:{id}:state"
+                | "item:{id}:state:{value}"
+                | "item:{id}:holder:{holder}"
+                | "item:{id}:closed"
+                | "item:{id}:about"
+                | "item:{id}:history"
+                | "item:{id}:revisit"
+                | "item:{id}:condition"
+                | "item:{id}:condition:use:{use}:met"
+                | "item:{id}:condition:use:{use}:stuck"
+                | "item:{id}:notes"
+                | "item:{id}:sessions"
+                | "wait:item:{id}"
+                | "offers"
+                | "claim"
+                | "doctor"
+                | "stalled"
+                | "history"
+                | "sessions"
+        );
     }
     matches!(
         p,
@@ -61,6 +83,20 @@ fn safe_pattern(p: &str) -> bool {
             | "urn:iki:gonk:dispatch:{ledger}:item:{id}"
             | "urn:iki:gonk:fragment:queue-depth"
             | "urn:iki:ledger:next"
+            | "urn:iki:gonk:page:item:{ledger}:{id}"
+            | "urn:iki:gonk:page:ledger:{ledger}"
+            | "urn:iki:gonk:page:doctor:{ledger}"
+            | "urn:iki:gonk:page:lifecycle:{ledger}"
+            | "urn:iki:gonk:page:group:ledger:{ledger}:label:{label}"
+            | "urn:iki:gonk:fragment:item:{ledger}:{id}"
+            | "urn:iki:gonk:fragment:items:{ledger}"
+            | "urn:iki:gonk:fragment:facet:ledger:{ledger}"
+            | "urn:iki:gonk:fragment:dashboard-agents:{ledger}"
+            | "urn:iki:gonk:fragment:dashboard-chart:{ledger}"
+            | "urn:iki:gonk:activity:segment:{stamp}"
+            | "urn:iki:gonk:backup:archive:{name}"
+            | "urn:iki:gonk:inquiry:view:name:{view}:action:name:{action}"
+            | "urn:iki:gonk:page:inquiry:view:name:{view}"
     )
 }
 
@@ -592,4 +628,145 @@ fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
         compare(Vec::new(), Build::running())
     };
     Ok(report)
+}
+
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+    use std::fmt::Write;
+
+    fn groups() -> Groups {
+        Groups::from_patterns(
+            [
+                "urn:iki:gonk:dispatch:{ledger}:item:{id}",
+                "urn:iki:ledger:{ledger}:next",
+                "urn:iki:ledger:{ledger}:items",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
+    }
+    fn start(time: &str, version: &str, commit: &str) -> String {
+        format!("{time} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version={version} commit={commit}\n")
+    }
+    fn read(time: &str, name: &str, duration: u64) -> String {
+        format!("{time} log:Access {name} seq=2 door=http verb=source outcome=ok bytes=1 dur={duration} wait=0 client=distinctive-client principal=distinctive-principal q=distinctive-argument\n")
+    }
+    #[test]
+    fn written_segments_compare_two_builds_without_disclosing_fixture_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let time = now.to_rfc3339();
+        let old = Build {
+            version: "0.0.1".into(),
+            commit: "old".into(),
+        };
+        let new = Build {
+            version: "0.0.2".into(),
+            commit: "new".into(),
+        };
+        let mut first = read(&time, "urn:iki:ledger:distinctive-ledger:next", 5);
+        first.push_str("this does not parse\n");
+        first.push_str(&start(&time, &old.version, &old.commit));
+        let mut second = String::new();
+        for i in 0..40 {
+            first.push_str(&read(
+                &time,
+                "urn:iki:gonk:dispatch:distinctive-ledger:item:123",
+                if i < 10 { 0 } else { 20 },
+            ));
+            first.push_str(&read(&time, "urn:iki:ledger:distinctive-ledger:next", 300));
+            second.push_str(&read(
+                &time,
+                "urn:iki:gonk:dispatch:distinctive-ledger:item:456",
+                200,
+            ));
+            second.push_str(&read(&time, "urn:iki:ledger:distinctive-ledger:next", 20));
+        }
+        for _ in 0..10 {
+            first.push_str(&read(&time, "urn:iki:ledger:distinctive-ledger:items", 20));
+            second.push_str(&read(&time, "urn:iki:ledger:distinctive-ledger:items", 300));
+        }
+        first.push_str(&start(&time, &new.version, &new.commit));
+        second.push_str(&read(&time, "urn:repo:distinctive-browse-root:tree", 900));
+        second.push_str(&read(&time, "urn:script:distinctive-script-name", 900));
+        std::fs::write(dir.path().join("gonk-001.log"), first).unwrap();
+        std::fs::write(dir.path().join("gonk-002.log"), second).unwrap();
+        let (events, bytes, age) =
+            read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
+        assert!(!bytes && !age);
+        let report = compare(events, new);
+        assert_eq!(report.previous, Some(old));
+        assert_eq!(report.unversioned_lines, 1);
+        assert_eq!(report.other_names, 2);
+        assert_eq!(report.too_few_groups, 1);
+        assert_eq!(report.too_few_reads, 20);
+        assert_eq!(report.slower.len(), 1);
+        assert_eq!(
+            report.slower[0].resource,
+            "urn:iki:gonk:dispatch:{ledger}:item:{id}"
+        );
+        assert!(report.slower[0].quick_share_fell);
+        assert_eq!(report.slower[0].before.median_ms, Some(20.0));
+        for face in [report.text(), serde_json::to_string(&report).unwrap()] {
+            for secret in [
+                "distinctive-ledger",
+                "distinctive-browse-root",
+                "distinctive-script-name",
+                "distinctive-client",
+                "distinctive-principal",
+                "distinctive-argument",
+            ] {
+                assert!(!face.contains(secret), "{secret} appeared in {face}");
+            }
+        }
+    }
+    #[test]
+    fn no_older_build_and_process_start_fallback() {
+        let current = Build::running();
+        let report = compare(
+            vec![
+                Event::Read {
+                    group: None,
+                    duration: 1,
+                },
+                Event::ProcessStart,
+                Event::Read {
+                    group: None,
+                    duration: 1,
+                },
+            ],
+            current,
+        );
+        assert!(report.previous.is_none());
+        assert_eq!(report.unversioned_lines, 1);
+        assert!(report.text().contains("No older version"));
+    }
+    #[test]
+    fn byte_and_age_limits_stop_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let mut log = String::new();
+        let _ = write!(
+            log,
+            "{}",
+            read(
+                &(now - chrono::Duration::days(15)).to_rfc3339(),
+                "urn:iki:ledger:x:next",
+                4
+            )
+        );
+        let _ = write!(
+            log,
+            "{}",
+            read(&now.to_rfc3339(), "urn:iki:ledger:x:next", 5)
+        );
+        std::fs::write(dir.path().join("gonk-001.log"), log).unwrap();
+        let (events, bytes, age) =
+            read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
+        assert_eq!(events.len(), 1);
+        assert!(!bytes && age);
+        let (_, bytes, _) = read_log(dir.path(), "gonk-", &groups(), now, 12).unwrap();
+        assert!(bytes);
+    }
 }

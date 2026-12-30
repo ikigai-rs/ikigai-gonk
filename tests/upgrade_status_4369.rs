@@ -158,3 +158,57 @@ fn timing_resource_answers_on_a_fresh_install() {
     let answer = issue(&gonk, Verb::Source, "urn:iki:gonk:upgrade:timing", &[]);
     assert!(String::from_utf8(answer).unwrap().contains("version"));
 }
+
+#[test]
+fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
+    let gonk = Gonk::start("");
+    let stamp = chrono::Utc::now().to_rfc3339();
+    let mut log = format!("{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version=0.0.0 commit=oldbuild\n");
+    let read = |name: &str, duration: u64| {
+        format!("{stamp} log:Access {name} seq=2 door=socket verb=source outcome=ok bytes=1 dur={duration} wait=0 client=private-client-5470 principal=private-principal-5470 q=private-argument-5470\n")
+    };
+    for _ in 0..35 {
+        log.push_str(&read(
+            "urn:iki:gonk:dispatch:private-ledger-5470:item:123",
+            20,
+        ));
+    }
+    log.push_str(&format!(
+        "{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=3 version={} commit={}\n",
+        env!("CARGO_PKG_VERSION"),
+        env!("GONK_BUILD_COMMIT")
+    ));
+    for _ in 0..35 {
+        log.push_str(&read(
+            "urn:iki:gonk:dispatch:private-ledger-5470:item:456",
+            200,
+        ));
+    }
+    log.push_str(&read("urn:repo:private-root-5470:tree", 900));
+    log.push_str(&read("urn:script:private-script-5470", 900));
+    std::fs::write(gonk.layout.log_dir().join("gonk-9999-fixture.log"), log).unwrap();
+    for args in [&[][..], &[("as", "application/json")][..]] {
+        let face = String::from_utf8(issue(
+            &gonk,
+            Verb::Source,
+            "urn:iki:gonk:upgrade:timing",
+            args,
+        ))
+        .unwrap();
+        assert!(
+            face.contains("urn:iki:gonk:dispatch:{ledger}:item:{id}"),
+            "{face}"
+        );
+        for secret in [
+            "private-ledger-5470",
+            "private-root-5470",
+            "private-script-5470",
+            "private-client-5470",
+            "private-principal-5470",
+            "private-argument-5470",
+        ] {
+            assert!(!face.contains(secret), "{secret} appeared in {face}");
+        }
+    }
+    assert!(gonk.log().contains("Source urn:iki:gonk:upgrade:timing"));
+}
