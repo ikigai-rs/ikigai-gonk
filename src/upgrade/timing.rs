@@ -75,6 +75,10 @@ fn safe_pattern(p: &str) -> bool {
     if p.starts_with("urn:iki:gonk:")
         && p.contains('{')
         && !p.starts_with("urn:iki:gonk:history:")
+        && !p.starts_with("urn:iki:gonk:github:")
+        && !p.starts_with("urn:iki:gonk:git-object:")
+        && !p.starts_with("urn:iki:gonk:git-link:")
+        && !p.starts_with("urn:iki:gonk:git-file:")
         && !p.starts_with("urn:iki:gonk:measure:")
         && !p.starts_with("urn:iki:gonk:view:")
     {
@@ -227,6 +231,8 @@ mod tests {
                 "urn:iki:gonk:dispatch:{ledger}:item:{id}",
                 "urn:iki:ledger:{ledger}:next",
                 "urn:repo:secret-root:object:{id}",
+                "urn:iki:gonk:github:secret-root:tree:{path}",
+                "urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:{sha}",
                 "urn:iki:gonk:another-code-family:{id}",
                 "urn:iki:gonk:fragment:queue-depth",
             ]
@@ -242,6 +248,14 @@ mod tests {
             Some("urn:iki:ledger:{ledger}:next")
         );
         assert_eq!(groups.group("urn:repo:secret-root:object:42"), None);
+        assert_eq!(
+            groups.group("urn:iki:gonk:github:secret-root:tree:somewhere"),
+            None
+        );
+        assert_eq!(
+            groups.group("urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:123"),
+            None
+        );
         assert_eq!(
             groups.group("urn:iki:gonk:another-code-family:42"),
             Some("urn:iki:gonk:another-code-family:{id}")
