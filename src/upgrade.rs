@@ -416,6 +416,29 @@ mod tests {
     }
 
     #[test]
+    fn timing_uses_system_read_grant_and_refuses_a_concurrent_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::in_config_home(dir.path());
+        let store = Arc::new(ikigai_store::Store::new().unwrap());
+        let upgrade = Upgrade::new(layout, store, commands());
+        let kernel = Arc::new(Kernel::new(Arc::new(upgrade.space())));
+        upgrade.attach(&kernel);
+        let request = || Request::new(Verb::Source, ikigai_core::Iri::parse(TIMING).unwrap());
+        let nobody = Capability::scoped(Vec::<String>::new());
+        let reader = Capability::scoped([crate::system::CAP_READ]);
+        assert!(futures::executor::block_on(kernel.issue(request(), &nobody)).is_err());
+        assert!(futures::executor::block_on(kernel.issue(request(), &reader)).is_ok());
+        upgrade
+            .timing_busy
+            .store(true, std::sync::atomic::Ordering::Release);
+        let error = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap_err();
+        assert!(error.to_string().contains("already running"), "{error}");
+        upgrade
+            .timing_busy
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    #[test]
     fn a_worker_grant_minted_under_0_22_is_found_and_named() {
         let old: Vec<String> = grants_for("acme", Authority::Worker)
             .unwrap()

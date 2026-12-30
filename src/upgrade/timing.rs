@@ -70,6 +70,16 @@ fn fixed_len(t: &UriTemplate) -> usize {
 // Ledger grammars and dispatch are built from constants in their respective modules.
 // Configured roots, scripts, aliases and mounted peers are deliberately not trusted.
 fn safe_pattern(p: &str) -> bool {
+    // gonk owns this namespace. History and dynamic views embed deployment-supplied
+    // names in their bindings, so their catalog text is not safe to display.
+    if p.starts_with("urn:iki:gonk:")
+        && p.contains('{')
+        && !p.starts_with("urn:iki:gonk:history:")
+        && !p.starts_with("urn:iki:gonk:measure:")
+        && !p.starts_with("urn:iki:gonk:view:")
+    {
+        return true;
+    }
     if let Some(suffix) = p.strip_prefix("urn:iki:ledger:{ledger}:") {
         return matches!(
             suffix,
@@ -151,6 +161,41 @@ fn safe_pattern(p: &str) -> bool {
             | "urn:iki:gonk:fragment:queue-depth"
             | "urn:iki:ledger:next"
             | "urn:iki:gonk:page:item:{ledger}:{id}"
+            | "urn:iki:ui:palette:{name}"
+            | "urn:iki:annotation:{id}"
+            | "urn:iki:finding:{id}"
+            | "urn:iki:inquiry:data:pending:site:{key}"
+            | "urn:iki:inquiry:data:held:site:{key}"
+            | "urn:iki:inquiry:data:spam:date:{day}:part:{part}"
+            | "urn:collab:{name}:participants"
+            | "urn:collab:{name}"
+            | "urn:iki:store:graph-written:{graph}"
+            | "urn:iki:store:text-index:graph:{graph}"
+            | "urn:iki:ledger:policy:{name}"
+            | "urn:iki:ledger:lifecycle:{name}"
+            | "urn:iki:ledger:evidence-kind:name:{name}"
+            | "urn:iki:alias:scheme:{scheme}"
+            | "urn:iki:alias:scheme:{scheme}:value:{value}"
+            | "urn:iki:store:select"
+            | "urn:iki:store:ask"
+            | "urn:iki:store:construct"
+            | "urn:iki:store:describe"
+            | "urn:iki:store:graph-select"
+            | "urn:iki:store:graph-ask"
+            | "urn:iki:store:graph-construct"
+            | "urn:iki:store:graph-describe"
+            | "urn:iki:store:info"
+            | "urn:iki:store:graph-info"
+            | "urn:iki:store:graphs"
+            | "urn:iki:store:dump"
+            | "urn:sparql:select"
+            | "urn:sparql:ask"
+            | "urn:sparql:construct"
+            | "urn:sparql:describe"
+            | "urn:iki:gonk:page:home"
+            | "urn:iki:gonk:act"
+            | "urn:iki:gonk:sparql"
+            | "urn:iki:gonk:fragment:sparql"
             | "urn:iki:gonk:asset:{name}"
             | "urn:iki:gonk:fragment:rev:ledger:{ledger}"
             | "urn:iki:gonk:fragment:rev:ledgers"
@@ -405,6 +450,11 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
             });
         }
     }
+    report.status = if report.slower.is_empty() {
+        "No reads met the slowdown threshold."
+    } else {
+        "The listed reads met the slowdown threshold."
+    };
     report
 }
 
@@ -863,6 +913,9 @@ mod fixtures {
         assert!(report.previous.is_none());
         assert_eq!(report.unversioned_lines, 1);
         assert!(report.text().contains("No older version"));
+        assert!(serde_json::to_string(&report)
+            .unwrap()
+            .contains("No older version"));
     }
     #[test]
     fn latest_process_start_recovers_running_build_after_a_deleted_marker() {
