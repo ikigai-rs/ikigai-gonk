@@ -6788,7 +6788,7 @@ recognized. Two spellings of one read, such as `urn:iki:ledger:next` and
 `urn:iki:ledger:default:next`, may be represented separately. The report never prints a client,
 principal, address, argument value, ledger name, browse root or script name.
 
-The scan reads newest segments first, at most 14 days and 256 MiB, and says when either bound
+The scan reads newest segments first, at most 14 days and 256 MB (256,000,000 bytes), and says when either bound
 stopped it. It reads lines on a blocking thread and does not read a whole segment into memory.
 Log sampling, changed workloads and the quick-answer approximation can affect the comparison.
 

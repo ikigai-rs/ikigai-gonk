@@ -458,7 +458,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-const MAX_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_BYTES: u64 = 256_000_000;
 const MAX_LINE: usize = 64 * 1024;
 
 /// Parse only fields needed for the comparison. Never retain a concrete subject or caller.
@@ -642,7 +642,7 @@ impl Report {
             out.push_str("Stopped at the 14-day limit.\n");
         }
         if self.stopped_at_bytes {
-            out.push_str("Stopped at the 256 MiB limit.\n");
+            out.push_str("Stopped at the 256 MB limit.\n");
         }
         if self.previous.is_some() {
             let _ = writeln!(
@@ -992,7 +992,7 @@ mod fixtures {
         report.stopped_at_age = true;
         report.stopped_at_bytes = true;
         assert!(report.text().contains("Stopped at the 14-day limit."));
-        assert!(report.text().contains("Stopped at the 256 MiB limit."));
+        assert!(report.text().contains("Stopped at the 256 MB limit."));
         let json = serde_json::to_value(&report).unwrap();
         assert_eq!(json["stopped_at_age"], true);
         assert_eq!(json["stopped_at_bytes"], true);
