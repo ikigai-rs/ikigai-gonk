@@ -307,7 +307,7 @@ impl Build {
 #[derive(Debug)]
 enum Event {
     Start(Build),
-    ProcessStart,
+    ProcessStart(u32),
     Read {
         group: Option<String>,
         duration: u64,
@@ -391,7 +391,7 @@ struct Report {
 fn compare(events: Vec<Event>, running: Build) -> Report {
     let latest_process = events
         .iter()
-        .rposition(|e| matches!(e, Event::ProcessStart));
+        .rposition(|e| matches!(e, Event::ProcessStart(_)));
     let anchor = events
         .iter()
         .rposition(|e| matches!(e, Event::Start(b) if b == &running))
@@ -404,6 +404,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
             _ => None,
         })
     });
+    let mut pid = None;
     let mut version = None;
     let mut unversioned_lines = 0;
     let mut other_names = 0;
@@ -411,11 +412,18 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
     for (index, event) in events.into_iter().enumerate() {
         match event {
             Event::Start(build) => version = Some(build),
-            Event::ProcessStart if Some(index) == latest_process => {
+            Event::ProcessStart(next) => {
+                // Rotation repeats the pid. Only a new process loses the old build.
+                if pid != Some(next) {
+                    pid = Some(next);
+                    version = None;
+                }
                 if version.is_none() {
                     unversioned_lines += 1;
                 }
-                version = Some(running.clone());
+                if Some(index) == latest_process {
+                    version = Some(running.clone());
+                }
             }
             event => {
                 if version.is_none() {
@@ -539,7 +547,9 @@ fn parse_line(
             }),
             _ => Event::Other,
         },
-        "log:ProcessStart" => Event::ProcessStart,
+        "log:ProcessStart" => field("pid=")
+            .and_then(|pid| pid.parse().ok())
+            .map_or(Event::Other, Event::ProcessStart),
         "log:Access" if field("verb=") == Some("source") && field("outcome=") == Some("ok") => {
             match field("dur=").and_then(|d| d.parse().ok()) {
                 Some(duration) => Event::Read {
@@ -826,6 +836,9 @@ mod written {
             read_log(&log, "gonk-", &groups, chrono::Utc::now(), MAX_BYTES).unwrap();
         assert!(events
             .iter()
+            .any(|e| matches!(e, Event::ProcessStart(pid) if *pid == std::process::id())));
+        assert!(events
+            .iter()
             .any(|e| matches!(e, Event::Start(b) if *b == Build::running())));
     }
     #[test]
@@ -964,9 +977,9 @@ mod fixtures {
 
     #[test]
     fn only_the_latest_process_can_supply_a_missing_build() {
-        let mut events = vec![Event::ProcessStart];
+        let mut events = vec![Event::ProcessStart(1)];
         events.extend(samples([30; 3]));
-        events.push(Event::ProcessStart);
+        events.push(Event::ProcessStart(2));
         events.extend(samples([60; 2]));
         assert_eq!(compare(events, build("new")).unversioned_lines, 5);
     }
@@ -1027,6 +1040,36 @@ mod fixtures {
         now[..10].fill(100);
         assert_eq!(pair(&before, &now).slower.len(), 1);
         assert_eq!(pair(&[0; 30], &now).no_longer_quick.len(), 1);
+    }
+
+    #[test]
+    fn rotation_keeps_the_build_but_a_release_without_a_marker_has_none() {
+        let time = chrono::Utc::now().to_rfc3339();
+        let process = |pid| format!("{time} log:ProcessStart urn:log:gonk seq=1 pid={pid}\n");
+        let reads = |duration| read(&time, "urn:iki:ledger:default:next", duration).repeat(15);
+        let log = process(10)
+            + &start(&time, "1", "old")
+            + &reads(20)
+            + &process(10)
+            + &reads(20)
+            + &process(11)
+            + &reads(900)
+            + &process(12)
+            + &start(&time, "1", "new")
+            + &reads(200)
+            + &process(12)
+            + &reads(200);
+        let groups = groups();
+        let events = log
+            .lines()
+            .filter_map(|line| parse_line(line, &groups).map(|(_, e)| e))
+            .collect();
+        let report = compare(events, build("new"));
+        assert_eq!(report.previous, Some(build("old")));
+        assert_eq!(report.slower.len(), 1);
+        assert_eq!(report.slower[0].before.reads, 30);
+        assert_eq!(report.slower[0].running.reads, 30);
+        assert_eq!(report.unversioned_lines, 18);
     }
 
     fn groups() -> Groups {
@@ -1133,7 +1176,7 @@ mod fixtures {
                     group: None,
                     duration: 1,
                 },
-                Event::ProcessStart,
+                Event::ProcessStart(2),
                 Event::Read {
                     group: None,
                     duration: 1,
@@ -1164,7 +1207,7 @@ mod fixtures {
                 duration: 20,
             });
         }
-        events.push(Event::ProcessStart);
+        events.push(Event::ProcessStart(2));
         for _ in 0..30 {
             events.push(Event::Read {
                 group: Some("urn:iki:ledger:{ledger}:next".into()),
