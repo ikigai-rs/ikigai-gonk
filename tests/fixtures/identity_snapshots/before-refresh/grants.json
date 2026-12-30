@@ -1,0 +1,13 @@
+{
+  "agent": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "viewer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default"
+  ]
+}

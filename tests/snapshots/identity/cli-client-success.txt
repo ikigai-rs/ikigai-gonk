@@ -1,0 +1,541 @@
+$ ikigai-gonk client add imported --cert <root>/home/test-fixture-client.crt --ledger default=read
+exit 0
+stdout:
+client `imported`  <root>/cfg/gonk/quic/clients/imported
+  fingerprint  f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  principal    urn:iki:host:gonk:client:f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  enrolled     grant `imported` (3 scopes) in <root>/cfg/gonk/grants.json
+  restart ikigai-gonk: trusted certificates are read at startup
+  copy <root>/cfg/gonk/quic/clients/imported/server.crt into the client's own identity directory (beside its client.crt and client.key), then from the client:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <that directory>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add imported --ledger default=write --print
+exit 0
+stdout:
+client add `imported` --print: no bundle was minted and nothing was written
+  grant `imported` would hold 7 scope(s):
+    urn:cap:ledger:read:default
+    urn:cap:store:read:graph:urn:iki:ledger:graph:default
+    urn:cap:store:read:graph:urn:iki:ledger:graph:default:session
+    urn:cap:ledger:write:default
+    urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    urn:cap:store:read:graph:urn:collab:participants
+  grant `imported` in <root>/cfg/gonk/grants.json holds a different set; writing it would:
+    adds     urn:cap:ledger:write:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    adds     urn:cap:store:read:graph:urn:collab:participants
+  refused without --force — every identity enrolled under `imported` holds the new list from its next call
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add imported --ledger default=write
+exit 1
+stdout:
+stderr:
+ikigai-gonk: grant `imported` already exists in <root>/cfg/gonk/grants.json with different scopes — nothing was written. Replacing it would widen it:
+    adds     urn:cap:ledger:write:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    adds     urn:cap:store:read:graph:urn:collab:participants
+Use --force to replace it, which changes every identity enrolled under it
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add imported --ledger default=write --force
+exit 0
+stdout:
+client `imported`  <root>/cfg/gonk/quic/clients/imported
+  fingerprint  f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  principal    urn:iki:host:gonk:client:f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+  enrolled     grant `imported` (7 scopes) in <root>/cfg/gonk/grants.json
+  REPLACED     grant `imported` (--force) — every identity enrolled under it holds the new list from its next request or connection:
+    adds     urn:cap:ledger:write:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default
+    adds     urn:cap:store:write:graph:urn:iki:ledger:graph:default:session
+    adds     urn:cap:store:read:graph:urn:collab:participants
+  restart ikigai-gonk: trusted certificates are read at startup
+  the client's identity is unchanged — a client already holding this bundle needs nothing new; it connects as before:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <its bundle>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add minted --ledger default=read
+exit 0
+stdout:
+client `minted`  <root>/cfg/gonk/quic/clients/minted
+  fingerprint  <fingerprint-2>
+  principal    urn:iki:host:gonk:client:<fingerprint-2>
+  enrolled     grant `minted` (3 scopes) in <root>/cfg/gonk/grants.json
+  restart ikigai-gonk: trusted certificates are read at startup
+  this bundle holds the client's PRIVATE key and the server never reads it — move the directory to the client, then from the client:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <the moved directory>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    },
+    "<fingerprint-2>": {
+      "grant": "minted",
+      "label": "minted"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "minted": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/ 700
+== gonk/quic/clients/minted/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client add minted --rotate
+exit 0
+stdout:
+client `minted`  <root>/cfg/gonk/quic/clients/minted
+  fingerprint  <fingerprint-3>
+  principal    urn:iki:host:gonk:client:<fingerprint-3>
+  enrolled     under grant `minted`, unchanged — the old certificate's enrollment moved to this one
+  ROTATED      the old certificate <fingerprint-2> was unenrolled — a client still holding the old bundle is refused from its next call; give it this one
+  restart ikigai-gonk: trusted certificates are read at startup
+  this bundle holds the client's PRIVATE key and the server never reads it — move the directory to the client, then from the client:
+    ikigai --connect quic://<gonk host>:1062 --cert-dir <the moved directory>
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    },
+    "<fingerprint-3>": {
+      "grant": "minted",
+      "label": "minted"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "minted": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/ 700
+== gonk/quic/clients/minted/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client list
+exit 0
+stdout:
+imported         f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24  grant imported     trusted and enrolled
+minted           <fingerprint-3>  grant minted       trusted and enrolled
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24": {
+      "grant": "imported",
+      "label": "imported"
+    },
+    "<fingerprint-3>": {
+      "grant": "minted",
+      "label": "minted"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "minted": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/ 700
+== gonk/quic/clients/minted/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client remove --fingerprint f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24
+exit 0
+stdout:
+unenrolled f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24 from <root>/cfg/gonk/clients.json — refused from its next call
+  grants.json is unchanged: a grant name may be shared by other certificates and passkeys. Restart ikigai-gonk to stop trusting the certificate at the TLS handshake
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "minted",
+      "label": "minted"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "minted": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/ 700
+== gonk/quic/clients/minted/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+$ ikigai-gonk client list
+exit 0
+stdout:
+imported         f66248e7c68c10c7fc9b925fbc8d0aaa5f47fe5eda6cbc17b03072c7f89f9c24  grant -            trusted, NOT enrolled (refused at connection)
+minted           <fingerprint-3>  grant minted       trusted and enrolled
+stderr:
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/clients.json 600
+{
+  "clients": {
+    "<fingerprint-3>": {
+      "grant": "minted",
+      "label": "minted"
+    }
+  }
+}
+== gonk/grants.json 600
+{
+  "imported": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "minted": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ]
+}
+== gonk/quic/ 700
+== gonk/quic/clients/ 700
+== gonk/quic/clients/imported/ 700
+== gonk/quic/clients/imported/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/imported/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/ 700
+== gonk/quic/clients/minted/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/client.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/clients/minted/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== gonk/quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+

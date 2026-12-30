@@ -1,0 +1,8 @@
+{
+  "clients": {
+    "deadbeef": {
+      "grant": "agent",
+      "label": "worker"
+    }
+  }
+}
