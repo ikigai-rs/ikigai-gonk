@@ -2907,15 +2907,8 @@ fn the_client_commands_as_they_succeed() {
     let homes = Homes::new();
     let mut normal = Normal::new();
     normal.name(homes.root.display().to_string(), "<root>");
-    // `client add --cert` in an empty config home makes `gonk/` with the umask's mode, not
-    // 0700, so the directory is made first: a snapshot of the umask differs from one machine
-    // to the next.
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let gonk = homes.root.join("cfg/gonk");
-        std::fs::create_dir_all(&gonk).unwrap();
-        std::fs::set_permissions(&gonk, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
+    // `client add --cert` is the first command in an empty config home: it makes `gonk/` 0700
+    // itself, whatever the umask (ledger #5472).
     // Copied into the temp directory, so no output names the checkout's path.
     let fixture = homes.root.join("home/test-fixture-client.crt");
     std::fs::copy(
