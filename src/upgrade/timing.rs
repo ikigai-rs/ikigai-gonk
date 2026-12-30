@@ -661,8 +661,11 @@ impl Report {
         if self.previous.is_some() {
             let _ = writeln!(
                 out,
-                "{} groups ({} reads) had too few reads to judge.",
-                self.too_few_groups, self.too_few_reads
+                "{} group{} ({} read{}) had too few reads to judge.",
+                self.too_few_groups,
+                if self.too_few_groups == 1 { "" } else { "s" },
+                self.too_few_reads,
+                if self.too_few_reads == 1 { "" } else { "s" }
             );
             if self.slower.is_empty() {
                 out.push_str("No reads met the slowdown threshold.\n");
@@ -896,7 +899,7 @@ mod fixtures {
         assert!(
             text.contains("2 lines have no version; other names hold 2 reads and are not judged.")
         );
-        assert!(text.contains("1 groups (20 reads) had too few reads to judge."));
+        assert!(text.contains("1 group (20 reads) had too few reads to judge."));
         assert!(text.contains(
             "quick share fell by at least a quarter; this read may be recomputed more often."
         ));
