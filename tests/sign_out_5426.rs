@@ -448,3 +448,53 @@ fn the_cookie_reads_as_nobody_anywhere_else() {
         "the session is live again once the file is readable"
     );
 }
+
+/// A gonk that STARTS while `clients.json` cannot be read ends the same sessions, and they stay
+/// ended for the next one.
+#[test]
+fn a_server_started_while_the_file_is_unreadable_signs_out_too() {
+    for how in [Unreadable::NotJson, Unreadable::Denied] {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().canonicalize().unwrap();
+        let person = one_person(&Server::start(&config));
+        {
+            let server = Server::start(&config);
+            let Some(_broken) = Broken::new(&server.layout, how) else {
+                continue;
+            };
+            let server = Server::start(&config);
+            let (status, _, body) = server.post("/auth/logout", Some(&person.laptop[0]), "");
+            assert_eq!(status, 200, "{how:?}: {body}");
+            assert_eq!(server.sessions_on_disk(), 1, "{how:?}: only the phone's");
+        }
+        let server = Server::start(&config);
+        assert_eq!(server.session(&person.laptop[1]), json!({}), "{how:?}");
+    }
+}
+
+/// `gonk/grants.json` unreadable resolves the cookie to nobody too. The person's passkeys can
+/// be listed then, so every session of the person ends, as on any other day.
+#[test]
+fn an_unreadable_grants_file_ends_every_session_of_the_person() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().canonicalize().unwrap();
+    let server = Server::start(&config);
+    let person = one_person(&server);
+    std::fs::write(server.layout.grants_json(), "not json\n").unwrap();
+    let (status, _, body) = server.post("/auth/logout", Some(&person.laptop[0]), "");
+    assert_eq!((status, body.as_str()), (200, r#"{"signedOut":true}"#));
+    assert_eq!(server.sessions_on_disk(), 0, "the phone's session as well");
+}
+
+/// `/auth/logout/` is served as `/auth/logout` is, so it ends the same sessions.
+#[test]
+fn a_trailing_slash_signs_out_too() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().canonicalize().unwrap();
+    let server = Server::start(&config);
+    let person = one_person(&server);
+    let _broken = Broken::new(&server.layout, Unreadable::NotJson).unwrap();
+    let (status, _, body) = server.post("/auth/logout/", Some(&person.laptop[0]), "");
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(server.sessions_on_disk(), 1, "both of the laptop's ended");
+}

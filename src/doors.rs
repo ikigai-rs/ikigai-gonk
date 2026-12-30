@@ -1510,7 +1510,12 @@ pub fn sign_out_key(capability: &Capability) -> Option<&str> {
 /// Whether `request` is a sign-out through the HTTP door: a POST to `/auth/logout` or
 /// `/auth/logout-all`.
 fn is_sign_out(request: &HttpRequest) -> bool {
-    request.method == "POST" && matches!(request.path.as_str(), "/auth/logout" | "/auth/logout-all")
+    // The router serves a path with a slash at its end as the path without it.
+    request.method == "POST"
+        && matches!(
+            request.path.trim_end_matches('/'),
+            "/auth/logout" | "/auth/logout-all"
+        )
 }
 
 fn is_auth_path(request: &HttpRequest) -> bool {
