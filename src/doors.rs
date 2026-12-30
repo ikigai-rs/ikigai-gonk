@@ -1232,7 +1232,9 @@ pub fn edge_verb(method: &str) -> Verb {
 /// line the same request writes when it is served.
 ///
 /// A row's `{var}` (or raw `{+var}`) captures one path segment. ⚠ This mirrors the library's
-/// matcher for the routes this door has and is used for the LOG only: a path the library would
+/// matcher for the routes this door has. It names the subject of a log line, and it says whether
+/// a request is a sign-out ([`sign_out_marker`]), so it must give a sign-out's resource for
+/// every path the library routes there. It decides nothing else: a path the library would
 /// refuse as a strict-variable `400` still gets a subject here.
 ///
 /// ```
@@ -1243,6 +1245,24 @@ pub fn edge_verb(method: &str) -> Verb {
 /// assert_eq!(edge_subject("/l/default/item/12"), "urn:iki:gonk:page:item:default:12");
 /// assert_eq!(edge_subject("/iki/ledger/append"), "urn:iki:ledger:append");
 /// assert_eq!(edge_subject("/browse/urn:repo:x:file/src"), "urn:iki:gonk:page:browse:urn:repo:x:file/src");
+/// // Every spelling of the passkey resource's sign-outs names the resource (ledger #5500).
+/// for path in [
+///     "/iki/gonk/passkey/logout",
+///     "/iki/gonk/passkey/logout/",
+///     "//iki/gonk/passkey/logout",
+///     "/iki//gonk/passkey/logout",
+///     "/iki/gonk/passkey:logout",
+///     "/iki:gonk:passkey:logout",
+///     "/auth/logout",
+///     "/auth/logout/",
+///     "/auth//logout",
+///     "//auth/logout",
+/// ] {
+///     assert_eq!(edge_subject(path), "urn:iki:gonk:passkey:logout", "{path}");
+/// }
+/// for path in ["/auth/logout-all", "/auth//logout-all/", "//auth/logout-all"] {
+///     assert_eq!(edge_subject(path), "urn:iki:gonk:passkey:logout-all", "{path}");
+/// }
 /// ```
 pub fn edge_subject(path: &str) -> String {
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -1379,8 +1399,9 @@ fn http_scopes_for(
     // unreadable, so neither the person nor the session could be resolved) still says which
     // session the cookie names, by its key ([`sign_out_marker`]), so the passkey resource
     // ends that session's passkey's sessions instead of ending nothing and answering
-    // `signedOut`. Only a POST to `/auth/logout` or `/auth/logout-all`, and only there: the
-    // marker names no resource and is read by those two steps alone, so the cookie reads as
+    // `signedOut`. Only a write to the resource's `logout`, by any path, or to its
+    // `logout-all` through `/auth/` ([`is_sign_out`], ledger #5500), and only there: the
+    // marker names no resource and is read by those sign-outs alone, so the cookie reads as
     // nobody on every other route, as it did. Never the token itself.
     if !signed_in && is_sign_out(request) {
         if let Some(token) = session_token(request) {
@@ -1482,11 +1503,12 @@ pub fn session_key(capability: &Capability) -> Option<&str> {
 pub const SIGN_OUT_MARKER_PREFIX: &str = "urn:iki:gonk:door:sign-out:";
 
 /// The marker naming the session whose key ([`identity::session_id`], the SHA-256 of its
-/// token) is `key`, which the HTTP door adds to a sign-out (`POST /auth/logout` or
-/// `/auth/logout-all`) whose cookie resolves to no identity (ledger #5426): with
-/// `gonk/clients.json` unreadable, the passkey resource ends the sessions of that session's
-/// passkey by it. ★ It is not authority: no resource is named by it, no step but those two
-/// sign-outs reads it, and all they do with it is END sessions.
+/// token) is `key`, which the HTTP door adds to a sign-out (a write to the passkey resource's
+/// `logout`, or to its `logout-all` through `/auth/`) whose cookie resolves to no identity
+/// (ledger #5426, #5500): with `gonk/clients.json` unreadable, the passkey resource ends the
+/// sessions of that session's passkey by it. ★ It is not authority: no resource is named by
+/// it, no step but the `logout` and `logout-all` sign-outs reads it, and all they do with it is
+/// END sessions.
 ///
 /// ```
 /// use ikigai_core::Capability;
@@ -1507,15 +1529,26 @@ pub fn sign_out_key(capability: &Capability) -> Option<&str> {
         .find_map(|scope| scope.strip_prefix(SIGN_OUT_MARKER_PREFIX))
 }
 
-/// Whether `request` is a sign-out through the HTTP door: a POST to `/auth/logout` or
-/// `/auth/logout-all`.
+/// Whether `request` is a sign-out through the HTTP door: a write ([`edge_verb`]'s
+/// [`Verb::Sink`], so `PUT` as well as `POST`) to the passkey resource's `logout`, by any
+/// path the router maps to it (`/auth/logout`, `/iki/gonk/passkey/logout`, and their spellings
+/// with doubled slashes, colons or a slash at the end), or to its `logout-all` through
+/// `/auth/`.
+///
+/// ★ Ledger #5500: decided by the RESOURCE the request names ([`edge_subject`]), never by
+/// the path's text: the first round compared the text and wanted `POST`, so `PUT` and the
+/// other spellings reached the same `logout` without the marker and ended nothing.
+///
+/// ★ `logout-all` only at `/auth/` ([`is_auth_path`]): `/iki/gonk/passkey/logout-all`
+/// names no session even when the cookie resolves (ledger #4363), so it is refused then, and
+/// a cookie that resolves to nobody must not be able to do more there than one that resolves.
 fn is_sign_out(request: &HttpRequest) -> bool {
-    // The router serves a path with a slash at its end as the path without it.
-    request.method == "POST"
-        && matches!(
-            request.path.trim_end_matches('/'),
-            "/auth/logout" | "/auth/logout-all"
-        )
+    edge_verb(&request.method) == Verb::Sink
+        && match edge_subject(&request.path).as_str() {
+            "urn:iki:gonk:passkey:logout" => true,
+            "urn:iki:gonk:passkey:logout-all" => is_auth_path(request),
+            _ => false,
+        }
 }
 
 fn is_auth_path(request: &HttpRequest) -> bool {
