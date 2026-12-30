@@ -486,7 +486,11 @@ fn inquiry_layers(
             .unwrap();
     let addr = layer_server(face, view, Some(client));
     [
-        ("inquiry-layers.html", "", "Waiting inquiries"),
+        (
+            "inquiry-layers.html",
+            "",
+            "Waiting inquiries<span class='unread has-unread'>, 2 new</span>",
+        ),
         (
             "inquiry-holding-layer.html",
             inquiry_host::HOLD,
