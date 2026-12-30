@@ -49,6 +49,15 @@
   moment, no message is lost.
   - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
 
+- **Security: the identity folder is private whichever command makes it (ledger #5472).** Run as
+  the first command in an empty config home, `client add NAME --cert FILE` made `gonk/` with the
+  mode the umask gives, usually 755. The files in it were already private (600), but anyone with an
+  account on the machine could list their names. Starting gonk before it had a client did the
+  same. Starting gonk, and every command that enrolls, unenrolls, rotates or mints a client, now
+  makes the folder 700 first and narrows one that is wider.
+  - **Upgrade from older versions:** nothing to do. The next start narrows a `gonk/` folder left at
+    755.
+
 - **Security: a private script keeps its description to itself, and one ledger's writes no longer
   show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
   - Anyone who could reach the door and knew the name of a published query or plan could ask what
