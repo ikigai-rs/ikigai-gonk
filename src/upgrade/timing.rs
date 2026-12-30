@@ -387,7 +387,12 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
     for (index, event) in events.into_iter().enumerate() {
         match event {
             Event::Start(build) => version = Some(build),
-            Event::ProcessStart if Some(index) == latest_process => version = Some(running.clone()),
+            Event::ProcessStart if Some(index) == latest_process => {
+                if version.is_none() {
+                    unversioned_lines += 1;
+                }
+                version = Some(running.clone());
+            }
             event => {
                 if version.is_none() {
                     unversioned_lines += 1;
