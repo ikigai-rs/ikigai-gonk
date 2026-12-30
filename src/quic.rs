@@ -102,6 +102,12 @@ impl Layout {
         self.dir.join("log")
     }
 
+    /// Make `gonk/` if it is missing, and set it to 0700. gonk calls this as it starts, before
+    /// the log's folder is made inside it with the umask's mode (ledger #5472).
+    pub fn keep_private(&self) -> Result<(), String> {
+        private_dir(&self.dir)
+    }
+
     /// `gonk/quic`.
     pub fn quic_dir(&self) -> PathBuf {
         self.dir.join("quic")
@@ -153,6 +159,9 @@ impl Layout {
 
     /// The exclusive lock on `.<name>.lock` beside the authority file `name`. With no
     /// directory there is no file to write, and nothing to hold: the write itself will fail.
+    /// Every writer in this module makes the directory first with [`private_dir`], so the
+    /// first command in an empty config home leaves `gonk/` at 0700, not the umask's mode
+    /// (ledger #5472).
     ///
     /// ★ **Taken in one order: clients, then grants, then invites**, never the reverse, so two
     /// writers that each need two of them cannot wait on each other. And never twice in one
@@ -216,6 +225,8 @@ pub fn server_identity(layout: &Layout) -> Result<(Identity, bool), String> {
             false,
         )),
         (false, false) => {
+            // `gonk/` first: `create_dir_all` makes a missing parent with the umask's mode.
+            private_dir(&layout.dir)?;
             private_dir(&layout.quic_dir())?;
             let identity = ikigai_quic::generate();
             write_private(&key, &identity.key_pem)?;
@@ -309,6 +320,8 @@ pub fn add_client(
         None
     };
     let (server, _) = server_identity(layout)?;
+    private_dir(&layout.dir)?;
+    private_dir(&layout.quic_dir())?;
     private_dir(&layout.clients_dir())?;
     private_dir(&dir)?;
     let (cert_pem, key_minted) = match import {
@@ -409,6 +422,7 @@ pub fn planned_fingerprint(
 /// startup, so a removed bundle is still accepted by the TLS handshake until a restart — and
 /// then refused for want of a grant.
 pub fn unenrol(layout: &Layout, fingerprint: &str) -> Result<bool, String> {
+    private_dir(&layout.dir)?;
     let _lock = layout.lock_clients()?;
     let mut doc = read_object(&layout.clients_json())?;
     let Some(Value::Object(mut clients)) = doc.remove("clients") else {
@@ -437,6 +451,7 @@ pub fn unenrol(layout: &Layout, fingerprint: &str) -> Result<bool, String> {
 /// while `grants.json` still held its grant — and the printed fix named a fixed
 /// `--ledger default=write`, which against a broader grant is a NARROWING.
 pub fn rotate_enrolment(layout: &Layout, old: &str, new: &str) -> Result<Option<String>, String> {
+    private_dir(&layout.dir)?;
     let _lock = layout.lock_clients()?;
     let mut doc = read_object(&layout.clients_json())?;
     let mut clients = match doc.remove("clients") {
@@ -1560,6 +1575,7 @@ pub fn enrol(
     scopes: &[String],
     force: bool,
 ) -> Result<(), String> {
+    private_dir(&layout.dir)?;
     let _lock = layout.lock_clients()?;
     let _grants = layout.lock_grants()?;
     enrol_refusal(layout, grant, Some(fingerprint), scopes, force)?;
@@ -1715,6 +1731,9 @@ fn create_private(path: &Path, contents: &str) -> std::io::Result<()> {
     std::fs::write(path, contents)
 }
 
+/// Make `path` (and any missing parent) and set it to 0700, narrowing one that already exists
+/// wider. A missing PARENT is made with the umask's mode, so a caller that needs `gonk/`
+/// private calls this on `layout.dir` first (ledger #5472).
 pub(crate) fn private_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", path.display()))?;
     restrict(path, 0o700)
