@@ -430,7 +430,11 @@ mod tests {
         let nobody = Capability::scoped(Vec::<String>::new());
         let reader = Capability::scoped([crate::system::CAP_READ]);
         assert!(futures::executor::block_on(kernel.issue(request(), &nobody)).is_err());
-        assert!(futures::executor::block_on(kernel.issue(request(), &reader)).is_ok());
+        let answer = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap();
+        assert!(std::str::from_utf8(&answer.bytes).unwrap().contains(
+            "The file log is off. Check destination in gonk.log.toml.
+There is nothing to compare."
+        ));
         upgrade
             .timing_busy
             .store(true, std::sync::atomic::Ordering::Release);

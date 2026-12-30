@@ -382,8 +382,9 @@ struct Report {
     other_names: usize,
     too_few_groups: usize,
     too_few_reads: usize,
-    no_longer_quick: Vec<String>,
+    no_longer_quick: Vec<SlowRead>,
     slower: Vec<SlowRead>,
+    reached_running_start: bool,
     stopped_at_bytes: bool,
     stopped_at_age: bool,
 }
@@ -447,8 +448,8 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         }
     }
     let mut report = Report {
-        explanation: "The log does not identify cache hits. Successful reads under 1 ms are quick and are excluded from the median and slowest tenth.",
-        status: if previous.is_some() { "Compared with the last different build." } else { "No older version is available to compare." },
+        explanation: "The log does not identify cache hits. Successful reads under 1 ms are quick.\nThe median and slowest tenth leave out quick reads.",
+        status: "gonk can compare after the next upgrade.",
         lookback_days: 14,
         byte_limit: MAX_BYTES,
         running,
@@ -459,6 +460,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         too_few_reads: 0,
         no_longer_quick: Vec::new(),
         slower: Vec::new(),
+        reached_running_start: anchor.is_some(),
         stopped_at_bytes: false,
         stopped_at_age: false,
     };
@@ -477,28 +479,33 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         }
         let old = before.stats();
         let new = now.stats();
-        if old.slowest_tenth_ms.is_none() && new.slowest_tenth_ms.is_some_and(|b| b >= 100) {
-            report.no_longer_quick.push(resource);
+        let Some(tenth) = new.slowest_tenth_ms else {
+            continue;
+        };
+        if tenth < 100 {
             continue;
         }
-        let slow = matches!((old.slowest_tenth_ms, new.slowest_tenth_ms),
-            (Some(a), Some(b)) if b >= 100 && u128::from(b) >= 2 * u128::from(a));
-        if slow {
-            let quick_share_fell = old.quick > 0
-                && (new.quick as u128) * (old.reads as u128) * 4
-                    <= (old.quick as u128) * (new.reads as u128) * 3;
-            report.slower.push(SlowRead {
-                resource,
-                before: old,
-                running: new,
-                quick_share_fell,
-            });
-        }
+        let rows = match old.slowest_tenth_ms {
+            None => &mut report.no_longer_quick,
+            Some(old) if u128::from(tenth) >= 2 * u128::from(old) => &mut report.slower,
+            _ => continue,
+        };
+        let quick_share_fell = old.quick > 0
+            && (new.quick as u128) * (old.reads as u128) * 4
+                <= (old.quick as u128) * (new.reads as u128) * 3;
+        rows.push(SlowRead {
+            resource,
+            before: old,
+            running: new,
+            quick_share_fell,
+        });
     }
+    report.slower.sort_by_key(slowest_first);
+    report.no_longer_quick.sort_by_key(slowest_first);
     report.status = if report.slower.is_empty() && report.no_longer_quick.is_empty() {
-        "No reads met the slowdown threshold."
+        "No read got at least twice as slow and took 100 ms or more."
     } else {
-        "The listed reads met the slowdown threshold."
+        "These reads got slower."
     };
     report
 }
@@ -669,45 +676,89 @@ use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+fn slowest_first(row: &SlowRead) -> std::cmp::Reverse<Option<u64>> {
+    std::cmp::Reverse(row.running.slowest_tenth_ms)
+}
+
+impl Stats {
+    fn write_line(&self, out: &mut String, label: &str) {
+        let median = self
+            .median_ms
+            .map_or_else(|| "none".into(), |ms| format!("{ms} ms"));
+        let tenth = self
+            .slowest_tenth_ms
+            .map_or_else(|| "none".into(), |ms| format!("{ms} ms"));
+        let _ = writeln!(
+            out,
+            "  {label}: {} reads, median {median}, slowest tenth {tenth}, {:.1}% quick.",
+            self.reads, self.quick_percent
+        );
+    }
+}
+
+const LOG_OFF: &str =
+    "The file log is off. Check destination in gonk.log.toml.\nThere is nothing to compare.";
+
 impl Report {
+    fn log_off() -> Self {
+        Self {
+            status: LOG_OFF,
+            ..compare(Vec::new(), Build::running())
+        }
+    }
+
+    fn with_limits(mut self, bytes: bool, age: bool) -> Self {
+        self.stopped_at_bytes = bytes;
+        self.stopped_at_age = age;
+        if bytes && !self.reached_running_start {
+            self.status = "gonk could not reach the running version's start, so it cannot compare.";
+        }
+        self
+    }
+
     fn text(&self) -> String {
         let mut out = format!(
             "Running version {} (commit {}).\n",
             self.running.version, self.running.commit
         );
-        match &self.previous {
-            Some(previous) => {
-                let _ = writeln!(
-                    out,
-                    "Compared with version {} (commit {}).",
-                    previous.version, previous.commit
-                );
-            }
-            None => out.push_str(
-                "No older version is available to compare; two builds must write a start entry.\n",
-            ),
+        if self.status == LOG_OFF {
+            let _ = writeln!(out, "{}", self.status);
+            return out;
+        }
+        if let Some(previous) = &self.previous {
+            let _ = writeln!(
+                out,
+                "Compared with version {} (commit {}).",
+                previous.version, previous.commit
+            );
         }
         out.push_str("Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).\n");
-        out.push_str("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.\n");
-        let _ = writeln!(
-            out,
-            "{} line{} {} no version; other names hold {} read{} and are not judged.",
-            self.unversioned_lines,
-            if self.unversioned_lines == 1 { "" } else { "s" },
-            if self.unversioned_lines == 1 {
-                "has"
-            } else {
-                "have"
-            },
-            self.other_names,
-            if self.other_names == 1 { "" } else { "s" }
-        );
         if self.stopped_at_age {
             out.push_str("Stopped at the 14-day limit.\n");
         }
         if self.stopped_at_bytes {
             out.push_str("Stopped at the 256 MB limit.\n");
         }
+        if self.previous.is_none() {
+            let _ = writeln!(out, "{}", self.status);
+        }
+        let _ = writeln!(out, "{}", self.explanation);
+        let _ = writeln!(
+            out,
+            "{} {} no version.",
+            self.unversioned_lines,
+            if self.unversioned_lines == 1 {
+                "line has"
+            } else {
+                "lines have"
+            }
+        );
+        let _ = writeln!(
+            out,
+            "Other names hold {} read{} and are not judged.",
+            self.other_names,
+            if self.other_names == 1 { "" } else { "s" }
+        );
         if self.previous.is_some() {
             let _ = writeln!(
                 out,
@@ -717,19 +768,18 @@ impl Report {
                 self.too_few_reads,
                 if self.too_few_reads == 1 { "" } else { "s" }
             );
-            for resource in &self.no_longer_quick {
-                let _ = writeln!(out, "{resource}: every read was under 1 ms before; now the slowest tenth takes 100 ms or more.");
-            }
             if self.slower.is_empty() && self.no_longer_quick.is_empty() {
-                out.push_str("No reads met the slowdown threshold.\n");
+                let _ = writeln!(out, "{}", self.status);
             }
-            for row in &self.slower {
-                let _ = writeln!(out, "{}: before {} reads, median {} ms, slowest tenth {} ms, quick {:.1}%; now {} reads, median {} ms, slowest tenth {} ms, quick {:.1}%{}",
-                    row.resource, row.before.reads, row.before.median_ms.unwrap_or_default(), row.before.slowest_tenth_ms.unwrap_or_default(),
-                    100.0 * row.before.quick as f64 / row.before.reads as f64,
-                    row.running.reads, row.running.median_ms.unwrap_or_default(), row.running.slowest_tenth_ms.unwrap_or_default(),
-                    100.0 * row.running.quick as f64 / row.running.reads as f64,
-                    if row.quick_share_fell { "; quick share fell by at least a quarter; this read may be recomputed more often." } else { "." });
+            let mut rows: Vec<_> = self.slower.iter().chain(&self.no_longer_quick).collect();
+            rows.sort_by_key(|row| slowest_first(row));
+            for row in rows {
+                let _ = writeln!(out, "{}", row.resource);
+                row.before.write_line(&mut out, "Before");
+                row.running.write_line(&mut out, "Now");
+                if row.quick_share_fell {
+                    out.push_str("  Quick share fell by at least a quarter. gonk may recompute more often.\n");
+                }
             }
         }
         out
@@ -859,8 +909,8 @@ mod written {
         let report = compare(events, build("new"));
         assert!(report
             .text()
-            .contains("g: every read was under 1 ms before"));
-        assert!(!report.text().contains("No reads met"));
+            .contains("g\n  Before: 30 reads, median none, slowest tenth none, 100.0% quick."));
+        assert!(!report.text().contains("No read got"));
     }
 }
 
@@ -876,7 +926,7 @@ fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
     }
     let groups = Groups::from_kernels(&kernels);
     let Some(handle) = upgrade.log.get() else {
-        return Ok(compare(Vec::new(), Build::running()));
+        return Ok(Report::log_off());
     };
     let config = handle.config();
     let report = if config.destination == ikigai_log::Destination::File {
@@ -903,12 +953,9 @@ fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
         let (events, bytes, age) =
             read_log(directory, &prefix, &groups, chrono::Utc::now(), MAX_BYTES)
                 .map_err(|_| "The log segments could not be read.".to_string())?;
-        let mut report = compare(events, Build::running());
-        report.stopped_at_bytes = bytes;
-        report.stopped_at_age = age;
-        report
+        compare(events, Build::running()).with_limits(bytes, age)
     } else {
-        compare(Vec::new(), Build::running())
+        Report::log_off()
     };
     Ok(report)
 }
@@ -1073,6 +1120,35 @@ mod fixtures {
         assert_eq!(report.unversioned_lines, 18);
     }
 
+    #[test]
+    fn full_rows_are_slowest_first_in_both_faces() {
+        let mut events = Vec::new();
+        for commit in ["old", "new"] {
+            events.push(Event::Start(build(commit)));
+            for (name, before, now) in
+                [("a", 20, 100), ("b", 0, 200), ("c", 50, 300), ("d", 0, 400)]
+            {
+                events.extend((0..30).map(|_| Event::Read {
+                    group: Some(name.into()),
+                    duration: if commit == "old" { before } else { now },
+                }));
+            }
+        }
+        let report = compare(events, build("new"));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["slower"][0]["resource"], "c");
+        let row = &json["no_longer_quick"][0];
+        assert_eq!(row["resource"], "d");
+        assert_eq!(row["before"]["reads"], 30);
+        assert_eq!(row["before"]["quick_percent"], 100.0);
+        assert_eq!(row["before"]["median_ms"], serde_json::Value::Null);
+        assert_eq!(row["running"]["slowest_tenth_ms"], 400);
+        assert_eq!(row["quick_share_fell"], true);
+        let text = report.text();
+        assert!(text.lines().all(|line| line.len() <= 80), "{text}");
+        assert!(text.contains("d\n  Before: 30 reads, median none, slowest tenth none, 100.0% quick.\n  Now: 30 reads, median 400 ms, slowest tenth 400 ms, 0.0% quick.\n  Quick share fell by at least a quarter. gonk may recompute more often.\nc\n  Before: 30 reads, median 50 ms, slowest tenth 50 ms, 0.0% quick.\n  Now: 30 reads, median 300 ms, slowest tenth 300 ms, 0.0% quick.\nb\n"), "{text}");
+    }
+
     fn groups() -> Groups {
         Groups::from_patterns(
             [
@@ -1147,14 +1223,14 @@ mod fixtures {
         assert!(report.slower[0].quick_share_fell);
         assert_eq!(report.slower[0].before.median_ms, Some(20.0));
         let text = report.text();
-        assert!(text.contains("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth."));
+        assert!(text.contains("The log does not identify cache hits. Successful reads under 1 ms are quick.\nThe median and slowest tenth leave out quick reads."));
         assert!(
-            text.contains("2 lines have no version; other names hold 2 reads and are not judged.")
+            text.contains("2 lines have no version.\nOther names hold 2 reads and are not judged.")
         );
         assert!(text.contains("1 group (20 reads) had too few reads to judge."));
-        assert!(text.contains(
-            "quick share fell by at least a quarter; this read may be recomputed more often."
-        ));
+        assert!(
+            text.contains("Quick share fell by at least a quarter. gonk may recompute more often.")
+        );
         for face in [report.text(), serde_json::to_string(&report).unwrap()] {
             for secret in [
                 "distinctive-ledger",
@@ -1187,12 +1263,12 @@ mod fixtures {
         );
         assert!(report.previous.is_none());
         assert_eq!(report.unversioned_lines, 2);
-        assert!(report.text().contains(
-            "No older version is available to compare; two builds must write a start entry."
-        ));
+        assert!(report
+            .text()
+            .contains("gonk can compare after the next upgrade."));
         assert!(serde_json::to_string(&report)
             .unwrap()
-            .contains("No older version"));
+            .contains("gonk can compare after the next upgrade."));
     }
     #[test]
     fn latest_process_start_recovers_running_build_after_a_deleted_marker() {
@@ -1246,7 +1322,7 @@ mod fixtures {
         assert!(report.slower.is_empty());
         assert!(report
             .text()
-            .contains("No reads met the slowdown threshold."));
+            .contains("No read got at least twice as slow and took 100 ms or more."));
     }
     #[test]
     fn only_successful_source_reads_are_samples() {
@@ -1295,9 +1371,11 @@ mod fixtures {
         assert!(!bytes && age);
         let (_, bytes, _) = read_log(dir.path(), "gonk-", &groups(), now, 12).unwrap();
         assert!(bytes);
-        let mut report = compare(Vec::new(), Build::running());
-        report.stopped_at_age = true;
-        report.stopped_at_bytes = true;
+        let report = compare(Vec::new(), Build::running()).with_limits(true, true);
+        assert!(report.text().contains("Stopped at the 256 MB limit.\ngonk could not reach the running version's start, so it cannot compare."));
+        let reached = compare(vec![Event::Start(Build::running())], Build::running())
+            .with_limits(true, false);
+        assert!(!reached.text().contains("could not reach"));
         assert!(report
             .text()
             .contains("at most 14 days and 256 MB (256,000,000 bytes)"));
