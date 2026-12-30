@@ -357,6 +357,8 @@ struct SlowRead {
 struct Report {
     explanation: &'static str,
     status: &'static str,
+    lookback_days: u32,
+    byte_limit: u64,
     running: Build,
     previous: Option<Build>,
     unversioned_lines: usize,
@@ -421,6 +423,8 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
     let mut report = Report {
         explanation: "The log does not identify cache hits. Successful reads under 1 ms are quick and are excluded from the median and slowest tenth.",
         status: if previous.is_some() { "Compared with the last different build." } else { "No older version is available to compare." },
+        lookback_days: 14,
+        byte_limit: MAX_BYTES,
         running,
         previous,
         unversioned_lines,
@@ -641,6 +645,7 @@ impl Report {
                 "No older version is available to compare; two builds must write a start entry.\n",
             ),
         }
+        out.push_str("Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).\n");
         out.push_str("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.\n");
         let _ = writeln!(
             out,
@@ -1000,9 +1005,14 @@ mod fixtures {
         let mut report = compare(Vec::new(), Build::running());
         report.stopped_at_age = true;
         report.stopped_at_bytes = true;
+        assert!(report
+            .text()
+            .contains("at most 14 days and 256 MB (256,000,000 bytes)"));
         assert!(report.text().contains("Stopped at the 14-day limit."));
         assert!(report.text().contains("Stopped at the 256 MB limit."));
         let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["byte_limit"], 256_000_000);
+        assert_eq!(json["lookback_days"], 14);
         assert_eq!(json["stopped_at_age"], true);
         assert_eq!(json["stopped_at_bytes"], true);
     }
