@@ -362,6 +362,11 @@ fn serve(flags: &config::Flags) -> ! {
     // to it right after the rewrite, so a start that fails later (a refused grant, a port in
     // use, a store still held) has already recorded the migration. The next start finds nothing
     // to rewrite, so an entry not written here would never be written.
+    // The identity folder first, or opening the log makes it with the umask's mode. A home gonk
+    // cannot write to is said, not refused: the log may be kept elsewhere.
+    if let Err(e) = layout.keep_private() {
+        eprintln!("ikigai-gonk: could not make the identity folder private: {e}");
+    }
     let record =
         access::Record::open(&homes.config, &layout.log_dir()).unwrap_or_else(|e| fail(&e));
     if let Some((moved, backup)) =

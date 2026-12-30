@@ -134,3 +134,46 @@ fn an_existing_wider_folder_is_narrowed_at_the_next_write() {
     ]);
     assert_eq!(mode(&home.gonk()), "700", "after `client remove`'s write");
 }
+
+/// A gonk started before it has any client opens its log in `gonk/log`, which used to make
+/// `gonk/` with the umask's mode. A folder left wider is narrowed at the next start.
+#[test]
+fn starting_gonk_makes_and_keeps_the_folder_0700() {
+    let home = Home::new();
+    for start in ["first", "after the folder was left wider"] {
+        let log = home.root.join("home/stderr");
+        let stderr = std::fs::File::create(&log).unwrap();
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("umask 022 && exec \"$0\" \"$@\"")
+            .arg(env!("CARGO_BIN_EXE_ikigai-gonk"))
+            .args(["serve", "--no-quic", "--no-backup", "--port", "0"])
+            .arg("--config-home")
+            .arg(home.root.join("cfg"))
+            .arg("--data-home")
+            .arg(home.root.join("data"))
+            .env("HOME", home.root.join("home"))
+            .stderr(stderr)
+            .spawn()
+            .expect("start ikigai-gonk");
+        // The log opens before the store, so its folder is enough: no port or socket is needed.
+        for _ in 0..600 {
+            if home.gonk().join("log").exists() && mode(&home.gonk()) == "700" {
+                break;
+            }
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = child.kill();
+        child.wait().unwrap();
+        assert!(
+            home.gonk().join("log").exists(),
+            "{start}: {}",
+            std::fs::read_to_string(&log).unwrap()
+        );
+        assert_eq!(mode(&home.gonk()), "700", "{start}");
+        std::fs::set_permissions(home.gonk(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}

@@ -102,6 +102,12 @@ impl Layout {
         self.dir.join("log")
     }
 
+    /// Make `gonk/` if it is missing, and set it to 0700. gonk calls this as it starts, before
+    /// the log's folder is made inside it with the umask's mode (ledger #5472).
+    pub fn keep_private(&self) -> Result<(), String> {
+        private_dir(&self.dir)
+    }
+
     /// `gonk/quic`.
     pub fn quic_dir(&self) -> PathBuf {
         self.dir.join("quic")

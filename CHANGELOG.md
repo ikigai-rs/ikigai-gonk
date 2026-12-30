@@ -5,12 +5,11 @@
 - **Security: the identity folder is private whichever command makes it (ledger #5472).** Run as
   the first command in an empty config home, `client add NAME --cert FILE` made `gonk/` with the
   mode the umask gives, usually 755. The files in it were already private (600), but anyone with an
-  account on the machine could list their names. Every command that enrolls, unenrolls, rotates or
-  mints a client now makes the folder 700 first, and narrows one that already exists wider at its
-  next write.
-  - **Upgrade from older versions:** nothing to do. A `gonk/` folder left at 755 is narrowed to
-    700 by the next `client add`, `client remove` or `grant set`; run `chmod 700` on it to narrow it
-    now.
+  account on the machine could list their names. Starting gonk before it had a client did the
+  same. Starting gonk, and every command that enrolls, unenrolls, rotates or mints a client, now
+  makes the folder 700 first and narrows one that is wider.
+  - **Upgrade from older versions:** nothing to do. The next start narrows a `gonk/` folder left at
+    755.
 
 - **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
   interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
