@@ -96,3 +96,182 @@ mod tests {
         );
     }
 }
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+struct Build {
+    version: String,
+    commit: String,
+}
+
+impl Build {
+    fn running() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").into(),
+            commit: env!("GONK_BUILD_COMMIT").into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Event {
+    Start(Build),
+    ProcessStart,
+    Read {
+        group: Option<String>,
+        duration: u64,
+    },
+    Other,
+}
+
+#[derive(Default)]
+struct Samples {
+    quick: usize,
+    durations: Vec<u64>,
+}
+
+impl Samples {
+    fn add(&mut self, duration: u64) {
+        if duration == 0 {
+            self.quick += 1;
+        } else {
+            self.durations.push(duration);
+        }
+    }
+    fn count(&self) -> usize {
+        self.quick + self.durations.len()
+    }
+    fn stats(&mut self) -> Stats {
+        self.durations.sort_unstable();
+        let n = self.durations.len();
+        let median = if n == 0 {
+            None
+        } else if n % 2 == 1 {
+            Some(self.durations[n / 2] as f64)
+        } else {
+            Some((self.durations[n / 2 - 1] as f64 + self.durations[n / 2] as f64) / 2.0)
+        };
+        let slowest_tenth = (n > 0).then(|| self.durations[(n * 9).div_ceil(10) - 1]);
+        Stats {
+            reads: self.count(),
+            quick: self.quick,
+            median_ms: median,
+            slowest_tenth_ms: slowest_tenth,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct Stats {
+    reads: usize,
+    quick: usize,
+    median_ms: Option<f64>,
+    slowest_tenth_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+struct SlowRead {
+    resource: String,
+    before: Stats,
+    running: Stats,
+    quick_share_fell: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct Report {
+    running: Build,
+    previous: Option<Build>,
+    unversioned_lines: usize,
+    other_names: usize,
+    too_few_groups: usize,
+    too_few_reads: usize,
+    slower: Vec<SlowRead>,
+    stopped_at_bytes: bool,
+    stopped_at_age: bool,
+}
+
+fn compare(events: Vec<Event>, running: Build) -> Report {
+    let latest_process = events
+        .iter()
+        .rposition(|e| matches!(e, Event::ProcessStart));
+    let anchor = events
+        .iter()
+        .rposition(|e| matches!(e, Event::Start(b) if b == &running))
+        .into_iter()
+        .chain(latest_process)
+        .max();
+    let previous = anchor.and_then(|anchor| {
+        events[..anchor].iter().rev().find_map(|e| match e {
+            Event::Start(build) if build != &running => Some(build.clone()),
+            _ => None,
+        })
+    });
+    let mut version = None;
+    let mut unversioned_lines = 0;
+    let mut other_names = 0;
+    let mut groups: BTreeMap<String, (Samples, Samples)> = BTreeMap::new();
+    for (index, event) in events.into_iter().enumerate() {
+        match event {
+            Event::Start(build) => version = Some(build),
+            Event::ProcessStart if Some(index) == latest_process => version = Some(running.clone()),
+            event => {
+                if version.is_none() {
+                    unversioned_lines += 1;
+                }
+                if let Event::Read { group, duration } = event {
+                    let Some(group) = group else {
+                        other_names += 1;
+                        continue;
+                    };
+                    let Some(version) = &version else {
+                        continue;
+                    };
+                    if version == &running {
+                        groups.entry(group).or_default().1.add(duration);
+                    } else if Some(version) == previous.as_ref() {
+                        groups.entry(group).or_default().0.add(duration);
+                    }
+                }
+            }
+        }
+    }
+    let mut report = Report {
+        running,
+        previous,
+        unversioned_lines,
+        other_names,
+        too_few_groups: 0,
+        too_few_reads: 0,
+        slower: Vec::new(),
+        stopped_at_bytes: false,
+        stopped_at_age: false,
+    };
+    if report.previous.is_none() {
+        return report;
+    }
+    for (resource, (mut before, mut now)) in groups {
+        if before.count() < 30 || now.count() < 30 {
+            report.too_few_groups += 1;
+            report.too_few_reads += before.count() + now.count();
+            continue;
+        }
+        let old = before.stats();
+        let new = now.stats();
+        let slow = matches!((old.slowest_tenth_ms, new.slowest_tenth_ms),
+            (Some(a), Some(b)) if b >= 100 && b >= a.saturating_mul(2));
+        if slow {
+            let quick_share_fell = old.quick > 0
+                && (new.quick as u128) * (old.reads as u128) * 4
+                    <= (old.quick as u128) * (new.reads as u128) * 3;
+            report.slower.push(SlowRead {
+                resource,
+                before: old,
+                running: new,
+                quick_share_fell,
+            });
+        }
+    }
+    report
+}
