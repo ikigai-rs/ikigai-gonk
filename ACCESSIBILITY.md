@@ -694,3 +694,29 @@ New sentences, each said in words, never by color or a sign alone. Each names it
   names who answered and when; the text typed stays in its box (htmx swaps nothing on a
   refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
   and the two-tab case in `tests/browser/questions_5265.mjs`.
+
+## Upgrade timing sentences (ledger #5470)
+
+The startup instruction and the report use words and numbers in the terminal. JSON carries
+the status and the same measurements. No browser page renders the report.
+
+| Sentence or row | Test |
+|---|---|
+| “Ask” at startup names `Source urn:iki:gonk:upgrade:timing`. | `timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| “gonk can compare after the next upgrade.” | `no_older_build_and_process_start_fallback` |
+| “The file log is off. Check destination in gonk.log.toml.” and “There is nothing to compare.” | `timing_uses_system_read_grant_and_refuses_a_concurrent_run` |
+| “A timing report is already running. Try again in 3 seconds.” | `timing_uses_system_read_grant_and_refuses_a_concurrent_run` |
+| “Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).” and “Stopped at the 14-day limit.” | `byte_and_age_limits_stop_the_scan` |
+| “Stopped at the 256 MB limit.” and, if needed, “gonk could not reach the running version's start, so it cannot compare.” | `byte_and_age_limits_stop_the_scan` |
+| “The log does not identify cache hits. Successful reads under 1 ms are quick.” and “The median and slowest tenth leave out quick reads.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “2 lines have no version.”, “Other names hold 2 reads and are not judged.” “1 group (20 reads) is not judged.” and “A group needs 30 reads in each version, 10 of them 1 ms or more.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “No read got at least twice as slow and took 100 ms or more.” | `extreme_durations_do_not_overflow_the_slowdown_threshold` |
+| “These reads got slower.” in JSON. Each name in text precedes indented “Before” and “Now” lines with counts, median, slowest tenth and quick share. “none” means all reads were quick. | `full_rows_are_slowest_first_in_both_faces`, `a_read_that_stopped_being_quick_is_said` |
+| “Quick share fell by at least a quarter. gonk may recompute more often.” | `full_rows_are_slowest_first_in_both_faces`, `quick_share_must_fall_by_at_least_a_quarter` |
+
+| Check | Result | Evidence |
+|---|---|---|
+| Text reading order, 80-column fixture and JSON numbers | Pass | `full_rows_are_slowest_first_in_both_faces` |
+| Both served faces omit fixture identities and values | Pass | `timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| Browser keyboard, zoom, reflow and axe | Blocked | No browser page renders the report. No browser assessment ran. |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run, including in a terminal. |

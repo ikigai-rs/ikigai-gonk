@@ -28,6 +28,9 @@
 //! same plans again at each read, so it says what is left after an operator has run a command.
 //! It needs `urn:cap:gonk:system:read`, the operator's read, like the lapse status.
 
+mod timing;
+pub use timing::trusted_timing_pattern;
+
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -43,6 +46,12 @@ use crate::quic::Layout;
 
 /// What an upgraded install still needs: `Source urn:iki:gonk:upgrade:status`.
 pub const STATUS: &str = "urn:iki:gonk:upgrade:status";
+
+/// The log class of the entry that names the running version and commit, written at each start.
+pub const BUILD_START: &str = "urn:iki:gonk:class:BuildStart";
+
+/// Read comparison after an upgrade.
+pub const TIMING: &str = "urn:iki:gonk:upgrade:timing";
 
 const JSON: &str = "application/json";
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
@@ -257,6 +266,9 @@ pub struct Upgrade {
     store: Arc<ikigai_store::Store>,
     commands: Commands,
     hub: OnceLock<Weak<Kernel>>,
+    http: OnceLock<Weak<Kernel>>,
+    timing_busy: Arc<std::sync::atomic::AtomicBool>,
+    log: OnceLock<Arc<ikigai_log::LogHandle>>,
 }
 
 impl Upgrade {
@@ -267,12 +279,27 @@ impl Upgrade {
             store,
             commands,
             hub: OnceLock::new(),
+            http: OnceLock::new(),
+            timing_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            log: OnceLock::new(),
         })
     }
 
     /// Hand the family the hub it is bound in. A second call is a no-op.
     pub fn attach(&self, hub: &Arc<Kernel>) {
         let _ = self.hub.set(Arc::downgrade(hub));
+    }
+
+    /// Include the HTTP door's page bindings in timing grouping.
+    pub fn attach_http(&self, http: &Arc<Kernel>) {
+        let _ = self.http.set(Arc::downgrade(http));
+    }
+
+    /// Use the process's actual log handle, including its effective instance and destination.
+    pub fn attach_log(&self, record: Option<&Arc<crate::access::Record>>) {
+        if let Some(record) = record {
+            let _ = self.log.set(record.handle());
+        }
     }
 
     /// Every plan, now. Blocking ([`plan`]).
@@ -288,7 +315,9 @@ impl Upgrade {
 
     /// [`STATUS`] as a space for the hub.
     pub fn space(self: &Arc<Self>) -> EndpointSpace {
-        EndpointSpace::new().bind(Exact::new(STATUS), StatusEndpoint(Arc::clone(self)))
+        EndpointSpace::new()
+            .bind(Exact::new(STATUS), StatusEndpoint(Arc::clone(self)))
+            .bind(Exact::new(TIMING), timing::TimingEndpoint(Arc::clone(self)))
     }
 }
 
@@ -388,6 +417,41 @@ mod tests {
         std::fs::create_dir_all(layout.grants_json().parent().unwrap()).unwrap();
         std::fs::write(layout.grants_json(), grants.to_string()).unwrap();
         (dir, layout)
+    }
+
+    #[test]
+    fn timing_uses_system_read_grant_and_refuses_a_concurrent_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::in_config_home(dir.path());
+        let store = Arc::new(ikigai_store::Store::new().unwrap());
+        let upgrade = Upgrade::new(layout, store, commands());
+        let kernel = Arc::new(Kernel::new(Arc::new(upgrade.space())));
+        upgrade.attach(&kernel);
+        let request = || Request::new(Verb::Source, ikigai_core::Iri::parse(TIMING).unwrap());
+        let nobody = Capability::scoped(Vec::<String>::new());
+        let reader = Capability::scoped([crate::system::CAP_READ]);
+        assert!(futures::executor::block_on(kernel.issue(request(), &nobody)).is_err());
+        let answer = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap();
+        assert!(std::str::from_utf8(&answer.bytes).unwrap().contains(
+            "The file log is off. Check destination in gonk.log.toml.\nThere is nothing to compare."
+        ));
+        upgrade
+            .timing_busy
+            .store(true, std::sync::atomic::Ordering::Release);
+        let error = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("A timing report is already running. Try again in 3 seconds."),
+            "{error}"
+        );
+        assert!(
+            matches!(error, Error::RetryAfter { delay: Some(delay), .. } if delay == std::time::Duration::from_secs(3)),
+            "{error:?}"
+        );
+        upgrade
+            .timing_busy
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 
     #[test]

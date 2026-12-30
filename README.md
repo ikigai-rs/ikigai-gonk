@@ -6758,6 +6758,44 @@ header's Layers count, an open Layers page's three-second poll and every page's 
 `/instance` check (ledger #375) each write one quiet line per ten minutes, however many pages ask. Every other request is still one line. Rotation is the
 segment's (`[rotation]` in `gonk.log.toml`), sealed and verified by `ikigai-log`.
 
+### Reads after an upgrade
+
+Ask `Source urn:iki:gonk:upgrade:timing` over the owner socket. Add `as=application/json`
+for JSON. Like `urn:iki:gonk:upgrade:status`, it needs `urn:cap:gonk:system:read`. Startup
+only says how to ask. If a report is already running, try again in three seconds.
+
+With the file log on, gonk records its version and commit at each start. The report compares
+the running build with the last different one, even across restarts and log rotations. A
+`log:ProcessStart` with a different `pid` clears the previous build until a start entry gives
+the new one. A rotation repeats the same process ID and keeps the build. Lines from a release
+that wrote no build entry count as having no version, as do lines before the first known
+build. If the running build's entry was lost with an older segment, gonk can still identify
+its reads after the most recent process start.
+
+Only successful Source reads count. The log cannot identify cache hits. A read under 1 ms
+(`dur=0`) counts as quick and stays out of the median and the 90th percentile, the boundary
+of the slowest tenth. Each row shows both builds' counts, times and shares of quick answers.
+If the quick share fell by at least a quarter, gonk may be recomputing the answer more often.
+
+Each build needs at least 30 reads of that kind, including at least 10 that took 1 ms or
+more. The report counts the groups that have fewer, and their reads, and does not judge them:
+a page that nearly always answers in under 1 ms is one of these. It lists a read
+when the running build's slowest tenth took at least 100 ms and at least twice as long as
+before. If all the earlier reads were quick, there is no earlier time to double. Those reads
+still qualify at 100 ms with 30 earlier reads and the usual counts on the running build.
+They appear in `no_longer_quick` in JSON. The slowest reads come first.
+
+gonk groups reads by the most specific template in its hub and HTTP catalogs. For example,
+`urn:iki:ledger:next` and `urn:iki:ledger:default:next` share one row,
+`urn:iki:ledger:{ledger}:next`. Only known local patterns can appear. Configured bindings,
+mounted peers and unknown names count as “other names” and are never judged. The report
+omits clients, principals, addresses, arguments, ledger names, browse roots and script names.
+
+A separate thread scans lines newest first, up to 256 MB (256,000,000 bytes) and 14 days.
+It skips a line with an older timestamp and stops at a segment whose own date is older
+than the cutoff. The report says which limit stopped it. Log sampling, changes in workload
+and the estimate of quick answers can all affect the comparison.
+
 ## Upgrading past audit round 4 (ledger #864)
 
 What changed for an operator, in one place (ledger #864, #805, #816, #799):
