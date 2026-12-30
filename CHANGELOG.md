@@ -21,6 +21,12 @@
   - **Upgrade from older versions:** nothing to do. Older logs do not name the version.
     With the file log on, gonk can compare after the next upgrade.
 
+- **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
+  interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
+  once, and an action clears every copy you saw. If two people act on one inquiry at the same
+  moment, no message is lost.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **Security: the identity folder is private whichever command makes it (ledger #5472).** Run as
   the first command in an empty config home, `client add NAME --cert FILE` made `gonk/` with the
   mode the umask gives, usually 755. The files in it were already private (600), but anyone with an
@@ -29,12 +35,6 @@
   makes the folder 700 first and narrows one that is wider.
   - **Upgrade from older versions:** nothing to do. The next start narrows a `gonk/` folder left at
     755.
-
-- **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
-  interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
-  once, and an action clears every copy you saw. If two people act on one inquiry at the same
-  moment, no message is lost.
-  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
 
 - **Security: a private script keeps its description to itself, and one ledger's writes no longer
   show in another (ledger #1552).** Moves to ikigai-script 0.7.4 and ikigai-ledger 0.28.5.
