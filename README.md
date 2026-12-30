@@ -6778,7 +6778,8 @@ of the slowest tenth. Each row shows both builds' counts, times and shares of qu
 If the quick share fell by at least a quarter, gonk may be recomputing the answer more often.
 
 Each build needs at least 30 reads of that kind, including at least 10 that took 1 ms or
-more. The report counts groups and reads with too few samples separately. It lists a read
+more. The report counts the groups that have fewer, and their reads, and does not judge them:
+a page that nearly always answers in under 1 ms is one of these. It lists a read
 when the running build's slowest tenth took at least 100 ms and at least twice as long as
 before. If all the earlier reads were quick, there is no earlier time to double. Those reads
 still qualify at 100 ms with 30 earlier reads and the usual counts on the running build.

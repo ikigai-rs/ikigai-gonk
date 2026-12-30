@@ -724,12 +724,19 @@ impl Report {
         if self.previous.is_some() {
             let _ = writeln!(
                 out,
-                "{} group{} ({} read{}) had too few reads to judge.",
+                "{} group{} ({} read{}) {} not judged.",
                 self.too_few_groups,
                 if self.too_few_groups == 1 { "" } else { "s" },
                 self.too_few_reads,
-                if self.too_few_reads == 1 { "" } else { "s" }
+                if self.too_few_reads == 1 { "" } else { "s" },
+                if self.too_few_groups == 1 {
+                    "is"
+                } else {
+                    "are"
+                }
             );
+            // Not "too few reads": a page read 500 times in under 1 ms is counted here too.
+            out.push_str("A group needs 30 reads in each version, 10 of them 1 ms or more.\n");
             if self.slower.is_empty() && self.no_longer_quick.is_empty() {
                 let _ = writeln!(out, "{}", self.status);
             }
@@ -1239,7 +1246,7 @@ mod fixtures {
         assert!(
             text.contains("2 lines have no version.\nOther names hold 2 reads and are not judged.")
         );
-        assert!(text.contains("1 group (20 reads) had too few reads to judge."));
+        assert!(text.contains("1 group (20 reads) is not judged.\nA group needs 30 reads in each version, 10 of them 1 ms or more."));
         assert!(
             text.contains("Quick share fell by at least a quarter. gonk may recompute more often.")
         );

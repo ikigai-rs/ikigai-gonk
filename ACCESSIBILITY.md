@@ -709,7 +709,7 @@ the status and the same measurements. No browser page renders the report.
 | “Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).” and “Stopped at the 14-day limit.” | `byte_and_age_limits_stop_the_scan` |
 | “Stopped at the 256 MB limit.” and, if needed, “gonk could not reach the running version's start, so it cannot compare.” | `byte_and_age_limits_stop_the_scan` |
 | “The log does not identify cache hits. Successful reads under 1 ms are quick.” and “The median and slowest tenth leave out quick reads.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
-| “2 lines have no version.”, “Other names hold 2 reads and are not judged.” and “1 group (20 reads) had too few reads to judge.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “2 lines have no version.”, “Other names hold 2 reads and are not judged.” “1 group (20 reads) is not judged.” and “A group needs 30 reads in each version, 10 of them 1 ms or more.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
 | “No read got at least twice as slow and took 100 ms or more.” | `extreme_durations_do_not_overflow_the_slowdown_threshold` |
 | “These reads got slower.” in JSON. Each name in text precedes indented “Before” and “Now” lines with counts, median, slowest tenth and quick share. “none” means all reads were quick. | `full_rows_are_slowest_first_in_both_faces`, `a_read_that_stopped_being_quick_is_said` |
 | “Quick share fell by at least a quarter. gonk may recompute more often.” | `full_rows_are_slowest_first_in_both_faces`, `quick_share_must_fall_by_at_least_a_quarter` |

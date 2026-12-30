@@ -5,7 +5,7 @@
 - **Which reads got slower after an upgrade? (ledger #5470)** An operator can ask
   `Source urn:iki:gonk:upgrade:timing` for text or JSON. It lists the slowest reads first,
   shows how often each ran and how long it took before and now, and says when more reads
-  may need to be computed again. It also counts reads with too few samples to judge.
+  may need to be computed again. It also counts the reads it cannot judge.
   - **Upgrade from older versions:** nothing to do. Older logs do not name the version.
     With the file log on, gonk can compare after the next upgrade.
 
