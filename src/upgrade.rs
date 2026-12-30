@@ -29,6 +29,7 @@
 //! It needs `urn:cap:gonk:system:read`, the operator's read, like the lapse status.
 
 mod timing;
+pub use timing::trusted_timing_pattern;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};

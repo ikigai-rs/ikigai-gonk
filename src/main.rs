@@ -1289,6 +1289,10 @@ fn serve(flags: &config::Flags) -> ! {
             access(access::Door::Http),
         ));
         upgrade.attach_http(&http);
+        #[cfg(test)]
+        if std::env::var_os(tests::CHILD).is_some() {
+            tests::check_timing_catalogs(&hub, &http);
+        }
         eprintln!(
             "ikigai-gonk {} — holding the store at {}",
             env!("CARGO_PKG_VERSION"),
@@ -3221,6 +3225,126 @@ fn read_display_rules(layout: &quic::Layout) -> Result<ikigai_gonk::display::Rul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) const CHILD: &str = "GONK_TIMING_TEST_HOME";
+
+    // Run serve in a child. It owns process-wide workers and exits on startup errors.
+    #[test]
+    fn timing_patterns_omit_configured_names_in_both_kernels() {
+        if let Some(path) = std::env::var_os(CHILD) {
+            let home = std::path::PathBuf::from(path);
+            serve(&config::Flags {
+                config_home: Some(home.clone()),
+                data_home: Some(home.join("data")),
+                socket: Some(home.join("s").display().to_string()),
+                port: Some(0),
+                no_quic: true,
+                no_backup: true,
+                ..Default::default()
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        for name in [
+            "z5470root",
+            "z5470face",
+            "z5470repo",
+            "z5470view",
+            "z5470server",
+        ] {
+            std::fs::create_dir(home.join(name)).unwrap();
+        }
+        for name in ["client.crt", "client.key", "server.crt"] {
+            std::fs::write(home.join("z5470view").join(name), "unused").unwrap();
+        }
+        std::fs::write(
+            home.join("z5470flow.ttl"),
+            r#"
+@prefix ledger: <https://ikigai-rs.dev/ns/ledger#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<urn:iki:ledger:lifecycle:z5470flow> a ledger:Lifecycle ;
+    owl:versionInfo "1" ;
+    ledger:hasState <urn:iki:ledger:lifecycle:z5470flow:filed>,
+                    <urn:iki:ledger:lifecycle:z5470flow:closed> .
+<urn:iki:ledger:lifecycle:z5470flow:filed> rdfs:label "filed" ;
+    ledger:order 0 ; ledger:inFlight false ; ledger:drain "dispatcher" .
+<urn:iki:ledger:lifecycle:z5470flow:closed> rdfs:label "closed" ;
+    ledger:order 1 ; ledger:inFlight false ; ledger:drain "archive" .
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            r#"
+gonk.browse.root = "z5470root=~/z5470root"
+gonk.browse.github = "z5470root=z5470org/z5470github"
+gonk.repository = "z5470repo=~/z5470repo"
+gonk.face = "z5470face ~/z5470face"
+gonk.project = "z5470project z5470ledger"
+gonk.review.space = "z5470reviews"
+gonk.schedule.z5470schedule = "every=1h ledger=z5470ledger labels=z5470label"
+gonk.holder.alias = "z5470holder -> z5470alias"
+gonk.http.ledger = "z5470ledger"
+gonk.ledger.lifecycle = "z5470ledger ~/z5470flow.ttl"
+gonk.layer = "z5470layer take quic://127.0.0.1:1 ~/z5470server ledger=z5470mirror"
+gonk.layers.view = "quic://127.0.0.1:1 ~/z5470view"
+gonk.inquiry.owner = "z5470owner"
+gonk.sensor.ledger = "z5470sensor"
+gonk.mount = "prefer urn:z5470mount:=~/z5470mount.sock"
+gonk.explain.file.provider = "urn:llm:z5470model"
+"#,
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::timing_patterns_omit_configured_names_in_both_kernels",
+                "--nocapture",
+            ])
+            .env(CHILD, home)
+            .env("HOME", home)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("checked both catalogs"),
+            "{stderr}"
+        );
+    }
+
+    pub(super) fn check_timing_catalogs(
+        hub: &Arc<ikigai_core::Kernel>,
+        http: &Arc<ikigai_core::Kernel>,
+    ) {
+        for (kernel, expected) in [
+            (hub, "urn:iki:ledger:ledgers"),
+            (http, "urn:iki:gonk:page:ledgers"),
+        ] {
+            let entries = kernel.entries().unwrap();
+            assert!(
+                entries.iter().any(|e| e.pattern.contains("z5470")),
+                "fixture did not bind a configured name"
+            );
+            let trusted = entries
+                .iter()
+                .filter(|e| ikigai_gonk::upgrade::trusted_timing_pattern(e));
+            assert!(
+                trusted.clone().any(|e| e.pattern == expected),
+                "{expected} missing"
+            );
+            for entry in trusted {
+                assert!(
+                    !entry.pattern.contains("z5470"),
+                    "configured value in {}",
+                    entry.pattern
+                );
+            }
+        }
+        eprintln!("checked both catalogs");
+        std::process::exit(0);
+    }
 
     #[test]
     fn dispatch_cursors_live_outside_the_database_directory() {

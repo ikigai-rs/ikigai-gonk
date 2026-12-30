@@ -1,6 +1,6 @@
 //! Privacy-preserving grouping of access-log subjects.
 
-use ikigai_core::{Grammar, Iri, Kernel, UriTemplate};
+use ikigai_core::{Grammar, Iri, Kernel, SpaceEntry, UriTemplate};
 
 /// The catalog is sampled on each report, so dynamically rebound endpoints are seen.
 /// Only patterns whose fixed text is known to come from code can be displayed.
@@ -11,31 +11,35 @@ struct Groups(Vec<(UriTemplate, bool)>, Seen);
 type Seen = std::cell::RefCell<std::collections::HashMap<String, Option<String>>>;
 const MAX_SEEN: usize = 20_000;
 
+/// Whether a catalog entry can supply the printed name of a timing group.
+pub fn trusted_timing_pattern(entry: &SpaceEntry) -> bool {
+    entry.origin.is_none() && safe_pattern(&entry.pattern)
+}
+
 impl Groups {
     fn from_kernels(kernels: &[Arc<Kernel>]) -> Self {
-        Self::from_catalog(kernels.iter().flat_map(|kernel| {
-            kernel
-                .entries()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|entry| {
-                    let local = entry.origin.is_none();
-                    (entry.pattern, local)
-                })
-        }))
+        Self::from_catalog(
+            kernels
+                .iter()
+                .flat_map(|kernel| kernel.entries().unwrap_or_default()),
+        )
     }
 
     #[cfg(test)]
     fn from_patterns(patterns: impl IntoIterator<Item = String>) -> Self {
-        Self::from_catalog(patterns.into_iter().map(|pattern| (pattern, true)))
+        Self::from_catalog(
+            patterns
+                .into_iter()
+                .map(|pattern| SpaceEntry::new(pattern, "fixture")),
+        )
     }
 
-    fn from_catalog(patterns: impl IntoIterator<Item = (String, bool)>) -> Self {
+    fn from_catalog(patterns: impl IntoIterator<Item = SpaceEntry>) -> Self {
         let mut templates: Vec<_> = patterns
             .into_iter()
-            .filter_map(|(pattern, local)| {
-                let trusted = local && safe_pattern(&pattern);
-                UriTemplate::parse(pattern)
+            .filter_map(|entry| {
+                let trusted = trusted_timing_pattern(&entry);
+                UriTemplate::parse(entry.pattern)
                     .ok()
                     .map(|template| (template, trusted))
             })
@@ -1059,7 +1063,10 @@ mod fixtures {
 
     #[test]
     fn a_mounted_pattern_is_never_trusted() {
-        let groups = Groups::from_catalog([("urn:iki:ledger:{ledger}:next".into(), false)]);
+        let groups =
+            Groups::from_catalog([
+                SpaceEntry::new("urn:iki:ledger:{ledger}:next", "ledger").with_origin("peer")
+            ]);
         assert_eq!(groups.group("urn:iki:ledger:private:next"), None);
     }
 
