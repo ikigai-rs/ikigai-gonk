@@ -458,7 +458,11 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         return report;
     }
     for (resource, (mut before, mut now)) in groups {
-        if before.count() < 30 || now.count() < 30 {
+        if before.count() < 30
+            || now.count() < 30
+            || now.durations.len() < 10
+            || (1..10).contains(&before.durations.len())
+        {
             report.too_few_groups += 1;
             report.too_few_reads += before.count() + now.count();
             continue;
@@ -1000,6 +1004,29 @@ mod fixtures {
     fn a_mounted_pattern_is_never_trusted() {
         let groups = Groups::from_catalog([("urn:iki:ledger:{ledger}:next".into(), false)]);
         assert_eq!(groups.group("urn:iki:ledger:private:next"), None);
+    }
+
+    #[test]
+    fn each_side_needs_ten_timed_reads_unless_all_were_quick_before() {
+        for (old, new) in [(1, 30), (9, 10), (10, 9), (30, 1), (0, 9), (10, 0)] {
+            let mut before = [0; 30];
+            before[..old].fill(1);
+            let mut now = [0; 30];
+            now[..new].fill(100);
+            let report = pair(&before, &now);
+            assert_eq!(
+                (report.too_few_groups, report.too_few_reads),
+                (1, 60),
+                "{old}, {new}"
+            );
+            assert!(report.slower.is_empty() && report.no_longer_quick.is_empty());
+        }
+        let mut before = [0; 30];
+        before[..10].fill(1);
+        let mut now = [0; 30];
+        now[..10].fill(100);
+        assert_eq!(pair(&before, &now).slower.len(), 1);
+        assert_eq!(pair(&[0; 30], &now).no_longer_quick.len(), 1);
     }
 
     fn groups() -> Groups {
