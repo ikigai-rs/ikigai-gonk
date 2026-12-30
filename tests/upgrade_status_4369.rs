@@ -172,6 +172,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             "urn:iki:gonk:dispatch:private-ledger-5470:item:123",
             20,
         ));
+        log.push_str(&read("urn:iki:gonk:page:item:private-ledger-5470:123", 20));
     }
     log.push_str(&format!(
         "{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=3 version={} commit={}\n",
@@ -183,6 +184,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             "urn:iki:gonk:dispatch:private-ledger-5470:item:456",
             200,
         ));
+        log.push_str(&read("urn:iki:gonk:page:item:private-ledger-5470:456", 200));
     }
     log.push_str(&read("urn:repo:private-root-5470:tree", 900));
     log.push_str(&read("urn:script:private-script-5470", 900));
@@ -201,6 +203,10 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
         .unwrap();
         assert!(
             face.contains("urn:iki:gonk:dispatch:{ledger}:item:{id}"),
+            "{face}"
+        );
+        assert!(
+            face.contains("urn:iki:gonk:page:item:{ledger}:{id}"),
             "{face}"
         );
         for secret in [
