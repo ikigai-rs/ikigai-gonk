@@ -128,28 +128,9 @@ fn safe_pattern(p: &str) -> bool {
         crate::harness::INCIDENT_TEMPLATE,
         crate::harness::COVERAGE_TEMPLATE,
         crate::harness::FIRING_TEMPLATE,
-        crate::layers_view::LAYER_PAGE_TEMPLATE,
-        crate::layers_view::KIND_PAGE_TEMPLATE,
         crate::layers_view::SAY_TEMPLATE,
         crate::layers_view::FILE_TEMPLATE,
-        crate::k::BROWSE_PAGE_TEMPLATE,
-        crate::dashboard::PAGE_IRI,
-        crate::dashboard::LEDGERS_PAGE_IRI,
-        crate::dashboard::AGENTS_PAGE_IRI,
-        crate::dashboard::LEDGERS_PANEL_IRI,
-        crate::dashboard::AGENTS_PANEL_IRI,
-        crate::dashboard::STALLED_PAGE_IRI,
-        crate::dashboard::STALLED_PANEL_IRI,
-        crate::dashboard::CACHE_PAGE_IRI,
-        crate::dashboard::SYSTEM_PAGE_IRI,
-        crate::dashboard::CACHE_PANEL_IRI,
-        crate::dashboard::SYSTEM_PANEL_IRI,
-        crate::dashboard::NOTE_IRI,
-        crate::web::LEDGERS_IRI,
-        crate::decision::PAGE_IRI,
         crate::decision::DATA_IRI,
-        crate::decision::ROWS_IRI,
-        crate::decision::REV_IRI,
         crate::activity::ACTIVITY_IRI,
         crate::backup::STATUS,
         crate::schedule::STATUS,
@@ -167,10 +148,7 @@ fn safe_pattern(p: &str) -> bool {
         p,
         "urn:iki:gonk:dispatch:{ledger}"
             | "urn:iki:gonk:dispatch:{ledger}:item:{id}"
-            | "urn:iki:gonk:fragment:queue-depth"
             | "urn:iki:ledger:next"
-            | "urn:iki:gonk:page:item:{ledger}:{id}"
-            | "urn:iki:ui:palette:{name}"
             | "urn:iki:annotation:{id}"
             | "urn:iki:finding:{id}"
             | "urn:iki:inquiry:data:pending:site:{key}"
@@ -201,34 +179,16 @@ fn safe_pattern(p: &str) -> bool {
             | "urn:sparql:ask"
             | "urn:sparql:construct"
             | "urn:sparql:describe"
-            | "urn:iki:gonk:page:home"
             | "urn:iki:gonk:act"
             | "urn:iki:gonk:sparql"
-            | "urn:iki:gonk:fragment:sparql"
             | "urn:iki:gonk:asset:{name}"
-            | "urn:iki:gonk:fragment:rev:ledger:{ledger}"
-            | "urn:iki:gonk:fragment:rev:ledgers"
-            | "urn:iki:gonk:fragment:rev:stalled"
-            | "urn:iki:gonk:fragment:rev:harness"
-            | "urn:iki:gonk:fragment:rev:views"
-            | "urn:iki:gonk:fragment:rev:browse"
             | "urn:iki:gonk:browse:root:{name}"
             | "urn:iki:onboard:kind:{kind}"
             | "urn:iki:onboard:invite:{id}"
             | "urn:iki:onboard:check:{entry}"
-            | "urn:iki:gonk:page:ledger:{ledger}"
-            | "urn:iki:gonk:page:doctor:{ledger}"
-            | "urn:iki:gonk:page:lifecycle:{ledger}"
-            | "urn:iki:gonk:page:group:ledger:{ledger}:label:{label}"
-            | "urn:iki:gonk:fragment:item:{ledger}:{id}"
-            | "urn:iki:gonk:fragment:items:{ledger}"
-            | "urn:iki:gonk:fragment:facet:ledger:{ledger}"
-            | "urn:iki:gonk:fragment:dashboard-agents:{ledger}"
-            | "urn:iki:gonk:fragment:dashboard-chart:{ledger}"
             | "urn:iki:gonk:activity:segment:{stamp}"
             | "urn:iki:gonk:backup:archive:{name}"
             | "urn:iki:gonk:inquiry:view:name:{view}:action:name:{action}"
-            | "urn:iki:gonk:page:inquiry:view:name:{view}"
     )
 }
 

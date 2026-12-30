@@ -697,23 +697,26 @@ New sentences, each said in words, never by color or a sign alone. Each names it
 
 ## Upgrade timing sentences (ledger #5470)
 
-The timing report's plain-text and JSON faces are read by programs or in a terminal; no browser
-page shows them. The startup line names the Source request. The report states an unavailable
-comparison, the cache approximation, unknown lines and names, limits and an empty result in words.
+The startup instruction and the report use words and numbers in the terminal. JSON carries
+the status and the same measurements. No browser page renders the report.
 
-| Sentence | Test |
+| Sentence or row | Test |
 |---|---|
-| “No older version is available to compare; two builds must write a start entry.” | `upgrade::timing::fixtures::no_older_build_and_process_start_fallback` |
-| “The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.” | `upgrade::timing::fixtures::written_segments_compare_two_builds_without_disclosing_fixture_values` |
-| “2 lines have no version; other names hold 2 reads and are not judged.” and “1 group (20 reads) had too few reads to judge.” | The same written-segment fixture; numbers vary with the log. |
-| “quick share fell by at least a quarter; this read may be recomputed more often.” | The same written-segment fixture. |
-| “Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).” and the two stopped-at-limit sentences | `upgrade::timing::fixtures::byte_and_age_limits_stop_the_scan` |
-| “No reads met the slowdown threshold.” | `upgrade::timing::fixtures::extreme_durations_do_not_overflow_the_slowdown_threshold` |
-| The startup instruction naming `Source urn:iki:gonk:upgrade:timing` | `tests/upgrade_status_4369.rs::timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| “Ask” at startup names `Source urn:iki:gonk:upgrade:timing`. | `timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| “gonk can compare after the next upgrade.” | `no_older_build_and_process_start_fallback` |
+| “The file log is off. Check destination in gonk.log.toml.” and “There is nothing to compare.” | `timing_uses_system_read_grant_and_refuses_a_concurrent_run` |
+| “A timing report is already running. Try again in 3 seconds.” | `timing_uses_system_read_grant_and_refuses_a_concurrent_run` |
+| “Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).” and “Stopped at the 14-day limit.” | `byte_and_age_limits_stop_the_scan` |
+| “Stopped at the 256 MB limit.” and, if needed, “gonk could not reach the running version's start, so it cannot compare.” | `byte_and_age_limits_stop_the_scan` |
+| “The log does not identify cache hits. Successful reads under 1 ms are quick.” and “The median and slowest tenth leave out quick reads.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “2 lines have no version.”, “Other names hold 2 reads and are not judged.” and “1 group (20 reads) had too few reads to judge.” | `written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “No read got at least twice as slow and took 100 ms or more.” | `extreme_durations_do_not_overflow_the_slowdown_threshold` |
+| “These reads got slower.” in JSON. Each name in text precedes indented “Before” and “Now” lines with counts, median, slowest tenth and quick share. “none” means all reads were quick. | `full_rows_are_slowest_first_in_both_faces`, `a_read_that_stopped_being_quick_is_said` |
+| “Quick share fell by at least a quarter. gonk may recompute more often.” | `full_rows_are_slowest_first_in_both_faces`, `quick_share_must_fall_by_at_least_a_quarter` |
 
 | Check | Result | Evidence |
 |---|---|---|
-| Both faces answer and omit fixture identities and values | Pass | `tests/upgrade_status_4369.rs::timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
-| Empty comparison and limit sentences | Pass | `upgrade::timing::fixtures::no_older_build_and_process_start_fallback` and `upgrade::timing::fixtures::byte_and_age_limits_stop_the_scan` |
-| Browser keyboard, zoom, reflow and axe | Blocked | No browser page renders the report; no browser assessment was run. |
-| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run, including a terminal screen reader. |
+| Text reading order, 80-column fixture and JSON numbers | Pass | `full_rows_are_slowest_first_in_both_faces` |
+| Both served faces omit fixture identities and values | Pass | `timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| Browser keyboard, zoom, reflow and axe | Blocked | No browser page renders the report. No browser assessment ran. |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run, including in a terminal. |

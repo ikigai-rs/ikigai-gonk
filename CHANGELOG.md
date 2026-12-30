@@ -2,12 +2,12 @@
 
 ## Unreleased
 
-- **Upgrade read timing (ledger #5470).** Each enabled file-log start records the running
-  version and commit. `urn:iki:gonk:upgrade:timing` compares successful reads with the last
-  different build, groups recognized code-owned names without their variable values, and reports
-  only sufficiently sampled slowdowns. It states the quick-answer approximation, unknown names,
-  unversioned lines and scan limits. The report runs only when requested under the system-read
-  grant; logs from releases without build-start entries cannot identify those releases.
+- **Which reads got slower after an upgrade? (ledger #5470)** An operator can ask
+  `Source urn:iki:gonk:upgrade:timing` for text or JSON. It lists the slowest reads first,
+  shows how often each ran and how long it took before and now, and says when more reads
+  may need to be computed again. It also counts reads with too few samples to judge.
+  - **Upgrade from older versions:** nothing to do. Older logs do not name the version.
+    With the file log on, gonk can compare after the next upgrade.
 
 - **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
   interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it

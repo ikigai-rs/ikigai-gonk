@@ -6760,36 +6760,40 @@ segment's (`[rotation]` in `gonk.log.toml`), sealed and verified by `ikigai-log`
 
 ### Reads after an upgrade
 
-Ask `Source urn:iki:gonk:upgrade:timing` over the owner socket, or request
-`as=application/json` for the machine face. It needs `urn:cap:gonk:system:read`, like
-`urn:iki:gonk:upgrade:status`. Nothing is scanned at startup: the startup sentence only says
-how to ask. One report runs at a time; a second request is asked to try again.
+Ask `Source urn:iki:gonk:upgrade:timing` over the owner socket. Add `as=application/json`
+for JSON. Like `urn:iki:gonk:upgrade:status`, it needs `urn:cap:gonk:system:read`. Startup
+only says how to ask. If a report is already running, try again in three seconds.
 
-Each enabled file-log start records gonk's version and commit. The report compares the running
-build with the last different build found in the log, even if both starts are in one segment.
-Lines before a known start are counted as unversioned; after the most recent `log:ProcessStart`,
-lines belong to the running build even if its build-start entry was in a deleted segment. Logs
-from older releases have no build-start entry, so they cannot establish the older build. Until
-two builds can be identified the report says no comparison is available.
+With the file log on, gonk records its version and commit at each start. The report compares
+the running build with the last different one, even across restarts and log rotations. A
+`log:ProcessStart` with a different `pid` clears the previous build until a start entry gives
+the new one. A rotation repeats the same process ID and keeps the build. Lines from a release
+that wrote no build entry count as having no version, as do lines before the first known
+build. If the running build's entry was lost with an older segment, gonk can still identify
+its reads after the most recent process start.
 
-Only successful Source reads count. For each code-owned resource shape it compares the count,
-median and 90th percentile (the boundary of the slowest tenth); a row requires at least 30 reads
-in each build and a new 90th percentile at least twice the old one and at least 100 ms. It counts
-undersampled groups and their reads separately. The log cannot identify cache hits. A `dur=0`
-answer is instead called quick (under 1 ms), excluded from the median and 90th percentile, and
-its share is shown for both builds. A fall of at least one quarter in that share is marked as a
-possible increase in recomputation, not proof of a cache miss.
+Only successful Source reads count. The log cannot identify cache hits. A read under 1 ms
+(`dur=0`) counts as quick and stays out of the median and the 90th percentile, the boundary
+of the slowest tenth. Each row shows both builds' counts, times and shares of quick answers.
+If the quick share fell by at least a quarter, gonk may be recomputing the answer more often.
 
-Names are matched against the current kernels' catalogs and grouped by the most specific
-template; its variables, not their values, are shown. Configured names, templates containing
-configured names, and exact names whose code provenance is uncertain are counted together as
-“other names” and never judged. Two spellings of one read, such as `urn:iki:ledger:next` and
-`urn:iki:ledger:default:next`, may be represented separately. The report never prints a client,
-principal, address, argument value, ledger name, browse root or script name.
+Each build needs at least 30 reads of that kind, including at least 10 that took 1 ms or
+more. The report counts groups and reads with too few samples separately. It lists a read
+when the running build's slowest tenth took at least 100 ms and at least twice as long as
+before. If all the earlier reads were quick, there is no earlier time to double. Those reads
+still qualify at 100 ms with 30 earlier reads and the usual counts on the running build.
+They appear in `no_longer_quick` in JSON. The slowest reads come first.
 
-The scan reads newest segments first, at most 14 days and 256 MB (256,000,000 bytes), and says when either bound
-stopped it. It reads lines on a blocking thread and does not read a whole segment into memory.
-Log sampling, changed workloads and the quick-answer approximation can affect the comparison.
+gonk groups reads by the most specific template in its hub and HTTP catalogs. For example,
+`urn:iki:ledger:next` and `urn:iki:ledger:default:next` share one row,
+`urn:iki:ledger:{ledger}:next`. Only known local patterns can appear. Configured bindings,
+mounted peers and unknown names count as “other names” and are never judged. The report
+omits clients, principals, addresses, arguments, ledger names, browse roots and script names.
+
+A separate thread scans lines newest first, up to 256 MB (256,000,000 bytes) and 14 days.
+It skips a line with an older timestamp and stops at a segment whose own date is older
+than the cutoff. The report says which limit stopped it. Log sampling, changes in workload
+and the estimate of quick answers can all affect the comparison.
 
 ## Upgrading past audit round 4 (ledger #864)
 
