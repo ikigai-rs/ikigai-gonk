@@ -70,20 +70,6 @@ fn fixed_len(t: &UriTemplate) -> usize {
 // Ledger grammars and dispatch are built from constants in their respective modules.
 // Configured roots, scripts, aliases and mounted peers are deliberately not trusted.
 fn safe_pattern(p: &str) -> bool {
-    // gonk owns this namespace. History and dynamic views embed deployment-supplied
-    // names in their bindings, so their catalog text is not safe to display.
-    if p.starts_with("urn:iki:gonk:")
-        && p.contains('{')
-        && !p.starts_with("urn:iki:gonk:history:")
-        && !p.starts_with("urn:iki:gonk:github:")
-        && !p.starts_with("urn:iki:gonk:git-object:")
-        && !p.starts_with("urn:iki:gonk:git-link:")
-        && !p.starts_with("urn:iki:gonk:git-file:")
-        && !p.starts_with("urn:iki:gonk:measure:")
-        && !p.starts_with("urn:iki:gonk:view:")
-    {
-        return true;
-    }
     // These namespaces are owned by the corresponding linked code and contain only
     // code-defined template bindings. Deployment-specific bindings are kept out of this
     // set (notably browse roots, scripts, mounted layers and dynamic views).
@@ -233,7 +219,6 @@ mod tests {
                 "urn:repo:secret-root:object:{id}",
                 "urn:iki:gonk:github:secret-root:tree:{path}",
                 "urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:{sha}",
-                "urn:iki:gonk:another-code-family:{id}",
                 "urn:iki:gonk:fragment:queue-depth",
             ]
             .into_iter()
@@ -256,10 +241,7 @@ mod tests {
             groups.group("urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:123"),
             None
         );
-        assert_eq!(
-            groups.group("urn:iki:gonk:another-code-family:42"),
-            Some("urn:iki:gonk:another-code-family:{id}")
-        );
+
         assert_eq!(
             groups.group("urn:iki:ledger:next"),
             Some("urn:iki:ledger:{ledger}:next")
