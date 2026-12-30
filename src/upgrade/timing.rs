@@ -649,8 +649,16 @@ impl Report {
         out.push_str("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.\n");
         let _ = writeln!(
             out,
-            "{} lines have no version; other names hold {} reads and are not judged.",
-            self.unversioned_lines, self.other_names
+            "{} line{} {} no version; other names hold {} read{} and are not judged.",
+            self.unversioned_lines,
+            if self.unversioned_lines == 1 { "" } else { "s" },
+            if self.unversioned_lines == 1 {
+                "has"
+            } else {
+                "have"
+            },
+            self.other_names,
+            if self.other_names == 1 { "" } else { "s" }
         );
         if self.stopped_at_age {
             out.push_str("Stopped at the 14-day limit.\n");
