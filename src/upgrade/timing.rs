@@ -275,3 +275,126 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
     }
     report
 }
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+const MAX_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_LINE: usize = 64 * 1024;
+
+/// Parse only fields needed for the comparison. Never retain a concrete subject or caller.
+fn parse_line(line: &str, groups: &Groups) -> Option<(chrono::DateTime<chrono::Utc>, Event)> {
+    let mut words = line.split_ascii_whitespace();
+    let time = chrono::DateTime::parse_from_rfc3339(words.next()?)
+        .ok()?
+        .to_utc();
+    let class = words.next()?;
+    let subject = words.next()?;
+    let fields: Vec<_> = words.collect();
+    let field = |key: &str| fields.iter().find_map(|word| word.strip_prefix(key));
+    let event = match class {
+        "urn:iki:gonk:upgrade:BuildStart" => Event::Start(Build {
+            version: field("version=")?.to_string(),
+            commit: field("commit=")?.to_string(),
+        }),
+        "log:ProcessStart" => Event::ProcessStart,
+        "log:Access" if field("verb=") == Some("source") && field("outcome=") == Some("ok") => {
+            Event::Read {
+                group: groups.group(subject).map(str::to_owned),
+                duration: field("dur=")?.parse().ok()?,
+            }
+        }
+        _ => Event::Other,
+    };
+    Some((time, event))
+}
+
+/// Scan newest bytes and lines first. A partial oldest line is never interpreted.
+fn read_log(
+    dir: &Path,
+    prefix: &str,
+    groups: &Groups,
+    now: chrono::DateTime<chrono::Utc>,
+    limit: u64,
+) -> std::io::Result<(Vec<Event>, bool, bool)> {
+    let mut paths = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".log"))
+            })
+            .collect::<Vec<_>>(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    paths.sort_unstable();
+    paths.reverse();
+    let cutoff = now - chrono::Duration::days(14);
+    let mut remaining = limit;
+    let mut events = Vec::new();
+    let mut stopped_bytes = false;
+    let mut stopped_age = false;
+    'files: for (file_index, path) in paths.iter().enumerate() {
+        if remaining == 0 {
+            stopped_bytes = true;
+            break;
+        }
+        let mut file = std::fs::File::open(path)?;
+        let mut pos = file.metadata()?.len();
+        let mut line = Vec::new();
+        let mut too_long = false;
+        while pos > 0 && remaining > 0 {
+            let size = pos.min(remaining).min(8192) as usize;
+            pos -= size as u64;
+            remaining -= size as u64;
+            file.seek(SeekFrom::Start(pos))?;
+            let mut block = vec![0; size];
+            file.read_exact(&mut block)?;
+            for byte in block.into_iter().rev() {
+                if byte != b'\n' {
+                    if line.len() < MAX_LINE && !too_long {
+                        line.push(byte);
+                    } else {
+                        too_long = true;
+                    }
+                    continue;
+                }
+                if !too_long && !line.is_empty() {
+                    line.reverse();
+                    if let Ok(text) = std::str::from_utf8(&line) {
+                        if let Some((time, event)) = parse_line(text, groups) {
+                            if time < cutoff {
+                                stopped_age = true;
+                                break 'files;
+                            }
+                            events.push(event);
+                        }
+                    }
+                }
+                line.clear();
+                too_long = false;
+            }
+        }
+        if pos == 0 && !too_long && !line.is_empty() {
+            line.reverse();
+            if let Ok(text) = std::str::from_utf8(&line) {
+                if let Some((time, event)) = parse_line(text, groups) {
+                    if time < cutoff {
+                        stopped_age = true;
+                        break;
+                    }
+                    events.push(event);
+                }
+            }
+        }
+        if remaining == 0 && (pos > 0 || file_index + 1 < paths.len()) {
+            stopped_bytes = true;
+            break;
+        }
+    }
+    events.reverse();
+    Ok((events, stopped_bytes, stopped_age))
+}
