@@ -6758,6 +6758,40 @@ header's Layers count, an open Layers page's three-second poll and every page's 
 `/instance` check (ledger #375) each write one quiet line per ten minutes, however many pages ask. Every other request is still one line. Rotation is the
 segment's (`[rotation]` in `gonk.log.toml`), sealed and verified by `ikigai-log`.
 
+### Reads after an upgrade
+
+Ask `Source urn:iki:gonk:upgrade:timing` over the owner socket, or request
+`as=application/json` for the machine face. It needs `urn:cap:gonk:system:read`, like
+`urn:iki:gonk:upgrade:status`. Nothing is scanned at startup: the startup sentence only says
+how to ask. One report runs at a time; a second request is asked to try again.
+
+Each enabled file-log start records gonk's version and commit. The report compares the running
+build with the last different build found in the log, even if both starts are in one segment.
+Lines before a known start are counted as unversioned; after the most recent `log:ProcessStart`,
+lines belong to the running build even if its build-start entry was in a deleted segment. Logs
+from older releases have no build-start entry, so they cannot establish the older build. Until
+two builds can be identified the report says no comparison is available.
+
+Only successful Source reads count. For each code-owned resource shape it compares the count,
+median and 90th percentile (the boundary of the slowest tenth); a row requires at least 30 reads
+in each build and a new 90th percentile at least twice the old one and at least 100 ms. It counts
+undersampled groups and their reads separately. The log cannot identify cache hits. A `dur=0`
+answer is instead called quick (under 1 ms), excluded from the median and 90th percentile, and
+its share is shown for both builds. A fall of at least one quarter in that share is marked as a
+possible increase in recomputation, not proof of a cache miss.
+
+Names are matched against the current kernels' catalogs and grouped by the most specific
+recognized code-owned template; its variables, not their values, are shown. Configured names
+and patterns whose fixed text cannot be established as code-owned are counted together as
+“other names” and never judged. This conservative list can omit a code-owned pattern until it is
+recognized. Two spellings of one read, such as `urn:iki:ledger:next` and
+`urn:iki:ledger:default:next`, may be represented separately. The report never prints a client,
+principal, address, argument value, ledger name, browse root or script name.
+
+The scan reads newest segments first, at most 14 days and 256 MiB, and says when either bound
+stopped it. It reads lines on a blocking thread and does not read a whole segment into memory.
+Log sampling, changed workloads and the quick-answer approximation can affect the comparison.
+
 ## Upgrading past audit round 4 (ledger #864)
 
 What changed for an operator, in one place (ledger #864, #805, #816, #799):

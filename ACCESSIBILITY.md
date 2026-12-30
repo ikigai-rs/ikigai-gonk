@@ -694,3 +694,16 @@ New sentences, each said in words, never by color or a sign alone. Each names it
   names who answered and when; the text typed stays in its box (htmx swaps nothing on a
   refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
   and the two-tab case in `tests/browser/questions_5265.mjs`.
+
+## Upgrade timing sentences (ledger #5470)
+
+The timing report's plain-text and JSON faces are read by programs or in a terminal; no browser
+page shows them. The startup line names the Source request. The report states an unavailable
+comparison, the cache approximation, unknown lines and names, limits and an empty result in words.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Both faces answer and omit fixture identities and values | Pass | `tests/upgrade_status_4369.rs::timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+| Empty comparison and limit sentences | Pass | `upgrade::timing::fixtures::no_older_build_and_process_start_fallback` and `upgrade::timing::fixtures::byte_and_age_limits_stop_the_scan` |
+| Browser keyboard, zoom, reflow and axe | Blocked | No browser page renders the report; no browser assessment was run. |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run, including a terminal screen reader. |

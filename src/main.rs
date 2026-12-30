@@ -745,6 +745,7 @@ fn serve(flags: &config::Flags) -> ! {
             socket: settings.socket.clone(),
         },
     );
+    upgrade.attach_log(record.as_ref());
     trigger_spaces.push(Arc::new(upgrade.space()));
     // ★ The lapse sweep (ledger #3790, `lapse`): off unless `gonk.ledger.lapse.every` is set.
     // Its registry is built here, over the backup's timer, so its status can be bound; it is
@@ -1287,6 +1288,7 @@ fn serve(flags: &config::Flags) -> ! {
             faces,
             access(access::Door::Http),
         ));
+        upgrade.attach_http(&http);
         eprintln!(
             "ikigai-gonk {} — holding the store at {}",
             env!("CARGO_PKG_VERSION"),

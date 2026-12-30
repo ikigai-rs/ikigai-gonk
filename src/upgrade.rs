@@ -262,7 +262,9 @@ pub struct Upgrade {
     store: Arc<ikigai_store::Store>,
     commands: Commands,
     hub: OnceLock<Weak<Kernel>>,
+    http: OnceLock<Weak<Kernel>>,
     timing_busy: Arc<std::sync::atomic::AtomicBool>,
+    log: OnceLock<Arc<ikigai_log::LogHandle>>,
 }
 
 impl Upgrade {
@@ -273,13 +275,27 @@ impl Upgrade {
             store,
             commands,
             hub: OnceLock::new(),
+            http: OnceLock::new(),
             timing_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            log: OnceLock::new(),
         })
     }
 
     /// Hand the family the hub it is bound in. A second call is a no-op.
     pub fn attach(&self, hub: &Arc<Kernel>) {
         let _ = self.hub.set(Arc::downgrade(hub));
+    }
+
+    /// Include the HTTP door's page bindings in timing grouping.
+    pub fn attach_http(&self, http: &Arc<Kernel>) {
+        let _ = self.http.set(Arc::downgrade(http));
+    }
+
+    /// Use the process's actual log handle, including its effective instance and destination.
+    pub fn attach_log(&self, record: Option<&Arc<crate::access::Record>>) {
+        if let Some(record) = record {
+            let _ = self.log.set(record.handle());
+        }
     }
 
     /// Every plan, now. Blocking ([`plan`]).

@@ -186,7 +186,11 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
     }
     log.push_str(&read("urn:repo:private-root-5470:tree", 900));
     log.push_str(&read("urn:script:private-script-5470", 900));
-    std::fs::write(gonk.layout.log_dir().join("gonk-9999-fixture.log"), log).unwrap();
+    std::fs::write(
+        gonk.layout.log_dir().join("gonk-9999-12-31T23-59-59Z.log"),
+        log,
+    )
+    .unwrap();
     for args in [&[][..], &[("as", "application/json")][..]] {
         let face = String::from_utf8(issue(
             &gonk,

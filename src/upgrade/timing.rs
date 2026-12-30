@@ -4,40 +4,62 @@ use ikigai_core::{Grammar, Iri, Kernel, UriTemplate};
 
 /// The catalog is sampled on each report, so dynamically rebound endpoints are seen.
 /// Only patterns whose fixed text is known to come from code can be displayed.
-struct Groups(Vec<UriTemplate>);
+struct Groups(Vec<(UriTemplate, bool)>);
 
 impl Groups {
-    fn from_kernel(kernel: &Kernel) -> Self {
-        Self::from_patterns(
+    fn from_kernels(kernels: &[Arc<Kernel>]) -> Self {
+        Self::from_catalog(kernels.iter().flat_map(|kernel| {
             kernel
                 .entries()
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|e| e.origin.is_none().then_some(e.pattern)),
-        )
+                .map(|entry| {
+                    let local = entry.origin.is_none();
+                    (entry.pattern, local)
+                })
+        }))
     }
 
+    #[cfg(test)]
     fn from_patterns(patterns: impl IntoIterator<Item = String>) -> Self {
+        Self::from_catalog(patterns.into_iter().map(|pattern| (pattern, true)))
+    }
+
+    fn from_catalog(patterns: impl IntoIterator<Item = (String, bool)>) -> Self {
         let mut templates: Vec<_> = patterns
             .into_iter()
-            .filter(|p| safe_pattern(p))
-            .filter_map(|p| UriTemplate::parse(p).ok())
+            .filter_map(|(pattern, local)| {
+                let trusted = local && safe_pattern(&pattern);
+                UriTemplate::parse(pattern)
+                    .ok()
+                    .map(|template| (template, trusted))
+            })
             .collect();
+        // A conflicting untrusted binding wins a tie: a configured exact name must not be
+        // attributed to a broader, code-owned template.
         templates.sort_by(|a, b| {
-            fixed_len(b)
-                .cmp(&fixed_len(a))
-                .then_with(|| a.source().cmp(b.source()))
+            fixed_len(&b.0)
+                .cmp(&fixed_len(&a.0))
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.0.source().cmp(b.0.source()))
         });
-        templates.dedup_by(|a, b| a.source() == b.source());
         Self(templates)
     }
 
     fn group(&self, name: &str) -> Option<&str> {
         let iri = Iri::parse(name).ok()?;
-        self.0
-            .iter()
-            .find(|t| t.match_iri(&iri).is_some())
-            .map(UriTemplate::source)
+        if let Some((template, trusted)) = self.0.iter().find(|(t, _)| t.match_iri(&iri).is_some())
+        {
+            return trusted.then(|| template.source());
+        }
+        // LedgerGrammar also serves its code-bound default-ledger spelling without the
+        // ledger component; its catalog advertises only the named-ledger template.
+        let rest = name.strip_prefix("urn:iki:ledger:")?;
+        let expanded = Iri::parse(format!("urn:iki:ledger:default:{rest}")).ok()?;
+        let (template, trusted) = self.0.iter().find(|(t, _)| {
+            t.source().starts_with("urn:iki:ledger:{ledger}:") && t.match_iri(&expanded).is_some()
+        })?;
+        trusted.then(|| template.source())
     }
 }
 
@@ -77,6 +99,51 @@ fn safe_pattern(p: &str) -> bool {
                 | "sessions"
         );
     }
+    if [
+        crate::agents::QUESTION_TEMPLATE,
+        crate::agents::AGENT_TEMPLATE,
+        crate::agents::ANSWER_TEMPLATE,
+        crate::agents::TOTAL_TEMPLATE,
+        crate::harness::CONTROL_TEMPLATE,
+        crate::harness::GUIDE_TEMPLATE,
+        crate::harness::INCIDENT_TEMPLATE,
+        crate::harness::COVERAGE_TEMPLATE,
+        crate::harness::FIRING_TEMPLATE,
+        crate::layers_view::LAYER_PAGE_TEMPLATE,
+        crate::layers_view::KIND_PAGE_TEMPLATE,
+        crate::layers_view::SAY_TEMPLATE,
+        crate::layers_view::FILE_TEMPLATE,
+        crate::k::BROWSE_PAGE_TEMPLATE,
+        crate::dashboard::PAGE_IRI,
+        crate::dashboard::LEDGERS_PAGE_IRI,
+        crate::dashboard::AGENTS_PAGE_IRI,
+        crate::dashboard::LEDGERS_PANEL_IRI,
+        crate::dashboard::AGENTS_PANEL_IRI,
+        crate::dashboard::STALLED_PAGE_IRI,
+        crate::dashboard::STALLED_PANEL_IRI,
+        crate::dashboard::CACHE_PAGE_IRI,
+        crate::dashboard::SYSTEM_PAGE_IRI,
+        crate::dashboard::CACHE_PANEL_IRI,
+        crate::dashboard::SYSTEM_PANEL_IRI,
+        crate::dashboard::NOTE_IRI,
+        crate::web::LEDGERS_IRI,
+        crate::decision::PAGE_IRI,
+        crate::decision::DATA_IRI,
+        crate::decision::ROWS_IRI,
+        crate::decision::REV_IRI,
+        crate::activity::ACTIVITY_IRI,
+        crate::backup::STATUS,
+        crate::schedule::STATUS,
+        crate::instance::INSTANCE_IRI,
+        crate::views::STATUS,
+        crate::shadow::COUNTS,
+        super::STATUS,
+        super::TIMING,
+    ]
+    .contains(&p)
+    {
+        return true;
+    }
     matches!(
         p,
         "urn:iki:gonk:dispatch:{ledger}"
@@ -84,6 +151,17 @@ fn safe_pattern(p: &str) -> bool {
             | "urn:iki:gonk:fragment:queue-depth"
             | "urn:iki:ledger:next"
             | "urn:iki:gonk:page:item:{ledger}:{id}"
+            | "urn:iki:gonk:asset:{name}"
+            | "urn:iki:gonk:fragment:rev:ledger:{ledger}"
+            | "urn:iki:gonk:fragment:rev:ledgers"
+            | "urn:iki:gonk:fragment:rev:stalled"
+            | "urn:iki:gonk:fragment:rev:harness"
+            | "urn:iki:gonk:fragment:rev:views"
+            | "urn:iki:gonk:fragment:rev:browse"
+            | "urn:iki:gonk:browse:root:{name}"
+            | "urn:iki:onboard:kind:{kind}"
+            | "urn:iki:onboard:invite:{id}"
+            | "urn:iki:onboard:check:{entry}"
             | "urn:iki:gonk:page:ledger:{ledger}"
             | "urn:iki:gonk:page:doctor:{ledger}"
             | "urn:iki:gonk:page:lifecycle:{ledger}"
@@ -126,6 +204,18 @@ mod tests {
             Some("urn:iki:ledger:{ledger}:next")
         );
         assert_eq!(groups.group("urn:repo:secret-root:object:42"), None);
+        assert_eq!(
+            groups.group("urn:iki:ledger:next"),
+            Some("urn:iki:ledger:{ledger}:next")
+        );
+        let overlapping = Groups::from_patterns([
+            "urn:iki:gonk:dispatch:{ledger}:item:{id}".to_string(),
+            "urn:iki:gonk:dispatch:private:item:123".to_string(),
+        ]);
+        assert_eq!(
+            overlapping.group("urn:iki:gonk:dispatch:private:item:123"),
+            None
+        );
         assert_eq!(
             groups.group("urn:iki:gonk:fragment:queue-depth"),
             Some("urn:iki:gonk:fragment:queue-depth")
@@ -220,6 +310,7 @@ struct SlowRead {
 #[derive(Debug, Serialize)]
 struct Report {
     explanation: &'static str,
+    status: &'static str,
     running: Build,
     previous: Option<Build>,
     unversioned_lines: usize,
@@ -278,6 +369,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
     }
     let mut report = Report {
         explanation: "The log does not identify cache hits. Successful reads under 1 ms are quick and are excluded from the median and slowest tenth.",
+        status: if previous.is_some() { "Compared with the last different build." } else { "No older version is available to compare." },
         running,
         previous,
         unversioned_lines,
@@ -323,25 +415,46 @@ const MAX_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_LINE: usize = 64 * 1024;
 
 /// Parse only fields needed for the comparison. Never retain a concrete subject or caller.
-fn parse_line(line: &str, groups: &Groups) -> Option<(chrono::DateTime<chrono::Utc>, Event)> {
+fn parse_line(
+    line: &str,
+    groups: &Groups,
+) -> Option<(Option<chrono::DateTime<chrono::Utc>>, Event)> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('#') || line.starts_with('@') {
+        return None;
+    }
     let mut words = line.split_ascii_whitespace();
-    let time = chrono::DateTime::parse_from_rfc3339(words.next()?)
-        .ok()?
-        .to_utc();
-    let class = words.next()?;
-    let subject = words.next()?;
+    let time = words
+        .next()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.to_utc());
+    let Some(class) = words.next() else {
+        return Some((time, Event::Other));
+    };
+    let Some(subject) = words.next() else {
+        return Some((time, Event::Other));
+    };
+    if time.is_none() {
+        return Some((None, Event::Other));
+    }
     let fields: Vec<_> = words.collect();
     let field = |key: &str| fields.iter().find_map(|word| word.strip_prefix(key));
     let event = match class {
-        "urn:iki:gonk:upgrade:BuildStart" => Event::Start(Build {
-            version: field("version=")?.to_string(),
-            commit: field("commit=")?.to_string(),
-        }),
+        "urn:iki:gonk:upgrade:BuildStart" => match (field("version="), field("commit=")) {
+            (Some(version), Some(commit)) => Event::Start(Build {
+                version: version.to_string(),
+                commit: commit.to_string(),
+            }),
+            _ => Event::Other,
+        },
         "log:ProcessStart" => Event::ProcessStart,
         "log:Access" if field("verb=") == Some("source") && field("outcome=") == Some("ok") => {
-            Event::Read {
-                group: groups.group(subject).map(str::to_owned),
-                duration: field("dur=")?.parse().ok()?,
+            match field("dur=").and_then(|d| d.parse().ok()) {
+                Some(duration) => Event::Read {
+                    group: groups.group(subject).map(str::to_owned),
+                    duration,
+                },
+                None => Event::Other,
             }
         }
         _ => Event::Other,
@@ -357,14 +470,21 @@ fn read_log(
     now: chrono::DateTime<chrono::Utc>,
     limit: u64,
 ) -> std::io::Result<(Vec<Event>, bool, bool)> {
+    // Segment stamps are sortable; collisions in one second carry a numeric suffix.
     let mut paths = match std::fs::read_dir(dir) {
         Ok(entries) => entries
             .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".log"))
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?.strip_prefix(prefix)?.strip_suffix(".log")?;
+                let stamp = name.get(..20)?;
+                let timestamp =
+                    chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H-%M-%SZ").ok()?;
+                let suffix = match name.get(20..)? {
+                    "" => 0,
+                    other => other.strip_prefix('-')?.parse::<u64>().ok()?,
+                };
+                Some((timestamp, suffix, entry.path()))
             })
             .collect::<Vec<_>>(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -377,7 +497,7 @@ fn read_log(
     let mut events = Vec::new();
     let mut stopped_bytes = false;
     let mut stopped_age = false;
-    'files: for (file_index, path) in paths.iter().enumerate() {
+    'files: for (file_index, (_, _, path)) in paths.iter().enumerate() {
         if remaining == 0 {
             stopped_bytes = true;
             break;
@@ -406,7 +526,7 @@ fn read_log(
                     line.reverse();
                     if let Ok(text) = std::str::from_utf8(&line) {
                         if let Some((time, event)) = parse_line(text, groups) {
-                            if time < cutoff {
+                            if time.is_some_and(|time| time < cutoff) {
                                 stopped_age = true;
                                 break 'files;
                             }
@@ -422,7 +542,7 @@ fn read_log(
             line.reverse();
             if let Ok(text) = std::str::from_utf8(&line) {
                 if let Some((time, event)) = parse_line(text, groups) {
-                    if time < cutoff {
+                    if time.is_some_and(|time| time < cutoff) {
                         stopped_age = true;
                         break;
                     }
@@ -589,20 +709,22 @@ fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
         .get()
         .and_then(std::sync::Weak::upgrade)
         .ok_or("The kernel is not ready for a timing report.")?;
-    let groups = Groups::from_kernel(&hub);
-    let base = ikigai_log::LogConfig::default()
-        .with_destination(ikigai_log::Destination::File)
-        .with_instance(crate::access::APP)
-        .with_directory(upgrade.layout.log_dir());
-    let config = ikigai_log::load::complete_in(
-        &upgrade.commands.config_home,
-        Some(crate::access::APP),
-        base,
-    )
-    .map_err(|_| "The log configuration could not be read.".to_string())?;
+    let mut kernels = vec![hub];
+    if let Some(http) = upgrade.http.get().and_then(std::sync::Weak::upgrade) {
+        kernels.push(http);
+    }
+    let groups = Groups::from_kernels(&kernels);
+    let Some(handle) = upgrade.log.get() else {
+        return Ok(compare(Vec::new(), Build::running()));
+    };
+    let config = handle.config();
     let report = if config.destination == ikigai_log::Destination::File {
-        let name: String = config
-            .instance_name()
+        let instance = handle.open_segment().map(|(_, instance)| instance);
+        let instance_name = instance
+            .as_deref()
+            .map(|name| name.strip_prefix(ikigai_log::INSTANCE_NS).unwrap_or(name))
+            .unwrap_or_else(|| config.instance_name());
+        let name: String = instance_name
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() || "-_.".contains(c) {
@@ -690,14 +812,14 @@ mod fixtures {
         first.push_str(&start(&time, &new.version, &new.commit));
         second.push_str(&read(&time, "urn:repo:distinctive-browse-root:tree", 900));
         second.push_str(&read(&time, "urn:script:distinctive-script-name", 900));
-        std::fs::write(dir.path().join("gonk-001.log"), first).unwrap();
-        std::fs::write(dir.path().join("gonk-002.log"), second).unwrap();
+        std::fs::write(dir.path().join("gonk-2026-01-01T00-00-00Z.log"), first).unwrap();
+        std::fs::write(dir.path().join("gonk-2026-01-01T00-00-01Z.log"), second).unwrap();
         let (events, bytes, age) =
             read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
         assert!(!bytes && !age);
         let report = compare(events, new);
         assert_eq!(report.previous, Some(old));
-        assert_eq!(report.unversioned_lines, 1);
+        assert_eq!(report.unversioned_lines, 2);
         assert_eq!(report.other_names, 2);
         assert_eq!(report.too_few_groups, 1);
         assert_eq!(report.too_few_reads, 20);
@@ -743,6 +865,54 @@ mod fixtures {
         assert!(report.text().contains("No older version"));
     }
     #[test]
+    fn latest_process_start_recovers_running_build_after_a_deleted_marker() {
+        let old = Build {
+            version: "0.0.1".into(),
+            commit: "old".into(),
+        };
+        let current = Build::running();
+        let mut events = vec![Event::Start(old.clone())];
+        for _ in 0..30 {
+            events.push(Event::Read {
+                group: Some("urn:iki:ledger:{ledger}:next".into()),
+                duration: 20,
+            });
+        }
+        events.push(Event::ProcessStart);
+        for _ in 0..30 {
+            events.push(Event::Read {
+                group: Some("urn:iki:ledger:{ledger}:next".into()),
+                duration: 200,
+            });
+        }
+        let report = compare(events, current);
+        assert_eq!(report.previous, Some(old));
+        assert_eq!(report.slower.len(), 1);
+        assert_eq!(report.slower[0].before.reads, 30);
+        assert_eq!(report.slower[0].running.reads, 30);
+    }
+    #[test]
+    fn only_successful_source_reads_are_samples() {
+        let time = chrono::Utc::now().to_rfc3339();
+        let good = read(&time, "urn:iki:ledger:private:next", 5);
+        assert!(matches!(
+            parse_line(&good, &groups()),
+            Some((_, Event::Read { .. }))
+        ));
+        assert!(matches!(
+            parse_line(&good.replace("outcome=ok", "outcome=denied"), &groups()),
+            Some((_, Event::Other))
+        ));
+        assert!(matches!(
+            parse_line(&good.replace("verb=source", "verb=sink"), &groups()),
+            Some((_, Event::Other))
+        ));
+        assert!(matches!(
+            parse_line(&good.replace("dur=5", "dur=broken"), &groups()),
+            Some((_, Event::Other))
+        ));
+    }
+    #[test]
     fn byte_and_age_limits_stop_the_scan() {
         let dir = tempfile::tempdir().unwrap();
         let now = chrono::Utc::now();
@@ -761,12 +931,20 @@ mod fixtures {
             "{}",
             read(&now.to_rfc3339(), "urn:iki:ledger:x:next", 5)
         );
-        std::fs::write(dir.path().join("gonk-001.log"), log).unwrap();
+        std::fs::write(dir.path().join("gonk-2026-01-01T00-00-00Z.log"), log).unwrap();
         let (events, bytes, age) =
             read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
         assert_eq!(events.len(), 1);
         assert!(!bytes && age);
         let (_, bytes, _) = read_log(dir.path(), "gonk-", &groups(), now, 12).unwrap();
         assert!(bytes);
+        let mut report = compare(Vec::new(), Build::running());
+        report.stopped_at_age = true;
+        report.stopped_at_bytes = true;
+        assert!(report.text().contains("Stopped at the 14-day limit."));
+        assert!(report.text().contains("Stopped at the 256 MiB limit."));
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["stopped_at_age"], true);
+        assert_eq!(json["stopped_at_bytes"], true);
     }
 }

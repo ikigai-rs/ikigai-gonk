@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Upgrade read timing (ledger #5470).** Each enabled file-log start records the running
+  version and commit. `urn:iki:gonk:upgrade:timing` compares successful reads with the last
+  different build, groups recognized code-owned names without their variable values, and reports
+  only sufficiently sampled slowdowns. It states the quick-answer approximation, unknown names,
+  unversioned lines and scan limits. The report runs only when requested under the system-read
+  grant; logs from releases without build-start entries cannot identify those releases.
+
 - **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
   interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
   once, and an action clears every copy you saw. If two people act on one inquiry at the same
