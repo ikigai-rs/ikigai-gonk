@@ -244,10 +244,25 @@ impl Record {
             Some(APP.to_string()),
             config,
         );
+        let mut vocabulary = Vocabulary::builtin().clone();
+        vocabulary.extend("<urn:iki:gonk:upgrade:BuildStart> <https://ikigai-rs.dev/ns/log#minLevel> <https://ikigai-rs.dev/ns/log#always> .")
+            .expect("the build marker vocabulary parses");
         let opened = handle
-            .open(Vocabulary::shared_builtin(), now())
+            .open(Arc::new(vocabulary), now())
             .map_err(|e| format!("opening a log segment: {e}"))?;
-        Ok(opened.then(|| Record::over(Arc::new(handle))))
+        Ok(opened.then(|| {
+            let record = Record::over(Arc::new(handle));
+            record.entry(
+                Entry::new(
+                    now(),
+                    "urn:iki:gonk:upgrade:BuildStart",
+                    "urn:iki:gonk:upgrade",
+                )
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("commit", env!("GONK_BUILD_COMMIT")),
+            );
+            record
+        }))
     }
 
     /// A record whose lines go to `sink` — a test's collector. Only the lines gonk wrote are
@@ -1018,6 +1033,27 @@ fn caller(door: Door, capability: &Capability) -> Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_the_record_identifies_the_running_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let record = Record::open(dir.path(), &log).unwrap().unwrap();
+        record.close();
+        let lines = std::fs::read_dir(&log)
+            .unwrap()
+            .filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok())
+            .collect::<String>();
+        assert!(lines.contains("urn:iki:gonk:upgrade:BuildStart"), "{lines}");
+        assert!(
+            lines.contains(concat!("version=", env!("CARGO_PKG_VERSION"))),
+            "{lines}"
+        );
+        assert!(
+            lines.contains(concat!("commit=", env!("GONK_BUILD_COMMIT"))),
+            "{lines}"
+        );
+    }
 
     fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
         let mut request = Request::new(verb, Iri::parse(iri).expect("an IRI"));
