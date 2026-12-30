@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security: signing out at `/iki/gonk/passkey/logout` works when the server cannot read its
+  passkeys file (ledger #5500).** The fix for ledger #5426 covered `/auth/logout` and
+  `/auth/logout-all` but not the passkey resource's own address. When `gonk/clients.json` could
+  not be read, a sign-out there answered that it had worked and cleared the cookie, but ended
+  nothing, and the same cookie worked again once the file was readable. Now it does what
+  `/auth/logout` does: it ends every session of the passkey the cookie belongs to and adds
+  `"otherPasskeysUnchecked": true` to the answer in that case only. If no session can be ended,
+  the sign-out is refused and the cookie is kept for a retry. `/iki/gonk/passkey/logout-all`
+  is unchanged: it names no session, so it still ends nothing there, as when the file is
+  readable. The cookie gives no other route any authority in that state.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **The Layers page says which inquiry page has the new messages (ledger #5499).** The
   Inquiries row said only "1 new", so a new message in Spam was looked for under Waiting
   inquiries. Now each link says its own count, inside the link so a screen reader says it with

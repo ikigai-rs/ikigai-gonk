@@ -1981,6 +1981,32 @@ fn each_remaining_refusal_of_the_passkey_resource() {
         server.get("/auth/session", &[cookie(&token)]),
     );
 
+    // ★ Ledger #5500: the resource's own address signs out the same way, through the same
+    // code, where it used to answer `signedOut` and end nothing.
+    let token_c = login_over_http(&server, &auth, 6);
+    r.normal.name(token_c.clone(), "<token-c>");
+    r.note("`software` signed in again (<token-c>), unrecorded");
+    r.files_or_unchanged();
+    let proof = server
+        .proof(&token_c, "/iki/gonk/passkey/logout")
+        .expect("a proof");
+    let good = std::fs::read_to_string(server.layout.clients_json()).unwrap();
+    std::fs::write(server.layout.clients_json(), "not json\n").unwrap();
+    r.note("clients.json overwritten with text that is not JSON");
+    r.files_or_unchanged();
+    r.step(
+        "logout by /iki/gonk/passkey when clients.json cannot be read: the cookie's passkey's \
+         sessions end",
+        server.post("/iki/gonk/passkey/logout", &[cookie(&token_c), proof], ""),
+    );
+    std::fs::write(server.layout.clients_json(), good).unwrap();
+    r.note("clients.json written back");
+    r.files_or_unchanged();
+    r.step(
+        "session (GET) after: the session it ended is not live",
+        server.get("/auth/session", &[cookie(&token_c)]),
+    );
+
     assert_snapshot("refusals-2.txt", &r.out);
 }
 

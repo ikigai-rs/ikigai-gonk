@@ -1379,9 +1379,10 @@ fn http_scopes_for(
     // unreadable, so neither the person nor the session could be resolved) still says which
     // session the cookie names, by its key ([`sign_out_marker`]), so the passkey resource
     // ends that session's passkey's sessions instead of ending nothing and answering
-    // `signedOut`. Only a POST to `/auth/logout` or `/auth/logout-all`, and only there: the
-    // marker names no resource and is read by those two steps alone, so the cookie reads as
-    // nobody on every other route, as it did. Never the token itself.
+    // `signedOut`. Only a POST to `/auth/logout`, `/auth/logout-all` or the resource's own
+    // `/iki/gonk/passkey/logout` (ledger #5500), and only there: the marker names no resource
+    // and is read by those sign-outs alone, so the cookie reads as nobody on every other
+    // route, as it did. Never the token itself.
     if !signed_in && is_sign_out(request) {
         if let Some(token) = session_token(request) {
             scopes.push(sign_out_marker(&identity::session_id(&token)));
@@ -1482,11 +1483,12 @@ pub fn session_key(capability: &Capability) -> Option<&str> {
 pub const SIGN_OUT_MARKER_PREFIX: &str = "urn:iki:gonk:door:sign-out:";
 
 /// The marker naming the session whose key ([`identity::session_id`], the SHA-256 of its
-/// token) is `key`, which the HTTP door adds to a sign-out (`POST /auth/logout` or
-/// `/auth/logout-all`) whose cookie resolves to no identity (ledger #5426): with
-/// `gonk/clients.json` unreadable, the passkey resource ends the sessions of that session's
-/// passkey by it. ★ It is not authority: no resource is named by it, no step but those two
-/// sign-outs reads it, and all they do with it is END sessions.
+/// token) is `key`, which the HTTP door adds to a sign-out (`POST /auth/logout`,
+/// `/auth/logout-all` or `/iki/gonk/passkey/logout`) whose cookie resolves to no identity
+/// (ledger #5426, #5500): with `gonk/clients.json` unreadable, the passkey resource ends the
+/// sessions of that session's passkey by it. ★ It is not authority: no resource is named by
+/// it, no step but the `logout` and `logout-all` sign-outs reads it, and all they do with it is
+/// END sessions.
 ///
 /// ```
 /// use ikigai_core::Capability;
@@ -1508,13 +1510,18 @@ pub fn sign_out_key(capability: &Capability) -> Option<&str> {
 }
 
 /// Whether `request` is a sign-out through the HTTP door: a POST to `/auth/logout` or
-/// `/auth/logout-all`.
+/// `/auth/logout-all`, or to the passkey resource's own address `/iki/gonk/passkey/logout`
+/// (ledger #5500), which answers as `/auth/logout` does.
+///
+/// ★ Not `/iki/gonk/passkey/logout-all`: that address names no session even when the cookie
+/// resolves (ledger #4363), so it is refused then, and a cookie that resolves to nobody must
+/// not be able to do more there than one that resolves.
 fn is_sign_out(request: &HttpRequest) -> bool {
     // The router serves a path with a slash at its end as the path without it.
     request.method == "POST"
         && matches!(
             request.path.trim_end_matches('/'),
-            "/auth/logout" | "/auth/logout-all"
+            "/auth/logout" | "/auth/logout-all" | "/iki/gonk/passkey/logout"
         )
 }
 
