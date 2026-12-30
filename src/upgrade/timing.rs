@@ -908,7 +908,7 @@ mod fixtures {
             current,
         );
         assert!(report.previous.is_none());
-        assert_eq!(report.unversioned_lines, 1);
+        assert_eq!(report.unversioned_lines, 2);
         assert!(report.text().contains("No older version"));
         assert!(serde_json::to_string(&report)
             .unwrap()
