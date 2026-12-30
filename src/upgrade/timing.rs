@@ -606,7 +606,22 @@ fn read_log(
     let mut events = Vec::new();
     let mut stopped_bytes = false;
     let mut stopped_age = false;
-    'files: for (file_index, (_, _, path)) in paths.iter().enumerate() {
+    // A single bad clock reading cannot date an entire segment.
+    let mut collect_line = |line: &mut [u8]| {
+        line.reverse();
+        if let Ok(text) = std::str::from_utf8(line) {
+            if let Some((time, event)) = parse_line(text, groups) {
+                if time.is_none_or(|time| time >= cutoff) {
+                    events.push(event);
+                }
+            }
+        }
+    };
+    for (file_index, (stamp, _, path)) in paths.iter().enumerate() {
+        if stamp.and_utc() < cutoff {
+            stopped_age = true;
+            break;
+        }
         if remaining == 0 {
             stopped_bytes = true;
             break;
@@ -632,32 +647,14 @@ fn read_log(
                     continue;
                 }
                 if !too_long && !line.is_empty() {
-                    line.reverse();
-                    if let Ok(text) = std::str::from_utf8(&line) {
-                        if let Some((time, event)) = parse_line(text, groups) {
-                            if time.is_some_and(|time| time < cutoff) {
-                                stopped_age = true;
-                                break 'files;
-                            }
-                            events.push(event);
-                        }
-                    }
+                    collect_line(&mut line);
                 }
                 line.clear();
                 too_long = false;
             }
         }
         if pos == 0 && !too_long && !line.is_empty() {
-            line.reverse();
-            if let Ok(text) = std::str::from_utf8(&line) {
-                if let Some((time, event)) = parse_line(text, groups) {
-                    if time.is_some_and(|time| time < cutoff) {
-                        stopped_age = true;
-                        break;
-                    }
-                    events.push(event);
-                }
-            }
+            collect_line(&mut line);
         }
         if remaining == 0 && (pos > 0 || file_index + 1 < paths.len()) {
             stopped_bytes = true;
@@ -963,7 +960,6 @@ fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
 #[cfg(test)]
 mod fixtures {
     use super::*;
-    use std::fmt::Write;
 
     fn build(commit: &str) -> Build {
         Build {
@@ -1149,6 +1145,37 @@ mod fixtures {
         assert!(text.contains("d\n  Before: 30 reads, median none, slowest tenth none, 100.0% quick.\n  Now: 30 reads, median 400 ms, slowest tenth 400 ms, 0.0% quick.\n  Quick share fell by at least a quarter. gonk may recompute more often.\nc\n  Before: 30 reads, median 50 ms, slowest tenth 50 ms, 0.0% quick.\n  Now: 30 reads, median 300 ms, slowest tenth 300 ms, 0.0% quick.\nb\n"), "{text}");
     }
 
+    #[test]
+    fn an_old_line_is_skipped_but_only_an_old_segment_stops_the_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = "2026-01-16T00:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
+        let good = |ms| read(&now.to_rfc3339(), "urn:iki:ledger:x:next", ms);
+        let old = read("2001-01-01T00:00:00Z", "urn:iki:ledger:x:next", 99);
+        let scan = || read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
+        std::fs::write(
+            dir.path().join("gonk-2026-01-16T00-00-00Z.log"),
+            old.clone() + &good(2) + &old + &good(3),
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("gonk-2026-01-02T00-00-00Z.log"), good(1)).unwrap();
+        let (events, bytes, age) = scan();
+        assert!(!bytes && !age);
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Event::Read { duration: 1, .. },
+                Event::Read { duration: 2, .. },
+                Event::Read { duration: 3, .. }
+            ]
+        ));
+        std::fs::write(dir.path().join("gonk-2026-01-01T23-59-59Z.log"), good(4)).unwrap();
+        let (events, bytes, age) = scan();
+        assert!(!bytes && age);
+        assert_eq!(events.len(), 3);
+    }
+
     fn groups() -> Groups {
         Groups::from_patterns(
             [
@@ -1169,7 +1196,9 @@ mod fixtures {
     #[test]
     fn written_segments_compare_two_builds_without_disclosing_fixture_values() {
         let dir = tempfile::tempdir().unwrap();
-        let now = chrono::Utc::now();
+        let now = "2026-01-01T00:01:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
         let time = now.to_rfc3339();
         let old = Build {
             version: "0.0.1".into(),
@@ -1348,22 +1377,11 @@ mod fixtures {
     #[test]
     fn byte_and_age_limits_stop_the_scan() {
         let dir = tempfile::tempdir().unwrap();
-        let now = chrono::Utc::now();
-        let mut log = String::new();
-        let _ = write!(
-            log,
-            "{}",
-            read(
-                &(now - chrono::Duration::days(15)).to_rfc3339(),
-                "urn:iki:ledger:x:next",
-                4
-            )
-        );
-        let _ = write!(
-            log,
-            "{}",
-            read(&now.to_rfc3339(), "urn:iki:ledger:x:next", 5)
-        );
+        let now = "2026-01-16T00:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap();
+        let log = read(&now.to_rfc3339(), "urn:iki:ledger:x:next", 5);
+        std::fs::write(dir.path().join("gonk-2026-01-16T00-00-00Z.log"), &log).unwrap();
         std::fs::write(dir.path().join("gonk-2026-01-01T00-00-00Z.log"), log).unwrap();
         let (events, bytes, age) =
             read_log(dir.path(), "gonk-", &groups(), now, MAX_BYTES).unwrap();
