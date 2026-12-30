@@ -900,6 +900,108 @@ mod fixtures {
     use super::*;
     use std::fmt::Write;
 
+    fn build(commit: &str) -> Build {
+        Build {
+            version: "1".into(),
+            commit: commit.into(),
+        }
+    }
+
+    fn samples(durations: impl IntoIterator<Item = u64>) -> impl Iterator<Item = Event> {
+        durations.into_iter().map(|duration| Event::Read {
+            group: Some("g".into()),
+            duration,
+        })
+    }
+
+    fn pair(before: &[u64], running: &[u64]) -> Report {
+        let mut events = vec![Event::Start(build("old"))];
+        events.extend(samples(before.iter().copied()));
+        events.push(Event::Start(build("new")));
+        events.extend(samples(running.iter().copied()));
+        compare(events, build("new"))
+    }
+
+    #[test]
+    fn twice_as_slow_still_needs_100_ms() {
+        assert!(pair(&[40; 30], &[99; 30]).slower.is_empty());
+        assert!(pair(&[51; 30], &[100; 30]).slower.is_empty());
+        assert_eq!(pair(&[50; 30], &[100; 30]).slower.len(), 1);
+        assert!(pair(&[0; 30], &[99; 30]).no_longer_quick.is_empty());
+    }
+
+    #[test]
+    fn both_versions_need_thirty_reads() {
+        for (old, new) in [(29, 30), (30, 29), (29, 29)] {
+            let report = pair(&vec![20; old], &vec![200; new]);
+            assert!(report.slower.is_empty());
+            assert_eq!(report.too_few_reads, old + new);
+            assert_eq!(report.too_few_groups, 1);
+        }
+    }
+
+    #[test]
+    fn a_restart_alone_has_no_previous_version() {
+        let report = compare(
+            vec![Event::Start(build("new")), Event::Start(build("new"))],
+            build("new"),
+        );
+        assert_eq!(report.previous, None);
+    }
+
+    #[test]
+    fn previous_is_the_last_different_commit_before_a_restart() {
+        let events = ["first", "old", "new", "new"].map(|c| Event::Start(build(c)));
+        assert_eq!(
+            compare(events.into(), build("new")).previous,
+            Some(build("old"))
+        );
+    }
+
+    #[test]
+    fn only_the_latest_process_can_supply_a_missing_build() {
+        let mut events = vec![Event::ProcessStart];
+        events.extend(samples([30; 3]));
+        events.push(Event::ProcessStart);
+        events.extend(samples([60; 2]));
+        assert_eq!(compare(events, build("new")).unversioned_lines, 5);
+    }
+
+    #[test]
+    fn the_slowest_tenth_is_the_ninetieth_percentile() {
+        let mut times = [30; 30];
+        times[26..].copy_from_slice(&[100, 150, 200, 900]);
+        let report = pair(&[50; 30], &times);
+        assert_eq!(report.slower[0].running.slowest_tenth_ms, Some(100));
+        assert_eq!(report.slower[0].running.median_ms, Some(30.0));
+    }
+
+    #[test]
+    fn quick_share_must_fall_by_at_least_a_quarter() {
+        let mut old = [20; 40];
+        old[..20].fill(0);
+        for (quick, fell) in [(16, false), (15, true), (14, true)] {
+            let mut new = [200; 40];
+            new[..quick].fill(0);
+            assert_eq!(pair(&old, &new).slower[0].quick_share_fell, fell);
+        }
+    }
+
+    #[test]
+    fn untrusted_templates_win_ties() {
+        let groups = Groups::from_patterns([
+            "urn:iki:ledger:{ledger}:next".into(),
+            "urn:iki:ledger:{tenant}:next".into(),
+        ]);
+        assert_eq!(groups.group("urn:iki:ledger:private:next"), None);
+    }
+
+    #[test]
+    fn a_mounted_pattern_is_never_trusted() {
+        let groups = Groups::from_catalog([("urn:iki:ledger:{ledger}:next".into(), false)]);
+        assert_eq!(groups.group("urn:iki:ledger:private:next"), None);
+    }
+
     fn groups() -> Groups {
         Groups::from_patterns(
             [
