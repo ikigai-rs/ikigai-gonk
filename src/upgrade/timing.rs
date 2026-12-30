@@ -891,6 +891,15 @@ mod fixtures {
         );
         assert!(report.slower[0].quick_share_fell);
         assert_eq!(report.slower[0].before.median_ms, Some(20.0));
+        let text = report.text();
+        assert!(text.contains("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth."));
+        assert!(
+            text.contains("2 lines have no version; other names hold 2 reads and are not judged.")
+        );
+        assert!(text.contains("1 groups (20 reads) had too few reads to judge."));
+        assert!(text.contains(
+            "quick share fell by at least a quarter; this read may be recomputed more often."
+        ));
         for face in [report.text(), serde_json::to_string(&report).unwrap()] {
             for secret in [
                 "distinctive-ledger",
@@ -923,7 +932,9 @@ mod fixtures {
         );
         assert!(report.previous.is_none());
         assert_eq!(report.unversioned_lines, 2);
-        assert!(report.text().contains("No older version"));
+        assert!(report.text().contains(
+            "No older version is available to compare; two builds must write a start entry."
+        ));
         assert!(serde_json::to_string(&report)
             .unwrap()
             .contains("No older version"));
@@ -976,7 +987,11 @@ mod fixtures {
                 duration: u64::MAX,
             });
         }
-        assert!(compare(events, current).slower.is_empty());
+        let report = compare(events, current);
+        assert!(report.slower.is_empty());
+        assert!(report
+            .text()
+            .contains("No reads met the slowdown threshold."));
     }
     #[test]
     fn only_successful_source_reads_are_samples() {

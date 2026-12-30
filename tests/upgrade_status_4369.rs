@@ -227,5 +227,5 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             assert!(!face.contains(secret), "{secret} appeared in {face}");
         }
     }
-    assert!(gonk.log().contains("Source urn:iki:gonk:upgrade:timing"));
+    assert!(gonk.log().contains("ikigai-gonk: upgrade timing: ask `Source urn:iki:gonk:upgrade:timing` to compare logged reads after an upgrade."));
 }

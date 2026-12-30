@@ -701,6 +701,16 @@ The timing report's plain-text and JSON faces are read by programs or in a termi
 page shows them. The startup line names the Source request. The report states an unavailable
 comparison, the cache approximation, unknown lines and names, limits and an empty result in words.
 
+| Sentence | Test |
+|---|---|
+| “No older version is available to compare; two builds must write a start entry.” | `upgrade::timing::fixtures::no_older_build_and_process_start_fallback` |
+| “The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.” | `upgrade::timing::fixtures::written_segments_compare_two_builds_without_disclosing_fixture_values` |
+| “2 lines have no version; other names hold 2 reads and are not judged.” and “1 groups (20 reads) had too few reads to judge.” | The same written-segment fixture; numbers vary with the log. |
+| “quick share fell by at least a quarter; this read may be recomputed more often.” | The same written-segment fixture. |
+| “Scanned newest first, at most 14 days and 256 MB (256,000,000 bytes).” and the two stopped-at-limit sentences | `upgrade::timing::fixtures::byte_and_age_limits_stop_the_scan` |
+| “No reads met the slowdown threshold.” | `upgrade::timing::fixtures::extreme_durations_do_not_overflow_the_slowdown_threshold` |
+| The startup instruction naming `Source urn:iki:gonk:upgrade:timing` | `tests/upgrade_status_4369.rs::timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
+
 | Check | Result | Evidence |
 |---|---|---|
 | Both faces answer and omit fixture identities and values | Pass | `tests/upgrade_status_4369.rs::timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
