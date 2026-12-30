@@ -70,24 +70,27 @@ fn fixed_len(t: &UriTemplate) -> usize {
 // Ledger grammars and dispatch are built from constants in their respective modules.
 // Configured roots, scripts, aliases and mounted peers are deliberately not trusted.
 fn safe_pattern(p: &str) -> bool {
-    // These namespaces are owned by the corresponding linked code and contain only
-    // code-defined template bindings. Deployment-specific bindings are kept out of this
-    // set (notably browse roots, scripts, mounted layers and dynamic views).
-    if p.contains('{')
-        && [
-            "urn:iki:ledger:{ledger}:",
-            "urn:iki:store:",
-            "urn:iki:ui:",
-            "urn:nl:",
-            "urn:plan:",
-            "urn:compress:",
-            "urn:toolbox:",
-            "urn:kernel:",
-            "urn:repo:{root}:",
-        ]
-        .iter()
-        .any(|prefix| p.starts_with(prefix))
-    {
+    // These local families build templates with names taken from this host's
+    // configuration. A fixed root, map, repository, layer, face or script name is not
+    // safe to print even though another part of the pattern is a variable.
+    if p.contains('{') {
+        let configured = [
+            "urn:iki:gonk:history:",
+            "urn:iki:gonk:github:",
+            "urn:iki:gonk:git-object:",
+            "urn:iki:gonk:git-link:",
+            "urn:iki:gonk:git-file:",
+            "urn:iki:gonk:view:",
+            "urn:iki:face:",
+            "urn:face:",
+            "urn:layer:",
+            "urn:script:",
+        ];
+        if configured.iter().any(|prefix| p.starts_with(prefix))
+            || (p.starts_with("urn:repo:") && !p.starts_with("urn:repo:{root}:"))
+        {
+            return false;
+        }
         return true;
     }
 
@@ -219,6 +222,7 @@ mod tests {
                 "urn:repo:secret-root:object:{id}",
                 "urn:iki:gonk:github:secret-root:tree:{path}",
                 "urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:{sha}",
+                "urn:example:code-bound:{id}",
                 "urn:iki:gonk:fragment:queue-depth",
             ]
             .into_iter()
@@ -233,6 +237,10 @@ mod tests {
             Some("urn:iki:ledger:{ledger}:next")
         );
         assert_eq!(groups.group("urn:repo:secret-root:object:42"), None);
+        assert_eq!(
+            groups.group("urn:example:code-bound:42"),
+            Some("urn:example:code-bound:{id}")
+        );
         assert_eq!(
             groups.group("urn:iki:gonk:github:secret-root:tree:somewhere"),
             None

@@ -6781,10 +6781,9 @@ its share is shown for both builds. A fall of at least one quarter in that share
 possible increase in recomputation, not proof of a cache miss.
 
 Names are matched against the current kernels' catalogs and grouped by the most specific
-recognized code-owned template; its variables, not their values, are shown. Configured names
-and patterns whose fixed text cannot be established as code-owned are counted together as
-“other names” and never judged. This conservative list can omit a code-owned pattern until it is
-recognized. Two spellings of one read, such as `urn:iki:ledger:next` and
+template; its variables, not their values, are shown. Configured names, templates containing
+configured names, and exact names whose code provenance is uncertain are counted together as
+“other names” and never judged. Two spellings of one read, such as `urn:iki:ledger:next` and
 `urn:iki:ledger:default:next`, may be represented separately. The report never prints a client,
 principal, address, argument value, ledger name, browse root or script name.
 
