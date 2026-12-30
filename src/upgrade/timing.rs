@@ -425,9 +425,10 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
                 }
                 if version.is_none() {
                     unversioned_lines += 1;
-                }
-                if Some(index) == latest_process {
-                    version = Some(running.clone());
+                    // Recover a missing marker, never override a known build on rotation.
+                    if Some(index) == latest_process {
+                        version = Some(running.clone());
+                    }
                 }
             }
             event => {
@@ -1139,6 +1140,7 @@ mod fixtures {
         }
         let report = compare(events, build("new"));
         let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["status"], "These reads got slower.");
         assert_eq!(json["slower"][0]["resource"], "c");
         let row = &json["no_longer_quick"][0];
         assert_eq!(row["resource"], "d");
@@ -1181,6 +1183,20 @@ mod fixtures {
         let (events, bytes, age) = scan();
         assert!(!bytes && age);
         assert_eq!(events.len(), 3);
+    }
+
+    #[test]
+    fn last_rotation_does_not_replace_a_known_build() {
+        let mut events = vec![Event::ProcessStart(1), Event::Start(build("old"))];
+        events.extend(samples([20; 15]));
+        events.push(Event::ProcessStart(1));
+        events.extend(samples([20; 15]));
+        events.push(Event::Start(build("new")));
+        events.extend(samples([200; 30]));
+        let report = compare(events, build("new"));
+        assert_eq!(report.slower.len(), 1);
+        assert_eq!(report.slower[0].before.reads, 30);
+        assert_eq!(report.slower[0].running.reads, 30);
     }
 
     fn groups() -> Groups {

@@ -433,14 +433,18 @@ mod tests {
         assert!(futures::executor::block_on(kernel.issue(request(), &nobody)).is_err());
         let answer = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap();
         assert!(std::str::from_utf8(&answer.bytes).unwrap().contains(
-            "The file log is off. Check destination in gonk.log.toml.
-There is nothing to compare."
+            "The file log is off. Check destination in gonk.log.toml.\nThere is nothing to compare."
         ));
         upgrade
             .timing_busy
             .store(true, std::sync::atomic::Ordering::Release);
         let error = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap_err();
-        assert!(error.to_string().contains("already running"), "{error}");
+        assert!(
+            error
+                .to_string()
+                .contains("A timing report is already running. Try again in 3 seconds."),
+            "{error}"
+        );
         assert!(
             matches!(error, Error::RetryAfter { delay: Some(delay), .. } if delay == std::time::Duration::from_secs(3)),
             "{error:?}"
