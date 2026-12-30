@@ -1232,7 +1232,9 @@ pub fn edge_verb(method: &str) -> Verb {
 /// line the same request writes when it is served.
 ///
 /// A row's `{var}` (or raw `{+var}`) captures one path segment. ⚠ This mirrors the library's
-/// matcher for the routes this door has and is used for the LOG only: a path the library would
+/// matcher for the routes this door has. It names the subject of a log line, and it says whether
+/// a request is a sign-out ([`sign_out_marker`]), so it must give a sign-out's resource for
+/// every path the library routes there. It decides nothing else: a path the library would
 /// refuse as a strict-variable `400` still gets a subject here.
 ///
 /// ```
