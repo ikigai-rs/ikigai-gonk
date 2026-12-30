@@ -436,6 +436,10 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Release);
         let error = futures::executor::block_on(kernel.issue(request(), &reader)).unwrap_err();
         assert!(error.to_string().contains("already running"), "{error}");
+        assert!(
+            matches!(error, Error::RetryAfter { delay: Some(delay), .. } if delay == std::time::Duration::from_secs(3)),
+            "{error:?}"
+        );
         upgrade
             .timing_busy
             .store(false, std::sync::atomic::Ordering::Release);

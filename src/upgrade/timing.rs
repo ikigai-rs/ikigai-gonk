@@ -762,9 +762,10 @@ impl Endpoint for TimingEndpoint {
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
-            return Err(Error::Endpoint(
-                "A timing report is already running; try again when it finishes.".into(),
-            ));
+            return Err(Error::RetryAfter {
+                delay: Some(std::time::Duration::from_secs(3)),
+                detail: "A timing report is already running. Try again in 3 seconds.".into(),
+            });
         }
         let busy = Busy(Arc::clone(&upgrade.timing_busy));
         let (tx, rx) = tokio::sync::oneshot::channel();
