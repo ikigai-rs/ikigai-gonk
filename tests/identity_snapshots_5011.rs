@@ -20,6 +20,13 @@
 //!   [`a_sequence_at_a_public_origin`].
 //! - [`the_servers_own_stderr`]: what the in-process server writes to stderr in each of those.
 //!
+//! Ledger [#5216](http://localhost:1062/l/default/item/5216) adds the QUIC side:
+//!
+//! - [`the_quic_certificate_map`]: the grant the map resolves for each kind of entry, the
+//!   minter's stderr lines, and what a QUIC caller gets from `urn:iki:gonk:passkey:{op}`.
+//! - [`onboarding_through_each_path`]: `Onboard::apply` against an in-process layer host,
+//!   through `enroll` (its refusal, a rotated fingerprint, the enrollment) and `unenroll`.
+//!
 //! The random bytes a `Passkeys` method draws are fixed ([`Passkeys::with_random`]); the wall
 //! clock is not. Every clock-derived value is replaced by a stable name, `<now+K>`: K is the
 //! whole minute at or below the value minus the test's start, which holds while the run lasts
@@ -3139,4 +3146,877 @@ fn the_backups_older_shapes_leave() {
     );
     out.push_str(&record.out);
     assert_snapshot("backups.txt", &out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ledger #5216, part 1: the QUIC certificate map
+// ---------------------------------------------------------------------------------------------
+
+/// The certificates of the map's sequence, by fingerprint. No certificate is behind them: the
+/// minter and [`quic::current_authority`] read the fingerprint alone, so made-up ones that are
+/// the same every run are shown as they are.
+const PERSONS_CLIENT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const MACHINE_CLIENT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+const LABEL_ONLY_CLIENT: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+const UNKNOWN_CLIENT: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
+/// The child run's environment: the config home the parent made, and the file the child
+/// writes its record to.
+const QUIC_MAP_HOME: &str = "GONK_5216_HOME";
+const QUIC_MAP_OUT: &str = "GONK_5216_OUT";
+
+/// What [`quic::current_authority`] resolves for `fingerprint`: the grant, the capability's
+/// scopes and principal, and the principal the QUIC door gives the hub; or the refusal.
+fn quic_authority(layout: &quic::Layout, fingerprint: &str) -> String {
+    match quic::current_authority(layout, fingerprint) {
+        Ok((grant, capability)) => {
+            let scopes = capability
+                .scopes()
+                .map(|s| s.iter().cloned().collect::<Vec<_>>().join(" "))
+                .unwrap_or_else(|| "<root>".to_string());
+            format!(
+                "grant {grant:?}\n  scopes: {scopes}\n  capability principal: {:?}\n  \
+                 principal at the QUIC door: {:?}\n",
+                capability.principal(),
+                ikigai_gonk::admit::principal(ikigai_gonk::access::Door::Quic, &capability),
+            )
+        }
+        Err(why) => format!("refused: {why}\n"),
+    }
+}
+
+/// One step of the map's sequence: what the minter admits for each certificate (its stderr
+/// line, if any, follows in the child's stderr after the same step's `### step` marker), what
+/// [`quic::current_authority`] resolves, and the two files.
+struct MapRecord {
+    out: String,
+    steps: usize,
+}
+
+impl MapRecord {
+    fn step(
+        &mut self,
+        title: &str,
+        layout: &quic::Layout,
+        mint: &ikigai_quic::Minter,
+        connect: &[&str],
+    ) {
+        self.steps += 1;
+        eprintln!("### step {}: {title}", self.steps);
+        self.out
+            .push_str(&format!("### step {}: {title}\n", self.steps));
+        for fingerprint in connect {
+            let peer = ikigai_quic::PeerIdentity {
+                fingerprint: fingerprint.to_string(),
+                segment_id: "test".into(),
+                source_address: None,
+            };
+            let session = mint(&peer);
+            self.out.push_str(&format!(
+                "connect {fingerprint}: {}\n",
+                match &session {
+                    Some(session) => format!("admitted, session principal {:?}", session.principal),
+                    None => "refused".to_string(),
+                }
+            ));
+        }
+        for (name, fingerprint) in [
+            ("a person's client", PERSONS_CLIENT),
+            ("a machine client", MACHINE_CLIENT),
+            ("a label-only entry under `default`", LABEL_ONLY_CLIENT),
+            ("an unknown fingerprint", UNKNOWN_CLIENT),
+        ] {
+            self.out.push_str(&format!(
+                "{name} ({fingerprint}): {}",
+                quic_authority(layout, fingerprint)
+            ));
+        }
+        for file in [layout.clients_json(), layout.grants_json()] {
+            self.out.push_str(&format!(
+                "== {}\n{}\n",
+                file.file_name().unwrap().to_string_lossy(),
+                std::fs::read_to_string(&file)
+                    .unwrap_or_else(|_| "<absent>".to_string())
+                    .trim_end()
+            ));
+        }
+        self.out.push('\n');
+    }
+}
+
+/// The child of [`the_quic_certificate_map`], run alone so its stderr holds the minter's
+/// lines and nothing else's. In the ordinary run (no [`QUIC_MAP_HOME`]) it does nothing.
+#[test]
+fn the_quic_certificate_map_child() {
+    let (Ok(home), Ok(out)) = (std::env::var(QUIC_MAP_HOME), std::env::var(QUIC_MAP_OUT)) else {
+        return;
+    };
+    let layout = quic::Layout::in_config_home(Path::new(&home));
+    let read = grants_for("default", Authority::Read).unwrap();
+    let write = grants_for("default", Authority::Write).unwrap();
+    std::fs::create_dir_all(layout.dir()).unwrap();
+    std::fs::write(
+        layout.grants_json(),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "writer": write,
+            "machine": read,
+            "shared": read,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    // A person (one passkey under `writer`) whose own certificate is enrolled under the same
+    // grant in the string form; a machine in the object form; a label-only entry served under
+    // `default`. The passkey's key is the test authenticator's, a test fixture.
+    std::fs::write(
+        layout.clients_json(),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "people": {
+                "XV5fYGFiY2Rl": {"label": "test person", "grants": ["writer"]}
+            },
+            "passkeys": {
+                "dGVzdC1maXh0dXJlLWNyZWRlbnRpYWw": {
+                    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+                    "rp_id": "localhost",
+                    "label": "test person",
+                    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ",
+                    "sign_count": 1,
+                    "grants": ["writer"],
+                    "grant": "writer"
+                }
+            },
+            "clients": {
+                PERSONS_CLIENT: "writer",
+                MACHINE_CLIENT: {"grant": "machine", "label": "test machine"},
+                LABEL_ONLY_CLIENT: {"label": "test spare"},
+            },
+            "default": "shared",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let mint = quic::minter(layout.clone());
+    let mut record = MapRecord {
+        out: String::new(),
+        steps: 0,
+    };
+    let everyone = [
+        PERSONS_CLIENT,
+        MACHINE_CLIENT,
+        LABEL_ONLY_CLIENT,
+        UNKNOWN_CLIENT,
+    ];
+    record.step(
+        "each kind of entry connects for the first time",
+        &layout,
+        &mint,
+        &everyone,
+    );
+    record.step(
+        "and again: no grant changed, so the minter prints nothing",
+        &layout,
+        &mint,
+        &everyone,
+    );
+
+    quic::enrol(&layout, "writer", MACHINE_CLIENT, &write, true).unwrap();
+    record.step(
+        "the machine client is enrolled under `writer` (client add --force)",
+        &layout,
+        &mint,
+        &[MACHINE_CLIENT, MACHINE_CLIENT],
+    );
+
+    let mut grants: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(layout.grants_json()).unwrap()).unwrap();
+    grants["shared"] = serde_json::json!(write);
+    std::fs::write(
+        layout.grants_json(),
+        serde_json::to_string_pretty(&grants).unwrap(),
+    )
+    .unwrap();
+    record.step(
+        "`shared` widens under the same name: the minter prints nothing",
+        &layout,
+        &mint,
+        &[LABEL_ONLY_CLIENT],
+    );
+
+    let removed = quic::remove_client(&layout, MACHINE_CLIENT, false).unwrap();
+    record.out.push_str(&format!(
+        "client remove --fingerprint: bundle {:?}, unenrolled {:?}\n",
+        removed.bundle, removed.unenrolled
+    ));
+    record.step(
+        "the machine client is revoked (client remove --fingerprint)",
+        &layout,
+        &mint,
+        &[MACHINE_CLIENT, MACHINE_CLIENT],
+    );
+    let again = quic::remove_client(&layout, MACHINE_CLIENT, false).unwrap_err();
+    record.out.push_str(&format!(
+        "client remove --fingerprint again: {}\n\n",
+        again.replace(&home, "<home>")
+    ));
+
+    quic::enrol(&layout, "machine", MACHINE_CLIENT, &read, false).unwrap();
+    record.step(
+        "the revoked client is enrolled again: the minter announces it",
+        &layout,
+        &mint,
+        &[MACHINE_CLIENT],
+    );
+    std::fs::write(out, record.out).unwrap();
+}
+
+/// Whether a QUIC caller reaches `urn:iki:gonk:passkey:{op}`: a real connection from an
+/// enrolled, minted certificate to the QUIC door gonk serves (`doors::quic_kernel_with` over
+/// the hub), asking each way the HTTP door reaches the resource.
+fn quic_passkey_calls() -> String {
+    use ikigai_core::{ArgRef, Iri, Request, Verb};
+    use ikigai_resolve::Resolver;
+    let home = tempfile::tempdir().unwrap();
+    let layout = quic::Layout::in_config_home(home.path());
+    let (server, _) = quic::server_identity(&layout).unwrap();
+    let client = quic::add_client(&layout, "test-machine", None, false).unwrap();
+    // Every scope a grant may hold for the ledger, so a refusal is not the grant's.
+    quic::enrol(
+        &layout,
+        "test-machine",
+        &client.fingerprint,
+        &grants_for("default", Authority::Write).unwrap(),
+        false,
+    )
+    .unwrap();
+    let trusted: Vec<String> = quic::trusted_client_certs(&layout)
+        .unwrap()
+        .into_iter()
+        .map(|(_, pem)| pem)
+        .collect();
+    let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+    let kernel = doors::quic_kernel_with(hub, None, layout.clone());
+    let udp = ikigai_quic::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = udp.local_addr().unwrap();
+    let identity = ikigai_quic::Identity {
+        cert_pem: server.cert_pem.clone(),
+        key_pem: server.key_pem,
+    };
+    let minter = quic::minter(layout.clone());
+    std::thread::spawn(move || {
+        ikigai_quic::serve_bounded_on(
+            kernel,
+            udp,
+            &identity,
+            &trusted,
+            minter,
+            ikigai_quic::DEFAULT_IDLE_TIMEOUT,
+            None,
+        )
+    });
+    let mine = ikigai_quic::Identity {
+        cert_pem: std::fs::read_to_string(client.dir.join("client.crt")).unwrap(),
+        key_pem: std::fs::read_to_string(client.dir.join("client.key")).unwrap(),
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let resolver = loop {
+        if let Ok(c) = ikigai_quic::connect(addr, &mine, &server.cert_pem) {
+            break c;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the QUIC door never became ready"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let mut out = String::new();
+    for (verb, op, content) in [
+        (Verb::Source, "login-options", None),
+        (Verb::Sink, "login-options", Some("")),
+        (Verb::Sink, "session", Some("not-a-token")),
+        (Verb::Sink, "register-options", Some("{}")),
+        (Verb::Sink, "logout", Some("not-a-token")),
+    ] {
+        let iri = format!("urn:iki:gonk:passkey:{op}");
+        let mut request = Request::new(verb, Iri::parse(&iri).unwrap());
+        if let Some(content) = content {
+            request = request.with_arg("content", ArgRef::Inline(content.as_bytes().to_vec()));
+        }
+        let answer = match resolver.issue(request) {
+            Ok((answer, _)) => format!("answered: {:?}", String::from_utf8_lossy(&answer.bytes)),
+            Err(e) => format!("{e:?}"),
+        };
+        out.push_str(&format!("{verb:?} {iri}: {answer}\n"));
+    }
+    out.replace(&client.fingerprint, "<test-machine fingerprint>")
+}
+
+/// Part 1 (ledger #5216): the grants the QUIC certificate map resolves for each kind of client
+/// entry, the minter's stderr lines, and whether a QUIC caller reaches the passkey resource.
+#[test]
+fn the_quic_certificate_map() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().canonicalize().unwrap();
+    let out_file = config.join("record.txt");
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "the_quic_certificate_map_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(QUIC_MAP_HOME, &config)
+        .env(QUIC_MAP_OUT, &out_file)
+        .output()
+        .expect("run this test binary");
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        child.status.success(),
+        "the child failed:\n{}\n{stderr}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    let mut out = std::fs::read_to_string(&out_file).unwrap();
+    out.push_str("### the minter's stderr\n");
+    out.push_str(&stderr.replace(&config.display().to_string(), "<home>"));
+    out.push_str("### end\n\n### a QUIC caller and urn:iki:gonk:passkey:{op}\n");
+    out.push_str(&quic_passkey_calls());
+    assert_snapshot("quic-map.txt", &out);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ledger #5216, part 2: onboarding, in process
+// ---------------------------------------------------------------------------------------------
+
+#[path = "layers_key/mod.rs"]
+mod layers_key;
+
+/// `Onboard::apply` against a real in-process layer host (the published onboarding pair,
+/// `tests/fixtures/onboard/`, as `tests/onboard_2009.rs` sets it up), a controller key minted
+/// into an in-memory keystore, and nodes whose certificates are made here.
+mod onboarding {
+    use super::*;
+    use futures::executor::block_on;
+    use ikigai_core::{
+        ArgRef, Capability, Error, Fallback, Iri, Kernel, Representation, Request, Space,
+        SystemClock, Verb,
+    };
+    use ikigai_gonk::layer::Door;
+    use ikigai_gonk::onboard::{self, Onboard, Parts};
+    use std::collections::HashMap;
+
+    pub const ONB: &str = "https://ikigai-rs.dev/ns/onboard#";
+    const KINDS: &str = include_str!("../docs/onboard/kinds.ttl");
+    const ONBOARD_PAIR: &[(&str, &str)] = &[
+        (
+            "layers/enroll.toml",
+            include_str!("fixtures/onboard/layers/enroll.toml"),
+        ),
+        (
+            "layers/enroll.shapes.ttl",
+            include_str!("fixtures/onboard/layers/enroll.shapes.ttl"),
+        ),
+        (
+            "layers/enroll.context.jsonld",
+            include_str!("fixtures/onboard/layers/enroll.context.jsonld"),
+        ),
+        (
+            "layers/grants.toml",
+            include_str!("fixtures/onboard/layers/grants.toml"),
+        ),
+        (
+            "layers/grants.shapes.ttl",
+            include_str!("fixtures/onboard/layers/grants.shapes.ttl"),
+        ),
+        (
+            "layers/grants.context.jsonld",
+            include_str!("fixtures/onboard/layers/grants.context.jsonld"),
+        ),
+    ];
+    /// The controller's clock, fixed: no entitlement here expires.
+    const NOW: u64 = 1_800_000_000_000;
+
+    #[derive(Default)]
+    pub struct Memory(Mutex<HashMap<String, Vec<u8>>>);
+
+    impl ikigai_secret::Backend for Memory {
+        fn get(&self, name: &str) -> ikigai_core::Result<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+        fn set(&self, name: &str, value: &[u8]) -> ikigai_core::Result<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(name.to_string(), value.to_vec());
+            Ok(())
+        }
+        fn delete(&self, name: &str) -> ikigai_core::Result<()> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    struct AsDoor {
+        kernel: Arc<Kernel>,
+        capability: Capability,
+    }
+
+    impl Door for AsDoor {
+        fn call(&self, request: Request) -> Result<Representation, Error> {
+            block_on(Kernel::issue(&self.kernel, request, &self.capability))
+        }
+    }
+
+    pub struct World {
+        _edge_config: tempfile::TempDir,
+        _edge_state: tempfile::TempDir,
+        edge: Arc<Kernel>,
+        pub home: tempfile::TempDir,
+        pub layout: quic::Layout,
+        pub onboard: Arc<Onboard>,
+        pub keys: Arc<Memory>,
+        pub public: String,
+        _hub: Arc<Kernel>,
+    }
+
+    pub fn literal(value: &str) -> String {
+        oxigraph::model::Literal::new_simple_literal(value).to_string()
+    }
+
+    impl World {
+        pub fn new() -> World {
+            let keys = Arc::new(Memory::default());
+            let present: Arc<dyn ikigai_secret::PresenceGate> = Arc::new(|_: &str| Ok(()));
+            let public = onboard::generate_key(
+                Arc::clone(&keys) as Arc<dyn ikigai_secret::Backend>,
+                Some(present),
+                onboard::DEFAULT_KEY,
+            )
+            .unwrap();
+            let config = tempfile::tempdir().unwrap();
+            let write = |rel: &str, text: &str| {
+                let path = config.path().join(rel);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, text).unwrap();
+            };
+            for (rel, text) in ONBOARD_PAIR {
+                write(rel, text);
+            }
+            write(
+                "collabs/onboard.toml",
+                "label = \"Onboarding\"\n\n[[mount]]\nlayer = \"enroll\"\nbrian = [\"read\", \"feed\"]\n\n\
+                 [[mount]]\nlayer = \"grants\"\nbrian = [\"read\", \"feed\", \"say\"]\n",
+            );
+            write(
+                "participants.ttl",
+                "<urn:collab:participant:brian> a <http://xmlns.com/foaf/0.1/Person> .\n",
+            );
+            write("controller.pub.pem", &public);
+            write(
+                "layers.toml",
+                "[onboard]\ngrants = \"grants\"\ncontroller = \"brian\"\n\
+                 controller_key = \"controller.pub.pem\"\ntrust_dir = \"trust\"\ntrust_reload = \"live\"\n",
+            );
+            let state = tempfile::tempdir().unwrap();
+            let key = super::layers_key::state_key(config.path());
+            let host =
+                ikigai_layers::Host::open(config.path(), state.path(), &key).expect("the host");
+            let spaces: Vec<Arc<dyn Space>> = vec![
+                Arc::new(ikigai_layers::space(&host)),
+                Arc::new(ikigai_shacl::space()),
+            ];
+            let edge = Arc::new(
+                Kernel::with_meta_renderer(
+                    Arc::new(Fallback::new(spaces)),
+                    Arc::new(ikigai_vocab::TurtleRenderer),
+                )
+                .with_clock(Arc::new(SystemClock)),
+            );
+            let home = tempfile::tempdir().unwrap();
+            let layout = quic::Layout::in_config_home(home.path());
+            let kinds = home.path().join("kinds.ttl");
+            std::fs::write(&kinds, KINDS).unwrap();
+            let world_edge = Arc::clone(&edge);
+            let onboard = Onboard::new(Parts {
+                door: Arc::new(AsDoor {
+                    kernel: world_edge,
+                    capability: controller(),
+                }),
+                door_authority: "edge.example:4434".to_string(),
+                door_server_cert: ikigai_quic::generate().cert_pem,
+                lobby: "enroll".to_string(),
+                grants: "grants".to_string(),
+                keystore: Arc::clone(&keys) as Arc<dyn ikigai_secret::Backend>,
+                key: onboard::DEFAULT_KEY.to_string(),
+                controller_key: public.clone(),
+                kinds,
+                gonk_door: onboard::GonkDoor::Default { port: None },
+                layout: layout.clone(),
+                clock: Arc::new(|| NOW),
+            });
+            let hub = Arc::new(ikigai_gonk::compose_with(
+                DurableStore::in_memory().unwrap(),
+                None,
+                Vec::new(),
+                vec![Arc::new(onboard.space())],
+                None,
+                None,
+                None,
+            ));
+            onboard.attach(&hub);
+            World {
+                _edge_config: config,
+                _edge_state: state,
+                edge,
+                home,
+                layout,
+                onboard,
+                keys,
+                public,
+                _hub: hub,
+            }
+        }
+
+        fn door(&self, capability: Capability) -> AsDoor {
+            AsDoor {
+                kernel: Arc::clone(&self.edge),
+                capability,
+            }
+        }
+
+        /// A node's lobby request under `invite` with the proof under `code`: the entry's id.
+        pub fn request(&self, cert: &str, fingerprint: &str, invite: &str, code: &str) -> String {
+            let turtle = format!(
+                "@prefix onb: <{ONB}> .\n<urn:iki:onboard:request:{fingerprint}> a onb:EnrollmentRequest ;\n  \
+                 onb:invite <urn:iki:onboard:invite:{invite}> ;\n  onb:certificate {} ;\n  \
+                 onb:fingerprint {} ;\n  onb:proof {} .\n",
+                literal(cert),
+                literal(fingerprint),
+                literal(&onboard::proof(code, fingerprint)),
+            );
+            let answer = self
+                .door(
+                    ikigai_layers::onboard::lobby_capability("enroll", "edge", fingerprint)
+                        .unwrap(),
+                )
+                .call(
+                    Request::new(Verb::Sink, Iri::parse("urn:layer:enroll:say").unwrap())
+                        .with_arg("content", ArgRef::Inline(turtle.into_bytes())),
+                )
+                .expect("the lobby takes a request");
+            let text = String::from_utf8(answer.bytes).unwrap();
+            let at = text.find("urn:layer:enroll:entry:").expect("an entry");
+            text[at + "urn:layer:enroll:entry:".len()..]
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect()
+        }
+
+        /// Say `body` on the grants layer as the controller, signed with the controller's key.
+        pub fn say_signed(&self, body: &str) -> String {
+            let bytes = ikigai_layers::onboard::signing_bytes_of(body, "urn:layer:new").unwrap();
+            let pem = ikigai_secret::Backend::get(&*self.keys, onboard::DEFAULT_KEY)
+                .unwrap()
+                .unwrap();
+            let key = ikigai_core::FnEndpoint::new("k", move |_inv| {
+                Ok(Representation::new(
+                    ikigai_core::ReprType::new("application/x-pem-file"),
+                    pem.clone(),
+                ))
+            })
+            .with_description(ikigai_core::Description::new("k").verb(Verb::Source));
+            let spaces: Vec<Arc<dyn Space>> = vec![
+                Arc::new(ikigai_sign::space()),
+                Arc::new(
+                    ikigai_core::EndpointSpace::new()
+                        .bind(ikigai_core::Exact::new("urn:test:key"), key),
+                ),
+            ];
+            let signer = Kernel::new(Arc::new(Fallback::new(spaces)));
+            let request = Request::new(Verb::Source, Iri::parse("urn:sign:sign").unwrap())
+                .with_arg("in", ArgRef::Inline(bytes))
+                .with_arg("key", ArgRef::Inline(b"urn:test:key".to_vec()));
+            let sig = block_on(Kernel::issue(
+                &signer,
+                request,
+                &Capability::scoped(["urn:cap:sign"]),
+            ))
+            .unwrap();
+            let signed = format!(
+                "{body}<urn:layer:new> <{ONB}signature> {} .\n",
+                literal(&String::from_utf8(sig.bytes).unwrap())
+            );
+            let answer = self
+                .door(controller())
+                .call(
+                    Request::new(Verb::Sink, Iri::parse("urn:layer:grants:say").unwrap())
+                        .with_arg("content", ArgRef::Inline(signed.into_bytes())),
+                )
+                .expect("the host stores what the controller says");
+            String::from_utf8_lossy(&answer.bytes).into_owned()
+        }
+    }
+
+    fn controller() -> Capability {
+        Capability::scoped([
+            "urn:cap:layer:read:enroll",
+            "urn:cap:layer:feed:enroll",
+            "urn:cap:layer:read:grants",
+            "urn:cap:layer:feed:grants",
+            "urn:cap:layer:say:grants",
+            "urn:cap:collab:read:onboard",
+        ])
+        .with_principal("urn:collab:participant:brian")
+        .unwrap()
+    }
+}
+
+/// A node: a certificate made here.
+fn onboard_node() -> (String, String) {
+    let cert = ikigai_quic::generate().cert_pem;
+    let fingerprint = ikigai_quic::fingerprint_of_pem(&cert).unwrap();
+    (cert, fingerprint)
+}
+
+/// An entitlement's body as the controller says it, unsigned.
+fn entitlement(
+    fingerprint: &str,
+    name: &str,
+    request: &str,
+    gonk_grant: &str,
+    supersedes: Option<&str>,
+) -> String {
+    let onb = onboarding::ONB;
+    let mut body = format!(
+        "<urn:layer:new> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <{onb}Entitlement> .\n\
+         <urn:layer:new> <{onb}fingerprint> {} .\n\
+         <urn:layer:new> <{onb}principal> <urn:collab:participant:{name}> .\n\
+         <urn:layer:new> <{onb}request> <urn:layer:enroll:entry:{request}> .\n\
+         <urn:layer:new> <{onb}gonkGrant> {} .\n\
+         <urn:layer:new> <{onb}layerGrant> <urn:cap:layer:read:grants> .\n",
+        onboarding::literal(fingerprint),
+        onboarding::literal(gonk_grant),
+    );
+    if let Some(sup) = supersedes {
+        body.push_str(&format!(
+            "<urn:layer:new> <https://ikigai-rs.dev/ns#supersedes> <{sup}> .\n"
+        ));
+    }
+    body
+}
+
+/// Name each `urn:layer:{layer}:entry:{id}` in `text` by its order of first appearance.
+fn name_entries(text: &str, normal: &mut Normal) {
+    for layer in ["grants", "enroll"] {
+        let prefix = format!("urn:layer:{layer}:entry:");
+        let mut rest = text;
+        while let Some(at) = rest.find(&prefix) {
+            let after = &rest[at + prefix.len()..];
+            let id: String = after
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            let k = normal
+                .names
+                .iter()
+                .filter(|(_, n)| n.starts_with(&format!("<{layer} entry")))
+                .count()
+                + 1;
+            normal.name(format!("{prefix}{id}"), format!("<{layer} entry {k}>"));
+            rest = &after[id.len()..];
+        }
+    }
+}
+
+/// The child of [`onboarding_through_each_path`]: run alone so its stderr is its own.
+#[test]
+fn onboarding_through_each_path_child() {
+    let Ok(out) = std::env::var(QUIC_MAP_OUT) else {
+        return;
+    };
+    if std::env::var(QUIC_MAP_HOME).as_deref() != Ok("onboarding") {
+        return;
+    }
+    let world = onboarding::World::new();
+    let mut normal = Normal::new();
+    let home = world.home.path().display().to_string();
+    normal.name(home.clone(), "<gonk home>");
+    normal.name(world.public.trim().to_string(), "<controller public key>");
+    let mut record = String::new();
+    let mut steps = 0;
+    let mut step =
+        |title: &str, said: &str, status: &onboard_status::Status, normal: &mut Normal| {
+            steps += 1;
+            eprintln!("### step {steps}: {title}");
+            // `enrolled` follows the fingerprints' order (a map keyed by them), and the
+            // fingerprints are made fresh each run: sorted here by bundle, the only reordering.
+            let mut json = status.json();
+            if let Some(enrolled) = json["enrolled"].as_array_mut() {
+                enrolled.sort_by(|a, b| a["bundle"].as_str().cmp(&b["bundle"].as_str()));
+            }
+            let json = serde_json::to_string_pretty(&json).unwrap();
+            name_entries(&json, normal);
+            name_entries(said, normal);
+            record.push_str(&format!("### step {steps}: {title}\n"));
+            if !said.is_empty() {
+                record.push_str(&normal.apply(said));
+                record.push('\n');
+            }
+            record.push_str("status:\n");
+            record.push_str(&normal.apply(&json));
+            record.push('\n');
+            record.push_str(&tree(world.layout.dir(), normal));
+            record.push('\n');
+        };
+
+    // The enrollment itself: invite, the node's request, approve (which applies).
+    let minted = world
+        .onboard
+        .invite("mini", &["worker".to_string()])
+        .unwrap();
+    normal.name(minted.invite.id.clone(), "<invite mini>");
+    normal.name(minted.code.clone(), "<code mini>");
+    let (cert, mini) = onboard_node();
+    normal.name(mini.clone(), "<fingerprint mini>");
+    normal.name(mini[..quic::FINGERPRINT_SHOWN].to_string(), "<short mini>");
+    let id = world.request(&cert, &mini, &minted.invite.id, &minted.code);
+    let (said, status) = world.onboard.approve(&id).unwrap();
+    step(
+        "enroll: mini is approved and applied",
+        &said,
+        &status,
+        &mut normal,
+    );
+
+    let status = world.onboard.apply();
+    step("apply again: in force, unchanged", "", &status, &mut normal);
+
+    // The enrollment refusal: a signed entitlement for a requested certificate whose gonk
+    // grant gonk cannot map, so `enroll` refuses it.
+    let (bad_cert, bad) = onboard_node();
+    normal.name(bad.clone(), "<fingerprint bad>");
+    normal.name(bad[..quic::FINGERPRINT_SHOWN].to_string(), "<short bad>");
+    let bad_invite = world
+        .onboard
+        .invite("bad", &["worker".to_string()])
+        .unwrap();
+    normal.name(bad_invite.invite.id.clone(), "<invite bad>");
+    let bad_id = world.request(&bad_cert, &bad, &bad_invite.invite.id, &bad_invite.code);
+    let said = world.say_signed(&entitlement(
+        &bad,
+        "bad",
+        &bad_id,
+        "default=everything",
+        None,
+    ));
+    let status = world.onboard.apply();
+    step(
+        "enroll refused: a gonk grant gonk cannot map",
+        &said,
+        &status,
+        &mut normal,
+    );
+
+    // A rotated fingerprint: the bundle `onb-rot` already holds an enrolled certificate (a
+    // node onboarded before under that name, or made by hand), and `rot` is approved under a
+    // new one, so `enroll` replaces the bundle's certificate and unenrolls the one it held.
+    let old = quic::add_client(&world.layout, "onb-rot", None, false).unwrap();
+    normal.name(old.fingerprint.clone(), "<fingerprint rot before>");
+    normal.name(
+        old.fingerprint[..quic::FINGERPRINT_SHOWN].to_string(),
+        "<short rot before>",
+    );
+    quic::enrol(
+        &world.layout,
+        "onb-rot",
+        &old.fingerprint,
+        &grants_for("default", Authority::Read).unwrap(),
+        false,
+    )
+    .unwrap();
+    let (new_cert, rotated) = onboard_node();
+    normal.name(rotated.clone(), "<fingerprint rot>");
+    normal.name(
+        rotated[..quic::FINGERPRINT_SHOWN].to_string(),
+        "<short rot>",
+    );
+    let new_invite = world
+        .onboard
+        .invite("rot", &["worker".to_string()])
+        .unwrap();
+    normal.name(new_invite.invite.id.clone(), "<invite rot>");
+    normal.name(new_invite.code.clone(), "<code rot>");
+    let new_id = world.request(&new_cert, &rotated, &new_invite.invite.id, &new_invite.code);
+    let (said, status) = world.onboard.approve(&new_id).unwrap();
+    step(
+        "enroll: rot's bundle held another certificate, which is unenrolled",
+        &said,
+        &status,
+        &mut normal,
+    );
+
+    // Unenroll: revoke mini.
+    let (said, status) = world.onboard.revoke("mini").unwrap();
+    step("unenroll: mini is revoked", &said, &status, &mut normal);
+
+    // The unenroll refusal: revoke again.
+    let again = world.onboard.revoke("mini").unwrap_err();
+    record.push_str(&format!(
+        "revoke mini again: {}\n",
+        normal.apply(&format!("{again:?}"))
+    ));
+    let names = serde_json::to_string(&normal.names).unwrap();
+    std::fs::write(format!("{out}.names"), names).unwrap();
+    std::fs::write(out, record).unwrap();
+}
+
+mod onboard_status {
+    pub use ikigai_gonk::onboard::Status;
+}
+
+/// Part 2 (ledger #5216): `Onboard::apply` through each path, with the files and stderr.
+#[test]
+fn onboarding_through_each_path() {
+    let home = tempfile::tempdir().unwrap();
+    let out_file = home.path().join("record.txt");
+    let start = identity::now_seconds();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "onboarding_through_each_path_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(QUIC_MAP_HOME, "onboarding")
+        .env(QUIC_MAP_OUT, &out_file)
+        .output()
+        .expect("run this test binary");
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(
+        child.status.success(),
+        "the child failed:\n{}\n{stderr}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+    let mut out = std::fs::read_to_string(&out_file).unwrap();
+    out.push_str("### the child's stderr\n");
+    let mut entries = Normal::since(start);
+    name_entries(&stderr, &mut entries);
+    // The child's own names: fingerprints, invites and codes.
+    let names = std::fs::read_to_string(format!("{}.names", out_file.display())).unwrap();
+    let names: Vec<(String, String)> = serde_json::from_str(&names).unwrap();
+    for (value, name) in names {
+        if !name.contains(" entry ") {
+            entries.name(value, name);
+        }
+    }
+    entries
+        .names
+        .sort_by_key(|(v, _)| std::cmp::Reverse(v.len()));
+    let stderr = entries
+        .names
+        .iter()
+        .fold(stderr.into_owned(), |text, (value, name)| {
+            text.replace(value.as_str(), name)
+        });
+    out.push_str(&stderr_normal(&stderr, start));
+    out.push_str("### end\n");
+    assert_snapshot("onboarding.txt", &out);
 }
