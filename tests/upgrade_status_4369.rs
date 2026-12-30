@@ -169,7 +169,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
     let stamp = chrono::Utc::now().to_rfc3339();
     let mut log = format!("{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version=0.0.0 commit=oldbuild\n");
     let read = |name: &str, duration: u64| {
-        format!("{stamp} log:Access {name} seq=2 door=socket verb=source outcome=ok bytes=1 dur={duration} wait=0 client=private-client-5470 principal=private-principal-5470 q=private-argument-5470\n")
+        format!("{stamp} log:Access {name} seq=2 door=socket verb=source outcome=ok bytes=1 dur={duration} wait=0 client=private-client-5470 principal=private-principal-5470 address=private-address-5470 q=private-argument-5470\n")
     };
     for _ in 0..35 {
         log.push_str(&read(
@@ -221,6 +221,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
             "private-script-5470",
             "private-client-5470",
             "private-principal-5470",
+            "private-address-5470",
             "private-argument-5470",
         ] {
             assert!(!face.contains(secret), "{secret} appeared in {face}");
