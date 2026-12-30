@@ -142,6 +142,7 @@
 //! for as long as it is slow — on purpose: that is the incident. Rotation is the segment's
 //! (`[rotation]` in `gonk.log.toml`), verified and sealed by `ikigai-log`.
 
+use crate::upgrade::BUILD_START;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -245,7 +246,7 @@ impl Record {
             config,
         );
         let mut vocabulary = Vocabulary::builtin().clone();
-        vocabulary.extend("<urn:iki:gonk:upgrade:BuildStart> <https://ikigai-rs.dev/ns/log#minLevel> <https://ikigai-rs.dev/ns/log#always> .")
+        vocabulary.extend(&format!("<{BUILD_START}> <https://ikigai-rs.dev/ns/log#minLevel> <https://ikigai-rs.dev/ns/log#always> ."))
             .expect("the build marker vocabulary parses");
         let opened = handle
             .open(Arc::new(vocabulary), now())
@@ -253,13 +254,9 @@ impl Record {
         Ok(opened.then(|| {
             let record = Record::over(Arc::new(handle));
             record.entry(
-                Entry::new(
-                    now(),
-                    "urn:iki:gonk:upgrade:BuildStart",
-                    "urn:iki:gonk:upgrade",
-                )
-                .with("version", env!("CARGO_PKG_VERSION"))
-                .with("commit", env!("GONK_BUILD_COMMIT")),
+                Entry::new(now(), BUILD_START, "urn:iki:gonk:upgrade")
+                    .with("version", env!("CARGO_PKG_VERSION"))
+                    .with("commit", env!("GONK_BUILD_COMMIT")),
             );
             record
         }))
@@ -1044,7 +1041,7 @@ mod tests {
             .unwrap()
             .filter_map(|e| std::fs::read_to_string(e.unwrap().path()).ok())
             .collect::<String>();
-        assert!(lines.contains("urn:iki:gonk:upgrade:BuildStart"), "{lines}");
+        assert!(lines.contains(BUILD_START), "{lines}");
         assert!(
             lines.contains(concat!("version=", env!("CARGO_PKG_VERSION"))),
             "{lines}"

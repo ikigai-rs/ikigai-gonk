@@ -4,7 +4,12 @@ use ikigai_core::{Grammar, Iri, Kernel, UriTemplate};
 
 /// The catalog is sampled on each report, so dynamically rebound endpoints are seen.
 /// Only patterns whose fixed text is known to come from code can be displayed.
-struct Groups(Vec<(UriTemplate, bool)>);
+struct Groups(Vec<(UriTemplate, bool)>, Seen);
+
+/// Names already matched. A log names few resources many times; bounded, so a log of
+/// distinct names cannot grow it.
+type Seen = std::cell::RefCell<std::collections::HashMap<String, Option<String>>>;
+const MAX_SEEN: usize = 20_000;
 
 impl Groups {
     fn from_kernels(kernels: &[Arc<Kernel>]) -> Self {
@@ -43,7 +48,19 @@ impl Groups {
                 .then_with(|| a.1.cmp(&b.1))
                 .then_with(|| a.0.source().cmp(b.0.source()))
         });
-        Self(templates)
+        Self(templates, Seen::default())
+    }
+
+    fn group_once(&self, name: &str) -> Option<String> {
+        if let Some(known) = self.1.borrow().get(name) {
+            return known.clone();
+        }
+        let group = self.group(name).map(str::to_owned);
+        let mut seen = self.1.borrow_mut();
+        if seen.len() < MAX_SEEN {
+            seen.insert(name.to_owned(), group.clone());
+        }
+        group
     }
 
     fn group(&self, name: &str) -> Option<&str> {
@@ -70,27 +87,30 @@ fn fixed_len(t: &UriTemplate) -> usize {
 // Ledger grammars and dispatch are built from constants in their respective modules.
 // Configured roots, scripts, aliases and mounted peers are deliberately not trusted.
 fn safe_pattern(p: &str) -> bool {
-    // These local families build templates with names taken from this host's
-    // configuration. A fixed root, map, repository, layer, face or script name is not
-    // safe to print even though another part of the pattern is a variable.
-    if p.contains('{') {
-        let configured = [
-            "urn:iki:gonk:history:",
-            "urn:iki:gonk:github:",
-            "urn:iki:gonk:git-object:",
-            "urn:iki:gonk:git-link:",
-            "urn:iki:gonk:git-file:",
-            "urn:iki:gonk:view:",
-            "urn:iki:face:",
-            "urn:face:",
-            "urn:layer:",
-            "urn:script:",
-        ];
-        if configured.iter().any(|prefix| p.starts_with(prefix))
-            || (p.starts_with("urn:repo:") && !p.starts_with("urn:repo:{root}:"))
-        {
-            return false;
-        }
+    // Every shape printed is on this list. A binding a later module adds is an "other name"
+    // until someone adds it here, so a name taken from the configuration cannot appear.
+    if [
+        "urn:iki:ledger:{ledger}:",
+        "urn:iki:gonk:page:",
+        "urn:iki:gonk:fragment:",
+        "urn:iki:gonk:ui:door:",
+        "urn:iki:ui:",
+    ]
+    .iter()
+    .any(|family| p.starts_with(family))
+        || matches!(
+            p,
+            "urn:iki:ledger:ledgers"
+                | "urn:iki:gonk:k"
+                | "urn:iki:gonk:passkey:{op}"
+                | "urn:iki:gonk:resolution:iri:{iri}"
+                | "urn:log:trail:session:{session}"
+                | "urn:log:{segment}"
+                | "urn:nl:prompt:{name}"
+                | "urn:repo:{root}:description"
+                | "urn:space:{name}"
+        )
+    {
         return true;
     }
 
@@ -222,7 +242,7 @@ mod tests {
                 "urn:repo:secret-root:object:{id}",
                 "urn:iki:gonk:github:secret-root:tree:{path}",
                 "urn:iki:gonk:git-object:map:secret-root:repository:secret-repo:sha:{sha}",
-                "urn:example:code-bound:{id}",
+                "urn:example:new-module:secret-value:{id}",
                 "urn:iki:gonk:fragment:queue-depth",
             ]
             .into_iter()
@@ -237,10 +257,7 @@ mod tests {
             Some("urn:iki:ledger:{ledger}:next")
         );
         assert_eq!(groups.group("urn:repo:secret-root:object:42"), None);
-        assert_eq!(
-            groups.group("urn:example:code-bound:42"),
-            Some("urn:example:code-bound:{id}")
-        );
+        assert_eq!(groups.group("urn:example:new-module:secret-value:42"), None);
         assert_eq!(
             groups.group("urn:iki:gonk:github:secret-root:tree:somewhere"),
             None
@@ -365,6 +382,7 @@ struct Report {
     other_names: usize,
     too_few_groups: usize,
     too_few_reads: usize,
+    no_longer_quick: Vec<String>,
     slower: Vec<SlowRead>,
     stopped_at_bytes: bool,
     stopped_at_age: bool,
@@ -431,6 +449,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         other_names,
         too_few_groups: 0,
         too_few_reads: 0,
+        no_longer_quick: Vec::new(),
         slower: Vec::new(),
         stopped_at_bytes: false,
         stopped_at_age: false,
@@ -446,6 +465,10 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         }
         let old = before.stats();
         let new = now.stats();
+        if old.slowest_tenth_ms.is_none() && new.slowest_tenth_ms.is_some_and(|b| b >= 100) {
+            report.no_longer_quick.push(resource);
+            continue;
+        }
         let slow = matches!((old.slowest_tenth_ms, new.slowest_tenth_ms),
             (Some(a), Some(b)) if b >= 100 && u128::from(b) >= 2 * u128::from(a));
         if slow {
@@ -460,7 +483,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
             });
         }
     }
-    report.status = if report.slower.is_empty() {
+    report.status = if report.slower.is_empty() && report.no_longer_quick.is_empty() {
         "No reads met the slowdown threshold."
     } else {
         "The listed reads met the slowdown threshold."
@@ -499,8 +522,13 @@ fn parse_line(
     }
     let fields: Vec<_> = words.collect();
     let field = |key: &str| fields.iter().find_map(|word| word.strip_prefix(key));
+    // The log writes a class outside its own prefixes as `<iri>`.
+    let class = class
+        .strip_prefix('<')
+        .and_then(|c| c.strip_suffix('>'))
+        .unwrap_or(class);
     let event = match class {
-        "urn:iki:gonk:upgrade:BuildStart" => match (field("version="), field("commit=")) {
+        super::BUILD_START => match (field("version="), field("commit=")) {
             (Some(version), Some(commit)) => Event::Start(Build {
                 version: version.to_string(),
                 commit: commit.to_string(),
@@ -511,7 +539,7 @@ fn parse_line(
         "log:Access" if field("verb=") == Some("source") && field("outcome=") == Some("ok") => {
             match field("dur=").and_then(|d| d.parse().ok()) {
                 Some(duration) => Event::Read {
-                    group: groups.group(subject).map(str::to_owned),
+                    group: groups.group_once(subject),
                     duration,
                 },
                 None => Event::Other,
@@ -675,7 +703,10 @@ impl Report {
                 self.too_few_reads,
                 if self.too_few_reads == 1 { "" } else { "s" }
             );
-            if self.slower.is_empty() {
+            for resource in &self.no_longer_quick {
+                let _ = writeln!(out, "{resource}: every read was under 1 ms before; now the slowest tenth takes 100 ms or more.");
+            }
+            if self.slower.is_empty() && self.no_longer_quick.is_empty() {
                 out.push_str("No reads met the slowdown threshold.\n");
             }
             for row in &self.slower {
@@ -775,6 +806,46 @@ impl Endpoint for TimingEndpoint {
     }
 }
 
+#[cfg(test)]
+mod written {
+    use super::*;
+    #[test]
+    fn the_entry_the_record_writes_is_the_entry_the_report_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let record = crate::access::Record::open(dir.path(), &log)
+            .unwrap()
+            .unwrap();
+        record.close();
+        let groups = Groups::from_patterns([]);
+        let (events, _, _) =
+            read_log(&log, "gonk-", &groups, chrono::Utc::now(), MAX_BYTES).unwrap();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Event::Start(b) if *b == Build::running())));
+    }
+    #[test]
+    fn a_read_that_stopped_being_quick_is_said() {
+        let build = |v: &str| Build {
+            version: v.into(),
+            commit: v.into(),
+        };
+        let mut events = vec![Event::Start(build("old"))];
+        let read = |duration| Event::Read {
+            group: Some("g".into()),
+            duration,
+        };
+        events.extend((0..30).map(|_| read(0)));
+        events.push(Event::Start(build("new")));
+        events.extend((0..30).map(|_| read(900)));
+        let report = compare(events, build("new"));
+        assert!(report
+            .text()
+            .contains("g: every read was under 1 ms before"));
+        assert!(!report.text().contains("No reads met"));
+    }
+}
+
 fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
     let hub = upgrade
         .hub
@@ -841,7 +912,7 @@ mod fixtures {
         )
     }
     fn start(time: &str, version: &str, commit: &str) -> String {
-        format!("{time} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version={version} commit={commit}\n")
+        format!("{time} <urn:iki:gonk:class:BuildStart> urn:iki:gonk:upgrade seq=1 version={version} commit={commit}\n")
     }
     fn read(time: &str, name: &str, duration: u64) -> String {
         format!("{time} log:Access {name} seq=2 door=http verb=source outcome=ok bytes=1 dur={duration} wait=0 client=distinctive-client principal=distinctive-principal q=distinctive-argument\n")

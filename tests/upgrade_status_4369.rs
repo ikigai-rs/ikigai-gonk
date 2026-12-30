@@ -167,7 +167,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
         browse.path().display()
     ));
     let stamp = chrono::Utc::now().to_rfc3339();
-    let mut log = format!("{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=1 version=0.0.0 commit=oldbuild\n");
+    let mut log = format!("{stamp} <urn:iki:gonk:class:BuildStart> urn:iki:gonk:upgrade seq=1 version=0.0.0 commit=oldbuild\n");
     let read = |name: &str, duration: u64| {
         format!("{stamp} log:Access {name} seq=2 door=socket verb=source outcome=ok bytes=1 dur={duration} wait=0 client=private-client-5470 principal=private-principal-5470 address=private-address-5470 q=private-argument-5470\n")
     };
@@ -180,7 +180,7 @@ fn timing_faces_use_catalog_templates_and_never_disclose_fixture_values() {
         log.push_str(&read("urn:iki:gonk:github:private-root-5470:tree:src", 20));
     }
     log.push_str(&format!(
-        "{stamp} urn:iki:gonk:upgrade:BuildStart urn:iki:gonk:upgrade seq=3 version={} commit={}\n",
+        "{stamp} <urn:iki:gonk:class:BuildStart> urn:iki:gonk:upgrade seq=3 version={} commit={}\n",
         env!("CARGO_PKG_VERSION"),
         env!("GONK_BUILD_COMMIT")
     ));

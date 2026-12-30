@@ -46,6 +46,9 @@ use crate::quic::Layout;
 /// What an upgraded install still needs: `Source urn:iki:gonk:upgrade:status`.
 pub const STATUS: &str = "urn:iki:gonk:upgrade:status";
 
+/// The log class of the entry that names the running version and commit, written at each start.
+pub const BUILD_START: &str = "urn:iki:gonk:class:BuildStart";
+
 /// Read comparison after an upgrade.
 pub const TIMING: &str = "urn:iki:gonk:upgrade:timing";
 
