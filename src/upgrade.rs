@@ -28,6 +28,8 @@
 //! same plans again at each read, so it says what is left after an operator has run a command.
 //! It needs `urn:cap:gonk:system:read`, the operator's read, like the lapse status.
 
+mod timing;
+
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 

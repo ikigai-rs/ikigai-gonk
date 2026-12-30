@@ -151,3 +151,10 @@ fn an_old_install_is_told_what_it_needs_and_a_fresh_one_nothing() {
     assert_eq!(after["grants"]["grants"], serde_json::json!([]), "{after}");
     assert_eq!(after["file_iris"], serde_json::json!([]), "{after}");
 }
+
+#[test]
+fn timing_resource_answers_on_a_fresh_install() {
+    let gonk = Gonk::start("");
+    let answer = issue(&gonk, Verb::Source, "urn:iki:gonk:upgrade:timing", &[]);
+    assert!(String::from_utf8(answer).unwrap().contains("version"));
+}
