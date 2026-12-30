@@ -24,6 +24,13 @@
   state.
   - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
 
+- **Which reads got slower after an upgrade? (ledger #5470)** An operator can ask
+  `Source urn:iki:gonk:upgrade:timing` for text or JSON. It lists the slowest reads first,
+  shows how often each ran and how long it took before and now, and says when more reads
+  may need to be computed again. It also counts the reads it cannot judge.
+  - **Upgrade from older versions:** nothing to do. Older logs do not name the version.
+    With the file log on, gonk can compare after the next upgrade.
+
 - **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
   interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
   once, and an action clears every copy you saw. If two people act on one inquiry at the same
