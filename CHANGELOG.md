@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **ikigai-layers 0.14.2 (ledger #5495).** A layer host on 0.14.2 makes an entry readable
+  before it announces it. An older host can announce it a moment too early, and the Layers page
+  then never lists or counts that message. The fix is in the HOST, which gonk's tests run and
+  gonk itself does not: a gonk that reads an older host can still miss a message until that
+  host is updated.
+  - **Upgrade from older versions:** nothing to do; nothing stored changes.
+
 - **The Layers page says which inquiry page has the new messages (ledger #5499).** The
   Inquiries row said only "1 new", so a new message in Spam was looked for under Waiting
   inquiries. Now each link says its own count, inside the link so a screen reader says it with
