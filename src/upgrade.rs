@@ -46,6 +46,9 @@ use crate::quic::Layout;
 /// What an upgraded install still needs: `Source urn:iki:gonk:upgrade:status`.
 pub const STATUS: &str = "urn:iki:gonk:upgrade:status";
 
+/// Read comparison after an upgrade.
+pub const TIMING: &str = "urn:iki:gonk:upgrade:timing";
+
 const JSON: &str = "application/json";
 const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 
@@ -259,6 +262,7 @@ pub struct Upgrade {
     store: Arc<ikigai_store::Store>,
     commands: Commands,
     hub: OnceLock<Weak<Kernel>>,
+    timing_busy: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Upgrade {
@@ -269,6 +273,7 @@ impl Upgrade {
             store,
             commands,
             hub: OnceLock::new(),
+            timing_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -290,7 +295,9 @@ impl Upgrade {
 
     /// [`STATUS`] as a space for the hub.
     pub fn space(self: &Arc<Self>) -> EndpointSpace {
-        EndpointSpace::new().bind(Exact::new(STATUS), StatusEndpoint(Arc::clone(self)))
+        EndpointSpace::new()
+            .bind(Exact::new(STATUS), StatusEndpoint(Arc::clone(self)))
+            .bind(Exact::new(TIMING), timing::TimingEndpoint(Arc::clone(self)))
     }
 }
 

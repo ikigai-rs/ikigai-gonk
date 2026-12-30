@@ -817,6 +817,7 @@ fn serve(flags: &config::Flags) -> ! {
     for line in upgrade.lines() {
         eprintln!("{line}");
     }
+    eprintln!("ikigai-gonk: upgrade timing: ask `Source urn:iki:gonk:upgrade:timing` to compare logged reads after an upgrade.");
     let onboard_line = match (&onboard, &settings.onboard) {
         (Some(onboard), Some(config)) => {
             onboard.attach(&hub);

@@ -157,6 +157,7 @@ impl Samples {
         Stats {
             reads: self.count(),
             quick: self.quick,
+            quick_percent: 100.0 * self.quick as f64 / self.count() as f64,
             median_ms: median,
             slowest_tenth_ms: slowest_tenth,
         }
@@ -167,6 +168,7 @@ impl Samples {
 struct Stats {
     reads: usize,
     quick: usize,
+    quick_percent: f64,
     median_ms: Option<f64>,
     slowest_tenth_ms: Option<u64>,
 }
@@ -181,6 +183,7 @@ struct SlowRead {
 
 #[derive(Debug, Serialize)]
 struct Report {
+    explanation: &'static str,
     running: Build,
     previous: Option<Build>,
     unversioned_lines: usize,
@@ -238,6 +241,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         }
     }
     let mut report = Report {
+        explanation: "The log does not identify cache hits. Successful reads under 1 ms are quick and are excluded from the median and slowest tenth.",
         running,
         previous,
         unversioned_lines,
@@ -397,4 +401,195 @@ fn read_log(
     }
     events.reverse();
     Ok((events, stopped_bytes, stopped_age))
+}
+
+use async_trait::async_trait;
+use ikigai_core::{
+    ArgSpec, Description, Endpoint, Error, Invocation, ReprType, Representation, Result, Verb,
+};
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+impl Report {
+    fn text(&self) -> String {
+        let mut out = format!(
+            "Running version {} (commit {}).\n",
+            self.running.version, self.running.commit
+        );
+        match &self.previous {
+            Some(previous) => {
+                let _ = writeln!(
+                    out,
+                    "Compared with version {} (commit {}).",
+                    previous.version, previous.commit
+                );
+            }
+            None => out.push_str(
+                "No older version is available to compare; two builds must write a start entry.\n",
+            ),
+        }
+        out.push_str("The log does not identify cache hits. Successful reads under 1 ms are quick; they are excluded from the median and slowest tenth.\n");
+        let _ = writeln!(
+            out,
+            "{} lines have no version; other names hold {} reads and are not judged.",
+            self.unversioned_lines, self.other_names
+        );
+        if self.stopped_at_age {
+            out.push_str("Stopped at the 14-day limit.\n");
+        }
+        if self.stopped_at_bytes {
+            out.push_str("Stopped at the 256 MiB limit.\n");
+        }
+        if self.previous.is_some() {
+            let _ = writeln!(
+                out,
+                "{} groups ({} reads) had too few reads to judge.",
+                self.too_few_groups, self.too_few_reads
+            );
+            if self.slower.is_empty() {
+                out.push_str("No reads met the slowdown threshold.\n");
+            }
+            for row in &self.slower {
+                let _ = writeln!(out, "{}: before {} reads, median {} ms, slowest tenth {} ms, quick {:.1}%; now {} reads, median {} ms, slowest tenth {} ms, quick {:.1}%{}",
+                    row.resource, row.before.reads, row.before.median_ms.unwrap_or_default(), row.before.slowest_tenth_ms.unwrap_or_default(),
+                    100.0 * row.before.quick as f64 / row.before.reads as f64,
+                    row.running.reads, row.running.median_ms.unwrap_or_default(), row.running.slowest_tenth_ms.unwrap_or_default(),
+                    100.0 * row.running.quick as f64 / row.running.reads as f64,
+                    if row.quick_share_fell { "; quick share fell by at least a quarter; this read may be recomputed more often." } else { "." });
+            }
+        }
+        out
+    }
+}
+
+struct Busy(Arc<AtomicBool>);
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub(super) struct TimingEndpoint(pub(super) Arc<super::Upgrade>);
+
+#[async_trait]
+impl Endpoint for TimingEndpoint {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        if inv.request.verb != Verb::Source {
+            return Err(Error::Endpoint(format!("{} answers Source", super::TIMING)));
+        }
+        if !inv.capability.allows(crate::system::CAP_READ) {
+            return Err(Error::Denied(
+                format!("{} needs `{}`", super::TIMING, crate::system::CAP_READ).into(),
+            ));
+        }
+        let upgrade = Arc::clone(&self.0);
+        if upgrade
+            .timing_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err(Error::Endpoint(
+                "A timing report is already running; try again when it finishes.".into(),
+            ));
+        }
+        let busy = Busy(Arc::clone(&upgrade.timing_busy));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("gonk-upgrade-timing".into())
+            .spawn(move || {
+                let _busy = busy;
+                let answer = run(&upgrade);
+                let _ = tx.send(answer);
+            })
+            .map_err(|e| Error::Endpoint(format!("Could not start the timing report: {e}")))?;
+        let report = rx
+            .await
+            .map_err(|_| Error::Endpoint("The timing report stopped unexpectedly.".into()))?
+            .map_err(Error::Endpoint)?;
+        if matches!(inv.inline_str("as"), Ok(super::JSON)) {
+            let mut bytes = serde_json::to_vec(&report)
+                .map_err(|_| Error::Endpoint("Could not encode the timing report.".into()))?;
+            bytes.push(b'\n');
+            Ok(Representation::new(
+                ReprType::new(super::JSON).with_param("charset", "utf-8"),
+                bytes,
+            ))
+        } else {
+            Ok(Representation::new(
+                ReprType::new("text/plain").with_param("charset", "utf-8"),
+                report.text().into_bytes(),
+            ))
+        }
+    }
+    fn name(&self) -> &str {
+        "gonk-upgrade-timing"
+    }
+    fn describe(&self) -> Description {
+        Description::new("gonk-upgrade-timing")
+            .title("Reads slower after an upgrade")
+            .summary(
+                "Compare successful logged reads across builds, grouped without deployment names.",
+            )
+            .verb(Verb::Source)
+            .verb(Verb::Meta)
+            .requires(crate::system::CAP_READ)
+            .input(
+                ArgSpec::new("as")
+                    .summary("the representation to answer in")
+                    .class(super::XSD_STRING)
+                    .one_of(["text/plain", super::JSON])
+                    .default_value("text/plain")
+                    .optional(),
+            )
+            .output("text/plain")
+            .output(super::JSON)
+    }
+}
+
+fn run(upgrade: &super::Upgrade) -> std::result::Result<Report, String> {
+    let hub = upgrade
+        .hub
+        .get()
+        .and_then(std::sync::Weak::upgrade)
+        .ok_or("The kernel is not ready for a timing report.")?;
+    let groups = Groups::from_kernel(&hub);
+    let base = ikigai_log::LogConfig::default()
+        .with_destination(ikigai_log::Destination::File)
+        .with_instance(crate::access::APP)
+        .with_directory(upgrade.layout.log_dir());
+    let config = ikigai_log::load::complete_in(
+        &upgrade.commands.config_home,
+        Some(crate::access::APP),
+        base,
+    )
+    .map_err(|_| "The log configuration could not be read.".to_string())?;
+    let report = if config.destination == ikigai_log::Destination::File {
+        let name: String = config
+            .instance_name()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let prefix = format!("{name}-");
+        let directory = config
+            .directory
+            .as_deref()
+            .ok_or("The log directory is not known.")?;
+        let (events, bytes, age) =
+            read_log(directory, &prefix, &groups, chrono::Utc::now(), MAX_BYTES)
+                .map_err(|_| "The log segments could not be read.".to_string())?;
+        let mut report = compare(events, Build::running());
+        report.stopped_at_bytes = bytes;
+        report.stopped_at_age = age;
+        report
+    } else {
+        compare(Vec::new(), Build::running())
+    };
+    Ok(report)
 }
