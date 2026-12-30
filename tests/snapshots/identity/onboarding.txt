@@ -1,0 +1,427 @@
+### step 1: enroll: mini is approved and applied
+<grants entry 1>
+status:
+{
+  "records": [
+    {
+      "entry": "<grants entry 1>",
+      "seq": 1,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini"
+    }
+  ],
+  "enrolled": [
+    {
+      "bundle": "onb-mini",
+      "fingerprint": "<fingerprint mini>",
+      "state": "enrolled under grant `onb-mini` (9 scopes); restart ikigai-gonk to trust the certificate"
+    }
+  ],
+  "removed": [],
+  "restart_pending": true,
+  "error": null,
+  "host_unread": null
+}
+== .clients.json.lock 600
+== .grants.json.lock 600
+== clients.json 600
+{
+  "clients": {
+    "<fingerprint mini>": {
+      "grant": "onb-mini",
+      "label": "onb-mini"
+    }
+  }
+}
+== grants.json 600
+{
+  "onb-mini": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== quic/ 700
+== quic/clients/ 700
+== quic/clients/onb-mini/ 700
+== quic/clients/onb-mini/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-mini/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+### step 2: apply again: in force, unchanged
+status:
+{
+  "records": [
+    {
+      "entry": "<grants entry 1>",
+      "seq": 1,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini"
+    }
+  ],
+  "enrolled": [
+    {
+      "bundle": "onb-mini",
+      "fingerprint": "<fingerprint mini>",
+      "state": "in force, unchanged"
+    }
+  ],
+  "removed": [],
+  "restart_pending": true,
+  "error": null,
+  "host_unread": null
+}
+== .clients.json.lock 600
+== .grants.json.lock 600
+== clients.json 600
+{
+  "clients": {
+    "<fingerprint mini>": {
+      "grant": "onb-mini",
+      "label": "onb-mini"
+    }
+  }
+}
+== grants.json 600
+{
+  "onb-mini": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== quic/ 700
+== quic/clients/ 700
+== quic/clients/onb-mini/ 700
+== quic/clients/onb-mini/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-mini/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+### step 3: enroll refused: a gonk grant gonk cannot map
+<grants entry 2>
+status:
+{
+  "records": [
+    {
+      "entry": "<grants entry 1>",
+      "seq": 1,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini"
+    },
+    {
+      "entry": "<grants entry 2>",
+      "seq": 2,
+      "verdict": "refused",
+      "fingerprint": "<fingerprint bad>",
+      "principal": "urn:collab:participant:bad",
+      "reason": "gonk's half: `everything` is not an authority (read | audit | worker | write | delete | purge)"
+    }
+  ],
+  "enrolled": [
+    {
+      "bundle": "onb-mini",
+      "fingerprint": "<fingerprint mini>",
+      "state": "in force, unchanged"
+    }
+  ],
+  "removed": [],
+  "restart_pending": true,
+  "error": null,
+  "host_unread": null
+}
+== .clients.json.lock 600
+== .grants.json.lock 600
+== clients.json 600
+{
+  "clients": {
+    "<fingerprint mini>": {
+      "grant": "onb-mini",
+      "label": "onb-mini"
+    }
+  }
+}
+== grants.json 600
+{
+  "onb-mini": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== quic/ 700
+== quic/clients/ 700
+== quic/clients/onb-mini/ 700
+== quic/clients/onb-mini/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-mini/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+### step 4: enroll: rot's bundle held another certificate, which is unenrolled
+<grants entry 3>
+status:
+{
+  "records": [
+    {
+      "entry": "<grants entry 1>",
+      "seq": 1,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini"
+    },
+    {
+      "entry": "<grants entry 2>",
+      "seq": 2,
+      "verdict": "refused",
+      "fingerprint": "<fingerprint bad>",
+      "principal": "urn:collab:participant:bad",
+      "reason": "gonk's half: `everything` is not an authority (read | audit | worker | write | delete | purge)"
+    },
+    {
+      "entry": "<grants entry 3>",
+      "seq": 3,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint rot>",
+      "principal": "urn:collab:participant:rot"
+    }
+  ],
+  "enrolled": [
+    {
+      "bundle": "onb-mini",
+      "fingerprint": "<fingerprint mini>",
+      "state": "in force, unchanged"
+    },
+    {
+      "bundle": "onb-rot",
+      "fingerprint": "<fingerprint rot>",
+      "state": "enrolled under grant `onb-rot` (9 scopes); restart ikigai-gonk to trust the certificate"
+    }
+  ],
+  "removed": [],
+  "restart_pending": true,
+  "error": null,
+  "host_unread": null
+}
+== .clients.json.lock 600
+== .grants.json.lock 600
+== clients.json 600
+{
+  "clients": {
+    "<fingerprint mini>": {
+      "grant": "onb-mini",
+      "label": "onb-mini"
+    },
+    "<fingerprint rot>": {
+      "grant": "onb-rot",
+      "label": "onb-rot"
+    }
+  }
+}
+== grants.json 600
+{
+  "onb-mini": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "onb-rot": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== quic/ 700
+== quic/clients/ 700
+== quic/clients/onb-mini/ 700
+== quic/clients/onb-mini/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-mini/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-rot/ 700
+== quic/clients/onb-rot/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-rot/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+### step 5: unenroll: mini is revoked
+<grants entry 4>
+status:
+{
+  "records": [
+    {
+      "entry": "<grants entry 1>",
+      "seq": 1,
+      "verdict": "superseded",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini",
+      "by": "<grants entry 4>"
+    },
+    {
+      "entry": "<grants entry 2>",
+      "seq": 2,
+      "verdict": "refused",
+      "fingerprint": "<fingerprint bad>",
+      "principal": "urn:collab:participant:bad",
+      "reason": "gonk's half: `everything` is not an authority (read | audit | worker | write | delete | purge)"
+    },
+    {
+      "entry": "<grants entry 3>",
+      "seq": 3,
+      "verdict": "in force",
+      "fingerprint": "<fingerprint rot>",
+      "principal": "urn:collab:participant:rot"
+    },
+    {
+      "entry": "<grants entry 4>",
+      "seq": 4,
+      "verdict": "revoked",
+      "fingerprint": "<fingerprint mini>",
+      "principal": "urn:collab:participant:mini"
+    }
+  ],
+  "enrolled": [
+    {
+      "bundle": "onb-rot",
+      "fingerprint": "<fingerprint rot>",
+      "state": "in force, unchanged"
+    }
+  ],
+  "removed": [
+    "unenrolled <short mini> and removed bundle onb-mini"
+  ],
+  "restart_pending": true,
+  "error": null,
+  "host_unread": null
+}
+== .clients.json.lock 600
+== .grants.json.lock 600
+== clients.json 600
+{
+  "clients": {
+    "<fingerprint rot>": {
+      "grant": "onb-rot",
+      "label": "onb-rot"
+    }
+  }
+}
+== grants.json 600
+{
+  "onb-mini": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "onb-rot": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:claim:default",
+    "urn:cap:ledger:comment:default",
+    "urn:cap:ledger:session:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ]
+}
+== quic/ 700
+== quic/clients/ 700
+== quic/clients/onb-rot/ 700
+== quic/clients/onb-rot/client.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/clients/onb-rot/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.crt 600
+<pem: compared by presence and mode>
+<no newline at end>
+== quic/server.key 600
+<pem: compared by presence and mode>
+<no newline at end>
+
+revoke mini again: NotFound("no entitlement in force names `mini` (a fingerprint or a node name)")
+### the child's stderr
+ikigai-layers: onboard: <grants entry 1> applied
+### step 1: enroll: mini is approved and applied
+### step 2: apply again: in force, unchanged
+ikigai-layers: onboard: <grants entry 2> applied
+### step 3: enroll refused: a gonk grant gonk cannot map
+ikigai-layers: onboard: <grants entry 3> applied
+### step 4: enroll: rot's bundle held another certificate, which is unenrolled
+ikigai-layers: onboard: <grants entry 4> revoked
+### step 5: unenroll: mini is revoked
+### end
