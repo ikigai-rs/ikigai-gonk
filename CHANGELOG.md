@@ -2,16 +2,23 @@
 
 ## Unreleased
 
-- **Security: signing out at `/iki/gonk/passkey/logout` works when the server cannot read its
-  passkeys file (ledger #5500).** The fix for ledger #5426 covered `/auth/logout` and
-  `/auth/logout-all` but not the passkey resource's own address. When `gonk/clients.json` could
-  not be read, a sign-out there answered that it had worked and cleared the cookie, but ended
-  nothing, and the same cookie worked again once the file was readable. Now it does what
-  `/auth/logout` does: it ends every session of the passkey the cookie belongs to and adds
-  `"otherPasskeysUnchecked": true` to the answer in that case only. If no session can be ended,
-  the sign-out is refused and the cookie is kept for a retry. `/iki/gonk/passkey/logout-all`
-  is unchanged: it names no session, so it still ends nothing there, as when the file is
-  readable. The cookie gives no other route any authority in that state.
+- **Security: every spelling of a sign-out works when the server cannot read its passkeys
+  file (ledger #5500).** The fix for ledger #5426 recognized a sign-out by the path's exact
+  text and by `POST` alone, so it covered `POST /auth/logout` and `/auth/logout-all` (with or
+  without a slash at the end) and nothing else that reaches the same sign-out: the passkey
+  resource's own address `/iki/gonk/passkey/logout`, `PUT` (which the server treats as a write
+  as it does `POST`), doubled slashes (`//auth/logout`, `/iki//gonk/passkey/logout`) and
+  colons (`/iki/gonk/passkey:logout`, `/iki:gonk:passkey:logout`). When `gonk/clients.json`
+  could not be read, a sign-out by any of those answered that it had worked and cleared the
+  cookie, but ended nothing, and the same cookie worked again once the file was readable. Now
+  the server decides by the resource the request reaches, not by how its path is spelled: every
+  one of them does what `/auth/logout` does. It ends every session of the passkey the cookie
+  belongs to and adds `"otherPasskeysUnchecked": true` to the answer in that case only; if no
+  session can be ended, the sign-out is refused and the cookie is kept for a retry. Signing out
+  everywhere (`logout-all`) still ends sessions only through `/auth/`;
+  `/iki/gonk/passkey/logout-all` and `//auth/logout-all` name no session, so they are refused
+  and end nothing, as when the file is readable. The cookie gives no other route any authority
+  in that state.
   - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
 
 - **The Layers page says which inquiry page has the new messages (ledger #5499).** The

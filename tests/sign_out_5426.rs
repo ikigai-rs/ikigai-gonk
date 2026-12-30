@@ -25,6 +25,11 @@
 //! - [`logout_at_the_resources_own_address_with_the_file_readable`]
 //! - [`logout_at_the_resources_own_address_that_ends_nothing_is_refused`]
 //! - [`logout_all_at_the_resources_own_address_ends_nothing_either_way`]
+//!
+//! The first round of #5500 still compared the path's text and wanted `POST`, so `PUT` (the
+//! edge writes with it too), doubled slashes and colons reached the same resource and still
+//! ended nothing: the door now decides by the resource the request names, as the router does.
+//! - [`every_spelling_of_a_sign_out_ends_the_session_or_is_refused`]
 
 mod common;
 
@@ -133,9 +138,20 @@ impl Server {
 
     /// A same-origin POST as the page makes one, with the cookie of `token` if any.
     fn post(&self, path: &str, token: Option<&str>, body: &str) -> (u16, Vec<String>, String) {
+        self.send("POST", path, token, body)
+    }
+
+    /// [`Server::post`] with any `method`.
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: &str,
+    ) -> (u16, Vec<String>, String) {
         let port = self.addr.port();
         self.raw(&format!(
-            "POST {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAccept: application/json\r\n\
              Content-Type: application/json\r\nOrigin: http://localhost:{port}\r\n\
              Sec-Fetch-Site: same-origin\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             cookie(token),
@@ -671,4 +687,93 @@ fn logout_all_at_the_resources_own_address_ends_nothing_either_way() {
         assert!(!clears_cookie(&headers), "{how:?}: {headers:?}");
     }
     assert_eq!(server.sessions_on_disk(), 3, "nothing ended");
+}
+
+/// ★ Ledger #5500, second round. Every spelling of a sign-out the edge routes to the passkey
+/// resource, with `clients.json` unreadable: each either ends the laptop's sessions and
+/// clears the cookie, or is refused, keeping the cookie, while the session still works. None
+/// answers `signedOut` with the session still live.
+#[test]
+fn every_spelling_of_a_sign_out_ends_the_session_or_is_refused() {
+    // (method, path, whether it must END the session; otherwise it must be refused)
+    let spellings = [
+        ("PUT", "/iki/gonk/passkey/logout", true),
+        ("PUT", "/auth/logout", true),
+        ("PUT", "/auth/logout-all", true),
+        ("POST", "//iki/gonk/passkey/logout", true),
+        ("POST", "/iki//gonk/passkey/logout", true),
+        ("POST", "/iki/gonk/passkey//logout/", true),
+        ("POST", "/auth//logout", true),
+        ("POST", "//auth/logout", true),
+        ("POST", "/iki/gonk/passkey:logout", true),
+        ("POST", "/iki:gonk:passkey:logout", true),
+        ("PUT", "/iki:gonk:passkey:logout", true),
+        ("POST", "/auth//logout-all", true),
+        // `logout-all` ends sessions at `/auth/` alone (ledger #4363), so elsewhere it is
+        // refused, whatever the spelling.
+        ("POST", "//auth/logout-all", false),
+        ("POST", "/iki:gonk:passkey:logout-all", false),
+        ("PUT", "/iki/gonk/passkey/logout-all", false),
+    ];
+    // Every spelling is tried, and each one that fails is named, before the test fails.
+    let mut failures: Vec<String> = Vec::new();
+    let mut check = |ok: bool, why: String| {
+        if !ok {
+            failures.push(why);
+        }
+    };
+    for (method, path, ends) in spellings {
+        for how in [Unreadable::NotJson, Unreadable::Denied] {
+            let home = tempfile::tempdir().unwrap();
+            let config = home.path().canonicalize().unwrap();
+            let server = Server::start(&config);
+            let person = one_person(&server);
+            let what = format!("{method} {path} with clients.json {how:?}");
+            let (status, headers, body) = {
+                let Some(_broken) = Broken::new(&server.layout, how) else {
+                    continue;
+                };
+                server.send(method, path, Some(&person.laptop[0]), "")
+            };
+            let live = server.session(&person.laptop[0]) != json!({});
+            let signed_out = status == 200
+                && serde_json::from_str::<Value>(&body)
+                    .is_ok_and(|answer| answer["signedOut"] == json!(true));
+            check(
+                !(signed_out && live),
+                format!("{what}: answered signedOut ({body}) and the session still works"),
+            );
+            if ends {
+                check(
+                    signed_out,
+                    format!("{what}: not signed out: {status} {body}"),
+                );
+                check(
+                    clears_cookie(&headers),
+                    format!("{what}: the cookie is not cleared"),
+                );
+                check(
+                    server.sessions_on_disk() == 1,
+                    format!("{what}: the laptop's sessions did not end"),
+                );
+                check(!live, format!("{what}: the session still works"));
+                check(
+                    body.contains("otherPasskeysUnchecked"),
+                    format!("{what}: the answer does not say the other passkeys were unchecked"),
+                );
+            } else {
+                check(status != 200, format!("{what}: not refused: {body}"));
+                check(
+                    !clears_cookie(&headers),
+                    format!("{what}: the cookie is cleared"),
+                );
+                check(
+                    server.sessions_on_disk() == 3,
+                    format!("{what}: a session ended"),
+                );
+                check(live, format!("{what}: the cookie no longer signs in"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
