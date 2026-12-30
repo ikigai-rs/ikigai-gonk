@@ -102,7 +102,8 @@
 //! and holding cursors, the spam page the spam one. A removal, an example and an intent never
 //! count. For any other viewer the five are neither listed nor counted; without the client,
 //! and for a layer it does not name, every layer is its own row. The row carries numbers and
-//! fixed words only.
+//! fixed words only. Each of the Waiting inquiries and Spam links carries its own new count in
+//! its name, and the heading says "in spam" when every new one is spam (ledger #5499).
 //!
 //! # ★ The header's count: a short poll of this process's copy (ledger [#1700](http://localhost:1062/l/default/item/1700))
 //!
@@ -1768,6 +1769,8 @@ impl LayersView {
                 continue;
             };
             count.read &= layer.synced;
+            count.present[i] = true;
+            count.synced[i] = layer.synced;
             let waiting: Vec<&Entry> = layer
                 .tuples
                 .iter()
@@ -1779,14 +1782,16 @@ impl LayersView {
                 continue;
             }
             let seen = self.cursors.get(viewer, name).min(layer.last);
-            count.new += waiting
+            let mut new = waiting
                 .iter()
                 .filter(|t| t.seq > seen && Some(t.who.as_str()) != me)
                 .count() as u64;
             if full {
                 let top = layer.tuples.iter().map(|t| t.seq).max().unwrap_or(0);
-                count.new += layer.last.saturating_sub(seen.max(top));
+                new += layer.last.saturating_sub(seen.max(top));
             }
+            count.fresh[i] = new;
+            count.new += new;
         }
         Some(count)
     }
@@ -3812,13 +3817,50 @@ pub(crate) struct InquiryCount {
     /// Waiting in inquiry, holding and spam: how many, and whether the copy's page of pending
     /// messages was full (so there may be more).
     waiting: [(u64, bool); 3],
-    /// How many of them are new to the viewer.
+    /// How many of them are new to the viewer: the sum of `fresh`, which the header, the tab
+    /// and the row's heading say.
     pub(crate) new: u64,
+    /// How many are new in each of inquiry, holding and spam (ledger #5499), so the row can say
+    /// which page has them.
+    fresh: [u64; 3],
+    /// Whether the door names each of inquiry, holding and spam, and whether each has been
+    /// read: a link says "not read yet" while a layer behind it is named and not read.
+    present: [bool; 3],
+    synced: [bool; 3],
     /// Whether all three layers have been read.
     read: bool,
 }
 
 impl InquiryCount {
+    /// The row's heading (ledger #5499): "N new", and "N new, in spam" when every new message
+    /// is in spam, so nobody looks for them under Waiting inquiries. Never "nothing new" for a
+    /// layer not read yet.
+    fn heading_words(&self) -> String {
+        let words = unread_words(self.read, self.new);
+        if self.read && self.new > 0 && self.fresh[2] == self.new {
+            format!("{words}, in spam")
+        } else {
+            words
+        }
+    }
+
+    /// What a link to the page showing `layers` (indexes into inquiry, holding and spam) says
+    /// beside its name (ledger #5499): "2 new", "2 or more new" when a layer's page of pending
+    /// messages was full, "not read yet", or nothing when nothing there is new. A layer the
+    /// door does not name was never read and counts nothing.
+    fn link_words(&self, layers: &[usize]) -> String {
+        if layers.iter().any(|&i| self.present[i] && !self.synced[i]) {
+            return "not read yet".to_string();
+        }
+        let new: u64 = layers.iter().map(|&i| self.fresh[i]).sum();
+        let more = layers.iter().any(|&i| self.waiting[i].1);
+        match (new, more) {
+            (0, _) => String::new(),
+            (n, true) => format!("{n} or more new"),
+            (n, false) => format!("{n} new"),
+        }
+    }
+
     /// "Waiting: 2 inquiries, no held message and 1 spam message."
     fn waiting_words(&self) -> String {
         let say = |(n, more): (u64, bool), one: &str, many: &str| match (n, more) {
@@ -4071,7 +4113,19 @@ fn unread_words(read: bool, unread: u64) -> String {
 
 /// The Inquiries row (ledger #5401): the three pages a person uses, how many messages wait in
 /// each layer and how many are new, in words. Numbers and fixed words only, never a message.
+///
+/// Each of the Waiting inquiries and Spam links says, inside its name, how many of the messages
+/// it shows are new (ledger #5499): the waiting page shows inquiry and holding together.
 fn inquiries_row(count: &InquiryCount) -> String {
+    let pending = count.link_words(&[0, 1]);
+    let spam = count.link_words(&[2]);
+    let has_new = |words: &str| {
+        if words.is_empty() || words == "not read yet" {
+            "false"
+        } else {
+            "true"
+        }
+    };
     element(
         "inquiries-row",
         &[
@@ -4079,8 +4133,12 @@ fn inquiries_row(count: &InquiryCount) -> String {
             ("spam-href", crate::inquiry::SPAM_PATH),
             ("confirmed-href", crate::inquiry::CONFIRMED_PATH),
             ("waiting", &count.waiting_words()),
-            ("unread", &unread_words(count.read, count.new)),
+            ("unread", &count.heading_words()),
             ("has-unread", if count.new > 0 { "true" } else { "false" }),
+            ("pending-unread", &pending),
+            ("pending-has-unread", has_new(&pending)),
+            ("spam-unread", &spam),
+            ("spam-has-unread", has_new(&spam)),
         ],
         "",
     )
@@ -5956,6 +6014,71 @@ impl Endpoint for File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn counted(fresh: [u64; 3], synced: [bool; 3], full: [bool; 3]) -> InquiryCount {
+        InquiryCount {
+            waiting: [
+                (fresh[0], full[0]),
+                (fresh[1], full[1]),
+                (fresh[2], full[2]),
+            ],
+            new: fresh.iter().sum(),
+            fresh,
+            present: [true; 3],
+            synced,
+            read: synced.iter().all(|s| *s),
+        }
+    }
+
+    /// Each link says the new count of the page it opens, in words, and the heading says when
+    /// every new one is spam (ledger #5499).
+    #[test]
+    fn each_inquiry_link_says_its_own_new_count_5499() {
+        let read = [true; 3];
+        let whole = [false; 3];
+        // (fresh, heading, waiting link, spam link)
+        for (fresh, heading, pending, spam) in [
+            ([0, 0, 1], "1 new, in spam", "", "1 new"),
+            ([1, 0, 0], "1 new", "1 new", ""),
+            ([0, 1, 0], "1 new", "1 new", ""),
+            ([1, 1, 2], "4 new", "2 new", "2 new"),
+            ([0, 0, 0], "nothing new", "", ""),
+        ] {
+            let count = counted(fresh, read, whole);
+            assert_eq!(count.heading_words(), heading, "{fresh:?}");
+            assert_eq!(count.link_words(&[0, 1]), pending, "{fresh:?}");
+            assert_eq!(count.link_words(&[2]), spam, "{fresh:?}");
+            let row = inquiries_row(&count);
+            assert!(
+                row.contains(&format!("pending-unread=\"{pending}\"")),
+                "{row}"
+            );
+            assert!(row.contains(&format!("spam-unread=\"{spam}\"")), "{row}");
+        }
+    }
+
+    /// A layer not read yet holds back only its own link's count, and never says "nothing
+    /// new"; a full page of pending messages says "or more" on its own link (ledger #5499).
+    #[test]
+    fn an_inquiry_link_keeps_not_read_yet_and_or_more_to_itself_5499() {
+        let count = counted([0, 0, 1], [true, true, false], [false; 3]);
+        assert_eq!(count.heading_words(), "not read yet");
+        assert_eq!(count.link_words(&[0, 1]), "");
+        assert_eq!(count.link_words(&[2]), "not read yet");
+        let count = counted([2, 0, 0], [true, false, true], [false; 3]);
+        assert_eq!(count.link_words(&[0, 1]), "not read yet");
+        assert_eq!(count.link_words(&[2]), "");
+        let count = counted([2, 0, 1], [true; 3], [true, false, false]);
+        assert_eq!(count.link_words(&[0, 1]), "2 or more new");
+        assert_eq!(count.link_words(&[2]), "1 new");
+        // A layer the door does not name is never read, and does not hold its link back.
+        let mut count = counted([1, 0, 0], [true, false, true], [false; 3]);
+        count.present[1] = false;
+        assert_eq!(count.link_words(&[0, 1]), "1 new");
+        let row = inquiries_row(&counted([0, 0, 0], [true, true, false], [false; 3]));
+        assert!(row.contains("spam-unread=\"not read yet\""), "{row}");
+        assert!(row.contains("spam-has-unread=\"false\""), "{row}");
+    }
 
     /// A feed read that answered no events, while the layer's position moved on two, counts
     /// those two positions as new: nothing is known about them (ledger #5401).

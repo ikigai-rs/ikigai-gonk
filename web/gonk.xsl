@@ -833,7 +833,9 @@
   </xsl:template>
 
   <!-- The inquiry client's five layers as one row (ledger #5401): the three pages a person
-       uses, each link named by where it goes, and the counts in words, never by color alone. -->
+       uses, each link named by where it goes, and the counts in words, never by color alone.
+       The Waiting inquiries and Spam links carry their own new count inside the link, so it
+       is part of the link's accessible name (ledger #5499). -->
   <xsl:template match="view:inquiries-row">
     <li class="layer-row inquiries-row">
       <h2 class="layer-name">Inquiries</h2>
@@ -845,8 +847,8 @@
       </p>
       <p class="note"><xsl:value-of select="@waiting"/></p>
       <ul class="inquiry-pages">
-        <li><a><xsl:attribute name="href"><xsl:value-of select="@pending-href"/></xsl:attribute>Waiting inquiries</a></li>
-        <li><a><xsl:attribute name="href"><xsl:value-of select="@spam-href"/></xsl:attribute>Spam</a></li>
+        <li><a><xsl:attribute name="href"><xsl:value-of select="@pending-href"/></xsl:attribute>Waiting inquiries<xsl:if test="@pending-unread != ''"><span><xsl:attribute name="class">unread <xsl:if test="@pending-has-unread = 'true'">has-unread</xsl:if></xsl:attribute>, <xsl:value-of select="@pending-unread"/></span></xsl:if></a></li>
+        <li><a><xsl:attribute name="href"><xsl:value-of select="@spam-href"/></xsl:attribute>Spam<xsl:if test="@spam-unread != ''"><span><xsl:attribute name="class">unread <xsl:if test="@spam-has-unread = 'true'">has-unread</xsl:if></xsl:attribute>, <xsl:value-of select="@spam-unread"/></span></xsl:if></a></li>
         <li><a><xsl:attribute name="href"><xsl:value-of select="@confirmed-href"/></xsl:attribute>Confirmed spam</a></li>
       </ul>
     </li>

@@ -2022,3 +2022,115 @@ fn past_the_pending_bound_the_row_says_or_more_5401() {
         }
     }
 }
+
+/// The Waiting inquiries link with `words` inside it, so they are part of its name (ledger #5499).
+fn waiting_link_saying(words: &str) -> String {
+    format!(
+        "<a href='/inquiry/view/name/pending'>Waiting inquiries<span class='unread has-unread'>, {words}</span></a>"
+    )
+}
+
+fn spam_link_saying(words: &str) -> String {
+    format!(
+        "<a href='/inquiry/view/name/spam'>Spam<span class='unread has-unread'>, {words}</span></a>"
+    )
+}
+
+/// The row says which page has the new messages: beside each link, inside its name, and in
+/// the heading when every new one is spam. Opening the spam page clears only the spam count
+/// (ledger #5499).
+#[test]
+fn the_inquiries_row_says_which_page_has_the_new_messages_5499() {
+    let host = Host::open_with(false);
+    let dir = tempfile::tempdir().unwrap();
+    let (gonk, view) = brians_gonk(&host, &dir.path().join("cursors.json"));
+    let brian = signed_in_brian(&gonk);
+    let heading = |row: &str| {
+        row.split_once("<span class='unread")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .1
+            .split_once('<')
+            .unwrap()
+            .0
+            .to_string()
+    };
+    // None: plain links, "nothing new".
+    let row = all_say(&gonk, &brian, 0);
+    assert_eq!(heading(&row), "nothing new");
+    assert!(
+        row.contains(WAITING_LINK) && row.contains(SPAM_ROW_LINK),
+        "{row}"
+    );
+    // Only in spam: the heading says so, and only the Spam link has a count.
+    host.arrive(
+        SPAM,
+        "s1",
+        "a.example",
+        SPAM_TEXT,
+        "2026-11-14T09:00:00.000Z",
+    );
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 1);
+    assert_eq!(heading(&row), "1 new, in spam");
+    assert!(row.contains(WAITING_LINK), "{row}");
+    assert!(row.contains(&spam_link_saying("1 new")), "{row}");
+    assert_eq!(gonk.page(&spam_path(), Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 0);
+    // Only in inquiry.
+    host.arrive(
+        INQUIRY,
+        "q1",
+        "b.example",
+        "Could you speak at our meetup?",
+        "2026-11-14T10:00:00.000Z",
+    );
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 1);
+    assert_eq!(heading(&row), "1 new");
+    assert!(row.contains(&waiting_link_saying("1 new")), "{row}");
+    assert!(row.contains(SPAM_ROW_LINK), "{row}");
+    // In several: inquiry and holding together on the waiting link, spam on its own.
+    host.arrive(
+        HOLD,
+        "h1",
+        "c.example",
+        "Is this a real question?",
+        "2026-11-14T11:00:00.000Z",
+    );
+    host.arrive(
+        SPAM,
+        "s2",
+        "a.example",
+        SPAM_TEXT,
+        "2026-11-14T12:00:00.000Z",
+    );
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 3);
+    assert_eq!(heading(&row), "3 new");
+    assert!(row.contains(&waiting_link_saying("2 new")), "{row}");
+    assert!(row.contains(&spam_link_saying("1 new")), "{row}");
+    // Opening the spam page clears only the spam count.
+    assert_eq!(gonk.page(&spam_path(), Some(&brian)).status, 200);
+    let row = all_say(&gonk, &brian, 2);
+    assert_eq!(heading(&row), "2 new");
+    assert!(row.contains(&waiting_link_saying("2 new")), "{row}");
+    assert!(row.contains(SPAM_ROW_LINK), "{row}");
+    assert_eq!(gonk.page(PENDING, Some(&brian)).status, 200);
+    all_say(&gonk, &brian, 0);
+    // Only in holding.
+    host.arrive(
+        HOLD,
+        "h2",
+        "d.example",
+        "Another question?",
+        "2026-11-14T13:00:00.000Z",
+    );
+    view.poll().unwrap();
+    let row = all_say(&gonk, &brian, 1);
+    assert_eq!(heading(&row), "1 new");
+    assert!(row.contains(&waiting_link_saying("1 new")), "{row}");
+    assert!(row.contains(SPAM_ROW_LINK), "{row}");
+}

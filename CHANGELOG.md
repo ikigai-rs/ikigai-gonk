@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The Layers page says which inquiry page has the new messages (ledger #5499).** The
+  Inquiries row said only "1 new", so a new message in Spam was looked for under Waiting
+  inquiries. Now each link says its own count, inside the link so a screen reader says it with
+  the name: "Waiting inquiries, 2 new" (inquiry and holding together, as that page shows both)
+  and "Spam, 1 new". A link with nothing new has no count, and one whose layer is not read yet
+  says "not read yet". When every new message is spam, the row's heading says "1 new, in spam".
+  The header's count and the tab's mark are unchanged. Opening the Spam page clears only the
+  Spam link's count. The row still shows numbers and fixed words only, never a message.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **Security: signing out works when the server cannot read its passkeys file (ledger #5426).**
   When `gonk/clients.json` could not be read, Sign out answered that it had worked and cleared
   the cookie, but ended nothing. The session stayed open, and the same cookie worked again once

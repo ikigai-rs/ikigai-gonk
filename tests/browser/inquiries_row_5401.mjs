@@ -3,7 +3,8 @@
 // Ledger #5401: the Layers page with the one Inquiries row (`inquiry-layers.html`, over the
 // scratch inquiry host with invented messages) under the system's light and dark, in every
 // theme: the three links are reached by Tab and named in words, the count is said in words, and
-// axe-core finds nothing. Local static fixtures from the real HTTP door; no network publication.
+// axe-core finds nothing. Ledger #5499: the fixture has new messages in both places, so each
+// link's name carries its count ("Waiting inquiries, 2 new", "Spam, 1 new"). Local static fixtures from the real HTTP door; no network publication.
 import { chromium } from "npm:playwright@1.64.0";
 import { AxeBuilder } from "npm:@axe-core/playwright@4.13.0";
 import assert from "node:assert/strict";
@@ -17,9 +18,10 @@ const server = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen() {} }, asy
     headers: { "Content-Type": types[path] },
   });
 });
+// Ledger #5499: each link's new count is inside the link, so it is part of the link's name.
 const LINKS = {
-  "/inquiry/view/name/pending": "Waiting inquiries",
-  "/inquiry/view/name/spam": "Spam",
+  "/inquiry/view/name/pending": "Waiting inquiries, 2 new",
+  "/inquiry/view/name/spam": "Spam, 1 new",
   "/inquiry/view/name/confirmed": "Confirmed spam",
 };
 const browser = await chromium.launch();
