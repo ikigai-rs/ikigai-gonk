@@ -447,7 +447,7 @@ fn compare(events: Vec<Event>, running: Build) -> Report {
         let old = before.stats();
         let new = now.stats();
         let slow = matches!((old.slowest_tenth_ms, new.slowest_tenth_ms),
-            (Some(a), Some(b)) if b >= 100 && b >= a.saturating_mul(2));
+            (Some(a), Some(b)) if b >= 100 && u128::from(b) >= 2 * u128::from(a));
         if slow {
             let quick_share_fell = old.quick > 0
                 && (new.quick as u128) * (old.reads as u128) * 4
@@ -954,6 +954,29 @@ mod fixtures {
         assert_eq!(report.slower.len(), 1);
         assert_eq!(report.slower[0].before.reads, 30);
         assert_eq!(report.slower[0].running.reads, 30);
+    }
+    #[test]
+    fn extreme_durations_do_not_overflow_the_slowdown_threshold() {
+        let old = Build {
+            version: "old".into(),
+            commit: "old".into(),
+        };
+        let current = Build::running();
+        let mut events = vec![Event::Start(old)];
+        for _ in 0..30 {
+            events.push(Event::Read {
+                group: Some("urn:example:read".into()),
+                duration: u64::MAX / 2 + 1,
+            });
+        }
+        events.push(Event::Start(current.clone()));
+        for _ in 0..30 {
+            events.push(Event::Read {
+                group: Some("urn:example:read".into()),
+                duration: u64::MAX,
+            });
+        }
+        assert!(compare(events, current).slower.is_empty());
     }
     #[test]
     fn only_successful_source_reads_are_samples() {
