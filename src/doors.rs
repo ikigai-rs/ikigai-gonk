@@ -1398,9 +1398,9 @@ fn http_scopes_for(
     // session the cookie names, by its key ([`sign_out_marker`]), so the passkey resource
     // ends that session's passkey's sessions instead of ending nothing and answering
     // `signedOut`. Only a write to the resource's `logout`, by any path, or to its
-    // `logout-all` through `/auth/` ([`is_sign_out`], ledger #5500), and only there: the marker names no resource
-    // and is read by those sign-outs alone, so the cookie reads as nobody on every other
-    // route, as it did. Never the token itself.
+    // `logout-all` through `/auth/` ([`is_sign_out`], ledger #5500), and only there: the
+    // marker names no resource and is read by those sign-outs alone, so the cookie reads as
+    // nobody on every other route, as it did. Never the token itself.
     if !signed_in && is_sign_out(request) {
         if let Some(token) = session_token(request) {
             scopes.push(sign_out_marker(&identity::session_id(&token)));
@@ -1501,8 +1501,8 @@ pub fn session_key(capability: &Capability) -> Option<&str> {
 pub const SIGN_OUT_MARKER_PREFIX: &str = "urn:iki:gonk:door:sign-out:";
 
 /// The marker naming the session whose key ([`identity::session_id`], the SHA-256 of its
-/// token) is `key`, which the HTTP door adds to a sign-out ([`is_sign_out`]: a write to the
-/// passkey resource's `logout`, or to its `logout-all` through `/auth/`) whose cookie resolves to no identity
+/// token) is `key`, which the HTTP door adds to a sign-out (a write to the passkey resource's
+/// `logout`, or to its `logout-all` through `/auth/`) whose cookie resolves to no identity
 /// (ledger #5426, #5500): with `gonk/clients.json` unreadable, the passkey resource ends the
 /// sessions of that session's passkey by it. ★ It is not authority: no resource is named by
 /// it, no step but the `logout` and `logout-all` sign-outs reads it, and all they do with it is
