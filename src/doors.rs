@@ -1375,6 +1375,18 @@ fn http_scopes_for(
             scopes.push(session_marker(&identity::session_id(&token)));
         }
     }
+    // ★ Ledger #5426: a SIGN-OUT whose cookie resolves to nobody (`gonk/clients.json`
+    // unreadable, so neither the person nor the session could be resolved) still says which
+    // session the cookie names, by its key ([`sign_out_marker`]), so the passkey resource
+    // ends that session's passkey's sessions instead of ending nothing and answering
+    // `signedOut`. Only a POST to `/auth/logout` or `/auth/logout-all`, and only there: the
+    // marker names no resource and is read by those two steps alone, so the cookie reads as
+    // nobody on every other route, as it did. Never the token itself.
+    if !signed_in && is_sign_out(request) {
+        if let Some(token) = session_token(request) {
+            scopes.push(sign_out_marker(&identity::session_id(&token)));
+        }
+    }
     // ★ Ledger #4367: the passkey resource runs its ceremony at the listener's own site, so a
     // request to it through the public listener says so. A door marker: no caller can forge it.
     if public_listener && is_auth_path(request) {
@@ -1463,6 +1475,47 @@ pub fn session_key(capability: &Capability) -> Option<&str> {
         .scopes()?
         .iter()
         .find_map(|scope| scope.strip_prefix(SESSION_MARKER_PREFIX))
+}
+
+/// Every sign-out marker starts here: under [`crate::admit::DOOR_PREFIX`], so no grant may
+/// name one, and a caller of the HTTP door cannot add one to the capability the door computes.
+pub const SIGN_OUT_MARKER_PREFIX: &str = "urn:iki:gonk:door:sign-out:";
+
+/// The marker naming the session whose key ([`identity::session_id`], the SHA-256 of its
+/// token) is `key`, which the HTTP door adds to a sign-out (`POST /auth/logout` or
+/// `/auth/logout-all`) whose cookie resolves to no identity (ledger #5426): with
+/// `gonk/clients.json` unreadable, the passkey resource ends the sessions of that session's
+/// passkey by it. ★ It is not authority: no resource is named by it, no step but those two
+/// sign-outs reads it, and all they do with it is END sessions.
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::doors::{sign_out_key, sign_out_marker, session_marker};
+/// assert_eq!(sign_out_key(&Capability::scoped([sign_out_marker("ab12")])), Some("ab12"));
+/// assert_eq!(sign_out_key(&Capability::scoped([session_marker("ab12")])), None);
+/// assert_eq!(sign_out_key(&Capability::root()), None);
+/// ```
+pub fn sign_out_marker(key: &str) -> String {
+    format!("{SIGN_OUT_MARKER_PREFIX}{key}")
+}
+
+/// The session key [`sign_out_marker`] put in `capability`, if any.
+pub fn sign_out_key(capability: &Capability) -> Option<&str> {
+    capability
+        .scopes()?
+        .iter()
+        .find_map(|scope| scope.strip_prefix(SIGN_OUT_MARKER_PREFIX))
+}
+
+/// Whether `request` is a sign-out through the HTTP door: a POST to `/auth/logout` or
+/// `/auth/logout-all`.
+fn is_sign_out(request: &HttpRequest) -> bool {
+    // The router serves a path with a slash at its end as the path without it.
+    request.method == "POST"
+        && matches!(
+            request.path.trim_end_matches('/'),
+            "/auth/logout" | "/auth/logout-all"
+        )
 }
 
 fn is_auth_path(request: &HttpRequest) -> bool {

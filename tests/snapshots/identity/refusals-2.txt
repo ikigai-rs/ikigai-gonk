@@ -1423,7 +1423,7 @@ not json
 }
 access log:
 
-### logout when clients.json cannot be read (not the refusal: no person is named)
+### logout when clients.json cannot be read: the cookie's passkey's sessions end
 status 200
 Content-Type: application/json
 Set-Cookie: gonk_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0
@@ -1431,13 +1431,64 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 18
+Content-Length: 48
 Connection: close
 body:
-{"signedOut":true}
-files: unchanged
+{"signedOut":true,"otherPasskeysUnchecked":true}
+files:
+== gonk/ 700
+== gonk/.clients.json.lock 600
+== gonk/.grants.json.lock 600
+== gonk/.invites.json.lock 600
+== gonk/clients.json 600
+not json
+== gonk/grants.json 600
+{
+  "writer": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:ledger:write:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:write:graph:urn:iki:ledger:graph:default:session",
+    "urn:cap:store:read:graph:urn:collab:participants"
+  ],
+  "reader": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session"
+  ],
+  "late": [
+    "urn:cap:ledger:read:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default",
+    "urn:cap:store:read:graph:urn:iki:ledger:graph:default:session",
+    "urn:iki:gonk:door:forged"
+  ]
+}
+== gonk/invites.json 600
+{
+  "b06746c8153756a3b7478ec37418f73166291f3dcc91f26403b96f88daf21106": {
+    "grant": "reader",
+    "expires": <now+1800>
+  },
+  "1a088530390fde46b5837326a15b796aeb99b9dfa792a73fa6ec4f01fd9bfeb1": {
+    "grant": "writer",
+    "expires": <now+1800>
+  },
+  "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
+    "grant": "writer",
+    "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "expires": <now+1800>
+  }
+}
+== gonk/sessions.json 600
+{
+  "format": 2,
+  "log_seen": 0,
+  "sessions": {}
+}
 access log:
-<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout seq=18 door=http outcome=ok principal=anon credential=https://ikigai-rs.dev/ns/log#passkey passkey=- sessions=0 why=logout
+<stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:logout seq=18 door=http outcome=ok principal=urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=2 why=logout
 
 ### logout on the kernel as urn:iki:gonk:person:id:Pj9AQUJDREVG, when clients.json cannot be read
 refused:
@@ -1538,32 +1589,11 @@ files:
 {
   "format": 2,
   "log_seen": 0,
-  "sessions": {
-    "a0b0857ec1e872a95a78933d0db5d2d571b7f38a9816f51ecb0c082f579567d1": {
-      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
-      "grants": [
-        "writer"
-      ],
-      "issued": <now+0>,
-      "last_seen": <now+0>,
-      "expires": <now+43200>,
-      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
-    },
-    "e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575": {
-      "principal": "urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x",
-      "grants": [
-        "writer"
-      ],
-      "issued": <now+0>,
-      "last_seen": <now+0>,
-      "expires": <now+43200>,
-      "proof_key": "BPaLHeD1zmhhkvS9D9NBY4Y_LonThfi8-4WXlTOlesmwTwIqtrCWyL9CgE2OZ9OLP4iGaYDMkD9o_enS4UPZMmc"
-    }
-  }
+  "sessions": {}
 }
 access log:
 
-### session (GET) after: the session it did not end is live
+### session (GET) after: the session it ended is not live
 status 200
 Content-Type: application/json
 Etag: "<digest>"
@@ -1573,10 +1603,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 638
+Content-Length: 2
 Connection: close
 body:
-{"label":"software","grant":"writer","grants":["writer"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 43200>","writeSeconds":"<about 43200>","restore":[],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"proofNonce":"<proof-nonce-6>"}
+{}
 files: unchanged
 access log:
 

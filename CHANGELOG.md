@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Security: signing out works when the server cannot read its passkeys file (ledger #5426).**
+  When `gonk/clients.json` could not be read, Sign out answered that it had worked and cleared
+  the cookie, but ended nothing. The session stayed open, and the same cookie worked again once
+  the file was readable. On a shared machine, the next person could use it. Now a sign-out in that
+  state ends every session of the passkey the cookie belongs to. `/auth/logout` and
+  `/auth/logout-all` add `"otherPasskeysUnchecked": true` to their answer in that case only: the
+  person's other passkeys could not be listed, so they may still be signed in. The page says so
+  in one sentence after the reload. If no session can be ended at all, the sign-out is refused
+  and the cookie is kept for a retry. The cookie gives no other route any authority in that
+  state.
+  - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant changes.
+
 - **One row per inquiry (ledger #5311).** Moves to ikigai-inquiry 0.5.1. When an action was
   interrupted, an inquiry could leave a second copy behind and show twice. Each page now shows it
   once, and an action clears every copy you saw. If two people act on one inquiry at the same
