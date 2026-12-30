@@ -80,35 +80,27 @@ fn safe_pattern(p: &str) -> bool {
     {
         return true;
     }
-    if let Some(suffix) = p.strip_prefix("urn:iki:ledger:{ledger}:") {
-        return matches!(
-            suffix,
-            "next"
-                | "items"
-                | "count"
-                | "counts"
-                | "item:{id}"
-                | "item:{id}:state"
-                | "item:{id}:state:{value}"
-                | "item:{id}:holder:{holder}"
-                | "item:{id}:closed"
-                | "item:{id}:about"
-                | "item:{id}:history"
-                | "item:{id}:revisit"
-                | "item:{id}:condition"
-                | "item:{id}:condition:use:{use}:met"
-                | "item:{id}:condition:use:{use}:stuck"
-                | "item:{id}:notes"
-                | "item:{id}:sessions"
-                | "wait:item:{id}"
-                | "offers"
-                | "claim"
-                | "doctor"
-                | "stalled"
-                | "history"
-                | "sessions"
-        );
+    // These namespaces are owned by the corresponding linked code and contain only
+    // code-defined template bindings. Deployment-specific bindings are kept out of this
+    // set (notably browse roots, scripts, mounted layers and dynamic views).
+    if p.contains('{')
+        && [
+            "urn:iki:ledger:{ledger}:",
+            "urn:iki:store:",
+            "urn:iki:ui:",
+            "urn:nl:",
+            "urn:plan:",
+            "urn:compress:",
+            "urn:toolbox:",
+            "urn:kernel:",
+            "urn:repo:{root}:",
+        ]
+        .iter()
+        .any(|prefix| p.starts_with(prefix))
+    {
+        return true;
     }
+
     if [
         crate::agents::QUESTION_TEMPLATE,
         crate::agents::AGENT_TEMPLATE,
@@ -235,6 +227,7 @@ mod tests {
                 "urn:iki:gonk:dispatch:{ledger}:item:{id}",
                 "urn:iki:ledger:{ledger}:next",
                 "urn:repo:secret-root:object:{id}",
+                "urn:iki:gonk:another-code-family:{id}",
                 "urn:iki:gonk:fragment:queue-depth",
             ]
             .into_iter()
@@ -249,6 +242,10 @@ mod tests {
             Some("urn:iki:ledger:{ledger}:next")
         );
         assert_eq!(groups.group("urn:repo:secret-root:object:42"), None);
+        assert_eq!(
+            groups.group("urn:iki:gonk:another-code-family:42"),
+            Some("urn:iki:gonk:another-code-family:{id}")
+        );
         assert_eq!(
             groups.group("urn:iki:ledger:next"),
             Some("urn:iki:ledger:{ledger}:next")
