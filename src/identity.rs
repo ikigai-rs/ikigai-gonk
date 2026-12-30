@@ -291,6 +291,17 @@ impl SignedIn<'_> {
     }
 }
 
+/// What [`Passkeys::logout_session`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionSignOut {
+    /// How many sessions ended, of every passkey it reached.
+    pub sessions: usize,
+    /// `gonk/clients.json` could not be read, so the person's other passkeys could not be
+    /// listed: only the sessions of the session's own passkey ended, and the others may still
+    /// be signed in. The HTTP answer says so as `"otherPasskeysUnchecked": true`.
+    pub others_unchecked: bool,
+}
+
 /// How long a session may WRITE (anything beyond read) at most, however busy it is and
 /// whatever `gonk.http.session_max_hours` says; also that setting's default. Past it the
 /// session keeps only its read scopes and its store budget ([`split_past_write`],
@@ -3391,6 +3402,77 @@ impl Passkeys {
                 why: Some("logout"),
             },
         );
+    }
+
+    /// End every session of the passkey whose session is stored under `key` (the SHA-256 of
+    /// its token, [`session_id`]), and of every other passkey of the same person when
+    /// `gonk/clients.json` names them — the sign-out the HTTP door asks for when the cookie
+    /// resolves to nobody (ledger #5426). `op` names the step in the `gonk:Logout` lines, one
+    /// per passkey.
+    ///
+    /// `Ok(None)` when `key` names no session (it ended already, or never was): signing out
+    /// twice is still signed out, and nothing is written. With `clients.json` unreadable the
+    /// person's other passkeys cannot be listed, so only this passkey's sessions end and the
+    /// answer says so ([`SessionSignOut::others_unchecked`]). `Err` only when the session table
+    /// cannot be reached at all, and then nothing ended. A full disk is not one: the sessions
+    /// end in memory and `save` says so on stderr.
+    pub fn logout_session(
+        &self,
+        key: &str,
+        op: &'static str,
+    ) -> Result<Option<SessionSignOut>, String> {
+        let credential = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "the session table is poisoned".to_string())?;
+            self.read_log(&mut state);
+            match state.sessions.get(key) {
+                Some(session) => session.credential_id.clone(),
+                None => return Ok(None),
+            }
+        };
+        let (credentials, others_unchecked) = match self.layout.current_passkeys() {
+            Ok(enrolled) => match enrolled.get(&credential) {
+                Some(this) => (
+                    enrolled
+                        .values()
+                        .filter(|e| e.person == this.person)
+                        .map(|e| e.credential_id.clone())
+                        .collect(),
+                    false,
+                ),
+                None => (vec![credential], false),
+            },
+            Err(_) => (vec![credential], true),
+        };
+        let ended: Vec<usize> = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "the session table is poisoned".to_string())?;
+            let ended = credentials.iter().map(|c| state.end_sessions(c)).collect();
+            self.save(&mut state);
+            ended
+        };
+        for (credential, &sessions) in credentials.iter().zip(&ended) {
+            self.audit(
+                LOGOUT_CLASS,
+                AuditLine {
+                    op,
+                    door: "http",
+                    outcome: "ok",
+                    credential: Some(credential),
+                    authenticated: true,
+                    sessions,
+                    why: Some(op),
+                },
+            );
+        }
+        Ok(Some(SessionSignOut {
+            sessions: ended.iter().sum(),
+            others_unchecked,
+        }))
     }
 
     /// End EVERY session of the passkey `token` signs in as, this one included — "sign out

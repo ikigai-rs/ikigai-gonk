@@ -1936,10 +1936,11 @@ fn each_remaining_refusal_of_the_passkey_resource() {
     );
 
     // A sign-out that cannot read whose passkeys to end ("the sign-out did not happen"). Over
-    // HTTP the door reads `clients.json` too: with it unreadable, the door finds no live session
-    // for the cookie and names no person, so `/auth/logout` is answered `signedOut` and ends
-    // nothing. That answer is pinned first (the proof is signed before the file goes, as the
-    // page signs before it sends). The refusal itself is reached as
+    // HTTP the door reads `clients.json` too: with it unreadable, the door names no person, but
+    // hands the sign-out the key of the cookie's session (ledger #5426), so `/auth/logout` ends
+    // every session of that session's passkey and answers `otherPasskeysUnchecked` beside
+    // `signedOut`. That answer is pinned first (the proof is signed before the file goes, as
+    // the page signs before it sends). The refusal itself is reached as
     // `tests/person_sessions_4363.rs` reaches it: `logout` issued on the kernel with the
     // capability the door stamps a signed-in request with, its principal the person.
     let person = json_body(&std::fs::read_to_string(server.layout.clients_json()).unwrap())
@@ -1953,7 +1954,7 @@ fn each_remaining_refusal_of_the_passkey_resource() {
     r.note("clients.json overwritten with text that is not JSON");
     r.files_or_unchanged();
     r.step(
-        "logout when clients.json cannot be read (not the refusal: no person is named)",
+        "logout when clients.json cannot be read: the cookie's passkey's sessions end",
         server.post("/auth/logout", &[cookie(&token), proof], ""),
     );
     r.kernel_step(
@@ -1969,7 +1970,7 @@ fn each_remaining_refusal_of_the_passkey_resource() {
     r.note("clients.json written back");
     r.files_or_unchanged();
     r.step(
-        "session (GET) after: the session it did not end is live",
+        "session (GET) after: the session it ended is not live",
         server.get("/auth/session", &[cookie(&token)]),
     );
 

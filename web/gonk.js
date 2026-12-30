@@ -1975,13 +1975,22 @@
   // Sign-out ends every session of the person, on every device (ledger #4305). A refusal
   // means nothing was ended (ledger #4363), so the page says so and stays signed in, with
   // focus kept on the button, rather than reloading as if it had worked.
+  // ★ When the server could not read the person's passkeys, it signed out this passkey only
+  // (`otherPasskeysUnchecked`, ledger #5426), and the reloaded page says so in one sentence.
   async function signOut() {
+    let done;
     try {
-      await post("/auth/logout", "");
+      done = await post("/auth/logout", "");
     } catch (err) {
       flash("Sign-out did not happen: " + ((err && err.message) || String(err)), "error");
       $("auth-logout").focus();
       return;
+    }
+    if (done && done.otherPasskeysUnchecked) {
+      later(
+        "You are signed out with this passkey, but your other passkeys could not be checked, " +
+          "so sign out on those devices too."
+      );
     }
     location.reload();
   }

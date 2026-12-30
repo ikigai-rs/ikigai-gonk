@@ -5770,6 +5770,27 @@ fn session_person(iri: &str, labels: &std::collections::BTreeMap<String, String>
     Some(json!({ "iri": iri, "label": label }))
 }
 
+/// The refusal of a sign-out that ended nothing (ledger #4363): the person's passkeys could not
+/// be read and no session was named, or the session table could not be reached (ledger #5426).
+/// A refusal carries no `Set-Cookie`, so the browser keeps the cookie a retry needs.
+fn sign_out_did_not_happen() -> Error {
+    Error::Unavailable(
+        "the sign-out did not happen: the passkeys of this person could not be read, so no \
+         session was ended. Try again; if it keeps failing, the operator can end them with \
+         `ikigai-gonk passkey logout --all <label>`"
+            .to_string(),
+    )
+}
+
+/// ★ Ledger #5426: a sign-out that could end only the cookie's own passkey's sessions, because
+/// `gonk/clients.json` could not be read to list the person's other passkeys, says so in
+/// `otherPasskeysUnchecked` (and only then): those may still be signed in.
+fn mark_unchecked(answer: &mut Value, done: identity::SessionSignOut) {
+    if done.others_unchecked {
+        answer["otherPasskeysUnchecked"] = Value::Bool(true);
+    }
+}
+
 fn json_repr(value: Value) -> Representation {
     Representation::new(
         ReprType::new("application/json"),
@@ -5885,6 +5906,12 @@ impl Endpoint for PasskeyDoor {
             name: "content".to_string(),
             detail,
         };
+        // The session a sign-out ends when the person cannot be resolved (ledger #5426): the
+        // key the HTTP door put in the capability for a sign-out whose cookie resolved to
+        // nobody, or the request's own session key. Read by `logout` and `logout-all` alone,
+        // and only to END sessions; never a token.
+        let own_key = crate::doors::sign_out_key(inv.capability)
+            .or(crate::doors::session_key(inv.capability));
         // The passkeys the door's capability names, from the HttpOnly session cookie: its
         // person's (ledger #4305), or the one passkey a session from before people names.
         let credentials: Vec<String> = principal
@@ -6051,48 +6078,72 @@ impl Endpoint for PasskeyDoor {
             // every one of them does. A token in the body (the socket, a script) still ends
             // that one session.
             "logout" => {
-                match (content.trim(), credentials.is_empty()) {
+                let mut answer = json!({ "signedOut": true });
+                match (content.trim(), credentials.is_empty(), own_key) {
                     // Every session of the person, on every device: signing out from a page
                     // signs the person out, and ending more is the safe direction.
-                    ("", false) => {
+                    ("", false, _) => {
                         for credential in &credentials {
                             self.passkeys.logout_credential(credential, "logout");
                         }
                     }
-                    // ★ A person whose passkeys cannot be resolved (`clients.json` unreadable)
-                    // ends nothing, so it must not answer `signedOut` (ledger #4363).
-                    ("", true) if principal.is_some_and(|p| identity::person_id(p).is_some()) => {
-                        return Err(Error::Unavailable(
-                            "the sign-out did not happen: the passkeys of this person could not \
-                             be read, so no session was ended. Try again; if it keeps failing, \
-                             the operator can end them with `ikigai-gonk passkey logout --all <label>`"
-                                .to_string(),
-                        ));
+                    // ★ The person's passkeys cannot be resolved (`clients.json` unreadable),
+                    // but the HTTP door said which session the cookie names (ledger #5426):
+                    // every session of that session's passkey ends. The person's other
+                    // passkeys cannot be listed, so the answer does not claim them.
+                    ("", true, Some(key)) => {
+                        match self
+                            .passkeys
+                            .logout_session(key, "logout")
+                            .map_err(|_| sign_out_did_not_happen())?
+                        {
+                            Some(done) => mark_unchecked(&mut answer, done),
+                            // Ended already, or never a session: still signed out.
+                            None => self.passkeys.logout(""),
+                        }
                     }
-                    (token, _) => self.passkeys.logout(token),
+                    // ★ A person whose passkeys cannot be resolved, and no session named,
+                    // ends nothing, so it must not answer `signedOut` (ledger #4363).
+                    ("", true, None)
+                        if principal.is_some_and(|p| identity::person_id(p).is_some()) =>
+                    {
+                        return Err(sign_out_did_not_happen());
+                    }
+                    (token, _, _) => self.passkeys.logout(token),
                 }
-                with_cookie(
-                    json_repr(json!({ "signedOut": true })),
-                    &site.clear_session_cookie(),
-                )
+                with_cookie(json_repr(answer), &site.clear_session_cookie())
             }
             // Every session of the caller's own person, this one included (ledger #1824, #4305).
             // The token is the proof of whose: a token that is no live session ends nothing.
             "logout-all" => {
-                let ended = match (content.trim(), credentials.is_empty()) {
-                    ("", false) => self.passkeys.signed_in(door, now).map(|_| {
+                let mut unchecked = None;
+                let ended = match (content.trim(), credentials.is_empty(), own_key) {
+                    ("", false, _) => self.passkeys.signed_in(door, now).map(|_| {
                         credentials
                             .iter()
                             .map(|c| self.passkeys.logout_credential(c, "logout-all"))
                             .sum()
                     }),
-                    (token, _) => self.passkeys.logout_all(token, now),
+                    // ★ The same rule as `logout` (ledger #5426): the cookie's session's
+                    // passkey, when the person cannot be resolved.
+                    ("", true, Some(key)) => self
+                        .passkeys
+                        .logout_session(key, "logout-all")
+                        .map_err(|_| sign_out_did_not_happen())?
+                        .map(|done| {
+                            unchecked = Some(done);
+                            done.sessions
+                        }),
+                    (token, _, _) => self.passkeys.logout_all(token, now),
                 };
                 match ended {
-                    Some(ended) => with_cookie(
-                        json_repr(json!({ "signedOut": true, "sessions": ended })),
-                        &site.clear_session_cookie(),
-                    ),
+                    Some(ended) => {
+                        let mut answer = json!({ "signedOut": true, "sessions": ended });
+                        if let Some(done) = unchecked {
+                            mark_unchecked(&mut answer, done);
+                        }
+                        with_cookie(json_repr(answer), &site.clear_session_cookie())
+                    }
                     None if content.trim().is_empty() => Err(no_session("POST /auth/logout-all")),
                     None => Err(Error::NotFound(
                         "no live session for that token".to_string(),
@@ -6151,7 +6202,11 @@ impl Endpoint for PasskeyDoor {
                  (ledger #4543), and the session is the `gonk_session` cookie; only the owner's \
                  Unix socket may name one. A \
                  page's `logout` and `logout-all` end every session of the signed-in person, on \
-                 every device. `session` answers `seconds` until the session ends, `writeSeconds` \
+                 every device. When the server cannot read whose passkeys those are, they end \
+                 every session of the cookie's own passkey instead, and answer \
+                 `otherPasskeysUnchecked: true` beside `signedOut`: the person's other \
+                 passkeys could not be checked and may still be signed in. \
+                 `session` answers `seconds` until the session ends, `writeSeconds` \
                  until its write lapses (12 h after the sign-in at most; past it only its reads \
                  and any store time budget are left) and `restore`, the scopes a fresh \
                  sign-in would give back; \
