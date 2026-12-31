@@ -5791,6 +5791,39 @@ fn mark_unchecked(answer: &mut Value, done: identity::SessionSignOut) {
     }
 }
 
+/// ★ Ledger #5514: a sign-out whose sessions ended in memory only, because
+/// `gonk/sessions.json` could not be written, does not answer `signedOut`: it says
+/// `notSaved`, and `message` says what happened and what to do. Same status, cookie and
+/// shape as `otherPasskeysUnchecked`.
+fn mark_unsaved(answer: &mut Value, passkeys: &identity::Passkeys) {
+    if passkeys.sessions_unsaved() {
+        answer["signedOut"] = Value::Bool(false);
+        answer["notSaved"] = Value::Bool(true);
+        answer["message"] = Value::String(
+            "The sign-out could not be saved: your sessions have ended now, but they come back \
+             if gonk restarts before it can write gonk/sessions.json. Tell the operator, who can \
+             free disk space or make that folder writable."
+                .to_string(),
+        );
+    }
+}
+
+/// ★ Ledger #5514: a sign-out whose browser sent more than one session cookie
+/// ([`crate::doors::SEVERAL_COOKIES_MARKER`]): which one is gonk's is not known, so no
+/// session ends. gonk's cookie is cleared, and the answer says why and what fixes it.
+fn several_cookies(site: &identity::Site) -> Result<Representation> {
+    with_cookie(
+        json_repr(json!({
+            "signedOut": false,
+            "severalCookies": true,
+            "message": "Nothing was signed out: this browser sent more than one gonk session \
+                        cookie, so gonk could not tell which session is yours. Sign in again \
+                        to fix it.",
+        })),
+        &site.clear_session_cookie(),
+    )
+}
+
 fn json_repr(value: Value) -> Representation {
     Representation::new(
         ReprType::new("application/json"),
@@ -6078,6 +6111,11 @@ impl Endpoint for PasskeyDoor {
             // every one of them does. A token in the body (the socket, a script) still ends
             // that one session.
             "logout" => {
+                if content.trim().is_empty()
+                    && crate::doors::several_session_cookies(inv.capability)
+                {
+                    return several_cookies(&site);
+                }
                 let mut answer = json!({ "signedOut": true });
                 match (content.trim(), credentials.is_empty(), own_key) {
                     // Every session of the person, on every device: signing out from a page
@@ -6111,11 +6149,17 @@ impl Endpoint for PasskeyDoor {
                     }
                     (token, _, _) => self.passkeys.logout(token),
                 }
+                mark_unsaved(&mut answer, &self.passkeys);
                 with_cookie(json_repr(answer), &site.clear_session_cookie())
             }
             // Every session of the caller's own person, this one included (ledger #1824, #4305).
             // The token is the proof of whose: a token that is no live session ends nothing.
             "logout-all" => {
+                if content.trim().is_empty()
+                    && crate::doors::several_session_cookies(inv.capability)
+                {
+                    return several_cookies(&site);
+                }
                 let mut unchecked = None;
                 let ended = match (content.trim(), credentials.is_empty(), own_key) {
                     ("", false, _) => self.passkeys.signed_in(door, now).map(|_| {
@@ -6142,6 +6186,7 @@ impl Endpoint for PasskeyDoor {
                         if let Some(done) = unchecked {
                             mark_unchecked(&mut answer, done);
                         }
+                        mark_unsaved(&mut answer, &self.passkeys);
                         with_cookie(json_repr(answer), &site.clear_session_cookie())
                     }
                     None if content.trim().is_empty() => Err(no_session("POST /auth/logout-all")),
