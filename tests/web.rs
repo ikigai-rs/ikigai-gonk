@@ -6425,3 +6425,51 @@ fn a_listing_rows_close_is_refused_after_a_claim_in_between_5488() {
     assert_eq!(closed.status, 200, "{closed:?}");
     assert!(closed.body.contains("No items match."), "{closed:?}");
 }
+
+/// ★ Ledger #5488: Reopen sends what the page showed too. An edit to the closed item in between
+/// refuses it, says so, and offers "Reopen anyway" with the new digest.
+#[test]
+fn an_edit_in_between_refuses_the_reopen_5488() {
+    let server = Server::start();
+    let (iri, id) = file(&server, "Reopen me\n\nAs filed.");
+    let closed = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "close"),
+            ("_id", &id),
+            ("_then", "card"),
+            ("item", &iri),
+        ],
+        None,
+    );
+    let shown = hidden_value(form_for(&closed.body, "reopen"), "if_digest").unwrap();
+    let theirs = edit_with(&server, &id, "Reopen me\n\nEdited while closed.", None);
+    assert_eq!(theirs.status, 200, "{theirs:?}");
+    let reopen = |digest: &str| {
+        server.form(
+            &[
+                ("_ledger", "default"),
+                ("_action", "reopen"),
+                ("_id", &id),
+                ("_then", "card"),
+                ("item", &iri),
+                ("if_digest", digest),
+            ],
+            None,
+        )
+    };
+    let refused = reopen(&shown);
+    assert_eq!(refused.status, 200, "{refused:?}");
+    assert_refused(
+        &refused.body,
+        &[
+            "changed this just now. Nothing was reopened.",
+            ">Reopen anyway<",
+        ],
+        true,
+    );
+    let fresh = hidden_value(form_for(&refused.body, "reopen"), "if_digest").unwrap();
+    let ahead = reopen(&fresh);
+    assert!(ahead.body.contains(">Close<"), "{ahead:?}");
+    assert!(!ahead.body.contains("write-refused"), "{ahead:?}");
+}
