@@ -213,6 +213,7 @@ stderr:
 ikigai-gonk: no person is labeled `nobody` — `ikigai-gonk passkey list` shows who there is
 files:
 == gonk/ 700
+== gonk/.clients.json.lock 600
 == gonk/.grants.json.lock 600
 == gonk/.invites.json.lock 600
 == gonk/grants.json 600
@@ -256,10 +257,11 @@ $ ikigai-gonk passkey invite
 exit 1
 stdout:
 stderr:
-ikigai-gonk: passkey invite: expected <name>, or --person <person IRI | label>
+ikigai-gonk: passkey invite: expected <name>, --person <person IRI | label>, --list or --cancel <id>
 <the usage text, recorded once at the end>
 files:
 == gonk/ 700
+== gonk/.clients.json.lock 600
 == gonk/.grants.json.lock 600
 == gonk/.invites.json.lock 600
 == gonk/grants.json 600
@@ -306,6 +308,7 @@ no passkeys enrolled in <root>/cfg/gonk/clients.json — `ikigai-gonk passkey in
 stderr:
 files:
 == gonk/ 700
+== gonk/.clients.json.lock 600
 == gonk/.grants.json.lock 600
 == gonk/.invites.json.lock 600
 == gonk/grants.json 600
@@ -1540,7 +1543,9 @@ usage:
                                    malformed clients.json is refused, never rewritten.
                                    grants.json is left alone. Effective at its next request;
                                    its live sessions are deleted, so neither enrolling it
-                                   again nor restoring the file revives one
+                                   again nor restoring the file revives one. Revoking a
+                                   person's last passkey also cancels that person's
+                                   outstanding invites and says how many
   ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
                                    end every session of one passkey and leave it enrolled:
                                    appends a gonk:PasskeySessionsEnded line to
@@ -1564,6 +1569,14 @@ usage:
                                    its own: it holds that person's grants from its first
                                    request, and its writes are that person's. No grant is
                                    written
+  ikigai-gonk passkey invite --list [--config PATH]
+                                   every outstanding invite: a short id, when it expires, and
+                                   the person or grant it is for. Never the code, which is not
+                                   stored
+  ikigai-gonk passkey invite --cancel <id> [--config PATH]
+                                   cancel the one outstanding invite with that id: its link is
+                                   refused from then on; appends a gonk:PasskeyInviteCanceled
+                                   line to gonk/passkeys.log
   ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
                                    make an enrolled passkey name another person: it then
                                    holds that person's grants and writes as that person.

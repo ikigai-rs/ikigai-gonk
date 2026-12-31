@@ -218,7 +218,7 @@ access log:
 <stamp> <urn:iki:gonk:class:Logout> urn:iki:gonk:passkey:session seq=3 door=http outcome=ok principal=urn:iki:gonk:person:id:Pj9AQUJDREVG credential=https://ikigai-rs.dev/ns/log#passkey passkey=c29mdHdhcmUtY3JlZGVudGlhbC0x sessions=1 why=expired
 
 ### revoke
-Enrolled { credential_id: "c29mdHdhcmUtY3JlZGVudGlhbC0x", person: "urn:iki:gonk:person:id:Pj9AQUJDREVG", rp_id: "localhost", grants: ["writer"], label: "software", public_key: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ", sign_count: 0 }
+Revoked { passkey: Enrolled { credential_id: "c29mdHdhcmUtY3JlZGVudGlhbC0x", person: "urn:iki:gonk:person:id:Pj9AQUJDREVG", rp_id: "localhost", grants: ["writer"], label: "software", public_key: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEOtOGGpViE5JRa7WT7wVYPtLlhm9ctiYKMBcjf9ibkK_Qlhx-NwdaZ5GjnGH1YpWwK20mVnthXmCqQe4cjoM4jQ", sign_count: 0 }, last: true, canceled: [], outstanding: [] }
 ### session (live, after its passkey was revoked)
 status 200
 Content-Type: application/json

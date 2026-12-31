@@ -332,7 +332,9 @@ usage:
                                    malformed clients.json is refused, never rewritten.
                                    grants.json is left alone. Effective at its next request;
                                    its live sessions are deleted, so neither enrolling it
-                                   again nor restoring the file revives one
+                                   again nor restoring the file revives one. Revoking a
+                                   person's last passkey also cancels that person's
+                                   outstanding invites and says how many
   ikigai-gonk passkey logout --all <label> | --credential <id> [--config PATH]
                                    end every session of one passkey and leave it enrolled:
                                    appends a gonk:PasskeySessionsEnded line to
@@ -356,6 +358,14 @@ usage:
                                    its own: it holds that person's grants from its first
                                    request, and its writes are that person's. No grant is
                                    written
+  ikigai-gonk passkey invite --list [--config PATH]
+                                   every outstanding invite: a short id, when it expires, and
+                                   the person or grant it is for. Never the code, which is not
+                                   stored
+  ikigai-gonk passkey invite --cancel <id> [--config PATH]
+                                   cancel the one outstanding invite with that id: its link is
+                                   refused from then on; appends a gonk:PasskeyInviteCanceled
+                                   line to gonk/passkeys.log
   ikigai-gonk passkey attach <label> | --credential <id> --person <person IRI | label> [--config PATH]
                                    make an enrolled passkey name another person: it then
                                    holds that person's grants and writes as that person.
@@ -718,6 +728,18 @@ pub enum Command {
         /// How long the invite is valid.
         minutes: u64,
         /// `--config` / `--port`, so the printed URL names the port the server serves on.
+        flags: Flags,
+    },
+    /// Every outstanding passkey invite: a short id, when it expires, and whom it is for.
+    PasskeyInviteList {
+        /// Where the config home is read from.
+        flags: Flags,
+    },
+    /// Cancel one outstanding passkey invite and record it.
+    PasskeyInviteCancel {
+        /// The id `passkey invite --list` prints.
+        id: String,
+        /// `--config`.
         flags: Flags,
     },
     /// Make one enrolled passkey name another person, and record it (ledger #4305).
@@ -2229,13 +2251,15 @@ fn parse_passkey(mut args: impl Iterator<Item = String>) -> Result<Command, Stri
         }
     }
     let mut args = args.peekable();
-    if args.peek().map(String::as_str) == Some("--person") {
-        return parse_invite_person(args);
+    match args.peek().map(String::as_str) {
+        Some("--person") => return parse_invite_person(args),
+        Some("--list" | "--cancel") => return parse_invite_outstanding(args),
+        _ => {}
     }
-    let name = args
-        .next()
-        .filter(|name| !name.starts_with('-'))
-        .ok_or("passkey invite: expected <name>, or --person <person IRI | label>")?;
+    let name = args.next().filter(|name| !name.starts_with('-')).ok_or(
+        "passkey invite: expected <name>, --person <person IRI | label>, --list or \
+             --cancel <id>",
+    )?;
     let (mut grant, mut force, mut minutes, mut flags) = (
         GrantFlags::default(),
         false,
@@ -2335,6 +2359,37 @@ fn parse_invite_person(mut args: impl Iterator<Item = String>) -> Result<Command
         person: person.ok_or("passkey invite --person: expected <person IRI | label>")?,
         minutes,
         flags,
+    })
+}
+
+/// `passkey invite --list` and `passkey invite --cancel <id>`. Flags and not words, as
+/// `--person` is, so a grant may still be named `list` or `cancel`.
+fn parse_invite_outstanding(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let id = match args.next().as_deref() {
+        Some("--cancel") => Some(value(&mut args, "--cancel")?),
+        _ => None,
+    };
+    let mut flags = Flags::default();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            flag @ ("--config" | "--config-home" | "--data-home") => {
+                home_flag(flag, &mut args, &mut flags)?
+            }
+            other => {
+                return Err(format!(
+                    "passkey invite {}: unexpected argument `{other}`",
+                    if id.is_some() {
+                        "--cancel <id>"
+                    } else {
+                        "--list"
+                    }
+                ))
+            }
+        }
+    }
+    Ok(match id {
+        Some(id) => Command::PasskeyInviteCancel { id, flags },
+        None => Command::PasskeyInviteList { flags },
     })
 }
 

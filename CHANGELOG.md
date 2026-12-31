@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **Invites end with the person's last passkey, and can be listed and canceled.** Revoking a
+  person's last passkey also cancels every outstanding `passkey invite --person` link for that
+  person; the answer says how many and how to make a new one. While the person has another
+  passkey nothing is canceled, and the answer names what is outstanding. New:
+  `ikigai-gonk passkey invite --list` (a short id, the expiry, and the person or grant; never
+  the code, which is not stored) and `ikigai-gonk passkey invite --cancel <id>`. Each
+  cancellation is a `gonk:PasskeyInviteCanceled` line in `gonk/passkeys.log`.
+- **One sentence for an invite that is not good.** An invite that was never issued, was used,
+  was canceled or has expired is refused in the same words at every step, before the browser
+  makes a passkey and before a label or a grant is looked at.
+- **A label names one person and holds no control character.** A new passkey is refused a
+  label another person has, even when no passkey has it now, and one with a control character
+  or a bidirectional control; the invite stays good. The commands print such a character in an
+  older label spelled out (`\u{1b}`).
+  - **Upgrade from older versions:** nothing to do. An older `invites.json` is read as it is.
+    An invite an older gonk made for a person has no note of whether that person had a passkey
+    then, so it is held to its expiry and to cancellation only. An older label is never
+    refused: it loads, signs in and is kept. To bring back someone whose last passkey was
+    revoked, use `passkey invite --person`: a person's label stays that person's.
+    Going back to an older release works: it ignores the new `had_passkey` field in
+    `invites.json` and the new line in `passkeys.log`.
 - **Security: every spelling of a sign-out works when the server cannot read its passkeys
   file (ledger #5500).** The fix for ledger #5426 recognized a sign-out by the path's exact
   text and by `POST` alone, so it covered `POST /auth/logout` and `/auth/logout-all` (with or

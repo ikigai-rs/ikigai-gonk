@@ -313,6 +313,14 @@ the passkey was created with until it is re-created.
   Revoking a person's last passkey leaves the person: the record names it, and nothing can
   sign in as it. `passkey list` prints each passkey's person.
 
+  A label names one person. A new passkey is refused a label another passkey has, or another
+  person has even when no passkey does any more, before the browser makes the passkey, and the
+  invite stays good. A person's own label is free again for its next passkey. So to bring back
+  someone whose last passkey you revoked, invite that person (`--person`), not a new one under
+  the same name. A label holds no control character (C0, DEL, C1) and no bidirectional control;
+  one stored by an older gonk is kept and signs in, and the commands print it with each such
+  character spelled out (`\u{1b}`).
+
   A signed-in request is stamped with its passkey's **person** IRI: the author of a write,
   the `principal=` of its log lines, the holder of a claim and of a dispatcher cursor. A write
   signed by any of one person's passkeys is that person's. Writes from before keep the passkey
@@ -399,6 +407,23 @@ the passkey was created with until it is re-created.
   so the command cannot be the edit that leaves a door reading garbage. `grants.json` is left
   alone, as `client remove` leaves it: a grant name may be shared. The running server reads
   that line (the command runs in another process), which is how the sessions end.
+
+  ★ **A person's invites end with that person's last passkey.** Revoking it also cancels every
+  outstanding `passkey invite --person` link for that person, and the answer says how many and
+  prints the command for a new one. While the person has another passkey nothing is canceled;
+  the answer then names each outstanding invite and the command that cancels it. If
+  `gonk/invites.json` cannot be read or written, the passkey is revoked all the same and the
+  command exits non-zero saying so.
+- **List and cancel invites.** `ikigai-gonk passkey invite --list` prints each outstanding
+  invite: a short id, when it expires (UTC), and the person it enrolls a passkey of, or the
+  grant it gives. The code is never printed, because it is not stored; the id is the start of
+  its SHA-256 and opens nothing. `ikigai-gonk passkey invite --cancel <id>` cancels that one,
+  and its link is refused from then on. Each canceled invite, by either command, is one line in
+  `gonk/passkeys.log`: `<RFC 3339 ms> gonk:PasskeyInviteCanceled <passkey IRI, or - when
+  canceled by its id> label=… grant=… invite=sha256:<hash of the code> by=owner person=…`
+  (`person` only for a person's invite). An invite for a person who had a passkey when it was
+  made enrolls nobody once that person has none, however the passkeys went (a hand edit of
+  `clients.json`, `passkey attach` to someone else); the list says so beside it.
 - **Sign out everywhere** (ledger #1824). `ikigai-gonk passkey logout --all <label>` (or
   `--credential <id>`) ends every session of one passkey and leaves it enrolled: it appends a
   `gonk:PasskeySessionsEnded` line to `gonk/passkeys.log`, and the server ends the sessions at
@@ -510,13 +535,11 @@ loopback proxy every peer is loopback, so the public listener trusts no peer.
   their own device, types a label, chooses **Create passkey**, then **Sign in with passkey**,
   and reads and writes `team` and nothing else. Other ledgers answer `403` and are not on the
   ledger list or in the menu. **Sign out on all devices** ends dana's sessions, and the same
-  passkey signs in again. The link works once. A second visit says *this invite is not valid —
-  it was never issued, or it has been used* before any passkey is made. After its
-  `--minutes` (30 by default) the link says *this invite has expired — ask the person who sent
-  it to you for a new one* the first time, and *not valid* after that. Neither message names a
-  person or a grant. An expired link is only
-  refused after the browser has made its passkey, so that unused passkey stays in dana's
-  passkey manager and can be deleted there.
+  passkey signs in again. The link works once, for its `--minutes` (30 by default). A used,
+  canceled, expired or made-up link is refused before any passkey is made, always in the same
+  words: *this invite is not valid — it was never issued, it has been used or canceled, or it
+  has expired; ask the person who sent it to you for a new one*. The message names no person
+  and no grant.
 - **A second device of an EXISTING person**: `ikigai-gonk passkey invite --person <person>`
   makes the invite, opened at `https://box.tail1.ts.net/…`, so the phone's writes, claims and
   cursors are the same person's as the laptop's.
@@ -6134,7 +6157,7 @@ root at that worktree by hand if that is what you want to read.
 | `gonk/clients.json` | identity → grant name: certificate fingerprints under `clients` (the same shape `ikigai serve quic://…` reads), passkeys under `passkeys` |
 | `gonk/grants.json` | grant name → capability scopes (the same shape as the cli's `grants.json`) |
 | `gonk/invites.json` | outstanding passkey invites, by the SHA-256 of their codes |
-| `gonk/passkeys.log` | one `gonk:PasskeyRevoked` line per `passkey revoke` and one `gonk:PasskeySessionsEnded` line per `passkey logout --all`, append-only, owner-only; the running server reads what is appended |
+| `gonk/passkeys.log` | one `gonk:PasskeyRevoked` line per `passkey revoke` and one `gonk:PasskeySessionsEnded` line per `passkey logout --all`, one `gonk:PasskeyInviteCanceled` line per canceled invite, append-only, owner-only; the running server reads what is appended |
 | `gonk/display-rules.ttl` | this deployment’s display-rule table; invalid or unsupported rules stop startup |
 | `gonk/render-rules.ttl` | this deployment's render rules, replacing the shipped table wholesale |
 | `gonk/quic/` | `server.crt`, `server.key`, and one `clients/<name>/` bundle per client |
