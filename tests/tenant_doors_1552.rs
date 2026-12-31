@@ -153,6 +153,12 @@ const FORM_ROUTES: &[(&str, Option<&str>)] = &[
 const HTTP_WRITES_UNREACHED: &[(&str, &str, &str)] = &[
     (
         "POST",
+        "urn:iki:ledger:{ledger}:checkpoint",
+        "only the claim's holder writes a checkpoint, and A's item is held by a machine, whose \
+         certificate has no session here",
+    ),
+    (
+        "POST",
         "urn:iki:ledger:{ledger}:history",
         "past-dated history is the importer's, whose certificate has no session here",
     ),

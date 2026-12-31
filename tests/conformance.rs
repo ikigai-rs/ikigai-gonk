@@ -68,7 +68,10 @@ const STORE_IDS: [&str; 16] = [
     "store-load",
 ];
 
-const LEDGER_IDS: [&str; 45] = [
+const LEDGER_IDS: [&str; 47] = [
+    // ikigai-ledger 0.28.6, additive: a holder's checkpoint, and an item's latest one (ledger #5456).
+    "ledger-checkpoint",
+    "ledger-item-checkpoint",
     // ikigai-ledger 0.27.7 and 0.27.8, additive: the revisit read for deferred items (ledger
     // #4916, #4935) and the stuck close-condition read (ledger #4830).
     "ledger-revisit",

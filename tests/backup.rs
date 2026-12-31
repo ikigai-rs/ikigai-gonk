@@ -56,7 +56,7 @@ const STORE_IDS: [&str; 16] = [
     "store-load",
 ];
 
-const LEDGER_IDS: [&str; 45] = [
+const LEDGER_IDS: [&str; 47] = [
     // ikigai-ledger 0.27.7 and 0.27.8, additive: the revisit read for deferred items (ledger
     // #4916, #4935) and the stuck close-condition read (ledger #4830).
     "ledger-revisit",
@@ -77,6 +77,7 @@ const LEDGER_IDS: [&str; 45] = [
     "alias-scheme",
     "ledger-append",
     "ledger-backfill-closed-at",
+    "ledger-checkpoint",
     "ledger-claim",
     "ledger-close",
     "ledger-comment",
@@ -88,6 +89,7 @@ const LEDGER_IDS: [&str; 45] = [
     "ledger-history",
     "ledger-item",
     "ledger-item-about",
+    "ledger-item-checkpoint",
     "ledger-item-closed",
     "ledger-item-history",
     // ikigai-ledger 0.23.0: dispatch notes (ledger #3718) and stalled claims (ledger #3709).

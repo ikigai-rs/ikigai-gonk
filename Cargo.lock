@@ -2772,22 +2772,25 @@ dependencies = [
 
 [[package]]
 name = "ikigai-jsonld"
-version = "0.6.0"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e07a7958f07ecc454ef3cc3ff47475dc3d2792b52df806e7e22a8210e7e3c665"
+checksum = "87845028902b2354900058def3fae102b4a7aa3c4c6c5d396f7486c147cbf436"
 dependencies = [
  "async-trait",
  "contextual",
  "futures",
+ "getrandom 0.4.3",
  "ikigai-core",
  "json-ld",
+ "oxrdf",
+ "serde_json",
 ]
 
 [[package]]
 name = "ikigai-layers"
-version = "0.14.2"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6783b7d0bbc652689d95ca1f6f29a48ce88c47217a0a449a452e8717119cf635"
+checksum = "1c14e09165826d2307f353f56e6cfd4735d6bb244a874e8eb0c20870a9e21604"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2821,9 +2824,9 @@ dependencies = [
 
 [[package]]
 name = "ikigai-ledger"
-version = "0.28.5"
+version = "0.28.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8e6f4bb0539da41b7fa9142d9dfc576b0058422e38bc60772cd029499b6a58f"
+checksum = "5db30e0de8bd8472a71c0a6027df510bf18b3eba854c42bd022955ec0b18e135"
 dependencies = [
  "async-trait",
  "getrandom 0.3.4",
@@ -2913,14 +2916,15 @@ dependencies = [
 
 [[package]]
 name = "ikigai-rdf"
-version = "0.7.0"
+version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f8e6a61d5269202f265ee7f2bd3acdefa971082135e7014d2721814e86ac3d5"
+checksum = "08ac3436e9b288fa09d81313f645cd841fdbdaa99846cf65b74e73c717fc6c47"
 dependencies = [
  "async-trait",
  "futures-util",
  "getrandom 0.3.4",
  "ikigai-core",
+ "ikigai-jsonld",
  "oxrdf",
  "oxrdfio",
  "oxttl",
@@ -3045,12 +3049,13 @@ dependencies = [
 
 [[package]]
 name = "ikigai-sparql"
-version = "0.7.1"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17aa32d402425c728347f518a0cfd5e79ac50200f2ef0dc4351435ea63acba85"
+checksum = "78675ff7dcdb72ee386b8a5da7914d7305c12664bb10e83b297d2c3552e9b583"
 dependencies = [
  "async-trait",
  "ikigai-core",
+ "ikigai-jsonld",
  "ikigai-rdf",
  "ikigai-vocab",
  "oxigraph",
