@@ -195,10 +195,15 @@ impl Server {
             identity::now_seconds(),
         )
         .unwrap();
+        self.enroll_with(authenticator, &invite);
+    }
+
+    /// Enroll `authenticator` with the invite `invite`.
+    fn enroll_with(&self, authenticator: &Authenticator, invite: &str) {
         let c = self.challenge("register-options");
         let enrolled = self.json(
             "/auth/register",
-            &authenticator.register_body(&c, &invite, &self.origin()),
+            &authenticator.register_body(&c, invite, &self.origin()),
         );
         assert_eq!(enrolled.status, 200, "{enrolled:?}");
     }
@@ -289,7 +294,7 @@ fn a_revoked_passkeys_session_stays_dead_when_it_is_enrolled_again() {
     );
 
     // What `ikigai-gonk passkey revoke --credential <id>` runs, in another process.
-    identity::revoke(
+    let revoked = identity::revoke(
         &server.layout,
         identity::Which::Credential(&credential(&authenticator)),
         now_ms(),
@@ -299,8 +304,16 @@ fn a_revoked_passkeys_session_stays_dead_when_it_is_enrolled_again() {
     let refused = server.file("default", "After the revoke", &token);
     assert_eq!(refused.status, 403, "{refused:?}");
 
-    // The same credential, enrolled again through a fresh invite.
-    server.enroll(&authenticator, "brian", &scopes);
+    // The same credential, enrolled again through a fresh invite for the same person, whose
+    // label it takes back.
+    let (invite, _, _) = identity::invite_person(
+        &server.layout,
+        &revoked.passkey.person,
+        30,
+        identity::now_seconds(),
+    )
+    .unwrap();
+    server.enroll_with(&authenticator, &invite);
     assert_eq!(
         server.session_status(&token),
         404,

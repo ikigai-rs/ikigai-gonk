@@ -72,10 +72,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 97
+Content-Length: 174
 Connection: close
 body:
-invalid argument `content`: this invite is not valid — it was never issued, or it has been used
+invalid argument `content`: this invite is not valid — it was never issued, it has been used or canceled, or it has expired; ask the person who sent it to you for a new one
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600

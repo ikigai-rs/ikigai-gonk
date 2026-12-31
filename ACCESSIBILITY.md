@@ -720,3 +720,30 @@ the status and the same measurements. No browser page renders the report.
 | Both served faces omit fixture identities and values | Pass | `timing_faces_use_catalog_templates_and_never_disclose_fixture_values` |
 | Browser keyboard, zoom, reflow and axe | Blocked | No browser page renders the report. No browser assessment ran. |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run, including in a terminal. |
+
+## Invite and label sentences
+
+The commands' answers are plain text in the terminal, in reading order, with no color and no
+symbol that carries meaning. The refusals show on a page too, in the existing status region
+after "Could not create the passkey: ", and focus returns to the Label field as before. No
+markup, control or focus order changed. Every test is in `tests/passkey_invite_rules.rs`.
+
+| Sentence | Where | Test |
+|---|---|---|
+| "this invite is not valid — it was never issued, it has been used or canceled, or it has expired; ask the person who sent it to you for a new one" | page and answer | `an_expired_invite_answers_as_an_unknown_one_at_every_step`, `an_expired_invite_adds_no_grant_and_answers_as_an_unknown_one` |
+| "another person here is already labeled `ada` — choose a different label; the invite is still good" | page and answer | `a_new_passkey_takes_no_other_persons_label` |
+| "the label `…` holds a control character (one that moves the cursor or changes the direction of the text) — choose a different label; the invite is still good". The character is spelled out (`\u{1b}`), so it is read and never acted on. | page and answer | `a_label_with_a_control_character_is_refused_and_the_invite_stays_good` |
+| "person `ada` has no passkey left: canceled 1 outstanding invite for it.", then the command that makes a new one | `passkey revoke` | `an_invite_for_a_person_ends_with_that_persons_last_passkey` |
+| "its person has another passkey, so 1 invite for a new one is still outstanding:", then the command that cancels each and when it expires | `passkey revoke` | `an_invite_stays_while_the_person_has_another_passkey_and_the_answer_says_so` |
+| "passkey `ada` WAS revoked, but the outstanding invites could not be canceled: …" | `passkey revoke` | `a_passkey_is_revoked_when_the_invites_file_cannot_be_read` |
+| One line per invite (id, "expires" and the UTC time, whom it is for), or "no outstanding invites in …" | `passkey invite --list` | `invites_are_listed_by_a_short_id_and_one_is_canceled_by_it` |
+| "enrolls nobody: the person has no passkey left since it was made.", then the command that makes a new one | `passkey invite --list` | `an_invite_does_not_enroll_once_its_persons_passkeys_are_gone_from_the_file` |
+| "canceled invite … for …: its link is refused from now on", and the refusals of an id that names none | `passkey invite --cancel` | `invites_are_listed_by_a_short_id_and_one_is_canceled_by_it` |
+
+| Check | Result | Evidence |
+|---|---|---|
+| The sentences above | Pass | `cargo test --test passkey_invite_rules`, 2026-12-31, macOS |
+| A label from a right-to-left script, or with a joined emoji, is accepted | Pass | `a_label_with_a_control_character_is_refused_and_the_invite_stays_good` |
+| axe-core on the used and the expired refusal, in the page | Pass (local, 2026-12-31) | `tests/browser/public_invite_5369.mjs`: `@axe-core/playwright` 4.13.0, Playwright 1.64.0, Chromium 156.0.8078.4, no violations; CI does not repeat it |
+| The two label refusals in a browser | Blocked | No browser run; the page shows them as it shows any refusal of a label |
+| Screen reader, magnifier, speech input, switch access and braille, in a page or a terminal | Blocked | Not run: none was available |
