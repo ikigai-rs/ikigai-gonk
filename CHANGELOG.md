@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **ikigai-ledger 0.28.6 and ikigai-layers 0.14.3, with ikigai-rdf 0.7.2.** An item's comments
+  can be read a page at a time (`urn:iki:ledger:{ledger}:comment` answers a read with `item`,
+  `limit`, `before` and `max-bytes`), and one item can be read without them (`comments=none`), so
+  a client is not stopped by an item with megabytes of comments (ledger #5496). A close can say
+  "only if nobody has claimed it since I looked" (`if_claim_digest=`, ledger #5487). The holder of
+  an item can leave a checkpoint for the next one, shown on the item's page (ledger #5456). The
+  list of ledgers is faster after a write (ledger #5467). JSON-LD whose context terms lead to one
+  another more than 64 deep is refused before it is parsed (ledger #5511).
+  - **Upgrade from older versions:** nothing to do. Nothing stored is rewritten.
+
 - **Security: every spelling of a sign-out works when the server cannot read its passkeys
   file (ledger #5500).** The fix for ledger #5426 recognized a sign-out by the path's exact
   text and by `POST` alone, so it covered `POST /auth/logout` and `/auth/logout-all` (with or

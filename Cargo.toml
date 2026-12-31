@@ -358,7 +358,11 @@ ikigai-store = { version = "0.7.3", features = ["persistent", "text-index"] }
 # ★ 0.28.5 is the floor now, a SECURITY one (ledger #1552): the doctor and the JSON of the stalled
 # list and of an item's waiting line say when they were checked, and 0.28.4 checked them again after
 # a write to ANY ledger here, so a tenant could see that another one wrote. Compiles either way.
-ikigai-ledger = "0.28.5"
+# 0.28.6 (ledger #5496, #5487, #5456): `comment` answers a page of one item's comments,
+# `comments=none` on one item, `if_claim_digest=` on close and the checkpoint endpoints, which the
+# doors serve as they are. A floor for the adapters that read them through this server: 0.28.5
+# compiles and refuses each. It also counts `ready` for the list of ledgers from small reads (#5467).
+ikigai-ledger = "0.28.6"
 
 # The door line and its hash-chained segments (ledger #383): every request a door serves is one
 # `log:Access` entry, written by `ikigai_log::AccessLog` (ledger #3390) into a segment under
@@ -1578,7 +1582,8 @@ ikigai-fs = "0.7.0"
 # (`layers:continueAfter`, which `rdf::layers_continue_after` names here), and `last=N` answers
 # the newest N. `"0.14.1"` is `<0.15.0`.
 # ★ 0.14.2 (ledger #5495): the pin below states it for the host's sake; see the dev-dependency.
-ikigai-layers = { version = "0.14.2", default-features = false }
+# ★ 0.14.3 (ledger #5512): needs ikigai-rdf 0.7.2, whose JSON-LD check this server uses too.
+ikigai-layers = { version = "0.14.3", default-features = false }
 # ★ Ledger #3695: the inquiry layers client (`ikigai_inquiry::space`), mounted by
 # `crate::inquiry` in a kernel of its own whose only other space is the Layers page's confined
 # door, so its `urn:layer:` sub-requests reach that door and nothing else. gonk holds no inquiry
@@ -1727,7 +1732,8 @@ ikigai-ui = { version = "0.7.0", features = ["testkit"] }
 # configures; 0.14 seals state only to a post-quantum hybrid key (`tests/layers_key`).
 # ★ 0.14.2 (ledger #5495): a BEHAVIOR floor. An older host announces an entry a moment before it
 # can be read; the Layers view then moves past it, and a test that counts it fails at random.
-ikigai-layers = "0.14.2"
+# ★ 0.14.3 (ledger #5512): with the normal pin above.
+ikigai-layers = "0.14.3"
 # A scratch HTTPS server with a certificate no web PKI root signed, for the test that such a host
 # is refused (`tests/feeds_join_3291.rs`). The version already in this graph, through the QUIC
 # stack. `"0.23"` is `<0.24.0`.
