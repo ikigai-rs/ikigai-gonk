@@ -311,6 +311,40 @@ fn a_sessions_file_unreadable_at_start_says_so_too() {
     assert_eq!(server.session(&token), json!({}));
 }
 
+/// `gonk/sessions.json` could not be read at start and can be repaired: a sign-out with a
+/// cookie from before names no session here, and that session is back once the file is
+/// repaired and gonk restarts. Once the file is written, the old cookie is truly ended.
+#[test]
+fn an_old_cookie_after_an_unreadable_start_says_so_too() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let first = Server::start(dir.path());
+    let person = one_person(&first);
+    let sessions = first.layout.sessions_json();
+    let mode = |bits| std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(bits));
+    mode(0o000).unwrap();
+    if std::fs::read(&sessions).is_ok() {
+        eprintln!("skipped: an unreadable file cannot be tested as root");
+        return;
+    }
+    let server = Server::start(dir.path());
+    let (status, headers, body) = server.post("/auth/logout", Some(&person.laptop[0]), "");
+    assert_not_saved(status, &headers, &body);
+    mode(0o600).unwrap();
+    let repaired = Server::start(dir.path());
+    assert_ne!(repaired.session(&person.laptop[0]), json!({}), "restored");
+
+    mode(0o000).unwrap();
+    let server = Server::start(dir.path());
+    let token = sign_in(&server, &Authenticator::named("laptop"), 3);
+    let (status, _, body) = server.post("/auth/logout", Some(&token), "");
+    assert_eq!(status, 200, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["signedOut"], json!(true), "{answer}");
+    let again = Server::start(dir.path());
+    assert_eq!(again.session(&person.laptop[0]), json!({}), "ended");
+}
+
 /// Two `gonk_session` cookies, `a` and `b`, in one `Cookie` header.
 fn post_two_cookies(server: &Server, path: &str, a: &str, b: &str) -> (u16, Vec<String>, String) {
     let port = server.addr.port();

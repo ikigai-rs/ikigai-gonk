@@ -1994,8 +1994,9 @@ struct State {
     log_seen: u64,
     /// The sessions or `log_seen` changed since `gonk/sessions.json` was last written.
     dirty: bool,
-    /// The last write of `gonk/sessions.json` failed (ledger #5514): what ended in memory
-    /// since comes back if the server restarts before a write succeeds.
+    /// The last write of `gonk/sessions.json` failed, or the file was there at start and could
+    /// not be read and nothing has been written since (ledger #5514): what ended in memory, or
+    /// was never restored, comes back if the server restarts before a write succeeds.
     unsaved: bool,
 }
 
@@ -2341,6 +2342,7 @@ impl Passkeys {
             },
             None => State {
                 log_seen: log_len,
+                unsaved: layout.sessions_json().try_exists().unwrap_or(true),
                 ..State::default()
             },
         };
@@ -2422,7 +2424,8 @@ impl Passkeys {
         }
     }
 
-    /// Whether the last write of `gonk/sessions.json` failed (ledger #5514): a sign-out just
+    /// Whether the last write of `gonk/sessions.json` failed, or it could not be read at start
+    /// and has not been written since (ledger #5514): a sign-out just
     /// made ended its sessions in memory only, and they come back if the server restarts
     /// before the file can be written. Read right after a sign-out, so its answer can say so.
     pub fn sessions_unsaved(&self) -> bool {

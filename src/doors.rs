@@ -1534,8 +1534,8 @@ pub fn sign_out_key(capability: &Capability) -> Option<&str> {
         .find_map(|scope| scope.strip_prefix(SIGN_OUT_MARKER_PREFIX))
 }
 
-/// The marker the HTTP door adds to a sign-out ([`is_sign_out`]) whose request sent more than
-/// one [`identity::SESSION_COOKIE`] (ledger #5514): the door uses neither ([`session_token`]),
+/// The marker the HTTP door adds to a sign-out (`is_sign_out`) whose request sent more than
+/// one [`identity::SESSION_COOKIE`] (ledger #5514): the door uses neither (`session_token`),
 /// so the passkey resource ends nothing and says why instead of answering `signedOut`. Under
 /// [`crate::admit::DOOR_PREFIX`], so no grant may name it.
 pub const SEVERAL_COOKIES_MARKER: &str = "urn:iki:gonk:door:cookies:several";
