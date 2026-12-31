@@ -6012,3 +6012,351 @@ fn an_item_page_lists_its_agent_sessions_raw_and_newest_first() {
     assert!(!panel.contains("<table"), "{panel}");
     assert!(!panel.contains("a-run"), "{panel}");
 }
+
+// ------------------------------------------------------------------ ledger #5488
+
+/// The value of the first hidden field named `name` in `html`, or `None`.
+fn hidden_value(html: &str, name: &str) -> Option<String> {
+    let mark = format!("name='{name}' type='hidden' value='");
+    let at = html.find(&mark)? + mark.len();
+    Some(html[at..].chars().take_while(|c| *c != '\'').collect())
+}
+
+/// The form in `html` whose `_action` hidden field is `action` (the first such form).
+fn form_for<'a>(html: &'a str, action: &str) -> &'a str {
+    let mark = format!("name='_action' type='hidden' value='{action}'");
+    let at = html
+        .find(&mark)
+        .unwrap_or_else(|| panic!("no {action} form in: {html}"));
+    let start = html[..at]
+        .rfind("<form")
+        .expect("a form opens before its field");
+    let end = at + html[at..].find("</form>").expect("the form closes");
+    &html[start..end]
+}
+
+/// The two digests an item's page sends back, from the page as drawn.
+fn page_digests(html: &str) -> (String, String) {
+    let close = form_for(html, "close");
+    (
+        hidden_value(close, "if_digest").expect("close sends if_digest"),
+        hidden_value(close, "if_claim_digest").expect("close sends if_claim_digest"),
+    )
+}
+
+fn close_with(server: &Server, iri: &str, id: &str, digests: &(String, String)) -> Response {
+    server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "close"),
+            ("_verb", "Sink"),
+            ("_id", id),
+            ("_then", "card"),
+            ("item", iri),
+            ("reason", "wontfix"),
+            ("if_digest", &digests.0),
+            ("if_claim_digest", &digests.1),
+        ],
+        None,
+    )
+}
+
+fn claim_for(server: &Server, iri: &str, id: &str, holder: &str) {
+    let claimed = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "claim"),
+            ("_verb", "Sink"),
+            ("_id", id),
+            ("_then", "card"),
+            ("item", iri),
+            ("content", holder),
+        ],
+        None,
+    );
+    assert_eq!(claimed.status, 200, "{claimed:?}");
+}
+
+fn edit_with(server: &Server, id: &str, content: &str, digest: Option<&str>) -> Response {
+    let mut fields = vec![
+        ("_ledger", "default"),
+        ("_action", "item"),
+        ("_id", id),
+        ("_then", "card"),
+        ("content", content),
+        ("priority", "3"),
+    ];
+    if let Some(digest) = digest {
+        fields.push(("if_digest", digest));
+    }
+    server.form(&fields, None)
+}
+
+/// What a refused form's page must carry: the sentence, announced and focused, and, when the
+/// action is still on offer, the form drawn back.
+fn assert_refused(body: &str, says: &[&str], drawn_back: bool) {
+    assert!(body.starts_with("<article class='item-page' "), "{body}");
+    let at = body
+        .find("id='write-refused'")
+        .unwrap_or_else(|| panic!("no refusal sentence: {body}"));
+    let tag = &body[body[..at].rfind('<').unwrap()..at + body[at..].find('>').unwrap()];
+    assert!(
+        tag.contains("role='alert'") && tag.contains("tabindex='-1'") && tag.contains("autofocus"),
+        "the sentence is announced and takes focus: {tag}"
+    );
+    assert!(
+        body.contains("Not done: "),
+        "said in words, not color: {body}"
+    );
+    for words in says {
+        assert!(body.contains(words), "says {words:?}: {body}");
+    }
+    assert_eq!(body.contains("data-refused='true'"), drawn_back, "{body}");
+}
+
+/// ★ Ledger #5488, deliverable 1: every form that replaces something sends what the page
+/// showed. Edit (title, body and priority) and close send the item's `ledger:digest`; close
+/// also its `ledger:claimDigest`; reopen sends the digest. Comment and label replace nothing
+/// and send neither. The values are the Turtle face's own, as the page was drawn.
+#[test]
+fn guarded_forms_send_the_digests_the_page_was_drawn_from_5488() {
+    let server = Server::start();
+    let (iri, id) = file(&server, "Guard me\n\nThe body.");
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    assert_eq!(page.status, 200, "{page:?}");
+    let ttl = turtle(&server, &id);
+    let (digest, claim) = page_digests(&page.body);
+    assert!(
+        digest.starts_with("sha256:") && claim.starts_with("sha256:"),
+        "{page:?}"
+    );
+    assert!(
+        ttl.contains(&digest),
+        "the page's digest is the ledger's: {ttl}"
+    );
+    assert!(
+        ttl.contains(&claim),
+        "the page's claim digest is the ledger's: {ttl}"
+    );
+    let edit = form_for(&page.body, "item");
+    assert_eq!(
+        hidden_value(edit, "if_digest").as_deref(),
+        Some(digest.as_str())
+    );
+    assert!(hidden_value(edit, "if_claim_digest").is_none(), "{edit}");
+    for unguarded in ["comment", "label", "claim", "defer"] {
+        let form = form_for(&page.body, unguarded);
+        assert!(
+            !form.contains("if_digest") && !form.contains("if_claim_digest"),
+            "{unguarded} replaces nothing, so sends no digest: {form}"
+        );
+    }
+    let closed = close_with(&server, &iri, &id, &(digest, claim));
+    assert_eq!(closed.status, 200, "{closed:?}");
+    assert!(closed.body.contains("closed · wontfix"), "{closed:?}");
+    let reopen = form_for(&closed.body, "reopen");
+    let now = turtle(&server, &id);
+    let reopen_digest = hidden_value(reopen, "if_digest").expect("reopen sends if_digest");
+    assert!(now.contains(&reopen_digest), "{reopen}");
+    assert!(
+        hidden_value(reopen, "if_claim_digest").is_none(),
+        "{reopen}"
+    );
+    let reopened = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "reopen"),
+            ("_verb", "Sink"),
+            ("_id", &id),
+            ("_then", "card"),
+            ("item", &iri),
+            ("if_digest", &reopen_digest),
+        ],
+        None,
+    );
+    assert_eq!(reopened.status, 200, "{reopened:?}");
+    assert!(reopened.body.contains(">Close<"), "{reopened:?}");
+}
+
+/// ★ Ledger #5488, deliverables 2 and 3: a claim that lands between drawing the page and
+/// pressing Close refuses the close. The page says who claimed it and that nothing was
+/// closed, keeps the reason chosen, shows the item as it is now, and offers one deliberate
+/// step naming what it will do, carrying the new digests. A second change before that step
+/// is refused again; with nothing in between, it closes.
+#[test]
+fn a_claim_in_between_refuses_the_close_and_going_ahead_is_one_step_5488() {
+    let server = Server::start();
+    let (iri, id) = file(&server, "Close me");
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    let shown = page_digests(&page.body);
+    claim_for(&server, &iri, &id, "lawnboy-claude");
+
+    let refused = close_with(&server, &iri, &id, &shown);
+    assert_eq!(refused.status, 200, "{refused:?}");
+    assert_refused(
+        &refused.body,
+        &[
+            "lawnboy-claude claimed this just now. Nothing was closed.",
+            "Close anyway and end lawnboy-claude",
+            "aria-describedby='write-refused'",
+        ],
+        true,
+    );
+    assert!(
+        !refused.body.contains("closed · wontfix"),
+        "nothing was closed: {refused:?}"
+    );
+    let close = form_for(&refused.body, "close");
+    assert!(
+        close.contains("selected") && close.contains(">wontfix<"),
+        "the reason chosen is kept: {close}"
+    );
+    let fresh = page_digests(&refused.body);
+    assert_ne!(fresh.1, shown.1, "the form carries the new claim digest");
+    assert!(turtle(&server, &id).contains(&fresh.1));
+
+    // A second change before going ahead: refused again, by the same rules.
+    let released = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "claim"),
+            ("_verb", "Delete"),
+            ("_id", &id),
+            ("_then", "card"),
+            ("item", &iri),
+        ],
+        None,
+    );
+    assert_eq!(released.status, 200, "{released:?}");
+    let again = close_with(&server, &iri, &id, &fresh);
+    assert_refused(
+        &again.body,
+        &[
+            "lawnboy-claude&apos;s claim was released just now. Nothing was closed.",
+            ">Close anyway<",
+        ],
+        true,
+    );
+    assert!(!again.body.contains("closed · wontfix"), "{again:?}");
+
+    // Going ahead with what the refusal showed closes it, ending the claim.
+    let ahead = close_with(&server, &iri, &id, &page_digests(&again.body));
+    assert_eq!(ahead.status, 200, "{ahead:?}");
+    assert!(ahead.body.contains("closed · wontfix"), "{ahead:?}");
+    assert!(!ahead.body.contains("write-refused"), "{ahead:?}");
+}
+
+/// ★ Ledger #5488: an edit that lands in between refuses a save from the older page. The text
+/// and priority its person typed come back in the form, the card shows the newer text, and
+/// "Save over the newer text" goes ahead.
+#[test]
+fn an_edit_in_between_refuses_the_save_and_keeps_the_text_5488() {
+    let server = Server::start();
+    let (_, id) = file(&server, "Edit me\n\nFirst body.");
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    let shown = hidden_value(form_for(&page.body, "item"), "if_digest").unwrap();
+    let theirs = edit_with(&server, &id, "Edit me\n\nTheir newer body.", None);
+    assert_eq!(
+        theirs.status, 200,
+        "an unguarded write from an older page is accepted: {theirs:?}"
+    );
+
+    let mine = "Edit me\n\nMy careful <rewrite> & more.";
+    let refused = edit_with(&server, &id, mine, Some(&shown));
+    assert_eq!(refused.status, 200, "{refused:?}");
+    assert_refused(
+        &refused.body,
+        &[
+            "changed this just now. Nothing was saved.",
+            "Save over the newer text",
+        ],
+        true,
+    );
+    assert!(
+        refused.body.contains("Their newer body."),
+        "the card shows the item as it is now: {refused:?}"
+    );
+    assert!(
+        refused
+            .body
+            .contains("My careful &lt;rewrite&gt; &amp; more."),
+        "what was typed is kept: {refused:?}"
+    );
+    let edit = form_for(&refused.body, "item");
+    assert!(
+        edit.contains("<option selected='selected' value='3'>"),
+        "the priority chosen is kept: {edit}"
+    );
+    assert!(
+        refused.body.contains("<details id='item-edit' open"),
+        "{refused:?}"
+    );
+
+    let fresh = hidden_value(edit, "if_digest").unwrap();
+    let saved = edit_with(&server, &id, mine, Some(&fresh));
+    assert_eq!(saved.status, 200, "{saved:?}");
+    assert!(!saved.body.contains("write-refused"), "{saved:?}");
+    assert!(turtle(&server, &id).contains("My careful <rewrite> & more."));
+}
+
+/// ★ Ledger #5488: a close, and a hand-back, that land in between each refuse a close sent
+/// from the older page, each said in its own words.
+#[test]
+fn a_close_or_a_hand_back_in_between_refuses_the_close_5488() {
+    let server = Server::start();
+    let (iri, id) = file(&server, "Closed twice");
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    let shown = page_digests(&page.body);
+    let first = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "close"),
+            ("_id", &id),
+            ("_then", "card"),
+            ("item", &iri),
+            ("reason", "done"),
+        ],
+        None,
+    );
+    assert_eq!(first.status, 200, "{first:?}");
+    let refused = close_with(&server, &iri, &id, &shown);
+    assert_refused(
+        &refused.body,
+        &["closed this just now. Nothing was closed."],
+        false,
+    );
+    assert!(
+        refused.body.contains("closed · done"),
+        "shown as it is now: {refused:?}"
+    );
+    assert!(refused.body.contains(">Reopen<"), "{refused:?}");
+
+    let (iri, id) = file(&server, "Handed back");
+    claim_for(&server, &iri, &id, "lawnboy-claude");
+    let page = server.page(&format!("/l/default/item/{id}"), None);
+    let shown = page_digests(&page.body);
+    let handed = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "comment"),
+            ("_id", &id),
+            ("_then", "card"),
+            ("item", &iri),
+            ("content", "Done, see the PR."),
+            ("handback", "true"),
+        ],
+        None,
+    );
+    assert_eq!(handed.status, 200, "{handed:?}");
+    let refused = close_with(&server, &iri, &id, &shown);
+    assert_refused(
+        &refused.body,
+        &[
+            "lawnboy-claude handed this back just now. Nothing was closed.",
+            ">Close anyway<",
+        ],
+        true,
+    );
+    let ahead = close_with(&server, &iri, &id, &page_digests(&refused.body));
+    assert!(ahead.body.contains("closed · wontfix"), "{ahead:?}");
+}

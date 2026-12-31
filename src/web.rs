@@ -1750,6 +1750,14 @@ fn enrich_items(
                 format!("{title}\n\n{body}")
             },
         );
+        // Ledger #5488: the item as this page draws it, sent back by every form that replaces
+        // something (edit, close, reopen; close also the claim), so the ledger refuses a write
+        // over a change the page never showed. Read from the same Turtle face the page draws.
+        for (predicate, name) in [("digest", "ifDigest"), ("claimDigest", "ifClaimDigest")] {
+            if let Some(value) = graph.value(&item, &format!("{LEDGER_NS}{predicate}")) {
+                graph.view(&item, name, value);
+            }
+        }
         graph.view(&item, "canWrite", flag(can_write));
         graph.view(&item, "canDelete", flag(can_delete));
         graph.view(&item, "canPurge", flag(can_purge));
@@ -4246,6 +4254,20 @@ async fn item_card(
     full: bool,
     flash: Option<(&str, &str)>,
 ) -> Result<Representation> {
+    item_card_with(web, inv, ledger, id, full, flash, None).await
+}
+
+/// [`item_card`], drawing back a write the ledger refused because the item changed since its
+/// page was drawn (ledger #5488): see [`Refused`].
+async fn item_card_with(
+    web: &Web,
+    inv: &Invocation<'_>,
+    ledger: &Ledger,
+    id: &str,
+    full: bool,
+    flash: Option<(&str, &str)>,
+    refused: Option<&Refused>,
+) -> Result<Representation> {
     require_read(inv.capability, ledger)?;
     // The ledger's change token, taken BEFORE the reads (ledger #5265): the card carries it as
     // `data-rev-at`, so `web/gonk.js` polls `/l/{ledger}/rev` from it and a write that lands
@@ -4266,6 +4288,9 @@ async fn item_card(
     enrich_children(&mut graph);
     enrich_repo_labels(&mut graph, web, inv.capability);
     enrich_authors(&mut graph, &web.passkeys);
+    if let Some(refused) = refused {
+        refused.draw(&mut graph, web, inv).await;
+    }
     // How the body's and the comments' references link (`render::linkify`, ledgers #989 and
     // #3344): a bare `ledger #N` into this ledger, a qualified `crew#3` into a ledger this gonk holds that the viewer may read.
     // The held set is the header's own list, computed once here for both: no store read.
@@ -4347,6 +4372,264 @@ async fn item_card(
     let shell = render::render(&doc, full).map_err(render_err)?;
     let page = render::splice(shell, &linked.slots).map_err(render_err)?;
     Ok(html(with_card_digest(page)))
+}
+
+/// A guarded write the ledger refused because the item changed since its page was drawn
+/// (ledger #5488). The card is drawn as the item is NOW, with one sentence saying what changed
+/// and who did it, the form drawn back holding what its person sent, and that form carrying the
+/// new digests under a button naming what it will do. There is no way to send it unguarded: the
+/// form always carries the digests of the card it is on.
+pub(crate) struct Refused {
+    /// `close`, `reopen` or `item` (the edit).
+    action: String,
+    /// The digests the refused form carried, from the page it was sent from.
+    sent_digest: Option<String>,
+    sent_claim: Option<String>,
+    /// What its person sent: `content`, `priority`, `reason`.
+    kept: BTreeMap<String, String>,
+}
+
+/// The form fields a refused form keeps, and the view property each is drawn back as.
+const KEPT: [(&str, &str); 3] = [
+    ("content", "keptContent"),
+    ("priority", "keptPriority"),
+    ("reason", "keptReason"),
+];
+
+impl Refused {
+    /// A guarded form's refusal, when `action` is one that replaces something and the form
+    /// carried a digest. A form from an older gonk carries none, and its write was unguarded.
+    fn of(action: &str, fields: &BTreeMap<String, String>) -> Option<Refused> {
+        if !matches!(action, "close" | "reopen" | "item") {
+            return None;
+        }
+        let field = |name: &str| fields.get(name).filter(|v| !v.trim().is_empty()).cloned();
+        let sent_digest = field("if_digest");
+        let sent_claim = field("if_claim_digest");
+        if sent_digest.is_none() && sent_claim.is_none() {
+            return None;
+        }
+        let kept = KEPT
+            .iter()
+            .filter_map(|(name, _)| field(name).map(|v| (name.to_string(), v)))
+            .collect();
+        Some(Refused {
+            action: action.to_string(),
+            sent_digest,
+            sent_claim,
+            kept,
+        })
+    }
+
+    /// Whether the item's digests, as read now, differ from those the form sent: a conflict
+    /// with both still matching was refused for another reason (a close condition, a fence),
+    /// and is answered as before.
+    async fn stale(&self, inv: &Invocation<'_>, item: &str) -> bool {
+        let Ok(read) = request(Verb::Source, item) else {
+            return false;
+        };
+        let Ok(bytes) = fetch(inv, with(read, "as", "text/turtle")).await else {
+            return false;
+        };
+        let Ok(graph) = Graph::from_turtle(&bytes) else {
+            return false;
+        };
+        let now = |predicate: &str| graph.value(item, &format!("{LEDGER_NS}{predicate}"));
+        let differs = |sent: &Option<String>, held: Option<String>| {
+            sent.as_ref()
+                .is_some_and(|sent| Some(sent.to_ascii_lowercase()) != held)
+        };
+        differs(&self.sent_digest, now("digest")) || differs(&self.sent_claim, now("claimDigest"))
+    }
+
+    /// Mark the item in `graph`, the card as read again now, with the refusal.
+    async fn draw(&self, graph: &mut Graph, web: &Web, inv: &Invocation<'_>) {
+        let Some(item) = graph
+            .subjects_of_type(&format!("{LEDGER_NS}Item"))
+            .into_iter()
+            .next()
+        else {
+            return;
+        };
+        let history = match request(Verb::Source, &format!("{item}:history")) {
+            Ok(read) => fetch(inv, with(read, "as", "application/json"))
+                .await
+                .ok()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<ikigai_ledger::json::HistoryDocument>(&bytes).ok()
+                })
+                .map(|doc| doc.events)
+                .unwrap_or_default(),
+            Err(_) => Vec::new(),
+        };
+        let now = inv.now().map(|t| t.as_millis());
+        let sentence = self.sentence(graph, &item, &history, now, &web.passkeys);
+        let holder = graph.value(&item, &format!("{LEDGER_NS}claimedBy"));
+        let awaiting = graph.value(&item, &format!("{LEDGER_NS}awaiting"));
+        let go_ahead = match self.action.as_str() {
+            "close" => match holder {
+                Some(holder) if awaiting.is_none() => {
+                    format!("Close anyway and end {holder}'s claim")
+                }
+                _ => "Close anyway".to_string(),
+            },
+            "reopen" => "Reopen anyway".to_string(),
+            _ => "Save over the newer text".to_string(),
+        };
+        graph.view(&item, "refusedAction", self.action.clone());
+        graph.view(&item, "refusal", sentence);
+        graph.view(&item, "goAhead", go_ahead);
+        for (name, property) in KEPT {
+            if let Some(value) = self.kept.get(name) {
+                graph.view(&item, property, value.clone());
+            }
+        }
+        // The close reason sent, drawn back chosen: the stylesheet cannot compare two values
+        // (no xsl:variable), so the chosen word moves to `view:closeReasonKept`.
+        if let Some(reason) = self.kept.get("reason") {
+            let property = format!("{}closeReason", render::VIEW_NS);
+            let chosen = graph.values(&item, &property).into_iter().find(|value| {
+                value
+                    .split_once(' ')
+                    .is_some_and(|(_, word)| word == reason)
+            });
+            if let Some(chosen) = chosen {
+                graph.retain(|t| {
+                    !(t.predicate.as_str() == property
+                        && matches!(&t.object, oxigraph::model::Term::Literal(l) if l.value() == chosen))
+                });
+                graph.view(&item, "closeReasonKept", chosen);
+            }
+        }
+    }
+
+    /// One plain sentence: what changed since the page was drawn, who did it and when, and
+    /// that nothing was written.
+    fn sentence(
+        &self,
+        graph: &Graph,
+        item: &str,
+        history: &[ikigai_ledger::json::HistoryEvent],
+        now: Option<u64>,
+        passkeys: &Passkeys,
+    ) -> String {
+        let value = |predicate: &str| graph.value(item, &format!("{LEDGER_NS}{predicate}"));
+        let nothing = match self.action.as_str() {
+            "close" => "Nothing was closed.",
+            "reopen" => "Nothing was reopened.",
+            _ => "Nothing was saved.",
+        };
+        let latest = |kinds: &[&str]| {
+            history
+                .iter()
+                .rev()
+                .find(|e| !e.imported && kinds.contains(&e.kind.as_str()))
+        };
+        let who = |event: &ikigai_ledger::json::HistoryEvent| {
+            event
+                .committer
+                .as_deref()
+                .or(event.author.as_deref())
+                .map(|who| principal_words(who, passkeys))
+                .unwrap_or_else(|| "Somebody".to_string())
+        };
+        let when = |at: Option<&str>| {
+            at.and_then(|at| ago_words(at, now?))
+                .map(|ago| format!(" {ago}"))
+                .unwrap_or_default()
+        };
+        let claim_moved = self
+            .sent_claim
+            .as_ref()
+            .is_some_and(|sent| Some(sent.to_ascii_lowercase()) != value("claimDigest"));
+        let what = if claim_moved {
+            let handed_back = value("awaiting")
+                .is_some_and(|a| a == ikigai_ledger::vocabulary::iri::AWAITING_DISPATCHER);
+            if handed_back {
+                // The hand-back keeps its holder; when it was is `ledger:awaitingAt`, or, for a
+                // hand-back from before that stamp, the latest comment's time.
+                let at = value("awaitingAt").or_else(|| {
+                    graph
+                        .subjects_with(&format!("{LEDGER_NS}onItem"), item)
+                        .into_iter()
+                        .filter_map(|c| graph.value(&c, &format!("{DCTERMS}created")))
+                        .max()
+                });
+                match value("claimedBy") {
+                    Some(holder) => format!("{holder} handed this back{}.", when(at.as_deref())),
+                    None => format!("This was handed back{}.", when(at.as_deref())),
+                }
+            } else if let Some(holder) = value("claimedBy") {
+                let at = latest(&["claim"]).and_then(|e| e.at.clone());
+                format!("{holder} claimed this{}.", when(at.as_deref()))
+            } else {
+                match latest(&["release"]) {
+                    Some(e) => match &e.holder {
+                        Some(holder) => {
+                            format!("{holder}'s claim was released{}.", when(e.at.as_deref()))
+                        }
+                        None => format!("Its claim was released{}.", when(e.at.as_deref())),
+                    },
+                    None => "Its claim was released.".to_string(),
+                }
+            }
+        } else {
+            let open = value("status").is_some_and(|s| s == format!("{LEDGER_NS}open"));
+            let moved = |kind: &str| latest(&[kind]).map(|e| (who(e), e.at.clone()));
+            let event = match (self.action.as_str(), open) {
+                ("close", false) | ("item", false) => moved("closed").map(|w| (w, "closed")),
+                ("reopen", true) => moved("reopened").map(|w| (w, "reopened")),
+                _ => None,
+            };
+            match event {
+                Some(((who, at), verb)) => format!("{who} {verb} this{}.", when(at.as_deref())),
+                None => match latest(&["edit", "close", "closed", "reopened"]) {
+                    Some(e) => format!("{} changed this{}.", who(e), when(e.at.as_deref())),
+                    None => "This item changed since the page was drawn.".to_string(),
+                },
+            }
+        };
+        format!("{what} {nothing}")
+    }
+}
+
+/// A principal as the page names it: a passkey's or a person's label, a QUIC client's IRI,
+/// or the text itself.
+fn principal_words(who: &str, passkeys: &Passkeys) -> String {
+    match identity::passkey_credential(who).or_else(|| identity::person_id(who)) {
+        Some(id) => passkeys
+            .labels()
+            .get(who)
+            .cloned()
+            .unwrap_or_else(|| id.to_string()),
+        None => match quic::client_fingerprint(who) {
+            Some(fingerprint) => quic::client_iri(fingerprint),
+            None => who.to_string(),
+        },
+    }
+}
+
+/// How long before `now` (kernel milliseconds) the ledger's `at` was, in words: "just now",
+/// "4 minutes ago", "2 hours ago", "3 days ago". `None` when `at` is not a time.
+fn ago_words(at: &str, now: u64) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+    let minutes = (now as i64 - at.timestamp_millis()).max(0) / 60_000;
+    let plural = |n: i64, unit: &str| {
+        if n == 1 {
+            format!("1 {unit} ago")
+        } else {
+            format!("{n} {unit}s ago")
+        }
+    };
+    Some(if minutes < 1 {
+        "just now".to_string()
+    } else if minutes < 60 {
+        plural(minutes, "minute")
+    } else if minutes < 48 * 60 {
+        plural(minutes / 60, "hour")
+    } else {
+        plural(minutes / (24 * 60), "day")
+    })
 }
 
 /// The item's card (`<article id="item">`) as the page and its `/card` fragment draw it, with
@@ -4611,6 +4894,13 @@ impl Endpoint for Act {
                 detail: "the door names the author; a form may not".to_string(),
             });
         }
+        // Ledger #5488: a guarded form (edit, close, reopen) refused because the item changed
+        // since its page was drawn comes back as the card as it is now, holding what was sent.
+        let guarded = if then == "card" && verb == Verb::Sink {
+            Refused::of(&action, &fields)
+        } else {
+            None
+        };
         let mut request = Request::new(verb, target_iri);
         // ★ And the door's principal itself, unchanged, on every action (ledger #775): the
         // ledger stamps a claim's KIND from it ([`crate::admit::claim_kind`]), so a signed-in
@@ -4641,7 +4931,23 @@ impl Endpoint for Act {
             request = with(request, &name, value.replace("\r\n", "\n").as_str());
         }
 
-        let answer = inv.issue(request).await?;
+        let answer = match inv.issue(request).await {
+            Ok(answer) => answer,
+            Err(Error::Conflict(message)) => {
+                let item = match (&guarded, id.as_deref()) {
+                    (Some(_), Some(id)) => ledger.item(id),
+                    _ => return Err(Error::Conflict(message)),
+                };
+                let refused = guarded.expect("matched above");
+                if !refused.stale(inv, &item).await {
+                    return Err(Error::Conflict(message));
+                }
+                let id = id.expect("matched above");
+                return item_card_with(&self.web, inv, &ledger, &id, false, None, Some(&refused))
+                    .await;
+            }
+            Err(other) => return Err(other),
+        };
         let said = String::from_utf8_lossy(&answer.bytes).trim().to_string();
         let flash = Some(("ok", said.as_str()));
         match then.as_str() {

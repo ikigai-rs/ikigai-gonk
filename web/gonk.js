@@ -543,6 +543,8 @@
   // Something changed in the part and not yet sent: a text, a choice, a box, a refused form.
   function typedInside(part) {
     if (changedInside(part.elt)) return true;
+    // Ledger #5488: a form a refusal drew back holds what its person sent; a redraw would lose it.
+    if (part.elt.querySelector("form[data-refused]")) return true;
     // Ledger #5265: a text box counts as much as an input (the item's comment and answer forms).
     return Array.prototype.some.call(part.elt.querySelectorAll("input, textarea"), unsent);
   }
@@ -727,6 +729,15 @@
     const kept = cardKept;
     cardKept = null;
     cardRestore($("item"), kept);
+  });
+  // Ledger #5488: a write the ledger refused because the item changed since its page was drawn
+  // comes back as the card with one sentence saying so. Focus moves to that sentence (it is
+  // also an alert), as the stylesheet's `autofocus` asks and a swap does not always honor.
+  document.addEventListener("htmx:afterSettle", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || target.id !== "item") return;
+    const said = $("write-refused");
+    if (said && document.activeElement !== said) said.focus();
   });
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
