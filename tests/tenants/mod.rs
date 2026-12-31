@@ -305,6 +305,9 @@ fn value(name: &str, verb: Verb, arg: &str, things: &Things) -> Vec<u8> {
             _ if name.ends_with(":label") && verb == Verb::Delete => "team".to_string(),
             _ if name.ends_with(":label") => "swept".to_string(),
             _ if name.ends_with(":revisit") => "2030-01-01".to_string(),
+            _ if name.ends_with(":checkpoint") => {
+                r#"{"by":"agent","status":"swept","next":"swept","work":"none"}"#.to_string()
+            }
             // The ledger's own `:sessions` takes a migration's name, an item's takes a summary.
             _ if name.ends_with(":sessions") && !name.contains(":item:") => "plan".to_string(),
             _ if name.ends_with(":sessions") => session_summary("swept", "swept"),
