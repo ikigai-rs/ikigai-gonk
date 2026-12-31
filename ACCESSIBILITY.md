@@ -695,6 +695,45 @@ New sentences, each said in words, never by color or a sign alone. Each names it
   refusal). Test: `tests/questions_5265.rs::a_second_answer_is_refused_names_who_answered_and_writes_nothing`,
   and the two-tab case in `tests/browser/questions_5265.mjs`.
 
+## A write refused because the item changed (ledger #5488)
+
+New sentences, each said in words, never by color alone. Each names its test.
+
+- On the item's page, above the forms, when the ledger refuses a Save, Close or Reopen because the
+  item changed since the page was drawn: "Not done: {what changed}. Nothing was {closed, saved,
+  reopened}." It is a `role="alert"` with `tabindex="-1"`, and focus moves to it (`autofocus`, and
+  `web/gonk.js` focuses it after the swap). {what changed} is one of "{holder} claimed this {ago}",
+  "{holder}'s claim was released {ago}", "{holder} handed this back {ago}", "{holder}'s hand-back
+  was answered {ago}", "{holder} asked a question about this {ago}", "{holder}'s question was
+  answered {ago}", "{who} closed this {ago}", "{who} reopened this {ago}" or "{who} changed this {ago}"; {who} is a person's label as a
+  comment's author is shown, and {ago} is "just now", "4 minutes ago", "2 hours ago" or "3 days
+  ago". Tests: `tests/web.rs::a_claim_in_between_refuses_the_close_and_going_ahead_is_one_step_5488`,
+  `an_edit_in_between_refuses_the_save_and_keeps_the_text_5488`,
+  `a_close_or_a_hand_back_in_between_refuses_the_close_5488`, and `tests/stale_write_5488.rs`.
+- The refused form is drawn back holding what was sent (the body text, the priority, the close
+  reason) and its button names what going ahead will do: "Close anyway and end {holder}'s claim",
+  "Close anyway", "Reopen anyway", "Save over the newer text". The button is described by the
+  sentence (`aria-describedby="write-refused"`). While a refused form is on the page the live
+  update holds, as it does over typed text, so what was sent is not redrawn away. Same tests.
+- On a listing, a row's Close refused the same way: the sentence, over the list, is a
+  `role="alert"` that takes the focus and so comes into view, and names the item by its number
+  ("lawnboy-claude claimed #12 4 minutes ago. Nothing was closed."); the row's button reads "Close
+  anyway and end {holder}'s claim", described by the sentence. Any other claimed row's Close is
+  labeled "Close #{n} with the ledger's default reason and end {holder}'s claim". Tests:
+  `tests/web.rs::a_listing_rows_close_is_refused_after_a_claim_in_between_5488`, and at 320 CSS px
+  `tests/browser/stale_kept_5488.mjs`.
+- Text typed in the edit box keeps the digest it was typed over when another form redraws the
+  card, or when the browser puts it back on Back, so Save is refused over a change the person has
+  not seen; and a refused form's text survives another form on the page. Test:
+  `tests/browser/stale_kept_5488.mjs` (not in CI).
+- Keyboard only, at 1280 CSS px: Tab reaches "Close as", the arrow keys choose a reason, Tab and
+  Enter send Close; after the refusal, focus is on the sentence and Tab reaches the go-ahead
+  button. The same for "Edit title, body and priority" (Enter opens it), the body box and Save.
+  axe-core 4.13 (wcag2a, 2aa, 21a, 21aa, 22aa) finds no violation, and nothing scrolls sideways,
+  at 320 and 1280 CSS px, on a page holding a refused close and one holding a refused edit. Test:
+  `tests/browser/stale_write_5488.mjs` (Playwright 1.64 Chromium; not in CI).
+- Not tested with a screen reader.
+
 ## Upgrade timing sentences (ledger #5470)
 
 The startup instruction and the report use words and numbers in the terminal. JSON carries

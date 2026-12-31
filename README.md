@@ -1416,6 +1416,21 @@ text. This is done after the transform (`render::linkify`), on elements the styl
 what makes the pass safe: a `<` in a body arrives as `&lt;`, so a URL can neither open a tag nor
 leave its attribute.
 
+### A page writes only over what it showed (ledger #5488)
+
+The item page's Save (title, body and priority), Close and Reopen, and a listing row's Close,
+send the item's digest as the page drew it (`if_digest`; a close also sends `if_claim_digest`),
+so the ledger refuses the write when somebody claimed, released, handed back, edited, closed or
+reopened the item since. Comments, labels, links, claims and defers replace nothing and send no
+digest; Release claim, Delete and Purge send none either, so each acts on the item as it is when
+the button is pressed. A refused form comes back with the item as it is now, one sentence saying what changed
+and who did it ("lawnboy-claude claimed this 4 minutes ago. Nothing was closed."), everything
+that was typed, and a button that goes ahead with the new digests and says what it will do
+("Close anyway and end lawnboy-claude's claim", "Save over the newer text"). There is no setting
+that turns the check off. The dashboard and the keyboard offer none of these writes apart from
+the page's own forms. A page drawn by an older gonk sends no digest, and its write is accepted
+unguarded in this release only.
+
 ### Claims, lifecycle state and the doctor (ledger #775)
 
 `ikigai-ledger` 0.5.0 gives every item a **lifecycle state** (one value, moved by a

@@ -2777,7 +2777,17 @@
       <xsl:apply-templates select="view:label-filters"/>
       <xsl:apply-templates select="view:groups"/>
       <xsl:apply-templates select="view:slot[@name = 'chart']"/>
-      <xsl:apply-templates select="view:flash"/>
+      <!-- Ledger #5488: a row's close the ledger refused. The list can be long and the row far
+           below, so the sentence is an alert and takes the focus, which brings it into view:
+           said only here, a row that stays open reads as a press that did nothing. -->
+      <xsl:choose>
+        <xsl:when test="view:flash/@kind = 'error'">
+          <p id="write-refused" class="flash error write-refused" role="alert" tabindex="-1" autofocus="autofocus">
+            <strong>Not done: </strong><xsl:value-of select="view:flash"/>
+          </p>
+        </xsl:when>
+        <xsl:otherwise><xsl:apply-templates select="view:flash"/></xsl:otherwise>
+      </xsl:choose>
       <xsl:if test="@can-write = 'true'">
         <form data-ui-write="" class="panel file" method="post" action="/act" hx-post="/act" hx-target="#ledger" hx-swap="outerHTML">
           <input type="hidden" name="_action" value="append"/>
@@ -3009,19 +3019,35 @@
             <input type="hidden" name="_then" value="items"/>
             <input type="hidden" name="_ledger"><xsl:attribute name="value"><xsl:value-of select="view:ledger"/></xsl:attribute></input>
             <input type="hidden" name="_status"><xsl:attribute name="value"><xsl:value-of select="view:listStatus"/></xsl:attribute></input>
-            <input type="hidden" name="_labels"><xsl:attribute name="value"><xsl:value-of select="view:listLabels"/></xsl:attribute></input>
-            <input type="hidden" name="_without"><xsl:attribute name="value"><xsl:value-of select="view:listWithout"/></xsl:attribute></input>
-            <input type="hidden" name="_text"><xsl:attribute name="value"><xsl:value-of select="view:listText"/></xsl:attribute></input>
-            <input type="hidden" name="_limit"><xsl:attribute name="value"><xsl:value-of select="view:listLimit"/></xsl:attribute></input>
+            <!-- The list this row is on, for the listing `/act` answers with. A part not in use is
+                 left out: src/web.rs::Act reads an empty field as absent, and 50 rows of them
+                 were 16 KB of the page (ledger #5488, tests/page-budgets.toml). -->
+            <xsl:if test="view:listLabels != ''"><input type="hidden" name="_labels"><xsl:attribute name="value"><xsl:value-of select="view:listLabels"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listWithout != ''"><input type="hidden" name="_without"><xsl:attribute name="value"><xsl:value-of select="view:listWithout"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listText != ''"><input type="hidden" name="_text"><xsl:attribute name="value"><xsl:value-of select="view:listText"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listLimit != ''"><input type="hidden" name="_limit"><xsl:attribute name="value"><xsl:value-of select="view:listLimit"/></xsl:attribute></input></xsl:if>
             <input type="hidden" name="_listLedger"><xsl:attribute name="value"><xsl:value-of select="view:listLedger"/></xsl:attribute></input>
-            <input type="hidden" name="_ledgers"><xsl:attribute name="value"><xsl:value-of select="view:listLedgers"/></xsl:attribute></input>
-            <input type="hidden" name="_projects"><xsl:attribute name="value"><xsl:value-of select="view:listProjects"/></xsl:attribute></input>
-            <input type="hidden" name="_priority"><xsl:attribute name="value"><xsl:value-of select="view:listPriority"/></xsl:attribute></input>
-            <input type="hidden" name="_sort"><xsl:attribute name="value"><xsl:value-of select="view:listSort"/></xsl:attribute></input>
+            <xsl:if test="view:listLedgers != ''"><input type="hidden" name="_ledgers"><xsl:attribute name="value"><xsl:value-of select="view:listLedgers"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listProjects != ''"><input type="hidden" name="_projects"><xsl:attribute name="value"><xsl:value-of select="view:listProjects"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listPriority != ''"><input type="hidden" name="_priority"><xsl:attribute name="value"><xsl:value-of select="view:listPriority"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listSort != ''"><input type="hidden" name="_sort"><xsl:attribute name="value"><xsl:value-of select="view:listSort"/></xsl:attribute></input></xsl:if>
             <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:iri"/></xsl:attribute></input>
+            <!-- Ledger #5488: the row as the listing drew it. A claim, an edit, a close or a
+                 hand-back since then refuses this close, and the listing comes back saying
+                 what changed, with this row drawn as it is now. -->
+            <xsl:call-template name="guard"><xsl:with-param name="claim" select="'true'"/></xsl:call-template>
             <button type="submit" class="quiet small">
-              <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason</xsl:attribute>
-              Close
+              <xsl:choose>
+                <!-- The row a refusal is about: its button says what going ahead will do. -->
+                <xsl:when test="view:goAhead">
+                  <xsl:attribute name="aria-describedby">write-refused</xsl:attribute>
+                  <xsl:value-of select="view:goAhead"/><span class="sr-only"> (<xsl:value-of select="view:short"/>)</span>
+                </xsl:when>
+                <xsl:otherwise>
+                  <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason<xsl:if test="ledger:claimedBy"> and end <xsl:value-of select="ledger:claimedBy"/>'s claim</xsl:if></xsl:attribute>
+                  Close
+                </xsl:otherwise>
+              </xsl:choose>
             </button>
           </form>
         </xsl:if>
@@ -3435,6 +3461,15 @@
     <xsl:if test="view:canWrite = 'true'">
       <section class="panel actions" aria-labelledby="act-title">
         <h2 id="act-title">Work on it</h2>
+        <!-- Ledger #5488: a write the ledger refused because the item changed since this page
+             was drawn. One sentence: what changed, who did it, and that nothing was written. It
+             is announced and takes the focus; the refused form below holds what was sent and
+             names, on its button, what going ahead will do. Text, never color alone. -->
+        <xsl:if test="view:refusal">
+          <p id="write-refused" class="problem write-refused" role="alert" tabindex="-1" autofocus="autofocus">
+            <strong>Not done: </strong><xsl:value-of select="view:refusal"/>
+          </p>
+        </xsl:if>
 
         <form data-ui-write="" class="stack" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
           <xsl:call-template name="hidden"><xsl:with-param name="action" select="'comment'"/></xsl:call-template>
@@ -3447,22 +3482,27 @@
           <xsl:choose>
             <xsl:when test="view:status = 'open'">
               <form data-ui-write="" class="row" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
+                <xsl:if test="view:refusedAction = 'close'"><xsl:attribute name="data-refused">true</xsl:attribute></xsl:if>
                 <xsl:call-template name="hidden"><xsl:with-param name="action" select="'close'"/></xsl:call-template>
+                <xsl:call-template name="guard"><xsl:with-param name="claim" select="'true'"/></xsl:call-template>
                 <!-- The words are urn:iki:ledger:close's own `reason` set, in contract order
-                     (ledger #505, src/web.rs::enrich_close_reasons): this file spells none. -->
-                <xsl:if test="view:closeReason">
+                     (ledger #505, src/web.rs::enrich_close_reasons): this file spells none. A
+                     refused close draws its word back chosen (`view:closeReasonKept`). -->
+                <xsl:if test="view:closeReason or view:closeReasonKept">
                   <label for="close-reason">Close as</label>
                   <select id="close-reason" name="reason">
-                    <xsl:apply-templates select="view:closeReason"/>
+                    <xsl:apply-templates select="view:closeReason | view:closeReasonKept"><xsl:sort select="."/></xsl:apply-templates>
                   </select>
                 </xsl:if>
-                <button type="submit">Close</button>
+                <xsl:call-template name="go-ahead"><xsl:with-param name="action" select="'close'"/><xsl:with-param name="words" select="'Close'"/></xsl:call-template>
               </form>
             </xsl:when>
             <xsl:otherwise>
               <form data-ui-write="" class="row" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
+                <xsl:if test="view:refusedAction = 'reopen'"><xsl:attribute name="data-refused">true</xsl:attribute></xsl:if>
                 <xsl:call-template name="hidden"><xsl:with-param name="action" select="'reopen'"/></xsl:call-template>
-                <button type="submit">Reopen</button>
+                <xsl:call-template name="guard"/>
+                <xsl:call-template name="go-ahead"><xsl:with-param name="action" select="'reopen'"/><xsl:with-param name="words" select="'Reopen'"/></xsl:call-template>
               </form>
             </xsl:otherwise>
           </xsl:choose>
@@ -3503,24 +3543,29 @@
 
         <!-- Rework 2 of ledger #5265: named, so web/gonk.js keeps it open across a redraw. -->
         <details id="item-edit">
+          <xsl:if test="view:refusedAction = 'item'"><xsl:attribute name="open">open</xsl:attribute></xsl:if>
           <summary>Edit title, body and priority</summary>
           <form data-ui-write="" class="stack" method="post" action="/act" hx-post="/act" hx-target="#item" hx-swap="outerHTML">
+            <xsl:if test="view:refusedAction = 'item'"><xsl:attribute name="data-refused">true</xsl:attribute></xsl:if>
+            <xsl:call-template name="guard"/>
             <input type="hidden" name="_action" value="item"/>
             <input type="hidden" name="_then" value="card"/>
             <input type="hidden" name="_ledger"><xsl:attribute name="value"><xsl:value-of select="view:ledger"/></xsl:attribute></input>
             <input type="hidden" name="_id"><xsl:attribute name="value"><xsl:value-of select="view:id"/></xsl:attribute></input>
             <label for="edit-content">Title, blank line, body</label>
-            <textarea id="edit-content" name="content" rows="6" required="required"><xsl:value-of select="view:content"/></textarea>
+            <!-- A refused edit draws back the text and priority its person sent (ledger #5488);
+                 the card above shows the newer text. -->
+            <textarea id="edit-content" name="content" rows="6" required="required"><xsl:choose><xsl:when test="view:refusedAction = 'item' and view:keptContent"><xsl:value-of select="view:keptContent"/></xsl:when><xsl:otherwise><xsl:value-of select="view:content"/></xsl:otherwise></xsl:choose></textarea>
             <label for="edit-priority">Priority</label>
             <select id="edit-priority" name="priority">
               <option value="">unchanged</option>
-              <option value="0">0 highest</option>
-              <option value="1">1</option>
-              <option value="2">2</option>
-              <option value="3">3</option>
-              <option value="4">4 lowest</option>
+              <option value="0"><xsl:if test="view:keptPriority = '0'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>0 highest</option>
+              <option value="1"><xsl:if test="view:keptPriority = '1'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>1</option>
+              <option value="2"><xsl:if test="view:keptPriority = '2'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>2</option>
+              <option value="3"><xsl:if test="view:keptPriority = '3'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>3</option>
+              <option value="4"><xsl:if test="view:keptPriority = '4'"><xsl:attribute name="selected">selected</xsl:attribute></xsl:if>4 lowest</option>
             </select>
-            <button type="submit">Save</button>
+            <xsl:call-template name="go-ahead"><xsl:with-param name="action" select="'item'"/><xsl:with-param name="words" select="'Save'"/></xsl:call-template>
           </form>
         </details>
 
@@ -3596,6 +3641,43 @@
       <xsl:attribute name="value"><xsl:value-of select="substring-after(., ' ')"/></xsl:attribute>
       <xsl:value-of select="substring-after(., ' ')"/>
     </option>
+  </xsl:template>
+
+  <!-- The close reason a refused close sent, drawn back chosen (ledger #5488). -->
+  <xsl:template match="view:closeReasonKept">
+    <option selected="selected">
+      <xsl:attribute name="value"><xsl:value-of select="substring-after(., ' ')"/></xsl:attribute>
+      <xsl:value-of select="substring-after(., ' ')"/>
+    </option>
+  </xsl:template>
+
+  <!-- Ledger #5488: what the page showed, sent back by a form that replaces something, so the
+       ledger refuses it when the item changed since (`if_digest`; a close also sends
+       `if_claim_digest`). Context: the ledger:Item. An item the ledger gave no digest sends
+       none, and an empty field is not sent at all (src/web.rs::Act). -->
+  <xsl:template name="guard">
+    <xsl:param name="claim" select="'false'"/>
+    <input type="hidden" name="if_digest"><xsl:attribute name="value"><xsl:value-of select="view:ifDigest"/></xsl:attribute></input>
+    <xsl:if test="$claim = 'true'">
+      <input type="hidden" name="if_claim_digest"><xsl:attribute name="value"><xsl:value-of select="view:ifClaimDigest"/></xsl:attribute></input>
+    </xsl:if>
+  </xsl:template>
+
+  <!-- A guarded form's button: its plain word, or, on the form a refusal drew back, the one
+       deliberate step that goes ahead with the new digests, naming what it will do and
+       described by the refusal's sentence (ledger #5488). Context: the ledger:Item. -->
+  <xsl:template name="go-ahead">
+    <xsl:param name="action"/>
+    <xsl:param name="words"/>
+    <button type="submit">
+      <xsl:choose>
+        <xsl:when test="view:refusedAction = $action">
+          <xsl:attribute name="aria-describedby">write-refused</xsl:attribute>
+          <xsl:value-of select="view:goAhead"/>
+        </xsl:when>
+        <xsl:otherwise><xsl:value-of select="$words"/></xsl:otherwise>
+      </xsl:choose>
+    </button>
   </xsl:template>
 
   <!-- The hidden fields every item form carries. Context: the ledger:Item. -->

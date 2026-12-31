@@ -1,9 +1,12 @@
 # Each pair is [last measured, maximum]. See README for the measurement and update procedure.
 
 # Default list of 50 rows over 5,000 items, with chart and lazy counts.
+# Ledger #5488: each row's Close sends the two digests of the item as the row drew it. A SHA-256
+# does not compress: 50 rows cost about 2,300 bytes gzipped, and no lossless spelling is under
+# 2,100. Raw went down all the same, because a row no longer carries its empty list fields.
 [ledger]
-raw = [90218, 99240]
-gzip = [6501, 7151]
+raw = [87177, 95895]
+gzip = [8965, 9862]
 js = [278183, 301690]
 css = [57041, 62745]
 wire = [436707, 480378]

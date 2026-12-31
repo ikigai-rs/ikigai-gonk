@@ -543,6 +543,8 @@
   // Something changed in the part and not yet sent: a text, a choice, a box, a refused form.
   function typedInside(part) {
     if (changedInside(part.elt)) return true;
+    // Ledger #5488: a form a refusal drew back holds what its person sent; a redraw would lose it.
+    if (part.elt.querySelector("form[data-refused]")) return true;
     // Ledger #5265: a text box counts as much as an input (the item's comment and answer forms).
     return Array.prototype.some.call(part.elt.querySelectorAll("input, textarea"), unsent);
   }
@@ -683,6 +685,30 @@
     };
     return [pick("_action"), pick("answers"), f.name].join("|");
   }
+  // Ledger #5488: the digest a guarded form sends says which version of the item its text was
+  // typed over. Text carried into a new card takes its OWN digest with it, never the new card's:
+  // with that one, a Save would write over a change the person never saw under their text.
+  const guardOf = (f) => (f.form ? f.form.querySelector('input[name="if_digest"]') : null);
+  // A browser that comes Back to the page puts typed text in the new page's box, over the new
+  // page's digest. The digest it was typed over is kept for this tab, and put back with it.
+  const typedOver = () => "gonk-typed-over:" + location.pathname;
+  document.addEventListener("input", (e) => {
+    const guard = e.target && e.target.form ? guardOf(e.target) : null;
+    if (!guard) return;
+    try {
+      sessionStorage.setItem(typedOver(), guard.value);
+    } catch { /* storage refused: the text is still the person's, only Back is unguarded */ }
+  });
+  window.addEventListener("pageshow", () => {
+    const box = $("edit-content");
+    const guard = box && unsent(box) ? guardOf(box) : null;
+    if (!guard) return;
+    try {
+      guard.value = sessionStorage.getItem(typedOver()) || guard.value;
+    } catch { /* as above */ }
+  });
+  // A refused form's text is what the server drew, so `unsent` cannot tell it; it is unsent too.
+  const refusedText = (f) => f.tagName === "TEXTAREA" && !!f.form && f.form.hasAttribute("data-refused");
   // What a card holds that its markup does not: unsent text, the field with focus, and the
   // sections opened (`details[id]`, "Edit title, body and priority"; rework 2). `sent` is the
   // form just sent, whose text and section are not kept.
@@ -691,7 +717,8 @@
     card.querySelectorAll("input, textarea").forEach((f) => {
       if (sent && f.form === sent) return;
       const key = cardFieldKey(f);
-      if (key && unsent(f)) values.push([key, f.value]);
+      const guard = guardOf(f);
+      if (key && (unsent(f) || refusedText(f))) values.push([key, f.value, guard ? guard.value : null]);
     });
     const active = document.activeElement;
     const focus = active && card.contains(active) && !(sent && active.form === sent) ? cardFieldKey(active) : null;
@@ -708,9 +735,12 @@
     }
     const fields = Array.from(card.querySelectorAll("input, textarea"));
     const find = (key) => fields.find((f) => cardFieldKey(f) === key);
-    for (const [key, value] of kept.values) {
+    for (const [key, value, digest] of kept.values) {
       const f = find(key);
-      if (f && f.value === f.defaultValue) f.value = value;
+      if (!f || f.value !== f.defaultValue) continue;
+      f.value = value;
+      const guard = guardOf(f);
+      if (guard && digest) guard.value = digest;
     }
     const f = kept.focus && find(kept.focus);
     if (f) f.focus();
@@ -727,6 +757,15 @@
     const kept = cardKept;
     cardKept = null;
     cardRestore($("item"), kept);
+  });
+  // Ledger #5488: a write the ledger refused because the item changed since its page was drawn
+  // comes back as the card (or the listing) with one sentence saying so. Focus moves to that sentence (it is
+  // also an alert), as the stylesheet's `autofocus` asks and a swap does not always honor.
+  document.addEventListener("htmx:afterSettle", (e) => {
+    const target = e.detail && e.detail.target;
+    if (!target || (target.id !== "item" && target.id !== "ledger")) return;
+    const said = $("write-refused");
+    if (said && document.activeElement !== said) said.focus();
   });
 
   // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
