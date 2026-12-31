@@ -1986,7 +1986,12 @@
       $("auth-logout").focus();
       return;
     }
-    if (done && done.otherPasskeysUnchecked) {
+    // ★ Ledger #5514: `signedOut: false` (the sign-out could not be saved, or the browser sent
+    // two session cookies) is never said as signed out: the reloaded page says the server's
+    // sentence instead, as an alert.
+    if (done && done.signedOut === false) {
+      later(done.message || "Sign-out did not complete. Sign in again, then sign out.", "error");
+    } else if (done && done.otherPasskeysUnchecked) {
       later(
         "You are signed out with this passkey, but your other passkeys could not be checked, " +
           "so sign out on those devices too."
@@ -2113,9 +2118,12 @@
 
   // A sentence for the page a reload is about to draw, said once by it (and only in this tab).
   const LATER = "gonk_flash";
-  function later(text) {
+  // `kind` "error" makes it an alert there, as flash does.
+  const LATER_KIND = "gonk_flash_kind";
+  function later(text, kind) {
     try {
       window.sessionStorage.setItem(LATER, text);
+      window.sessionStorage.setItem(LATER_KIND, kind || "ok");
     } catch (_) {
       // Storage refused: the reloaded page is the evidence, without the sentence.
     }
@@ -2123,8 +2131,10 @@
   function sayLater() {
     try {
       const text = window.sessionStorage.getItem(LATER);
+      const kind = window.sessionStorage.getItem(LATER_KIND) || "ok";
       window.sessionStorage.removeItem(LATER);
-      if (text) flash(text, "ok");
+      window.sessionStorage.removeItem(LATER_KIND);
+      if (text) flash(text, kind);
     } catch (_) {
       // Nothing was kept.
     }

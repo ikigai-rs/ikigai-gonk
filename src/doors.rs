@@ -1407,6 +1407,11 @@ fn http_scopes_for(
         if let Some(token) = session_token(request) {
             scopes.push(sign_out_marker(&identity::session_id(&token)));
         }
+        // ★ Ledger #5514: a sign-out that sent more than one session cookie names no session
+        // ([`session_token`]), and the resource must not answer it `signedOut`.
+        if session_cookies(request).count() > 1 {
+            scopes.push(SEVERAL_COOKIES_MARKER.to_string());
+        }
     }
     // ★ Ledger #4367: the passkey resource runs its ceremony at the listener's own site, so a
     // request to it through the public listener says so. A door marker: no caller can forge it.
@@ -1527,6 +1532,26 @@ pub fn sign_out_key(capability: &Capability) -> Option<&str> {
         .scopes()?
         .iter()
         .find_map(|scope| scope.strip_prefix(SIGN_OUT_MARKER_PREFIX))
+}
+
+/// The marker the HTTP door adds to a sign-out ([`is_sign_out`]) whose request sent more than
+/// one [`identity::SESSION_COOKIE`] (ledger #5514): the door uses neither ([`session_token`]),
+/// so the passkey resource ends nothing and says why instead of answering `signedOut`. Under
+/// [`crate::admit::DOOR_PREFIX`], so no grant may name it.
+pub const SEVERAL_COOKIES_MARKER: &str = "urn:iki:gonk:door:cookies:several";
+
+/// Whether `capability` carries [`SEVERAL_COOKIES_MARKER`].
+///
+/// ```
+/// use ikigai_core::Capability;
+/// use ikigai_gonk::doors::{several_session_cookies, SEVERAL_COOKIES_MARKER};
+/// assert!(several_session_cookies(&Capability::scoped([SEVERAL_COOKIES_MARKER])));
+/// assert!(!several_session_cookies(&Capability::root()));
+/// ```
+pub fn several_session_cookies(capability: &Capability) -> bool {
+    capability
+        .scopes()
+        .is_some_and(|scopes| scopes.iter().any(|s| s == SEVERAL_COOKIES_MARKER))
 }
 
 /// Whether `request` is a sign-out through the HTTP door: a write ([`edge_verb`]'s
@@ -1758,7 +1783,17 @@ fn same_origin(request: &HttpRequest, bind: SocketAddr) -> bool {
 /// reads as signed out rather than signed in as a passkey someone else chose. Every `Cookie`
 /// header counts, not only the first.
 fn session_token(request: &HttpRequest) -> Option<String> {
-    let mut values = request
+    let mut values = session_cookies(request);
+    let value = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// Every [`identity::SESSION_COOKIE`] value in the request's `Cookie` headers, in order.
+fn session_cookies(request: &HttpRequest) -> impl Iterator<Item = &str> {
+    request
         .headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case("cookie"))
@@ -1766,12 +1801,7 @@ fn session_token(request: &HttpRequest) -> Option<String> {
         .filter_map(|pair| {
             let (name, value) = pair.trim().split_once('=')?;
             (name.trim() == identity::SESSION_COOKIE).then(|| value.trim())
-        });
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    (!value.is_empty()).then(|| value.to_string())
+        })
 }
 
 /// The HTTP door's edge policy: `ikigai-web`'s strict defaults, an explicit route table, and

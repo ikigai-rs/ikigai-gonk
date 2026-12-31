@@ -1994,6 +1994,9 @@ struct State {
     log_seen: u64,
     /// The sessions or `log_seen` changed since `gonk/sessions.json` was last written.
     dirty: bool,
+    /// The last write of `gonk/sessions.json` failed (ledger #5514): what ended in memory
+    /// since comes back if the server restarts before a write succeeds.
+    unsaved: bool,
 }
 
 impl State {
@@ -2394,6 +2397,7 @@ impl Passkeys {
     /// Write `gonk/sessions.json` if anything in it changed. A failure is said on stderr and
     /// the session table in memory stands: refusing a sign-out because the disk is full would
     /// keep the session open, the wrong direction.
+    /// [`Passkeys::sessions_unsaved`] tells a sign-out's answer (ledger #5514).
     fn save(&self, state: &mut State) {
         if !state.dirty {
             return;
@@ -2401,6 +2405,7 @@ impl Passkeys {
         let path = self.layout.sessions_json();
         let written =
             quic::pretty(&state.stored()).and_then(|text| quic::write_private(&path, &text));
+        state.unsaved = false;
         match written {
             Ok(()) => {
                 state.dirty = false;
@@ -2410,8 +2415,18 @@ impl Passkeys {
             }
             // No `gonk/` directory: nothing is enrolled, so no session can be open to keep.
             Err(_) if state.sessions.is_empty() && !path.parent().is_some_and(|d| d.is_dir()) => {}
-            Err(e) => eprintln!("ikigai-gonk: sessions not saved: {e}"),
+            Err(e) => {
+                eprintln!("ikigai-gonk: sessions not saved: {e}");
+                state.unsaved = true;
+            }
         }
+    }
+
+    /// Whether the last write of `gonk/sessions.json` failed (ledger #5514): a sign-out just
+    /// made ended its sessions in memory only, and they come back if the server restarts
+    /// before the file can be written. Read right after a sign-out, so its answer can say so.
+    pub fn sessions_unsaved(&self) -> bool {
+        self.state.lock().is_ok_and(|state| state.unsaved)
     }
 
     /// The same relying party with an idle bound of `seconds` (`gonk.http.session_idle_minutes`).
@@ -3415,7 +3430,8 @@ impl Passkeys {
     /// person's other passkeys cannot be listed, so only this passkey's sessions end and the
     /// answer says so ([`SessionSignOut::others_unchecked`]). `Err` only when the session table
     /// cannot be reached at all, and then nothing ended. A full disk is not one: the sessions
-    /// end in memory and `save` says so on stderr.
+    /// end in memory, `save` says so on stderr, and [`Passkeys::sessions_unsaved`] says so to
+    /// the caller (ledger #5514).
     pub fn logout_session(
         &self,
         key: &str,
