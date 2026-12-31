@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **A page's save or close is refused when the item changed since the page was opened (ledger
+  #5488).** Every form that replaces something sends what the page showed: the item page's
+  Save (title, body and priority), Close and Reopen send the item's `if_digest`, Close also its
+  `if_claim_digest`, and a listing row's Close sends both. The digests are the item's as the
+  page drew it. Adding a comment, a label or a link, claiming and deferring replace nothing and
+  are not guarded. When the ledger refuses because the item changed, nothing is written and
+  nothing typed is lost: the item page comes back as the item is now, says in one sentence what
+  changed and who did it ("lawnboy-claude claimed this 4 minutes ago. Nothing was closed."),
+  keeps the text, priority or close reason that was sent, and moves focus to that sentence,
+  which is an alert. Going ahead is one deliberate step: the refused form carries the new
+  digests, and its button says what it will do ("Close anyway and end lawnboy-claude's claim",
+  "Save over the newer text", "Reopen anyway"). A second change before that step is refused
+  again. A listing row's refused Close comes back as the listing with the same sentence as an
+  alert, the row drawn as it is now. There is no way to send these forms unguarded.
+  - **Upgrade from older versions:** nothing stored changes. A page drawn by an older gonk has no
+    digest in its forms, and its write is accepted unguarded, as before, in this release only:
+    the release after this one refuses an edit, close or reopen sent through `/act` without
+    `if_digest`. Reload any page left open across the upgrade.
+
 - **ikigai-ledger 0.28.6 and ikigai-layers 0.14.3, with ikigai-rdf 0.7.2.** An item's comments
   can be read a page at a time (`urn:iki:ledger:{ledger}:comment` answers a read with `item`,
   `limit`, `before` and `max-bytes`), and one item can be read without them (`comments=none`), so
