@@ -3019,8 +3019,12 @@
             <input type="hidden" name="_priority"><xsl:attribute name="value"><xsl:value-of select="view:listPriority"/></xsl:attribute></input>
             <input type="hidden" name="_sort"><xsl:attribute name="value"><xsl:value-of select="view:listSort"/></xsl:attribute></input>
             <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:iri"/></xsl:attribute></input>
+            <!-- Ledger #5488: the row as the listing drew it. A claim, an edit, a close or a
+                 hand-back since then refuses this close, and the listing comes back saying
+                 what changed, with this row drawn as it is now. -->
+            <xsl:call-template name="guard"><xsl:with-param name="claim" select="'true'"/></xsl:call-template>
             <button type="submit" class="quiet small">
-              <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason</xsl:attribute>
+              <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason<xsl:if test="ledger:claimedBy"> and end <xsl:value-of select="ledger:claimedBy"/>'s claim</xsl:if></xsl:attribute>
               Close
             </button>
           </form>

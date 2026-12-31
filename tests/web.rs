@@ -6360,3 +6360,68 @@ fn a_close_or_a_hand_back_in_between_refuses_the_close_5488() {
     let ahead = close_with(&server, &iri, &id, &page_digests(&refused.body));
     assert!(ahead.body.contains("closed · wontfix"), "{ahead:?}");
 }
+
+/// ★ Ledger #5488, the same rules on a listing's row: its Close sends the row's digests as the
+/// listing drew it. A claim in between refuses it; the listing comes back saying who claimed it
+/// and that nothing was closed, as an alert, with the row as it is now carrying the new digests
+/// under a button that names the claim it will end.
+#[test]
+fn a_listing_rows_close_is_refused_after_a_claim_in_between_5488() {
+    let server = Server::start();
+    let (iri, id) = file(&server, "Row close");
+    let listing = server.page("/l/default", None);
+    let row = form_for(&listing.body, "close");
+    let shown = (
+        hidden_value(row, "if_digest").expect("a row's close sends if_digest"),
+        hidden_value(row, "if_claim_digest").expect("a row's close sends if_claim_digest"),
+    );
+    assert!(turtle(&server, &id).contains(&shown.0), "{row}");
+    claim_for(&server, &iri, &id, "lawnboy-claude");
+    let refused = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "close"),
+            ("_then", "items"),
+            ("_status", "open"),
+            ("item", &iri),
+            ("if_digest", &shown.0),
+            ("if_claim_digest", &shown.1),
+        ],
+        None,
+    );
+    assert_eq!(refused.status, 200, "{refused:?}");
+    assert!(
+        refused
+            .body
+            .contains("lawnboy-claude claimed this just now. Nothing was closed."),
+        "{refused:?}"
+    );
+    assert!(
+        refused.body.contains("Row close"),
+        "the row is still listed: {refused:?}"
+    );
+    let row = form_for(&refused.body, "close");
+    assert!(
+        row.contains("and end lawnboy-claude&apos;s claim"),
+        "the row's button names the claim it ends: {row}"
+    );
+    let fresh = (
+        hidden_value(row, "if_digest").unwrap(),
+        hidden_value(row, "if_claim_digest").unwrap(),
+    );
+    assert_ne!(fresh.1, shown.1);
+    let closed = server.form(
+        &[
+            ("_ledger", "default"),
+            ("_action", "close"),
+            ("_then", "items"),
+            ("_status", "open"),
+            ("item", &iri),
+            ("if_digest", &fresh.0),
+            ("if_claim_digest", &fresh.1),
+        ],
+        None,
+    );
+    assert_eq!(closed.status, 200, "{closed:?}");
+    assert!(closed.body.contains("No items match."), "{closed:?}");
+}

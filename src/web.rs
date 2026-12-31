@@ -4387,6 +4387,8 @@ pub(crate) struct Refused {
     sent_claim: Option<String>,
     /// What its person sent: `content`, `priority`, `reason`.
     kept: BTreeMap<String, String>,
+    /// The item's IRI as a listing row's close names it (`item`); a card names it by `_id`.
+    item: Option<String>,
 }
 
 /// The form fields a refused form keeps, and the view property each is drawn back as.
@@ -4418,28 +4420,31 @@ impl Refused {
             sent_digest,
             sent_claim,
             kept,
+            item: field("item"),
         })
     }
 
-    /// Whether the item's digests, as read now, differ from those the form sent: a conflict
+    /// The item as read now, when its digests differ from those the form sent. A conflict
     /// with both still matching was refused for another reason (a close condition, a fence),
-    /// and is answered as before.
-    async fn stale(&self, inv: &Invocation<'_>, item: &str) -> bool {
-        let Ok(read) = request(Verb::Source, item) else {
-            return false;
-        };
-        let Ok(bytes) = fetch(inv, with(read, "as", "text/turtle")).await else {
-            return false;
-        };
-        let Ok(graph) = Graph::from_turtle(&bytes) else {
-            return false;
-        };
+    /// and is answered as before: `None`.
+    async fn stale(&self, inv: &Invocation<'_>, item: &str) -> Option<Graph> {
+        let read = request(Verb::Source, item).ok()?;
+        let bytes = fetch(inv, with(read, "as", "text/turtle")).await.ok()?;
+        let graph = Graph::from_turtle(&bytes).ok()?;
         let now = |predicate: &str| graph.value(item, &format!("{LEDGER_NS}{predicate}"));
         let differs = |sent: &Option<String>, held: Option<String>| {
             sent.as_ref()
                 .is_some_and(|sent| Some(sent.to_ascii_lowercase()) != held)
         };
-        differs(&self.sent_digest, now("digest")) || differs(&self.sent_claim, now("claimDigest"))
+        (differs(&self.sent_digest, now("digest")) || differs(&self.sent_claim, now("claimDigest")))
+            .then_some(graph)
+    }
+
+    /// The sentence for `item`, read again now as `graph`.
+    async fn say(&self, graph: &Graph, item: &str, web: &Web, inv: &Invocation<'_>) -> String {
+        let history = item_history(inv, item).await;
+        let now = inv.now().map(|t| t.as_millis());
+        self.sentence(graph, item, &history, now, &web.passkeys)
     }
 
     /// Mark the item in `graph`, the card as read again now, with the refusal.
@@ -4451,19 +4456,7 @@ impl Refused {
         else {
             return;
         };
-        let history = match request(Verb::Source, &format!("{item}:history")) {
-            Ok(read) => fetch(inv, with(read, "as", "application/json"))
-                .await
-                .ok()
-                .and_then(|bytes| {
-                    serde_json::from_slice::<ikigai_ledger::json::HistoryDocument>(&bytes).ok()
-                })
-                .map(|doc| doc.events)
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        };
-        let now = inv.now().map(|t| t.as_millis());
-        let sentence = self.sentence(graph, &item, &history, now, &web.passkeys);
+        let sentence = self.say(graph, &item, web, inv).await;
         let holder = graph.value(&item, &format!("{LEDGER_NS}claimedBy"));
         let awaiting = graph.value(&item, &format!("{LEDGER_NS}awaiting"));
         let go_ahead = match self.action.as_str() {
@@ -4591,6 +4584,22 @@ impl Refused {
         };
         format!("{what} {nothing}")
     }
+}
+
+/// Every event on `item`, oldest first, from the ledger's history read; none when it cannot
+/// be read.
+async fn item_history(inv: &Invocation<'_>, item: &str) -> Vec<ikigai_ledger::json::HistoryEvent> {
+    let Ok(read) = request(Verb::Source, &format!("{item}:history")) else {
+        return Vec::new();
+    };
+    fetch(inv, with(read, "as", "application/json"))
+        .await
+        .ok()
+        .and_then(|bytes| {
+            serde_json::from_slice::<ikigai_ledger::json::HistoryDocument>(&bytes).ok()
+        })
+        .map(|doc| doc.events)
+        .unwrap_or_default()
 }
 
 /// A principal as the page names it: a passkey's or a person's label, a QUIC client's IRI,
@@ -4895,8 +4904,9 @@ impl Endpoint for Act {
             });
         }
         // Ledger #5488: a guarded form (edit, close, reopen) refused because the item changed
-        // since its page was drawn comes back as the card as it is now, holding what was sent.
-        let guarded = if then == "card" && verb == Verb::Sink {
+        // since its page was drawn comes back as the card as it is now, holding what was sent;
+        // a listing row's close comes back as the listing, saying what changed.
+        let guarded = if then != "gone" && verb == Verb::Sink {
             Refused::of(&action, &fields)
         } else {
             None
@@ -4931,25 +4941,43 @@ impl Endpoint for Act {
             request = with(request, &name, value.replace("\r\n", "\n").as_str());
         }
 
-        let answer = match inv.issue(request).await {
-            Ok(answer) => answer,
+        let (kind, said) = match inv.issue(request).await {
+            Ok(answer) => (
+                "ok",
+                String::from_utf8_lossy(&answer.bytes).trim().to_string(),
+            ),
             Err(Error::Conflict(message)) => {
-                let item = match (&guarded, id.as_deref()) {
-                    (Some(_), Some(id)) => ledger.item(id),
-                    _ => return Err(Error::Conflict(message)),
-                };
-                let refused = guarded.expect("matched above");
-                if !refused.stale(inv, &item).await {
+                let Some(refused) = guarded else {
                     return Err(Error::Conflict(message));
-                }
-                let id = id.expect("matched above");
-                return item_card_with(&self.web, inv, &ledger, &id, false, None, Some(&refused))
+                };
+                let item = match (then.as_str(), id.as_deref()) {
+                    ("card", Some(id)) => Some(ledger.item(id)),
+                    ("card", None) => None,
+                    _ => refused.item.clone(),
+                };
+                let Some(item) = item else {
+                    return Err(Error::Conflict(message));
+                };
+                let Some(now) = refused.stale(inv, &item).await else {
+                    return Err(Error::Conflict(message));
+                };
+                if let ("card", Some(id)) = (then.as_str(), id.as_deref()) {
+                    return item_card_with(
+                        &self.web,
+                        inv,
+                        &ledger,
+                        id,
+                        false,
+                        None,
+                        Some(&refused),
+                    )
                     .await;
+                }
+                ("error", refused.say(&now, &item, &self.web, inv).await)
             }
             Err(other) => return Err(other),
         };
-        let said = String::from_utf8_lossy(&answer.bytes).trim().to_string();
-        let flash = Some(("ok", said.as_str()));
+        let flash = Some((kind, said.as_str()));
         match then.as_str() {
             "card" => {
                 let id = id.ok_or_else(|| {
