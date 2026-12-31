@@ -28,8 +28,8 @@ Five were found, and all five are fixed. Each has a check that fails if it comes
 
 No way was found for B to change anything of A's.
 
-One limit remains on the second row: somebody holding an invite to this gonk is told when the
-name they choose is taken.
+One limit remains on the second row: somebody holding a live invite to this gonk is told when
+the name they choose is taken. An expired or canceled one is answered as one never issued.
 
 ## The arrangement
 

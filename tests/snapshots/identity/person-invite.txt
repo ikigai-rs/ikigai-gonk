@@ -95,6 +95,7 @@ files:
   "1fdc760112ca2f0d1139100f2d830dff28d9d71676e0e6c41b195bd6fded9ea6": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }

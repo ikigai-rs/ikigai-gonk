@@ -255,7 +255,7 @@ fn a_redemption_without_a_fresh_assertion_is_refused() {
         refused.contains("already holds grant `writer`"),
         "{refused}"
     );
-    assert!(rp.invite_grant(&again).is_ok(), "still good");
+    assert!(rp.invite_grant(&again, NOW).is_ok(), "still good");
 }
 
 /// A `clients.json` every earlier server wrote — `"grant": "<name>"` — still loads and signs

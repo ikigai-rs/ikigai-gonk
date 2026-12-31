@@ -237,7 +237,9 @@ was not tested. The library keeps today's behavior and its tests say so. `passke
 appended at every tag. Its line classes grew over time, each first seen by `git grep` at the
 tag named: `gonk:PasskeyRevoked` and `gonk:PasskeySessionsEnded` (`ledger-v0.18.0`),
 `gonk:PasskeyGrantAdded` and `gonk:PasskeyGrantRemoved` (`ledger-v0.21.7`), then
-`gonk:PasskeyAttached` (`ledger-v0.25.1`).
+`gonk:PasskeyAttached` (`ledger-v0.25.1`). `main` adds `gonk:PasskeyInviteCanceled`, whose
+third field is `-` when no passkey's revocation canceled the invite, and a `had_passkey` flag
+on a person's entry in `invites.json`; both are skipped by every tag above.
 
 **Two facts checked beyond the tags:**
 

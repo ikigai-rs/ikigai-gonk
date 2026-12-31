@@ -567,6 +567,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -896,6 +897,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1170,6 +1172,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   },
   "43c1fb5e85649d98e88e8555321023deb9a9d332d5987bdba942284fdff6b361": {
@@ -1314,6 +1317,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1391,6 +1395,7 @@ not json
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1478,6 +1483,7 @@ not json
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1582,6 +1588,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1694,6 +1701,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1762,6 +1770,7 @@ not json
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1839,6 +1848,7 @@ not json
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1935,6 +1945,7 @@ files:
   "86d09b7523f59087ad63351cd43a813b540db57617d0df8125c759f6d1ec346f": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:Pj9AQUJDREVG",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }

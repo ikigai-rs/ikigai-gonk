@@ -14,6 +14,7 @@
 //!                                                             "sign_count": 0 } } }
 //! gonk/grants.json    { "brian": ["urn:cap:ledger:read:default", …] }
 //! gonk/invites.json   { "<sha256 of an invite code>": { "grant": "brian", "expires": 1757… } }
+//!                     (a person's also has "person": "<IRI>" and "had_passkey": true|false)
 //! ```
 //!
 //! ★ **People** (ledger [#4305](http://localhost:1062/l/default/item/4305)): `clients.json`
@@ -1039,7 +1040,7 @@ fn put_passkey(doc: &mut Map<String, Value>, entry: &Enrolled) -> Result<(), Str
         Some(_) => return Err("`people` in clients.json must be an object".to_string()),
     };
     let pid = person_id(&entry.person)
-        .ok_or_else(|| format!("passkey `{}` names no person", entry.label))?;
+        .ok_or_else(|| format!("passkey `{}` names no person", shown(&entry.label)))?;
     // ★ Grants are the person's (ledger #4305): writing this passkey's list writes its
     // person's, which every other passkey of that person reads. The person's label stays.
     let label = people
@@ -1136,7 +1137,15 @@ pub fn checked_passkeys(layout: &Layout) -> Result<BTreeMap<String, Enrolled>, S
 ///
 /// The audit line is written AFTER the change, so it never claims a revocation that did not
 /// happen; if it cannot be written the change stands and the error says so.
-pub fn revoke(layout: &Layout, which: Which<'_>, now_ms: u64) -> Result<Enrolled, String> {
+///
+/// ★ **A person's outstanding invites end with that person's last passkey.** Under the clients
+/// lock, then the invites lock (the order [`quic::Layout`] takes them in), and BEFORE
+/// `clients.json` is written, so a stop between the two writes leaves an invite canceled and
+/// never one that outlives the passkey. Each canceled one gets an [`INVITE_CANCELED`] line.
+/// While the person has another passkey nothing is canceled, and [`Revoked::outstanding`] says
+/// what still could enroll. Taking the passkey away never waits on `invites.json`: if that
+/// cannot be read or written the passkey is revoked all the same, and the error says so.
+pub fn revoke(layout: &Layout, which: Which<'_>, now_ms: u64) -> Result<Revoked, String> {
     let lock = layout.lock_clients()?;
     // ★ Migrated in memory, checked, and written only if it will succeed (ledger #4432).
     let staged = Staged::read(layout, &lock)?;
@@ -1147,16 +1156,80 @@ pub fn revoke(layout: &Layout, which: Which<'_>, now_ms: u64) -> Result<Enrolled
     };
     passkeys.remove(&target.credential_id);
     doc.insert("passkeys".to_string(), Value::Object(passkeys));
-    committed_by_cli(layout, staged, doc)?;
+    let last = !parse_passkeys(&doc)?
+        .values()
+        .any(|e| e.person == target.person);
+    let now = now_ms / 1000;
+    let theirs = |invite: &Invite| invite.person.as_deref() == Some(target.person.as_str());
+    let invites = if last {
+        cancel_invites(layout, now, theirs)
+    } else {
+        outstanding_invites(layout, now).map(|all| all.into_iter().filter(theirs).collect())
+    };
+    let committed = committed_by_cli(layout, staged, doc);
     drop(lock);
-    record(layout, REVOKED, &target, now_ms).map_err(|e| {
+    let label = shown(&target.label);
+    let log = audit_log(layout);
+    let recorded = match &committed {
+        Ok(()) => record(layout, REVOKED, &target, now_ms),
+        Err(_) => Ok(()),
+    };
+    let canceled: &[Invite] = match &invites {
+        Ok(canceled) if last => canceled,
+        _ => &[],
+    };
+    let recorded = recorded.and_then(|()| {
+        canceled
+            .iter()
+            .try_for_each(|invite| record_canceled(layout, invite, Some(&target), now_ms))
+    });
+    if let Err(e) = committed {
+        return Err(match canceled.len() {
+            0 => e,
+            n => format!(
+                "passkey `{label}` was NOT revoked: {e}. {n} outstanding invite(s) for its \
+                 person WERE canceled"
+            ),
+        });
+    }
+    recorded.map_err(|e| {
         format!(
-            "passkey `{}` WAS revoked, but its audit line could not be written to {}: {e}",
-            target.label,
-            audit_log(layout).display()
+            "passkey `{label}` WAS revoked, but its audit line could not be written to {}: {e}",
+            log.display()
         )
     })?;
-    Ok(target)
+    let invites = invites.map_err(|e| {
+        format!(
+            "passkey `{label}` WAS revoked, but the outstanding invites could not be {}: {e}. \
+             `ikigai-gonk passkey invite --list` shows what is outstanding once {} can be read",
+            if last { "canceled" } else { "checked" },
+            layout.invites_json().display()
+        )
+    })?;
+    let (canceled, outstanding) = if last {
+        (invites, Vec::new())
+    } else {
+        (Vec::new(), invites)
+    };
+    Ok(Revoked {
+        passkey: target,
+        last,
+        canceled,
+        outstanding,
+    })
+}
+
+/// What [`revoke`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revoked {
+    /// The passkey removed.
+    pub passkey: Enrolled,
+    /// Whether it was its person's last one.
+    pub last: bool,
+    /// The person's outstanding invites, canceled with the last passkey.
+    pub canceled: Vec<Invite>,
+    /// The person's outstanding invites, left as they are because another passkey remains.
+    pub outstanding: Vec<Invite>,
 }
 
 /// The class of a sign-in's entry in the log segment ([`Passkeys::auditing`]).
@@ -1184,7 +1257,7 @@ pub fn end_sessions(layout: &Layout, which: Which<'_>, now_ms: u64) -> Result<En
     record(layout, SESSIONS_ENDED, &target, now_ms).map_err(|e| {
         format!(
             "nothing was ended: the line for passkey `{}` could not be written to {}: {e}",
-            target.label,
+            shown(&target.label),
             audit_log(layout).display()
         )
     })?;
@@ -1323,7 +1396,7 @@ pub fn remove_grant(
     if !target.grants.iter().any(|g| g == grant) {
         return Err(format!(
             "passkey `{}` does not hold grant `{grant}` (it holds {}); nothing was written",
-            target.label,
+            shown(&target.label),
             target.grant_names()
         ));
     }
@@ -1331,7 +1404,7 @@ pub fn remove_grant(
         return Err(format!(
             "`{grant}` is the only grant passkey `{}` holds, and a passkey with none cannot sign \
              in: `ikigai-gonk passkey revoke` removes the passkey. Nothing was written",
-            target.label
+            shown(&target.label)
         ));
     }
     target.grants.retain(|g| g != grant);
@@ -1348,7 +1421,7 @@ pub fn remove_grant(
         format!(
             "grant `{grant}` WAS removed from passkey `{}`, but its audit line could not be \
              written to {}: {e}",
-            target.label,
+            shown(&target.label),
             audit_log(layout).display()
         )
     })?;
@@ -1394,7 +1467,7 @@ pub fn add_grant(
     if target.grants.iter().any(|g| g == grant) {
         return Err(format!(
             "passkey `{}` already holds grant `{grant}` (it holds {}); nothing was written",
-            target.label,
+            shown(&target.label),
             target.grant_names()
         ));
     }
@@ -1416,7 +1489,7 @@ pub fn add_grant(
         return Err(format!(
             "grant `{grant}` was NOT added to passkey `{}`: its line could not be written to \
              {}: {e}",
-            target.label,
+            shown(&target.label),
             audit_log(layout).display()
         ));
     }
@@ -1447,7 +1520,10 @@ fn resolve_person_in(doc: &Map<String, Value>, key: &str) -> Result<(String, Per
     let key = key.trim();
     if person_id(key).is_some() {
         return people.remove_entry(key).ok_or_else(|| {
-            format!("no person is `{key}` — `ikigai-gonk passkey list` shows who there is")
+            format!(
+                "no person is `{}` — `ikigai-gonk passkey list` shows who there is",
+                shown(key)
+            )
         });
     }
     let mut named: Vec<(String, Person)> =
@@ -1455,10 +1531,12 @@ fn resolve_person_in(doc: &Map<String, Value>, key: &str) -> Result<(String, Per
     match named.len() {
         1 => Ok(named.remove(0)),
         0 => Err(format!(
-            "no person is labeled `{key}` — `ikigai-gonk passkey list` shows who there is"
+            "no person is labeled `{}` — `ikigai-gonk passkey list` shows who there is",
+            shown(key)
         )),
         n => Err(format!(
-            "{n} people are labeled `{key}` ({}): name one by its IRI, and nothing was written",
+            "{n} people are labeled `{}` ({}): name one by its IRI, and nothing was written",
+            shown(key),
             named
                 .iter()
                 .map(|(iri, _)| iri.as_str())
@@ -1491,7 +1569,8 @@ pub fn attach(
     if target.person == iri {
         return Err(format!(
             "passkey `{}` already names person `{}` ({iri}); nothing was written",
-            target.label, to.label
+            shown(&target.label),
+            shown(&to.label)
         ));
     }
     let before = target.clone();
@@ -1507,7 +1586,7 @@ pub fn attach(
         write_passkey(layout, &lock, &before)?;
         return Err(format!(
             "passkey `{}` was NOT attached: its line could not be written to {}: {e}",
-            target.label,
+            shown(&target.label),
             audit_log(layout).display()
         ));
     }
@@ -1533,7 +1612,8 @@ fn pick_from(enrolled: &BTreeMap<String, Enrolled>, which: Which<'_>) -> Result<
         ([one], _) => (*one).clone(),
         ([], Which::Label(label)) => {
             return Err(format!(
-                "no passkey is labeled `{label}` — `ikigai-gonk passkey list` shows what there is"
+                "no passkey is labeled `{}` — `ikigai-gonk passkey list` shows what there is",
+                shown(label)
             ))
         }
         ([], Which::Credential(id)) => {
@@ -1603,6 +1683,48 @@ fn decoded(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether a label may not hold `c`: a control character (C0, DEL and C1) or one of the twelve
+/// bidirectional controls (Unicode's `Bidi_Control`), which move a terminal's cursor or reorder
+/// the words around the label. The letters of a right-to-left script are not controls.
+fn label_control(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `label` as a terminal line or a sentence shows it: each control character a new label is
+/// refused for spelled `\u{…}`, everything else as it is. A label stored before that rule is
+/// kept and signs in; it is only never PRINTED raw.
+///
+/// ```
+/// use ikigai_gonk::identity::shown;
+/// assert_eq!(shown("lap\u{1b}[2Jtop\u{202e}"), r"lap\u{1b}[2Jtop\u{202e}");
+/// assert_eq!(shown("Ada's café"), "Ada's café");
+/// ```
+pub fn shown(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for c in label.chars() {
+        if label_control(c) {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Refuse a new `label` that holds a control character ([`label_control`]), naming the label as
+/// [`shown`] spells it. Asked with a live invite only, as every check of a label is.
+fn refuse_control_label(label: &str) -> Result<(), String> {
+    if label.chars().any(label_control) {
+        return Err(format!(
+            "the label `{}` holds a control character (one that moves the cursor or changes the \
+             direction of the text) — choose a different label; the invite is still good",
+            shown(label)
+        ));
+    }
+    Ok(())
 }
 
 /// Append `line` to `path`, creating it readable by this user only.
@@ -1687,77 +1809,264 @@ pub fn invite_person_with_random(
     now: u64,
     random: &Random,
 ) -> Result<(String, String, Person), String> {
+    // ★ The clients lock from the person read to the invite written, so a revocation of that
+    // person's last passkey lands wholly before (and the invite is a new one) or wholly after
+    // (and cancels it).
+    let _clients = layout.lock_clients()?;
     let (iri, who) = resolve_person(layout, person)?;
+    let had_passkey = has_passkey(layout, &iri)?;
     let code = random_b64_from(random, 24)?;
     let _lock = layout.lock_invites()?;
     let mut doc = quic::read_object(&layout.invites_json())?;
     doc.retain(|_, entry| entry.get("expires").and_then(Value::as_u64).unwrap_or(0) > now);
     doc.insert(
         sha256_hex(code.as_bytes()),
-        json!({ "grant": who.grants[0], "person": iri, "expires": now + minutes * 60 }),
+        json!({
+            "grant": who.grants[0],
+            "person": iri,
+            "had_passkey": had_passkey,
+            "expires": now + minutes * 60,
+        }),
     );
     quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
     Ok((code, iri, who))
 }
 
-/// The person an invite enrolls under ([`invite_person`]), read without redeeming it, or
-/// `None` for an invite that makes a person of its own.
-fn invite_person_of(layout: &Layout, code: &str) -> Result<Option<String>, String> {
-    let _lock = layout.lock_invites()?;
-    let doc = quic::read_object(&layout.invites_json())?;
-    Ok(doc
-        .get(&sha256_hex(code.as_bytes()))
-        .and_then(|entry| entry.get("person"))
-        .and_then(Value::as_str)
-        .map(str::to_string))
+/// Whether any enrolled passkey names the person `iri`.
+fn has_passkey(layout: &Layout, iri: &str) -> Result<bool, String> {
+    Ok(read_passkeys(layout)?.values().any(|e| e.person == iri))
+}
+
+/// One outstanding invite, as `invites.json` holds it. It has no code: the file keeps only the
+/// code's SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invite {
+    /// The SHA-256 of the code, in hex: the file's key.
+    pub hash: String,
+    /// The grant it enrolls under or adds; for a person's invite, that person's first grant.
+    pub grant: String,
+    /// The person it enrolls a new passkey of ([`invite_person`]); `None` for an invite that
+    /// makes a person of its own.
+    pub person: Option<String>,
+    /// When it stops being good, in seconds.
+    pub expires: u64,
+    /// Whether the person had a passkey when it was made. `None`: a release from before this
+    /// was recorded made it, or it is no person's.
+    pub had_passkey: Option<bool>,
+}
+
+/// How many hex digits of its hash [`Invite::id`] is.
+const INVITE_ID: usize = 12;
+
+/// The fewest hex digits of a hash `passkey invite --cancel` takes for one invite.
+const INVITE_ID_MIN: usize = 8;
+
+impl Invite {
+    /// The short id `passkey invite --list` prints and `--cancel` takes: the start of
+    /// [`Invite::hash`]. It redeems nothing.
+    pub fn id(&self) -> String {
+        self.hash.chars().take(INVITE_ID).collect()
+    }
+
+    fn read(hash: &str, entry: &Value) -> Invite {
+        let text = |name: &str| entry.get(name).and_then(Value::as_str).map(str::to_string);
+        Invite {
+            hash: hash.to_string(),
+            grant: text("grant").unwrap_or_default(),
+            person: text("person"),
+            expires: entry.get("expires").and_then(Value::as_u64).unwrap_or(0),
+            had_passkey: entry.get("had_passkey").and_then(Value::as_bool),
+        }
+    }
+
+    /// Whether this invite's person can still get a passkey by it. An invite made while the
+    /// person had one ends with the last of them: [`revoke`] takes it out of the file, and this
+    /// is the same rule for a `clients.json` changed any other way (by hand, by `passkey
+    /// attach` to someone else) and for a person who is no longer there. An invite made for a
+    /// person who had none is how that person gets one back, and stands.
+    pub fn stands(&self, layout: &Layout) -> Result<bool, String> {
+        let Some(iri) = &self.person else {
+            return Ok(true);
+        };
+        let doc = quic::read_object(&layout.clients_json())?;
+        let enrolled = parse_passkeys(&doc)?.values().any(|e| e.person == *iri);
+        let there = person_id(iri)
+            .is_some_and(|id| parse_people(&doc).is_ok_and(|people| people.contains_key(id)));
+        Ok(enrolled || (there && self.had_passkey != Some(true)))
+    }
+}
+
+/// What every step of an enrollment, and of adding a grant, says of an invite that is not good:
+/// never issued, used, canceled or expired, in ONE sentence, so the answer never tells which.
+/// Read by the person who opened the link, who may never have seen gonk: it says who to ask,
+/// not the command the box's owner runs (ledger #5369).
+const INVITE_NOT_VALID: &str = "this invite is not valid — it was never issued, it has been \
+                                used or canceled, or it has expired; ask the person who sent it \
+                                to you for a new one";
+
+/// The invite `code` names, if it is good at `now`, read WITHOUT redeeming it. Every step asks
+/// this before it looks at anything else the caller named, a label or a passkey.
+fn live_invite(layout: &Layout, code: &str, now: u64) -> Result<Invite, String> {
+    let hash = sha256_hex(code.as_bytes());
+    let doc = {
+        let _lock = layout.lock_invites()?;
+        quic::read_object(&layout.invites_json())?
+    };
+    let invite = doc
+        .get(&hash)
+        .map(|entry| Invite::read(&hash, entry))
+        .filter(|invite| invite.expires > now)
+        .ok_or(INVITE_NOT_VALID)?;
+    if !invite.stands(layout)? {
+        return Err(INVITE_NOT_VALID.to_string());
+    }
+    if invite.grant.is_empty() {
+        return Err("the invite names no grant".to_string());
+    }
+    Ok(invite)
 }
 
 /// Consume an invite: its grant, if the code is live. Single use — removed on success, under
 /// the invites lock from the read to the rename, so no concurrent [`invite`] writes it back
 /// (ledger #2777). [`Passkeys::register`] calls this holding the clients lock, which is the
-/// order [`quic::Layout`] takes them in.
+/// order [`quic::Layout`] takes them in. A refusal writes nothing: an expired entry goes when
+/// the file is next written.
 fn redeem(layout: &Layout, code: &str, now: u64) -> Result<String, String> {
     let _lock = layout.lock_invites()?;
     let mut doc = quic::read_object(&layout.invites_json())?;
-    let key = sha256_hex(code.as_bytes());
-    let entry = doc
-        .remove(&key)
-        .ok_or("this invite is not valid — it was never issued, or it has been used")?;
-    let expires = entry.get("expires").and_then(Value::as_u64).unwrap_or(0);
-    let grant = entry
-        .get("grant")
-        .and_then(Value::as_str)
-        .ok_or("the invite names no grant")?
-        .to_string();
-    quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
-    if expires <= now {
-        // Read by the person who opened the link, who may never have seen gonk: who to ask,
-        // not the command the box's owner runs (ledger #5369).
-        return Err(
-            "this invite has expired — ask the person who sent it to you for a new one".to_string(),
-        );
+    let hash = sha256_hex(code.as_bytes());
+    let invite = doc
+        .remove(&hash)
+        .map(|entry| Invite::read(&hash, &entry))
+        .filter(|invite| invite.expires > now)
+        .ok_or(INVITE_NOT_VALID)?;
+    if invite.grant.is_empty() {
+        return Err("the invite names no grant".to_string());
     }
-    Ok(grant)
+    quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
+    Ok(invite.grant)
 }
 
-/// The grant the invite `code` names, read WITHOUT redeeming it: what an enrollment with no
-/// label is labeled, checked before the invite is spent. Unknown codes are refused as
-/// [`redeem`] refuses them; expiry is left to [`redeem`].
-fn invite_grant(layout: &Layout, code: &str) -> Result<String, String> {
+/// Every invite in a file's document that has not expired at `now`, soonest first.
+fn unexpired(doc: &Map<String, Value>, now: u64) -> Vec<Invite> {
+    let mut out: Vec<Invite> = doc
+        .iter()
+        .map(|(hash, entry)| Invite::read(hash, entry))
+        .filter(|invite| invite.expires > now)
+        .collect();
+    out.sort_by(|a, b| (a.expires, &a.hash).cmp(&(b.expires, &b.hash)));
+    out
+}
+
+/// Every outstanding invite, soonest to expire first — what `ikigai-gonk passkey invite --list`
+/// prints. Expired ones are not listed: they enroll nobody.
+pub fn outstanding_invites(layout: &Layout, now: u64) -> Result<Vec<Invite>, String> {
+    Ok(unexpired(&quic::read_object(&layout.invites_json())?, now))
+}
+
+/// Take every outstanding invite `which` picks out of `invites.json`, under the invites lock.
+/// The file is written only when there is one. The caller records them ([`record_canceled`]).
+fn cancel_invites(
+    layout: &Layout,
+    now: u64,
+    which: impl Fn(&Invite) -> bool,
+) -> Result<Vec<Invite>, String> {
     let _lock = layout.lock_invites()?;
-    let doc = quic::read_object(&layout.invites_json())?;
-    doc.get(&sha256_hex(code.as_bytes()))
-        .ok_or("this invite is not valid — it was never issued, or it has been used")?
-        .get("grant")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| "the invite names no grant".to_string())
+    let mut doc = quic::read_object(&layout.invites_json())?;
+    let canceled: Vec<Invite> = unexpired(&doc, now).into_iter().filter(which).collect();
+    if !canceled.is_empty() {
+        doc.retain(|hash, entry| {
+            Invite::read(hash, entry).expires > now && !canceled.iter().any(|i| i.hash == *hash)
+        });
+        quic::write_private(&layout.invites_json(), &quic::pretty(&Value::Object(doc))?)?;
+    }
+    Ok(canceled)
+}
+
+/// Cancel the ONE outstanding invite `id` names — what `ikigai-gonk passkey invite --cancel`
+/// runs — and append an [`INVITE_CANCELED`] line to [`audit_log`]. `id` is the start of the
+/// invite's hash, as `--list` prints it, or more of it. The link enrolls nobody from the next
+/// request on. Refused, with nothing written, unless exactly one invite has it.
+pub fn cancel_invite(layout: &Layout, id: &str, now_ms: u64) -> Result<Invite, String> {
+    let now = now_ms / 1000;
+    let key = id.trim().to_ascii_lowercase();
+    let key = key.strip_prefix("sha256:").unwrap_or(&key);
+    if key.len() < INVITE_ID_MIN || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "`{}` is not an invite's id — `ikigai-gonk passkey invite --list` prints each one's",
+            shown(id)
+        ));
+    }
+    let mut named = outstanding_invites(layout, now)?
+        .into_iter()
+        .filter(|invite| invite.hash.starts_with(key));
+    let hash = match (named.next(), named.next()) {
+        (Some(one), None) => one.hash,
+        (None, _) => {
+            return Err(format!(
+                "no outstanding invite has id `{key}` — `ikigai-gonk passkey invite --list` \
+                 shows what there is"
+            ))
+        }
+        _ => {
+            return Err(format!(
+                "more than one invite's id begins `{key}`: give more of it, and nothing was \
+                 canceled — `ikigai-gonk passkey invite --list` shows what there is"
+            ))
+        }
+    };
+    let canceled = cancel_invites(layout, now, |invite| invite.hash == hash)?
+        .pop()
+        .ok_or("that invite was used, or canceled, just now: nothing was canceled")?;
+    record_canceled(layout, &canceled, None, now_ms).map_err(|e| {
+        format!(
+            "invite {} WAS canceled, but its line could not be written to {}: {e}",
+            canceled.id(),
+            audit_log(layout).display()
+        )
+    })?;
+    Ok(canceled)
+}
+
+/// The class of the [`audit_log`] line a canceled invite gets: the passkey whose revocation
+/// canceled it (or `-`, for one the owner canceled by its id), then `label` (the person's, or
+/// `-`), `grant` (what it would have given), `invite` (`sha256:<hex>` of the code, as
+/// `invites.json` keys it, never the code), `by` (the owner's) and, for a person's invite,
+/// `person`. A gonk that does not know the class skips the line.
+pub const INVITE_CANCELED: &str = "gonk:PasskeyInviteCanceled";
+
+/// Append the [`INVITE_CANCELED`] line for `invite`, canceled with the passkey `with` or alone.
+fn record_canceled(
+    layout: &Layout,
+    invite: &Invite,
+    with: Option<&Enrolled>,
+    now_ms: u64,
+) -> std::io::Result<()> {
+    let label = invite
+        .person
+        .as_ref()
+        .and_then(|iri| author_labels(layout).remove(iri))
+        .unwrap_or_default();
+    let person = invite
+        .person
+        .as_ref()
+        .map(|iri| format!(" person={}", encoded(iri)))
+        .unwrap_or_default();
+    let line = format!(
+        "{} {INVITE_CANCELED} {} label={} grant={} invite=sha256:{} by={BY_OWNER}{person}\n",
+        crate::backup::stamp_iso_ms(now_ms),
+        with.map_or("-".to_string(), |e| passkey_iri(&e.credential_id)),
+        encoded(&label),
+        encoded(&invite.grant),
+        encoded(&invite.hash),
+    );
+    append_line(&audit_log(layout), &line)
 }
 
 /// Refuse redeeming a person's invite ([`invite_person`]) to widen a signed-in passkey: it
 /// enrolls a new passkey of that person, and widens nobody.
-fn refuse_person_invite(layout: &Layout, code: &str) -> Result<(), String> {
-    match invite_person_of(layout, code)? {
+fn refuse_person_invite(invite: &Invite) -> Result<(), String> {
+    match &invite.person {
         Some(iri) => Err(format!(
             "this invite enrolls a new passkey of person {iri}, and adds no grant to one already \
              enrolled — sign out and create the passkey with it; the invite is still good"
@@ -1775,7 +2084,9 @@ fn refuse_other_rp(enrolled: &Enrolled, site: &Site) -> Result<(), String> {
         return Err(format!(
             "passkey `{}` was registered for the site `{}`, and this page is `{}`: a \
              passkey signs in only at the site it was registered for",
-            enrolled.label, enrolled.rp_id, site.rp_id
+            shown(&enrolled.label),
+            enrolled.rp_id,
+            site.rp_id
         ));
     }
     Ok(())
@@ -1788,24 +2099,43 @@ fn refuse_held(enrolled: &Enrolled, grant: &str) -> Result<(), String> {
         return Err(format!(
             "the passkey you are signed in with (`{}`) already holds grant `{grant}`; the invite \
              is still good",
-            enrolled.label
+            shown(&enrolled.label)
         ));
     }
     Ok(())
 }
 
-/// Refuse `label` if an enrolled passkey already has it (ledger
-/// [#3384](http://localhost:1062/l/default/item/3384)): `passkey revoke <label>` refuses a
-/// label two passkeys share, and the system's passkey picker cannot tell them apart, so
-/// enrollment must not create the ambiguity. Labels compare exactly, as [`revoke`] compares them.
-fn refuse_taken_label(enrolled: &BTreeMap<String, Enrolled>, label: &str) -> Result<(), String> {
-    match enrolled.values().find(|e| e.label == label) {
-        Some(_) => Err(format!(
-            "another passkey is already labeled `{label}` — choose a different label; \
-             the invite is still good"
-        )),
-        None => Ok(()),
+/// Refuse `label` for a new passkey of `person` (`None`: a person of its own) if an enrolled
+/// passkey already has it (ledger [#3384](http://localhost:1062/l/default/item/3384)):
+/// `passkey revoke <label>` refuses a label two passkeys share, and the system's passkey picker
+/// cannot tell them apart, so enrollment must not create the ambiguity. Labels compare exactly,
+/// as [`revoke`] compares them.
+///
+/// And if it is ANOTHER person's label, whether or not a passkey has it now: what that person
+/// wrote reads as it. The person's own label is free for its next passkey once no passkey has it.
+fn refuse_taken_label(
+    layout: &Layout,
+    enrolled: &BTreeMap<String, Enrolled>,
+    label: &str,
+    person: Option<&str>,
+) -> Result<(), String> {
+    if enrolled.values().any(|e| e.label == label) {
+        return Err(format!(
+            "another passkey is already labeled `{}` — choose a different label; \
+             the invite is still good",
+            shown(label)
+        ));
     }
+    let people = parse_people(&quic::read_object(&layout.clients_json())?)?;
+    let others = |id: &str| person != Some(person_iri(id).as_str());
+    if people.iter().any(|(id, p)| p.label == label && others(id)) {
+        return Err(format!(
+            "another person here is already labeled `{}` — choose a different label; \
+             the invite is still good",
+            shown(label)
+        ));
+    }
+    Ok(())
 }
 
 /// The scopes a grant name holds, fail-closed: unknown, empty, or naming any token
@@ -2568,22 +2898,27 @@ impl Passkeys {
     /// when the page names its label with a valid invite (ledger #5398: never without one, so
     /// the door is no test of who has a passkey), so a taken one is refused BEFORE the authenticator
     /// mints a credential that could then never be enrolled. [`Passkeys::register`] checks
-    /// again under the clients lock; this early answer is only a courtesy.
-    pub fn check_label(&self, label: &str) -> Result<(), String> {
+    /// again under the clients lock; this early answer is only a courtesy. `invite` must be
+    /// live at `now`, or it is refused as [`Passkeys::invite_grant`] refuses it and nothing is
+    /// said of the label; it also says whose label the new passkey may share, its person's.
+    pub fn check_label(&self, label: &str, invite: &str, now: u64) -> Result<(), String> {
+        let invite = live_invite(&self.layout, invite, now)?;
         let label = label.trim();
         if label.is_empty() {
             return Ok(());
         }
-        refuse_taken_label(&read_passkeys(&self.layout)?, label)
+        refuse_control_label(label)?;
+        let enrolled = read_passkeys(&self.layout)?;
+        refuse_taken_label(&self.layout, &enrolled, label, invite.person.as_deref())
     }
 
     /// The grant `invite` would enroll a passkey under, spending nothing — what
     /// `register-options` answers when the page names its invite, so the passkey's WebAuthn
     /// `user.displayName` can carry it (ledger [#3387](http://localhost:1062/l/default/item/3387)).
-    /// An invite never issued or already used is refused here, before the authenticator mints
-    /// a credential [`Passkeys::register`] would refuse.
-    pub fn invite_grant(&self, invite: &str) -> Result<String, String> {
-        invite_grant(&self.layout, invite)
+    /// An invite never issued, already used, canceled or expired at `now` is refused here,
+    /// before the authenticator mints a credential [`Passkeys::register`] would refuse.
+    pub fn invite_grant(&self, invite: &str, now: u64) -> Result<String, String> {
+        live_invite(&self.layout, invite, now).map(|invite| invite.grant)
     }
 
     /// The only origin a ceremony at the LOCAL listener is accepted from.
@@ -2740,7 +3075,8 @@ impl Passkeys {
         // checked after the label, a made-up invite told a taken label ("already labeled")
         // from a free one ("not valid"), so anyone could test whether a named person has a
         // passkey here. Reading the invite spends nothing.
-        let invited = invite_grant(&self.layout, &invite)?;
+        // ★ One that has expired is refused here too, as an unknown one is: it proves nothing.
+        let invited = live_invite(&self.layout, &invite, now)?;
         let enrolled = read_passkeys(&self.layout)?;
         if enrolled.contains_key(&id) {
             return Err("this credential is already enrolled".to_string());
@@ -2753,15 +3089,16 @@ impl Passkeys {
             .filter(|l| !l.is_empty())
         {
             Some(label) => label.to_string(),
-            None => invited,
+            None => invited.grant.clone(),
         };
+        refuse_control_label(&label)?;
         // Under the clients lock, so two enrollments racing for one label cannot both pass.
-        refuse_taken_label(&enrolled, &label)?;
+        refuse_taken_label(&self.layout, &enrolled, &label, invited.person.as_deref())?;
         // The invite is redeemed LAST, after everything that could refuse the credential:
         // a malformed key or a taken label must not burn a single-use code.
         // ★ An invite made for a person (ledger #4305) binds this passkey to that person, who
         // must still be there, and it holds that person's grants from its first request.
-        let person = match invite_person_of(&self.layout, &invite)? {
+        let person = match invited.person {
             Some(iri) => Some(resolve_person(&self.layout, &iri)?),
             None => None,
         };
@@ -3025,8 +3362,9 @@ impl Passkeys {
         let who = self.signed_in(signed_in, now).ok_or(
             "you are not signed in — sign in first, or create a new passkey with the invite",
         )?;
-        refuse_person_invite(&self.layout, invite)?;
-        let grant = invite_grant(&self.layout, invite)?;
+        let invite = live_invite(&self.layout, invite, now)?;
+        refuse_person_invite(&invite)?;
+        let grant = invite.grant;
         refuse_held(&who.enrolled, &grant)?;
         Ok((grant, who.enrolled.credential_id))
     }
@@ -3134,7 +3472,7 @@ impl Passkeys {
             return Err(format!(
                 "the passkey that answered is not a passkey of the person you are signed in as \
                  (`{}`); the invite is still good",
-                who.enrolled.label
+                shown(&who.enrolled.label)
             ));
         }
         let lock = self.layout.lock_clients()?;
@@ -3144,8 +3482,9 @@ impl Passkeys {
             .ok_or("this passkey is not enrolled on this server")?;
         // Everything that could refuse comes before the invite is spent: a grant already held
         // or one that does not resolve must not burn a single-use code.
-        refuse_person_invite(&self.layout, &invite)?;
-        let grant = invite_grant(&self.layout, &invite)?;
+        let live = live_invite(&self.layout, &invite, now)?;
+        refuse_person_invite(&live)?;
+        let grant = live.grant;
         refuse_held(&current, &grant)?;
         scopes_of(&self.layout, &grant)?;
         // Answered before the invite is spent, so a replayed answer cannot burn it; only the
@@ -3356,7 +3695,7 @@ impl Passkeys {
         if verified.enrolled.credential_id != who.enrolled.credential_id {
             return Err(format!(
                 "the passkey that answered is not the one you are signed in with (`{}`)",
-                who.enrolled.label
+                shown(&who.enrolled.label)
             ));
         }
         // Answered only now that the session's own passkey signed it ([`MAX_PENDING`]).
@@ -4107,9 +4446,11 @@ mod tests {
         assert_eq!(redeem(&layout, &code, 1_001).unwrap(), "brian");
         assert!(redeem(&layout, &code, 1_002).is_err(), "single use");
         let late = invite(&layout, "brian", &scopes, false, 1, 1_000).unwrap();
-        assert!(redeem(&layout, &late, 1_000 + 61)
-            .unwrap_err()
-            .contains("expired"));
+        assert_eq!(
+            redeem(&layout, &late, 1_000 + 61).unwrap_err(),
+            redeem(&layout, "never-issued", 1_000 + 61).unwrap_err(),
+            "an expired invite is refused in an unknown one's words"
+        );
         // The same grant name with different scopes is refused without --force.
         let read = grants_for("default", Authority::Read).unwrap();
         assert!(invite(&layout, "brian", &read, false, 30, 1_000).is_err());

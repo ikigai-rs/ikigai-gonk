@@ -1682,6 +1682,7 @@ files:
   "<fingerprint-4>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+1800>
   }
 }
@@ -1798,11 +1799,13 @@ files:
   "<fingerprint-4>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+1800>
   },
   "<fingerprint-6>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+300>
   }
 }
@@ -1928,11 +1931,13 @@ files:
   "<fingerprint-4>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+1800>
   },
   "<fingerprint-6>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+300>
   },
   "<fingerprint-8>": {
@@ -1976,6 +1981,7 @@ exit 0
 stdout:
 revoked passkey `software-tablet` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ, grants `viewer`) from <root>/cfg/gonk/clients.json — refused from its next request, and its live sessions are deleted
   recorded in <root>/cfg/gonk/passkeys.log. grants.json is unchanged: a grant name may be shared by other passkeys and certificates
+  person `software-tablet` has no passkey left: canceled 0 outstanding invites for it. `ikigai-gonk passkey invite --person urn:iki:gonk:person:id:uru8vb6_wMHC` makes a new one
 stderr:
 files:
 == gonk/ 700
@@ -2049,11 +2055,13 @@ files:
   "<fingerprint-4>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+1800>
   },
   "<fingerprint-6>": {
     "grant": "writer",
     "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
+    "had_passkey": true,
     "expires": <now+300>
   },
   "<fingerprint-8>": {
@@ -2098,6 +2106,7 @@ exit 0
 stdout:
 revoked passkey `software` (urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x, grants `writer`) from <root>/cfg/gonk/clients.json — refused from its next request, and its live sessions are deleted
   recorded in <root>/cfg/gonk/passkeys.log. grants.json is unchanged: a grant name may be shared by other passkeys and certificates
+  person `software` has no passkey left: canceled 2 outstanding invites for it. `ikigai-gonk passkey invite --person urn:iki:gonk:person:id:XV5fYGFiY2Rl` makes a new one
 stderr:
 files:
 == gonk/ 700
@@ -2156,16 +2165,6 @@ files:
 }
 == gonk/invites.json 600
 {
-  "<fingerprint-4>": {
-    "grant": "writer",
-    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
-    "expires": <now+1800>
-  },
-  "<fingerprint-6>": {
-    "grant": "writer",
-    "person": "urn:iki:gonk:person:id:XV5fYGFiY2Rl",
-    "expires": <now+300>
-  },
   "<fingerprint-8>": {
     "grant": "newcomer",
     "expires": <now+5400>
@@ -2186,6 +2185,8 @@ files:
 <stamp> gonk:PasskeyAttached urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer person=urn:iki:gonk:person:id:uru8vb6_wMHC before=urn:iki:gonk:person:id:XV5fYGFiY2Rl by=owner
 <stamp> gonk:PasskeyRevoked urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC10YWJsZXQ label=software-tablet grant=viewer
 <stamp> gonk:PasskeyRevoked urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer
+<stamp> gonk:PasskeyInviteCanceled urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer invite=sha256:<fingerprint-6> by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
+<stamp> gonk:PasskeyInviteCanceled urn:iki:gonk:passkey:c29mdHdhcmUtY3JlZGVudGlhbC0x label=software grant=writer invite=sha256:<fingerprint-4> by=owner person=urn:iki:gonk:person:id:XV5fYGFiY2Rl
 == gonk/sessions.json 600
 {
   "format": 2,

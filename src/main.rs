@@ -144,6 +144,8 @@ fn main() {
             minutes,
             flags,
         } => passkey_invite_person(&person, minutes, &flags),
+        Command::PasskeyInviteList { flags } => passkey_invite_list(&flags),
+        Command::PasskeyInviteCancel { id, flags } => passkey_invite_cancel(&id, &flags),
         Command::PasskeyAttach {
             key,
             by_label,
@@ -2708,7 +2710,7 @@ fn passkey_list(flags: &config::Flags) {
         };
         println!(
             "{:<16} {word} {:<12} credential {}  {}",
-            entry.label,
+            identity::shown(&entry.label),
             entry.grant_names(),
             entry.credential_id,
             identity::passkey_iri(&entry.credential_id)
@@ -2716,7 +2718,7 @@ fn passkey_list(flags: &config::Flags) {
         // ★ Ledger #4305: the person it names, whose grants these are.
         println!(
             "  person {}  {}",
-            labels.get(&entry.person).unwrap_or(&entry.label),
+            identity::shown(labels.get(&entry.person).unwrap_or(&entry.label)),
             entry.person
         );
         for grant in &entry.grants {
@@ -2771,7 +2773,7 @@ fn passkey_remove_grant(key: &str, by_label: bool, grant: &str, flags: &config::
     println!(
         "removed grant `{grant}` from passkey `{}` ({}); it holds {} — effective at its next \
          request",
-        now.label,
+        identity::shown(&now.label),
         identity::passkey_iri(&now.credential_id),
         now.grant_names(),
     );
@@ -2799,7 +2801,7 @@ fn passkey_add_grant(key: &str, by_label: bool, grant: &str, flags: &config::Fla
     println!(
         "added grant `{grant}` to passkey `{}` ({}); it holds {} — effective at its next \
          request, and its sessions stay signed in (`passkey logout --all` ends them)",
-        now.label,
+        identity::shown(&now.label),
         identity::passkey_iri(&now.credential_id),
         now.grant_names(),
     );
@@ -2826,11 +2828,11 @@ fn passkey_attach(key: &str, by_label: bool, person: &str, flags: &config::Flags
     let (now, before) =
         identity::attach(&layout, which, person, now_ms).unwrap_or_else(|e| fail(&e));
     let labels = identity::author_labels(&layout);
-    let label_of = |iri: &str| labels.get(iri).cloned().unwrap_or_else(|| iri.to_string());
+    let label_of = |iri: &str| identity::shown(labels.get(iri).map_or(iri, String::as_str));
     println!(
         "passkey `{}` ({}) now names person `{}` ({}) and holds its grants {} — effective at \
          its next request",
-        now.label,
+        identity::shown(&now.label),
         identity::passkey_iri(&now.credential_id),
         label_of(&now.person),
         now.person,
@@ -2869,7 +2871,7 @@ fn passkey_invite_person(person: &str, minutes: u64, flags: &config::Flags) {
     println!(
         "passkey invite for a new passkey of person `{}` ({iri}) — it holds that person's \
          grants {}",
-        who.label,
+        identity::shown(&who.label),
         who.grants.join(", ")
     );
     println!("  valid for {minutes} minutes, once");
@@ -2897,11 +2899,12 @@ fn passkey_revoke(key: &str, by_label: bool, flags: &config::Flags) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
-    let revoked = identity::revoke(&layout, which, now_ms).unwrap_or_else(|e| fail(&e));
+    let done = identity::revoke(&layout, which, now_ms).unwrap_or_else(|e| fail(&e));
+    let revoked = &done.passkey;
     println!(
         "revoked passkey `{}` ({}, grants `{}`) from {} — refused from its next request, and its \
          live sessions are deleted",
-        revoked.label,
+        identity::shown(&revoked.label),
         identity::passkey_iri(&revoked.credential_id),
         revoked.grant_names(),
         layout.clients_json().display()
@@ -2911,6 +2914,108 @@ fn passkey_revoke(key: &str, by_label: bool, flags: &config::Flags) {
          passkeys and certificates",
         identity::audit_log(&layout).display()
     );
+    // What else could still make that person a passkey: nothing after the last one, and an
+    // invite while another passkey remains.
+    if done.last {
+        let labels = identity::author_labels(&layout);
+        println!(
+            "  person `{}` has no passkey left: canceled {} outstanding invite{} for it. \
+             `ikigai-gonk passkey invite --person {}` makes a new one",
+            identity::shown(labels.get(&revoked.person).unwrap_or(&revoked.label)),
+            done.canceled.len(),
+            if done.canceled.len() == 1 { "" } else { "s" },
+            revoked.person,
+        );
+    } else if !done.outstanding.is_empty() {
+        println!(
+            "  its person has another passkey, so {} for a new one {} still outstanding:",
+            match done.outstanding.len() {
+                1 => "1 invite".to_string(),
+                n => format!("{n} invites"),
+            },
+            if done.outstanding.len() == 1 {
+                "is"
+            } else {
+                "are"
+            },
+        );
+        for invite in &done.outstanding {
+            println!(
+                "    `ikigai-gonk passkey invite --cancel {}` cancels the one that expires {}",
+                invite.id(),
+                expiry(invite),
+            );
+        }
+    }
+}
+
+/// When an invite expires, in UTC to the second.
+fn expiry(invite: &identity::Invite) -> String {
+    let stamp = ikigai_gonk::backup::stamp_iso_ms(invite.expires.saturating_mul(1000));
+    stamp.replace(".000Z", "Z")
+}
+
+/// Whom an invite is for: the person it enrolls a new passkey of, or the grant it gives.
+fn invite_is_for(
+    invite: &identity::Invite,
+    labels: &std::collections::BTreeMap<String, String>,
+) -> String {
+    match &invite.person {
+        Some(iri) => match labels.get(iri) {
+            Some(label) => format!("person `{}` ({iri})", identity::shown(label)),
+            None => format!("person {iri}"),
+        },
+        None => format!("grant `{}`", identity::shown(&invite.grant)),
+    }
+}
+
+/// `ikigai-gonk passkey invite --list`: every outstanding invite, soonest to expire first. The
+/// code is not stored, so it is not here; the id is the start of its SHA-256.
+fn passkey_invite_list(flags: &config::Flags) {
+    let homes = Homes::resolve(flags).unwrap_or_else(|e| fail(&e));
+    let layout = quic::Layout::in_config_home(&homes.config);
+    let invites = identity::outstanding_invites(&layout, identity::now_seconds())
+        .unwrap_or_else(|e| fail(&e));
+    if invites.is_empty() {
+        println!(
+            "no outstanding invites in {}",
+            layout.invites_json().display()
+        );
+        return;
+    }
+    let labels = identity::author_labels(&layout);
+    for invite in &invites {
+        println!(
+            "{}  expires {}  {}",
+            identity::shown(&invite.id()),
+            expiry(invite),
+            invite_is_for(invite, &labels),
+        );
+        match invite.stands(&layout) {
+            Ok(true) => {}
+            Ok(false) => println!(
+                "  enrolls nobody: the person has no passkey left since it was made. `ikigai-gonk \
+                 passkey invite --person <person>` makes a new one"
+            ),
+            Err(e) => println!("  whether it still enrolls anyone cannot be read: {e}"),
+        }
+    }
+    println!("`ikigai-gonk passkey invite --cancel <id>` cancels one");
+}
+
+/// `ikigai-gonk passkey invite --cancel <id>`.
+fn passkey_invite_cancel(id: &str, flags: &config::Flags) {
+    let homes = Homes::resolve(flags).unwrap_or_else(|e| fail(&e));
+    let layout = quic::Layout::in_config_home(&homes.config);
+    let now_ms = identity::now_seconds().saturating_mul(1000);
+    let labels = identity::author_labels(&layout);
+    let canceled = identity::cancel_invite(&layout, id, now_ms).unwrap_or_else(|e| fail(&e));
+    println!(
+        "canceled invite {} for {}: its link is refused from now on",
+        canceled.id(),
+        invite_is_for(&canceled, &labels),
+    );
+    println!("  recorded in {}", identity::audit_log(&layout).display());
 }
 
 /// `ikigai-gonk passkey logout --all <label> | --credential <id>` (ledger #1824): end every
@@ -2931,7 +3036,7 @@ fn passkey_logout_all(key: &str, by_label: bool, flags: &config::Flags) {
     println!(
         "every session of passkey `{}` ({}, grants `{}`) ends at the server's next signed-in \
          request or sign-in; the passkey stays enrolled and can sign in again",
-        ended.label,
+        identity::shown(&ended.label),
         identity::passkey_iri(&ended.credential_id),
         ended.grant_names(),
     );

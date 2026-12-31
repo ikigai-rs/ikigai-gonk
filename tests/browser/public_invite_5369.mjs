@@ -6,8 +6,9 @@
 // front of the public port (as `tailscale serve` is), and `ikigai-gonk passkey invite` for a
 // NEW name that holds one ledger. A fresh browser with Chromium's virtual authenticator opens
 // the printed public link, creates the passkey, reads that ledger, writes one comment, signs out
-// and signs in again. The same link a second time, and an expired one, are refused in plain
-// words that name no one. The new person can neither read nor see a second ledger.
+// and signs in again. The same link a second time, and an expired one, are refused in the
+// same plain words, which name no one, before a passkey is made. The new person can neither
+// read nor see a second ledger.
 //
 // The certificate and key are made here, in a scratch directory, by `openssl`, and removed at
 // the end; Chromium trusts the one key by its SPKI hash and resolves the made-up host to
@@ -276,7 +277,7 @@ try {
   // 3. The same link again, in another fresh browser: refused before the passkey sheet opens,
   // in words that name no one. A code that was never issued gets the very same words, so the
   // answer tells nobody whether a name, or even an invite, exists.
-  const USED = "Could not create the passkey: this invite is not valid — it was never issued, or it has been used";
+  const USED = "Could not create the passkey: this invite is not valid — it was never issued, it has been used or canceled, or it has expired; ask the person who sent it to you for a new one";
   const again = await fresh();
   const reused = await enrol(again.page, dana.public, "someone else");
   check(!reused.ok && reused.said === USED, `the used link is refused: "${reused.said}"`);
@@ -292,23 +293,14 @@ try {
     console.log(`     … waiting ${Math.ceil(wait / 1000)} s for the one-minute invite to expire`);
     await sleep(wait);
   }
-  const EXPIRED = "Could not create the passkey: this invite has expired — ask the person who sent it to you for a new one";
   const old = await fresh();
   const expired = await enrol(old.page, late.public, "late phone");
-  check(!expired.ok && expired.said === EXPIRED, `the expired link is refused: "${expired.said}"`);
+  check(!expired.ok && expired.said === USED, `the expired link is refused in the same words: "${expired.said}"`);
+  check((await old.credentials()).length === 0, "no passkey was minted for the expired link");
   await axe(old.page, "the expired-invite refusal");
   for (const [name, said] of [["used", reused.said], ["expired", expired.said]]) {
     check(!/dana|stranger-late|owner|grant|urn:|ikigai-gonk/.test(said), `the ${name} refusal names no one and no command`);
   }
-  // Refusing an expired invite removes it, so a second try is told what a spent one is. In a
-  // fresh browser: opening the same link in the same page does not reload it, and the first
-  // refusal would still be on the page to be read as the second.
-  const later = await fresh();
-  const expiredAgain = await enrol(later.page, late.public, "late phone 2");
-  check(!expiredAgain.ok && expiredAgain.said === USED, `the expired link, tried again, is no longer valid: "${expiredAgain.said}"`);
-  // Expiry is checked when the passkey is enrolled, after the browser has made it, so the
-  // stranger's authenticator keeps a passkey this gonk never took. Recorded, not asserted.
-  console.log(`     note: the expired link left ${(await old.credentials()).length} unused passkey(s) on the authenticator`);
 } finally {
   await browser.close();
   server.kill("SIGTERM");
