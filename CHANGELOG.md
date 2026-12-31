@@ -14,8 +14,12 @@
   which is an alert. Going ahead is one deliberate step: the refused form carries the new
   digests, and its button says what it will do ("Close anyway and end lawnboy-claude's claim",
   "Save over the newer text", "Reopen anyway"). A second change before that step is refused
-  again. A listing row's refused Close comes back as the listing with the same sentence as an
-  alert, the row drawn as it is now. There is no way to send these forms unguarded.
+  again. A listing row's refused Close comes back as the listing with the same sentence, naming
+  the item, as an alert that takes the focus, and the row's button says what going ahead will do.
+  Text typed in the edit box keeps the digest it was typed over when another form redraws the
+  page. A save sent twice says the text is
+  already saved. There is no way to send these forms unguarded. Release claim, Delete and Purge
+  are not guarded.
   - **Upgrade from older versions:** nothing stored changes. A page drawn by an older gonk has no
     digest in its forms, and its write is accepted unguarded, as before, in this release only:
     the release after this one refuses an edit, close or reopen sent through `/act` without

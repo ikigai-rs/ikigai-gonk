@@ -1399,7 +1399,8 @@ The item page's Save (title, body and priority), Close and Reopen, and a listing
 send the item's digest as the page drew it (`if_digest`; a close also sends `if_claim_digest`),
 so the ledger refuses the write when somebody claimed, released, handed back, edited, closed or
 reopened the item since. Comments, labels, links, claims and defers replace nothing and send no
-digest. A refused form comes back with the item as it is now, one sentence saying what changed
+digest; Release claim, Delete and Purge send none either, so each acts on the item as it is when
+the button is pressed. A refused form comes back with the item as it is now, one sentence saying what changed
 and who did it ("lawnboy-claude claimed this 4 minutes ago. Nothing was closed."), everything
 that was typed, and a button that goes ahead with the new digests and says what it will do
 ("Close anyway and end lawnboy-claude's claim", "Save over the newer text"). There is no setting

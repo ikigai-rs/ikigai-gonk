@@ -331,6 +331,7 @@ impl Endpoint for Facet {
             priority: priority.as_deref(),
             sort: sort.as_deref(),
             phrase: phrase.as_deref(),
+            refused: None,
         };
         // ★ Two plain groupings (ledger #4140): an item's labels, and its priorities with
         // `unset` for none. COUNT(DISTINCT) keeps a second value of an item's title, number

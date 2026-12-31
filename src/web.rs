@@ -2214,6 +2214,9 @@ struct Listing<'a> {
     /// `phrase=`: words that must appear in order, next to each other, in one field
     /// (ikigai-ledger 0.26, ledger #4130).
     phrase: Option<&'a str>,
+    /// The row whose close was refused, by its item's IRI, and what going ahead will do, in
+    /// words for its button (ledger #5488).
+    refused: Option<(&'a str, &'a str)>,
 }
 
 /// URL and presentation state only. Matching stays in the ledger and `facet::pattern`.
@@ -2498,6 +2501,7 @@ async fn ledger_listing(
         priority,
         sort,
         phrase,
+        refused: refused_row,
     } = *listing;
     let phrase = phrase.filter(|p| !p.trim().is_empty());
     let relevance = sort.is_some_and(|sort| sort.trim() == "relevance");
@@ -2615,6 +2619,11 @@ async fn ledger_listing(
         offset,
     };
     enrich_items(&mut graph, ledger, inv, status, union.is_some());
+    if let Some((item, go_ahead)) = refused_row {
+        if graph.value(item, &format!("{LEDGER_NS}number")).is_some() {
+            graph.view(item, "goAhead", go_ahead);
+        }
+    }
     enrich_states(&mut graph, inv).await;
     enrich_blocked(vec![&mut graph], inv).await;
     for item in &order {
@@ -3279,6 +3288,7 @@ impl Endpoint for LedgerView {
                 priority: priority.as_deref(),
                 sort: sort.as_deref(),
                 phrase: phrase.as_deref(),
+                refused: None,
             },
             self.shape != Shape::Fragment,
             None,
@@ -4440,11 +4450,61 @@ impl Refused {
             .then_some(graph)
     }
 
-    /// The sentence for `item`, read again now as `graph`.
-    async fn say(&self, graph: &Graph, item: &str, web: &Web, inv: &Invocation<'_>) -> String {
+    /// Whether the edit this form sent is already what the item holds: the second of two clicks
+    /// on Save, or a save sent again after its answer was lost. Nothing is left to write, and
+    /// "Nothing was saved" would be false.
+    fn already_saved(&self, graph: &Graph, item: &str) -> bool {
+        if self.action != "item" {
+            return false;
+        }
+        let Some(sent) = self.kept.get("content") else {
+            return false;
+        };
+        let title = graph
+            .value(item, &format!("{DCTERMS}title"))
+            .unwrap_or_default();
+        let body = graph
+            .value(item, &format!("{LEDGER_NS}body"))
+            .unwrap_or_default();
+        let priority = graph.value(item, &format!("{LEDGER_NS}priority"));
+        sent.replace("\r\n", "\n").trim() == format!("{title}\n\n{body}").trim()
+            && self
+                .kept
+                .get("priority")
+                .is_none_or(|sent| Some(sent) == priority.as_ref())
+    }
+
+    /// What going ahead will do, for the button of the form drawn back.
+    fn go_ahead(&self, graph: &Graph, item: &str) -> String {
+        let value = |predicate: &str| graph.value(item, &format!("{LEDGER_NS}{predicate}"));
+        // A hand-back keeps its holder, whose work is over; a question does not end the claim.
+        let handed_back = value("awaiting")
+            .is_some_and(|a| a == ikigai_ledger::vocabulary::iri::AWAITING_DISPATCHER);
+        match self.action.as_str() {
+            "close" => match value("claimedBy") {
+                Some(holder) if !handed_back => {
+                    format!("Close anyway and end {holder}'s claim")
+                }
+                _ => "Close anyway".to_string(),
+            },
+            "reopen" => "Reopen anyway".to_string(),
+            _ => "Save over the newer text".to_string(),
+        }
+    }
+
+    /// The sentence for `item`, read again now as `graph`. `it` names the item: "this" on its
+    /// own card, its number on a listing.
+    async fn say(
+        &self,
+        graph: &Graph,
+        item: &str,
+        it: &str,
+        web: &Web,
+        inv: &Invocation<'_>,
+    ) -> String {
         let history = item_history(inv, item).await;
         let now = inv.now().map(|t| t.as_millis());
-        self.sentence(graph, item, &history, now, &web.passkeys)
+        self.sentence(graph, item, it, &history, now, &web.passkeys)
     }
 
     /// Mark the item in `graph`, the card as read again now, with the refusal.
@@ -4456,19 +4516,8 @@ impl Refused {
         else {
             return;
         };
-        let sentence = self.say(graph, &item, web, inv).await;
-        let holder = graph.value(&item, &format!("{LEDGER_NS}claimedBy"));
-        let awaiting = graph.value(&item, &format!("{LEDGER_NS}awaiting"));
-        let go_ahead = match self.action.as_str() {
-            "close" => match holder {
-                Some(holder) if awaiting.is_none() => {
-                    format!("Close anyway and end {holder}'s claim")
-                }
-                _ => "Close anyway".to_string(),
-            },
-            "reopen" => "Reopen anyway".to_string(),
-            _ => "Save over the newer text".to_string(),
-        };
+        let sentence = self.say(graph, &item, "this", web, inv).await;
+        let go_ahead = self.go_ahead(graph, &item);
         graph.view(&item, "refusedAction", self.action.clone());
         graph.view(&item, "refusal", sentence);
         graph.view(&item, "goAhead", go_ahead);
@@ -4502,6 +4551,7 @@ impl Refused {
         &self,
         graph: &Graph,
         item: &str,
+        it: &str,
         history: &[ikigai_ledger::json::HistoryEvent],
         now: Option<u64>,
         passkeys: &Passkeys,
@@ -4531,58 +4581,165 @@ impl Refused {
                 .map(|ago| format!(" {ago}"))
                 .unwrap_or_default()
         };
-        let claim_moved = self
-            .sent_claim
-            .as_ref()
-            .is_some_and(|sent| Some(sent.to_ascii_lowercase()) != value("claimDigest"));
-        let what = if claim_moved {
-            let handed_back = value("awaiting")
-                .is_some_and(|a| a == ikigai_ledger::vocabulary::iri::AWAITING_DISPATCHER);
-            if handed_back {
-                // The hand-back keeps its holder; when it was is `ledger:awaitingAt`, or, for a
-                // hand-back from before that stamp, the latest comment's time.
-                let at = value("awaitingAt").or_else(|| {
-                    graph
-                        .subjects_with(&format!("{LEDGER_NS}onItem"), item)
-                        .into_iter()
-                        .filter_map(|c| graph.value(&c, &format!("{DCTERMS}created")))
-                        .max()
+        let moved = |sent: &Option<String>, predicate: &str| {
+            sent.as_ref()
+                .is_some_and(|sent| Some(sent.to_ascii_lowercase()) != value(predicate))
+        };
+        let claim_moved = moved(&self.sent_claim, "claimDigest");
+        let text_moved = moved(&self.sent_digest, "digest");
+        let open = value("status").is_some_and(|s| s == format!("{LEDGER_NS}open"));
+        // The latest event that moves the item's digest, and what it did.
+        let changed = || {
+            latest(&["edit", "close", "closed", "reopened"]).map(|e| {
+                let did = match e.kind.as_str() {
+                    "closed" => "closed",
+                    "reopened" => "reopened",
+                    _ => "changed",
+                };
+                (who(e), did, when(e.at.as_deref()))
+            })
+        };
+        // The change that made what was asked moot: the close or the reopen itself, whatever
+        // was edited after it. ★ Before the claim: a close ends the claim, so it moves the
+        // claim digest too, and "the claim was released" would leave out what happened.
+        let moot = match (self.action.as_str(), open) {
+            ("close", false) => latest(&["closed"]).map(|e| (e, "closed")),
+            ("reopen", true) => latest(&["reopened"]).map(|e| (e, "reopened")),
+            _ => None,
+        };
+        let what = if let Some((e, did)) = moot {
+            format!("{} {did} {it}{}.", who(e), when(e.at.as_deref()))
+        } else if claim_moved {
+            let mut what = self.claim_words(graph, item, it, &latest, &when);
+            // Both moved: going ahead would also close over words the page never showed.
+            if text_moved {
+                what.push_str(&match changed() {
+                    Some((who, "changed", when)) => {
+                        format!(" {who} also changed its text or priority{when}.")
+                    }
+                    Some((who, did, when)) => format!(" {who} also {did} it{when}."),
+                    None => " Its text or priority changed too.".to_string(),
                 });
-                match value("claimedBy") {
-                    Some(holder) => format!("{holder} handed this back{}.", when(at.as_deref())),
-                    None => format!("This was handed back{}.", when(at.as_deref())),
-                }
-            } else if let Some(holder) = value("claimedBy") {
-                let at = latest(&["claim"]).and_then(|e| e.at.clone());
-                format!("{holder} claimed this{}.", when(at.as_deref()))
-            } else {
-                match latest(&["release"]) {
-                    Some(e) => match &e.holder {
-                        Some(holder) => {
-                            format!("{holder}'s claim was released{}.", when(e.at.as_deref()))
-                        }
-                        None => format!("Its claim was released{}.", when(e.at.as_deref())),
-                    },
-                    None => "Its claim was released.".to_string(),
-                }
             }
+            what
         } else {
-            let open = value("status").is_some_and(|s| s == format!("{LEDGER_NS}open"));
-            let moved = |kind: &str| latest(&[kind]).map(|e| (who(e), e.at.clone()));
-            let event = match (self.action.as_str(), open) {
-                ("close", false) | ("item", false) => moved("closed").map(|w| (w, "closed")),
-                ("reopen", true) => moved("reopened").map(|w| (w, "reopened")),
-                _ => None,
-            };
-            match event {
-                Some(((who, at), verb)) => format!("{who} {verb} this{}.", when(at.as_deref())),
-                None => match latest(&["edit", "close", "closed", "reopened"]) {
-                    Some(e) => format!("{} changed this{}.", who(e), when(e.at.as_deref())),
-                    None => "This item changed since the page was drawn.".to_string(),
-                },
+            match changed() {
+                Some((who, did, when)) => format!("{who} {did} {it}{when}."),
+                None => format!("{it} changed since the page was drawn.").replacen(
+                    "this",
+                    "This item",
+                    1,
+                ),
             }
         };
         format!("{what} {nothing}")
+    }
+
+    /// What happened to the claim. The claim digest covers the holder, its principal, the epoch
+    /// and what the item awaits, and says only that one of them moved. The digest sent is
+    /// recomputed with this claim and each wait there is: when one matches, the claim is the one
+    /// the page showed, and only the wait changed.
+    fn claim_words<'e>(
+        &self,
+        graph: &Graph,
+        item: &str,
+        it: &str,
+        latest: &dyn Fn(&[&str]) -> Option<&'e ikigai_ledger::json::HistoryEvent>,
+        when: &dyn Fn(Option<&str>) -> String,
+    ) -> String {
+        use ikigai_ledger::vocabulary::iri::{AWAITING_DISPATCHER, AWAITING_PERSON};
+        let value = |predicate: &str| graph.value(item, &format!("{LEDGER_NS}{predicate}"));
+        let (holder, principal, epoch) = (
+            value("claimedBy"),
+            value("claimPrincipal"),
+            value("claimEpoch"),
+        );
+        let awaiting = value("awaiting");
+        let sent = self.sent_claim.as_deref().map(str::to_ascii_lowercase);
+        let shown_waiting = |on: Option<&str>| {
+            sent.as_deref()
+                == Some(
+                    ikigai_ledger::model::claim_digest_of(&[
+                        holder.as_deref(),
+                        principal.as_deref(),
+                        epoch.as_deref(),
+                        on,
+                    ])
+                    .as_str(),
+                )
+        };
+        // The Turtle face says when no wait began or ended, but each came with a comment: the
+        // latest one carrying `mark`, or, for a hand-back, which leaves no mark on its comment
+        // there, the latest comment.
+        let since = |mark: Option<&str>| {
+            let at = graph
+                .subjects_with(&format!("{LEDGER_NS}onItem"), item)
+                .into_iter()
+                .filter(|c| {
+                    mark.is_none_or(|mark| graph.value(c, &format!("{LEDGER_NS}{mark}")).is_some())
+                })
+                .filter_map(|c| graph.value(&c, &format!("{DCTERMS}created")))
+                .max();
+            when(at.as_deref())
+        };
+        // On its own card the item needs no naming; in a list it does.
+        let on = if it == "this" {
+            String::new()
+        } else {
+            format!(" on {it}")
+        };
+        let whose = |what: &str| match &holder {
+            Some(holder) => format!("{holder}'s {what}{on}"),
+            None => format!("The {what}{on}"),
+        };
+        match awaiting.as_deref() {
+            Some(AWAITING_DISPATCHER) => match &holder {
+                Some(holder) => format!("{holder} handed {it} back{}.", since(None)),
+                None => format!("{it} was handed back{}.", since(None)).replacen("this", "This", 1),
+            },
+            Some(AWAITING_PERSON) => match &holder {
+                Some(holder) => format!(
+                    "{holder} asked a question about {it}{}.",
+                    since(Some("question"))
+                ),
+                None => format!(
+                    "A question about {it} was asked{}.",
+                    since(Some("question"))
+                ),
+            },
+            _ if shown_waiting(Some(AWAITING_DISPATCHER)) => {
+                format!(
+                    "{} was answered{}.",
+                    whose("hand-back"),
+                    since(Some("rejects"))
+                )
+            }
+            _ if shown_waiting(Some(AWAITING_PERSON)) => {
+                format!(
+                    "{} was answered{}.",
+                    whose("question"),
+                    since(Some("answers"))
+                )
+            }
+            _ => match &holder {
+                Some(holder) => {
+                    let at = latest(&["claim"]).and_then(|e| e.at.clone());
+                    format!("{holder} claimed {it}{}.", when(at.as_deref()))
+                }
+                None => match latest(&["release"]) {
+                    Some(e) => match &e.holder {
+                        Some(holder) => {
+                            format!(
+                                "{holder}'s claim{on} was released{}.",
+                                when(e.at.as_deref())
+                            )
+                        }
+                        None => format!("Its claim{on} was released{}.", when(e.at.as_deref())),
+                    },
+                    None => format!("Its claim{on} was released."),
+                },
+            },
+        }
     }
 }
 
@@ -4941,6 +5098,7 @@ impl Endpoint for Act {
             request = with(request, &name, value.replace("\r\n", "\n").as_str());
         }
 
+        let mut refused_row = None;
         let (kind, said) = match inv.issue(request).await {
             Ok(answer) => (
                 "ok",
@@ -4961,7 +5119,9 @@ impl Endpoint for Act {
                 let Some(now) = refused.stale(inv, &item).await else {
                     return Err(Error::Conflict(message));
                 };
-                if let ("card", Some(id)) = (then.as_str(), id.as_deref()) {
+                if refused.already_saved(&now, &item) {
+                    ("ok", "This text is already saved.".to_string())
+                } else if let ("card", Some(id)) = (then.as_str(), id.as_deref()) {
                     return item_card_with(
                         &self.web,
                         inv,
@@ -4972,8 +5132,19 @@ impl Endpoint for Act {
                         Some(&refused),
                     )
                     .await;
+                } else {
+                    // The row's own number: "this" says nothing at the top of a list.
+                    let number = now
+                        .value(&item, &format!("{LEDGER_NS}number"))
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or_default();
+                    let short = ledger.number(number);
+                    refused_row = Some((item.clone(), refused.go_ahead(&now, &item)));
+                    (
+                        "error",
+                        refused.say(&now, &item, &short, &self.web, inv).await,
+                    )
                 }
-                ("error", refused.say(&now, &item, &self.web, inv).await)
             }
             Err(other) => return Err(other),
         };
@@ -5016,6 +5187,9 @@ impl Endpoint for Act {
                     priority: list_priority.as_deref(),
                     sort: list_sort.as_deref(),
                     phrase: list_phrase.as_deref(),
+                    refused: refused_row
+                        .as_ref()
+                        .map(|(item, words)| (item.as_str(), words.as_str())),
                 };
                 let page = list_ledger.as_ref().unwrap_or(&ledger);
                 ledger_listing(&self.web, inv, page, &listing, false, flash, None, None).await
@@ -7090,6 +7264,7 @@ mod tests {
             priority: None,
             sort: None,
             phrase: None,
+            refused: None,
         };
         assert_eq!(
             filters.url(&listing, "/l/default", LabelChange::RemoveRequired("same")),
@@ -7158,6 +7333,7 @@ mod tests {
             priority: None,
             sort: None,
             phrase: None,
+            refused: None,
         };
         for change in [
             LabelChange::Clear,

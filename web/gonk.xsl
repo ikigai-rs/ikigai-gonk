@@ -2777,7 +2777,17 @@
       <xsl:apply-templates select="view:label-filters"/>
       <xsl:apply-templates select="view:groups"/>
       <xsl:apply-templates select="view:slot[@name = 'chart']"/>
-      <xsl:apply-templates select="view:flash"/>
+      <!-- Ledger #5488: a row's close the ledger refused. The list can be long and the row far
+           below, so the sentence is an alert and takes the focus, which brings it into view:
+           said only here, a row that stays open reads as a press that did nothing. -->
+      <xsl:choose>
+        <xsl:when test="view:flash/@kind = 'error'">
+          <p id="write-refused" class="flash error write-refused" role="alert" tabindex="-1" autofocus="autofocus">
+            <strong>Not done: </strong><xsl:value-of select="view:flash"/>
+          </p>
+        </xsl:when>
+        <xsl:otherwise><xsl:apply-templates select="view:flash"/></xsl:otherwise>
+      </xsl:choose>
       <xsl:if test="@can-write = 'true'">
         <form data-ui-write="" class="panel file" method="post" action="/act" hx-post="/act" hx-target="#ledger" hx-swap="outerHTML">
           <input type="hidden" name="_action" value="append"/>
@@ -3009,23 +3019,35 @@
             <input type="hidden" name="_then" value="items"/>
             <input type="hidden" name="_ledger"><xsl:attribute name="value"><xsl:value-of select="view:ledger"/></xsl:attribute></input>
             <input type="hidden" name="_status"><xsl:attribute name="value"><xsl:value-of select="view:listStatus"/></xsl:attribute></input>
-            <input type="hidden" name="_labels"><xsl:attribute name="value"><xsl:value-of select="view:listLabels"/></xsl:attribute></input>
-            <input type="hidden" name="_without"><xsl:attribute name="value"><xsl:value-of select="view:listWithout"/></xsl:attribute></input>
-            <input type="hidden" name="_text"><xsl:attribute name="value"><xsl:value-of select="view:listText"/></xsl:attribute></input>
-            <input type="hidden" name="_limit"><xsl:attribute name="value"><xsl:value-of select="view:listLimit"/></xsl:attribute></input>
+            <!-- The list this row is on, for the listing `/act` answers with. A part not in use is
+                 left out: src/web.rs::Act reads an empty field as absent, and 50 rows of them
+                 were 16 KB of the page (ledger #5488, tests/page-budgets.toml). -->
+            <xsl:if test="view:listLabels != ''"><input type="hidden" name="_labels"><xsl:attribute name="value"><xsl:value-of select="view:listLabels"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listWithout != ''"><input type="hidden" name="_without"><xsl:attribute name="value"><xsl:value-of select="view:listWithout"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listText != ''"><input type="hidden" name="_text"><xsl:attribute name="value"><xsl:value-of select="view:listText"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listLimit != ''"><input type="hidden" name="_limit"><xsl:attribute name="value"><xsl:value-of select="view:listLimit"/></xsl:attribute></input></xsl:if>
             <input type="hidden" name="_listLedger"><xsl:attribute name="value"><xsl:value-of select="view:listLedger"/></xsl:attribute></input>
-            <input type="hidden" name="_ledgers"><xsl:attribute name="value"><xsl:value-of select="view:listLedgers"/></xsl:attribute></input>
-            <input type="hidden" name="_projects"><xsl:attribute name="value"><xsl:value-of select="view:listProjects"/></xsl:attribute></input>
-            <input type="hidden" name="_priority"><xsl:attribute name="value"><xsl:value-of select="view:listPriority"/></xsl:attribute></input>
-            <input type="hidden" name="_sort"><xsl:attribute name="value"><xsl:value-of select="view:listSort"/></xsl:attribute></input>
+            <xsl:if test="view:listLedgers != ''"><input type="hidden" name="_ledgers"><xsl:attribute name="value"><xsl:value-of select="view:listLedgers"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listProjects != ''"><input type="hidden" name="_projects"><xsl:attribute name="value"><xsl:value-of select="view:listProjects"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listPriority != ''"><input type="hidden" name="_priority"><xsl:attribute name="value"><xsl:value-of select="view:listPriority"/></xsl:attribute></input></xsl:if>
+            <xsl:if test="view:listSort != ''"><input type="hidden" name="_sort"><xsl:attribute name="value"><xsl:value-of select="view:listSort"/></xsl:attribute></input></xsl:if>
             <input type="hidden" name="item"><xsl:attribute name="value"><xsl:value-of select="view:iri"/></xsl:attribute></input>
             <!-- Ledger #5488: the row as the listing drew it. A claim, an edit, a close or a
                  hand-back since then refuses this close, and the listing comes back saying
                  what changed, with this row drawn as it is now. -->
             <xsl:call-template name="guard"><xsl:with-param name="claim" select="'true'"/></xsl:call-template>
             <button type="submit" class="quiet small">
-              <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason<xsl:if test="ledger:claimedBy"> and end <xsl:value-of select="ledger:claimedBy"/>'s claim</xsl:if></xsl:attribute>
-              Close
+              <xsl:choose>
+                <!-- The row a refusal is about: its button says what going ahead will do. -->
+                <xsl:when test="view:goAhead">
+                  <xsl:attribute name="aria-describedby">write-refused</xsl:attribute>
+                  <xsl:value-of select="view:goAhead"/><span class="sr-only"> (<xsl:value-of select="view:short"/>)</span>
+                </xsl:when>
+                <xsl:otherwise>
+                  <xsl:attribute name="aria-label">Close <xsl:value-of select="view:short"/> with the ledger's default reason<xsl:if test="ledger:claimedBy"> and end <xsl:value-of select="ledger:claimedBy"/>'s claim</xsl:if></xsl:attribute>
+                  Close
+                </xsl:otherwise>
+              </xsl:choose>
             </button>
           </form>
         </xsl:if>

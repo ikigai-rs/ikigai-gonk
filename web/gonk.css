@@ -218,6 +218,8 @@ summary { cursor: pointer; color: var(--accent); }
 .badge.state.in-flight, .badge.awaiting, .badge.blocked { color: var(--accent); border-color: var(--accent); }
 /* Ledger #3217: a blocker the viewer cannot read is named by its IRI, which must wrap at 320 px. */
 .badge.blocked { overflow-wrap: anywhere; }
+/* Ledger #5488: a holder can be an IRI, in the claim's badge, the refusal and its button. */
+.badge.claimed, .write-refused, [aria-describedby="write-refused"] { overflow-wrap: anywhere; }
 .badge.claimed.expired { color: var(--danger); border-color: var(--danger); border-style: dashed; }
 .inline { display: inline; }
 

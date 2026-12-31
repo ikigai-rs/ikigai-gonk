@@ -703,21 +703,29 @@ New sentences, each said in words, never by color alone. Each names its test.
   item changed since the page was drawn: "Not done: {what changed}. Nothing was {closed, saved,
   reopened}." It is a `role="alert"` with `tabindex="-1"`, and focus moves to it (`autofocus`, and
   `web/gonk.js` focuses it after the swap). {what changed} is one of "{holder} claimed this {ago}",
-  "{holder}'s claim was released {ago}", "{holder} handed this back {ago}", "{who} closed this
-  {ago}", "{who} reopened this {ago}" or "{who} changed this {ago}"; {who} is a person's label as a
+  "{holder}'s claim was released {ago}", "{holder} handed this back {ago}", "{holder}'s hand-back
+  was answered {ago}", "{holder} asked a question about this {ago}", "{holder}'s question was
+  answered {ago}", "{who} closed this {ago}", "{who} reopened this {ago}" or "{who} changed this {ago}"; {who} is a person's label as a
   comment's author is shown, and {ago} is "just now", "4 minutes ago", "2 hours ago" or "3 days
   ago". Tests: `tests/web.rs::a_claim_in_between_refuses_the_close_and_going_ahead_is_one_step_5488`,
   `an_edit_in_between_refuses_the_save_and_keeps_the_text_5488`,
-  `a_close_or_a_hand_back_in_between_refuses_the_close_5488`.
+  `a_close_or_a_hand_back_in_between_refuses_the_close_5488`, and `tests/stale_write_5488.rs`.
 - The refused form is drawn back holding what was sent (the body text, the priority, the close
   reason) and its button names what going ahead will do: "Close anyway and end {holder}'s claim",
   "Close anyway", "Reopen anyway", "Save over the newer text". The button is described by the
   sentence (`aria-describedby="write-refused"`). While a refused form is on the page the live
   update holds, as it does over typed text, so what was sent is not redrawn away. Same tests.
-- On a listing, a row's Close refused the same way: the sentence is the listing's error flash, an
-  alert, and the row's Close is labeled "Close #{n} with the ledger's default reason and end
-  {holder}'s claim" while the row is claimed. Test:
-  `tests/web.rs::a_listing_rows_close_is_refused_after_a_claim_in_between_5488`.
+- On a listing, a row's Close refused the same way: the sentence, over the list, is a
+  `role="alert"` that takes the focus and so comes into view, and names the item by its number
+  ("lawnboy-claude claimed #12 4 minutes ago. Nothing was closed."); the row's button reads "Close
+  anyway and end {holder}'s claim", described by the sentence. Any other claimed row's Close is
+  labeled "Close #{n} with the ledger's default reason and end {holder}'s claim". Tests:
+  `tests/web.rs::a_listing_rows_close_is_refused_after_a_claim_in_between_5488`, and at 320 CSS px
+  `tests/browser/stale_kept_5488.mjs`.
+- Text typed in the edit box keeps the digest it was typed over when another form redraws the
+  card, or when the browser puts it back on Back, so Save is refused over a change the person has
+  not seen; and a refused form's text survives another form on the page. Test:
+  `tests/browser/stale_kept_5488.mjs` (not in CI).
 - Keyboard only, at 1280 CSS px: Tab reaches "Close as", the arrow keys choose a reason, Tab and
   Enter send Close; after the refusal, focus is on the sentence and Tab reaches the go-ahead
   button. The same for "Edit title, body and priority" (Enter opens it), the body box and Save.

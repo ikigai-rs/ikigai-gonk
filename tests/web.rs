@@ -6393,8 +6393,15 @@ fn a_listing_rows_close_is_refused_after_a_claim_in_between_5488() {
     assert!(
         refused
             .body
-            .contains("lawnboy-claude claimed this just now. Nothing was closed."),
+            .contains("</strong>lawnboy-claude claimed #1 just now. Nothing was closed."),
         "{refused:?}"
+    );
+    let at = refused.body.find("id='write-refused'").unwrap();
+    let tag = &refused.body[refused.body[..at].rfind('<').unwrap()..];
+    let tag = &tag[..tag.find('>').unwrap()];
+    assert!(
+        tag.contains("role='alert'") && tag.contains("tabindex='-1'"),
+        "the sentence is announced and can take the focus: {tag}"
     );
     assert!(
         refused.body.contains("Row close"),
@@ -6402,7 +6409,7 @@ fn a_listing_rows_close_is_refused_after_a_claim_in_between_5488() {
     );
     let row = form_for(&refused.body, "close");
     assert!(
-        row.contains("and end lawnboy-claude&apos;s claim"),
+        row.contains("Close anyway and end lawnboy-claude&apos;s claim"),
         "the row's button names the claim it ends: {row}"
     );
     let fresh = (
