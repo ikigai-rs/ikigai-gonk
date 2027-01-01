@@ -213,7 +213,7 @@ pub(crate) async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
 /// running out is NOT a write, so no ledger stamp moves for it; the ledger's own `stalled`
 /// read (kernel-cached until the next running lease ends) is what changes, so it is in the
 /// token. `ago` is left out: it moves with the clock, not with the claims.
-async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
+pub(crate) async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
     let mut out = index_rev(inv, web).await;
     for ledger in readable_ledgers(web, inv.capability) {
         let Ok(read) = request(Verb::Source, &format!("{}stalled", ledger.prefix())) else {
@@ -523,16 +523,24 @@ pub(crate) fn browse_rev(inv: &Invocation<'_>, web: &Web) -> Result<String> {
         .map(str::trim)
         .filter(|r| !r.is_empty());
     Ok(match asked {
-        Some(root) if crate::k::reads_root(inv.capability, root) => {
-            let epoch = web.epochs.as_ref().and_then(|e| e.stamp(root));
-            match epoch {
-                Some(n) => format!("{root}={n}"),
-                None => format!("{root}=-"),
-            }
-        }
-        Some(_) => "-".to_string(),
+        Some(root) => browse_root_rev(web, inv.capability, root),
         None => crate::k::readable_roots(web, inv.capability).join(";"),
     })
+}
+
+/// The same root token for a browse answer, captured before its content is read.
+pub(crate) fn browse_root_rev(
+    web: &Web,
+    capability: &ikigai_core::Capability,
+    root: &str,
+) -> String {
+    if !crate::k::reads_root(capability, root) {
+        return "-".to_string();
+    }
+    match web.epochs.as_ref().and_then(|e| e.stamp(root)) {
+        Some(n) => format!("{root}={n}"),
+        None => format!("{root}=-"),
+    }
 }
 
 /// The browse pages' token endpoint: the root watch's epoch, or the readable roots' names.

@@ -228,7 +228,6 @@
     root.querySelectorAll(WRITES).forEach((el) => el.setAttribute("data-ui-write", ""));
   }
   document.addEventListener("htmx:afterSwap", (e) => markWrites(e.target));
-  markWrites(document);
 
   // ------------------------------------------------- the queue's news, and who is mid-decision
   //
@@ -348,10 +347,11 @@
   //
   // ★ The Queue's pattern above, generalized to the ledger page (`/l/{L}`) and an item's page
   // (`/l/{L}/item/{N}`). `/l/{L}/rev` answers one token for the ledger's whole state, computed
-  // from two kernel-cached ledger reads (src/web/rev.rs), and says how often to ask
-  // (`data-every`, 15 s). The page part is fetched and redrawn ONLY when the token moves; the
-  // first answer is the baseline. "Has this changed" is the token, "how the page hears" is this
-  // poll, so push (ledger #4405) replaces `pagePoll` and nothing else.
+  // from an in-memory counter (src/web/rev.rs), and says how often to ask
+  // (`data-every`, 15 s). Later answers redraw only when the token moves. The first answer is
+  // compared to the part's draw-time token, when it has one. Otherwise a
+  // verification read closes the gap before the first answer. "Has this changed" is the token,
+  // so push (ledger #4405) replaces `pagePoll` and nothing else.
   //
   // ⚠ The same rules as the Queue and the Dashboard: never while the tab is hidden or the
   // Dashboard's pause is on (the same remembered choice), never over a decision in progress
@@ -423,8 +423,11 @@
   // A redraw's fetch is on its way: a held change's retry (on scroll, focus or input) waits for
   // it rather than asking again.
   let pageAsking = false;
+  // Parts without a draw-time token need a successful verification read after the first poll.
+  let pageVerify = false;
   let pageTimer = null;
   let pageGen = 0;
+  let pageViewGen = 0;
 
   function pagePart() {
     if (DECISION_ROUTE.test(location.pathname)) {
@@ -571,6 +574,21 @@
     return "New changes to this page are waiting. They show when you finish what you are doing.";
   }
 
+  // A draw-time revision is metadata, not a visible change to the part.
+  // A tab switch brings only the Stalled panel's contents. Compare that same
+  // portion on a full navigation and on a redraw, without the tab's script-given role.
+  const comparablePage = (elt) => elt.id === "dashboard-panel-stalled"
+    ? elt.innerHTML
+    : elt.outerHTML.replace(/ data-rev-at="[^"]*"/, "");
+
+  // Capture the server markup before marking forms, setting tab roles or drawing
+  // the session notice. Browse gets its original answer from the adapter instead.
+  {
+    const part = pagePart();
+    if (part && !part.inner) pageSeen = comparablePage(part.elt);
+  }
+  markWrites(document);
+
   // The list a `data-digest` part says, without its times.
   const digestOf = (elt) => (elt && elt.getAttribute ? elt.getAttribute("data-digest") : null);
 
@@ -583,7 +601,8 @@
     // so the sentence is said once per hold, a second change during it stays silent, and a
     // fetch that fails leaves the change held.
     // Browse compares the whole adapter answer instead of a digest attribute.
-    const digested = part.inner || !!digestOf(part.elt);
+    const digested = part.inner || !!digestOf(part.elt) || pageVerify;
+    if (pageAsking) return;
     if (!digested && pageBusy(part)) {
       if (!pageHeld) announce(heldWords(part));
       pageHeld = true;
@@ -592,12 +611,18 @@
     if (!digested) pageHeld = false;
     // `Accept` names HTML: a Harness resource answers a browser its page by it (ledger #3777).
     const headers = { "HX-Request": "true", Accept: "text/html" };
+    const viewGen = pageViewGen;
     pageAsking = true;
     fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
       .then((res) => (res.ok ? res.text() : null))
       .then((text) => {
         pageAsking = false;
+        if (viewGen !== pageViewGen) {
+          pagePoll();
+          return;
+        }
         if (text === null) return;
+        pageVerify = false;
         if (part.inner) {
           browseRedraw(part, text);
           return;
@@ -624,6 +649,12 @@
           pageHoldWhy = null;
           return;
         }
+        const fresh = next && drawn.length === 1 && drawn[0] === next ? comparablePage(next) : null;
+        if (now && now.elt === part.elt && fresh !== null && fresh === pageSeen) {
+          pageHeld = false;
+          pageHoldWhy = null;
+          return;
+        }
         // Checked again: the person may have started something while the answer was on its way.
         if (!next || !now || now.elt !== part.elt || pageBusy(now)) {
           if (now && next) {
@@ -638,7 +669,6 @@
           }
           return;
         }
-        const fresh = drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
         pageHeld = false;
         pageHoldWhy = null;
         if (fresh !== null && fresh === pageSeen) return;
@@ -662,6 +692,7 @@
         if (kept) cardRestore(next, kept);
         for (const elt of drawn) {
           if (elt.nodeType !== 1) continue;
+          drawNotices(elt);
           markWrites(elt);
           if (window.htmx) window.htmx.process(elt);
         }
@@ -670,6 +701,7 @@
       })
       .catch(() => {
         pageAsking = false;
+        if (viewGen !== pageViewGen) pagePoll();
       });
   }
 
@@ -794,7 +826,11 @@
 
   // Compare the adapter's actual answers, before htmx and the line hook edit the DOM.
   // Swap the answer we checked, with no second request that could race a new draft.
+  // The marker is metadata, not content: a changed root must not redraw an unchanged file.
+  const browseContent = (text) => text.replace(/^<template data-browse-rev="[^"]*"><\/template>/, "");
+
   function browseRedraw(part, fresh) {
+    fresh = browseContent(fresh);
     const now = pagePart();
     if (!now || now.elt !== part.elt || now.url !== part.url) return;
     if (part.elt.getAttribute("data-view-url") !== location.pathname + location.search) return;
@@ -826,11 +862,12 @@
   }
 
   // Starts the poll afresh for whatever this URL shows now (a Dashboard tab switch changes it
-  // without a page load): the first answer is the new baseline, and an answer still on its way
-  // from before is dropped.
+  // without a page load). An answer still on its way from before is dropped.
   function pageRestart(seen = null) {
+    pageViewGen++;
     pageRev = null;
-    pageSeen = seen;
+    if (seen !== null) pageSeen = browseContent(seen);
+    pageVerify = false;
     pageHeld = false;
     pageHoldWhy = null;
     pagePoll();
@@ -866,14 +903,19 @@
           // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
           // a change between its reads and this first poll is not lost.
           const at = part.elt.getAttribute("data-rev-at");
-          if (!part.inner) pageSeen = part.elt.outerHTML;
           if (at === null) {
+            // This part cannot say what it was drawn from. Verify it once after taking the
+            // baseline, so a write between the draw and this answer cannot disappear.
             pageRev = rev;
+            pageVerify = true;
+            pageRedraw();
             return;
           }
           pageRev = at;
         }
-        if (rev === pageRev) return;
+        if (rev === pageRev && !pageVerify) return;
+        // Do not consume a newer revision while another read is in flight.
+        if (pageAsking) return;
         pageRev = rev;
         pageRedraw();
       })
@@ -1383,7 +1425,12 @@
     target.setAttribute("data-view-url", url);
     if (url !== here()) history.pushState({ browse: url }, "", url);
     // Only navigation brought an XHR. A live swap already has its own revision.
-    if (e.detail.xhr) pageRestart(e.detail.xhr.responseText);
+    if (e.detail.xhr) {
+      const mark = target.querySelector(":scope > template[data-browse-rev]");
+      if (mark) target.setAttribute("data-rev-at", mark.getAttribute("data-browse-rev"));
+      else target.removeAttribute("data-rev-at");
+      pageRestart(e.detail.xhr.responseText);
+    }
   });
 
   window.addEventListener("popstate", () => {
@@ -1721,6 +1768,14 @@
       return;
     }
     panel.innerHTML = html;
+    const mark = panel.querySelector(":scope > template[data-rev-at]");
+    if (mark) {
+      panel.setAttribute("data-rev-at", mark.getAttribute("data-rev-at"));
+      mark.remove();
+    } else {
+      panel.removeAttribute("data-rev-at");
+    }
+    pageSeen = panel.id === "dashboard-panel-stalled" ? comparablePage(panel) : null;
     window.htmx.process(panel);
     liveAnswered();
     // The Stalled claims poll their token; the other panels have their own fragments' timers.

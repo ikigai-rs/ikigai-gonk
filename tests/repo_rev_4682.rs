@@ -32,6 +32,8 @@ const HARNESS: &str = r#"@prefix harness: <https://ikigai-rs.dev/ns/harness#> .
 ctl:require-claim a harness:Control ;
     rdfs:label "hook: no claim, no write" ;
     harness:outcome harness:refuse .
+<urn:iki:harness:demo:guide:example> a harness:Guide ; rdfs:label "Example guide" .
+<urn:iki:harness:demo:incident:example> a harness:Incident ; rdfs:label "Example incident" .
 "#;
 
 const SEGMENT: &str = "# ikigai-log v1\n@prefix harness: <https://ikigai-rs.dev/ns/harness#> .\n\
@@ -90,7 +92,13 @@ fn served(dir: &TempDir) -> Served {
         queue: ikigai_gonk::config::QueuePolicy::default(),
         epochs: Some(watch.epochs()),
         holder_aliases: Default::default(),
-        display: Default::default(),
+        display: ikigai_gonk::display::Rules::parse(
+            r#"
+            @prefix d: <urn:iki:gonk:display#> .
+            <urn:iki:gonk:display-rule:label:repo> a d:Rule; d:prefix "repo:"; d:group true .
+        "#,
+        )
+        .unwrap(),
         page_assets: Default::default(),
         projects: Default::default(),
         toolbox: false,
@@ -103,7 +111,7 @@ fn served(dir: &TempDir) -> Served {
     // The watch, applying what the platform reports, as `main` runs it.
     watch.spawn(Arc::clone(&hub));
     Served {
-        http: Arc::new(doors::http_kernel(hub, web::space(face))),
+        http: Arc::new(doors::http_kernel(hub, web::door_space(face, None, None))),
         _config: config,
     }
 }
@@ -232,6 +240,48 @@ fn the_harness_pages_are_wired_to_the_same_redraw() {
 const BROWSE: &str = "urn:iki:gonk:fragment:rev:browse";
 
 #[test]
+fn browse_answer_keeps_revision_from_before_an_annotation() {
+    let dir = scratch();
+    std::fs::write(dir.path().join("README.md"), "Hello world\n").unwrap();
+    let served = served(&dir);
+    let issue = |request, cap: Capability| {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(ikigai_gonk::stack::THREAD_STACK_BYTES)
+                .spawn_scoped(s, || block_on(Kernel::issue(&served.http, request, &cap)))
+                .unwrap()
+                .join()
+                .unwrap()
+                .unwrap()
+        })
+    };
+    let request = Request::new(Verb::Source, Iri::parse("urn:iki:gonk:k").unwrap()).with_arg(
+        "c",
+        ArgRef::Inline(b"source urn:repo:demo:file:README.md as=text/html".to_vec()),
+    );
+    let page = String::from_utf8(issue(request, root_reader()).bytes).unwrap();
+    let drawn = page
+        .split("data-browse-rev=\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next());
+    let mut write = Request::new(Verb::Sink, Iri::parse("urn:iki:annotation:race").unwrap());
+    for (name, value) in [
+        ("target", "urn:repo:demo:file:README.md"),
+        ("exact", "Hello"),
+        ("body", "New annotation"),
+    ] {
+        write = write.with_arg(name, ArgRef::Inline(value.as_bytes().to_vec()));
+    }
+    issue(write, Capability::root());
+    let first_poll = served.token(BROWSE, Some("demo"), &root_reader());
+    assert_ne!(
+        drawn.expect("the page carries its draw-time revision"),
+        first_poll,
+        "the first poll detects the annotation"
+    );
+}
+
+#[test]
 fn an_edit_in_the_root_moves_the_browse_token_and_nothing_else_does() {
     let dir = scratch();
     let served = served(&dir);
@@ -279,7 +329,7 @@ fn the_browse_pages_are_wired_to_the_same_redraw() {
         "const BROWSE_ROUTE = /^\\/browse(?:\\/(.*))?$/;",
         "rev: \"/rev/browse?root=\" + encodeURIComponent(root[1]),",
         "url: \"/k?c=\" + encodeURIComponent(\"source \" + iri + args + \" as=text/html\"),",
-        "if (e.detail.xhr) pageRestart(e.detail.xhr.responseText);",
+        "pageRestart(e.detail.xhr.responseText);",
         "if (fresh === pageSeen) {\n      pageHeld = false;\n      return;",
         "if (fresh !== null && fresh === pageSeen) return;",
         "if (part.elt.getAttribute(\"data-view-url\") !== location.pathname + location.search) return;",
@@ -312,4 +362,100 @@ fn measure_one_idle_poll_of_the_repository_tokens() {
         times.sort();
         println!("{label}: idle poll median {:?}", times[25]);
     }
+}
+
+#[test]
+fn live_parts_carry_their_callers_revision_5679() {
+    let dir = scratch();
+    let served = served(&dir);
+    let mut grants = grants_for("default", Authority::Read).unwrap();
+    grants.push(format!("{}demo", ikigai_browse::CAP_PREFIX));
+    grants.push(ikigai_gonk::views::read_grant());
+    let cap = Capability::scoped(grants);
+    let ledger = "ledger:default";
+    let cases = [
+        ("gonk:page:ledgers", "ledgers-index", "ledgers"),
+        (
+            "gonk:page:dashboard:stalled",
+            "dashboard-panel-stalled",
+            "stalled",
+        ),
+        ("gonk:page:harness", "harness", "harness"),
+        ("harness:control:id:require-claim", "harness", "harness"),
+        ("harness:guide:id:example", "harness", "harness"),
+        ("harness:incident:id:example", "harness", "harness"),
+        (
+            "harness:coverage:query:sensors-without-guide",
+            "harness",
+            "harness",
+        ),
+        ("harness:firing:date:2026-11-01", "harness", "harness"),
+        ("gonk:page:views", "views", "views"),
+        ("gonk:page:browse", "roots", "browse"),
+        ("gonk:page:feed", "feeds", "feed"),
+        ("gonk:page:inquiry:view:name:pending", "inquiry", "inquiry"),
+        ("gonk:page:inquiry:view:name:spam", "inquiry", "inquiry"),
+        (
+            "gonk:page:inquiry:view:name:confirmed",
+            "inquiry",
+            "inquiry",
+        ),
+        ("gonk:page:ledger:default", "ledger", ledger),
+        ("gonk:page:lifecycle:default", "lifecycle", ledger),
+        ("gonk:page:doctor:default", "doctor", ledger),
+        (
+            "gonk:fragment:facet:ledger:default",
+            "listing-facet",
+            ledger,
+        ),
+        (
+            "gonk:page:group:ledger:default:label:cmVwbzpvbmU",
+            "group-page",
+            ledger,
+        ),
+    ];
+    std::thread::Builder::new()
+        .stack_size(ikigai_gonk::stack::THREAD_STACK_BYTES)
+        .spawn(move || {
+            let read = |iri: &str, root: bool| {
+                let mut req =
+                    Request::new(Verb::Source, Iri::parse(format!("urn:iki:{iri}")).unwrap());
+                if root {
+                    req = req.with_arg("root", ArgRef::Inline(b"demo".to_vec()));
+                }
+                if iri.starts_with("harness:") {
+                    req = req.with_arg("as", ArgRef::Inline(b"text/html".to_vec()));
+                }
+                if iri.contains(":facet:") {
+                    req = req.with_arg("page", ArgRef::Inline(b"true".to_vec()));
+                }
+                let answer =
+                    block_on(served.http.issue(req, &cap)).unwrap_or_else(|e| panic!("{iri}: {e}"));
+                String::from_utf8(answer.bytes).unwrap()
+            };
+            for (page, id, rev) in cases {
+                let root = page.starts_with("harness:");
+                let html = read(page, root);
+                let token = read(&format!("gonk:fragment:rev:{rev}"), root);
+                let at = token
+                    .split_once("data-rev=\"")
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .next()
+                    .unwrap();
+                let part = html
+                    .split('<')
+                    .map(|s| s.split('>').next().unwrap())
+                    .find(|tag| tag.contains(&format!(" id='{id}'")))
+                    .unwrap_or_else(|| panic!("{page}: missing {id}"));
+                assert!(
+                    part.contains(&format!("data-rev-at='{at}'")),
+                    "{page}: {part} vs {token}"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

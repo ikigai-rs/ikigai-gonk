@@ -444,6 +444,7 @@ impl ViewsPage {
     /// The page, with `flash` at its top when a save produced one.
     pub(crate) async fn body(&self, inv: &Invocation<'_>, flash: Flash<'_>) -> Result<String> {
         require_read(inv)?;
+        let rev_at = web::rev::views_rev(inv).await;
         let ledgers = readable_ledgers(&self.web, inv.capability);
         let mut children = nav_on_views(&self.web, inv.capability, &ledgers);
         if let Some((kind, text)) = flash {
@@ -451,6 +452,7 @@ impl ViewsPage {
         }
         let mut attributes: Vec<(&str, String)> = vec![
             ("view", "views".to_string()),
+            ("rev-at", rev_at),
             ("full", "true".to_string()),
             ("ui-theme", crate::render::theme_of(inv).to_string()),
             (

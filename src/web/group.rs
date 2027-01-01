@@ -162,6 +162,7 @@ impl Endpoint for Group {
                 face,
             ))
         };
+        let rev_at = rev::ledger_rev(&self.web, &ledger).await?;
         let counted: Value = serde_json::from_slice(
             &fetch(
                 inv,
@@ -220,7 +221,7 @@ impl Endpoint for Group {
             &elements(&self.web, inv, std::slice::from_ref(&ledger), Some(&label)).await?,
         );
         children.push_str(&render::slot(ITEMS_SLOT));
-        let doc = envelope("page", &[("view", "group"), ("full", "true"), ("ui-theme", crate::render::theme_of(inv)), ("safe", crate::page_assets::flag(crate::page_assets::safe_of(inv))), ("title", &format!("Group {label} in {}", ledger.name())), ("ledger-url", &ledger_href(&ledger)), ("group-url", &page), ("status", &status), ("count", &format!("Showing {shown} of {total} {status} items. Counts are as of this page load.")), ("next", next.as_deref().unwrap_or(""))], &children);
+        let doc = envelope("page", &[("view", "group"), ("ledger", ledger.name()), ("rev-at", &rev_at), ("full", "true"), ("ui-theme", crate::render::theme_of(inv)), ("safe", crate::page_assets::flag(crate::page_assets::safe_of(inv))), ("title", &format!("Group {label} in {}", ledger.name())), ("ledger-url", &ledger_href(&ledger)), ("group-url", &page), ("status", &status), ("count", &format!("Showing {shown} of {total} {status} items. Counts are as of this page load.")), ("next", next.as_deref().unwrap_or(""))], &children);
         let shell = render::render(&doc, true).map_err(render_err)?;
         let items = render::rendered_chunks(inv, &chunks).await?;
         Ok(html(

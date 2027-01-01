@@ -1373,6 +1373,7 @@ impl Endpoint for LedgersIndex {
             );
             return Ok(html(render::render(&doc, true).map_err(render_err)?));
         }
+        let rev_at = rev::index_rev(inv, &self.web).await;
         let ordered = menu_order(&ledgers);
         for ledger in &ordered {
             let open = ledger_count(inv, ledger, "open")
@@ -1399,6 +1400,7 @@ impl Endpoint for LedgersIndex {
             "page",
             &[
                 ("view", "ledgers"),
+                ("rev-at", &rev_at),
                 ("full", "true"),
                 ("ui-theme", crate::render::theme_of(inv)),
                 (
@@ -2508,6 +2510,8 @@ async fn ledger_listing(
     // The page is still this ledger's (its header, its filing form), so it reads this
     // ledger even when `ledgers=` lists others; the union's own grants are the ledger's call.
     require_read(inv.capability, ledger)?;
+    // Sample before the listing's reads, so the first poll can catch a write during them.
+    let rev_at = rev::ledger_rev(web, ledger).await.unwrap_or_default();
     if !matches!(status, "open" | "closed" | "all") {
         return Err(Error::InvalidArgument {
             name: "status".to_string(),
@@ -2762,6 +2766,7 @@ async fn ledger_listing(
             ),
             ("title", &title),
             ("ledger", ledger.name()),
+            ("rev-at", &rev_at),
             ("status", status),
             ("text", text.unwrap_or("")),
             ("labels", labels.unwrap_or("")),
@@ -3404,6 +3409,7 @@ impl Endpoint for LifecycleView {
         html_only(inv)?;
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
+        let rev_at = rev::ledger_rev(&self.web, &ledger).await?;
         let doctor: ikigai_ledger::json::DoctorDocument = serde_json::from_slice(
             &fetch(
                 inv,
@@ -3498,6 +3504,7 @@ impl Endpoint for LifecycleView {
         children.push_str(&render::wrap(
             "lifecycle",
             &[
+                ("rev-at", &rev_at),
                 ("name", lifecycle.name()),
                 ("ledger", ledger.name()),
                 ("ledger-href", &ledger_href(&ledger)),
@@ -3563,6 +3570,7 @@ impl Endpoint for DoctorView {
         html_only(inv)?;
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
+        let rev_at = rev::ledger_rev(&self.web, &ledger).await?;
         let read = with(
             request(Verb::Source, &format!("{}doctor", ledger.prefix()))?,
             "as",
@@ -3606,6 +3614,7 @@ impl Endpoint for DoctorView {
         children.push_str(&render::wrap(
             "doctor",
             &[
+                ("rev-at", &rev_at),
                 ("ledger", ledger.name()),
                 ("lifecycle", &doc.lifecycle),
                 // Ledger #1617: the same lifecycle in gonk's browser face.

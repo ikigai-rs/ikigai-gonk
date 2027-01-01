@@ -387,6 +387,21 @@ impl Harness {
         Harness::load_with(web, &crate::packs::Config::default(), inv).await
     }
 
+    /// Sample before reading the files. Only the HTML face polls for changes.
+    async fn for_face(
+        web: &Web,
+        packs: &crate::packs::Config,
+        inv: &Invocation<'_>,
+        face: &str,
+    ) -> Result<(Harness, String)> {
+        let rev_at = if face == HTML {
+            web::rev::harness_rev(inv, web, packs).await?
+        } else {
+            String::new()
+        };
+        Ok((Self::load_with(web, packs, inv).await?, rev_at))
+    }
+
     /// The harness `root=` names, or the first readable root that carries one: its own graph
     /// and every pack that applies to it ([`crate::packs::assemble`]). A root with no graph of
     /// its own carries a harness when a pack applies to it.
@@ -823,7 +838,7 @@ impl Endpoint for Thing {
         if ![TURTLE, JSON, TEXT, HTML].contains(&asked.as_str()) {
             return Err(refuse_face(&asked, &[TURTLE, JSON, TEXT, HTML]));
         }
-        let harness = Harness::load_with(&self.web, &self.packs, inv).await?;
+        let (harness, rev_at) = Harness::for_face(&self.web, &self.packs, inv, &asked).await?;
         let Some(subject) = harness.find(self.kind.class(), id)? else {
             return Err(Error::NotFound(format!(
                 "the harness of `{}` has no {} `{id}`",
@@ -859,7 +874,15 @@ impl Endpoint for Thing {
                     &[(TEXT, "Text"), (TURTLE, "Turtle"), (JSON, "JSON")]
                 )
             );
-            return harness_page(&self.web, inv, &title, &message, Some(html));
+            return harness_page(
+                &self.web,
+                inv,
+                &rev_at,
+                &title,
+                &message,
+                "",
+                PageBody::Html(html),
+            );
         }
         let props = described.get(&subject).cloned().unwrap_or_default();
         let node = NamedNode::new_unchecked(subject.clone());
@@ -1100,7 +1123,7 @@ impl Endpoint for Coverage {
         if asked == QUERY_TEXT {
             return Ok(answer(QUERY_TEXT, q.text.as_bytes().to_vec()));
         }
-        let harness = Harness::load_with(&self.web, &self.packs, inv).await?;
+        let (harness, rev_at) = Harness::for_face(&self.web, &self.packs, inv, &asked).await?;
         let rows = harness.select(q.text)?;
         let iri = format!("urn:iki:harness:coverage:query:{}", q.name);
         if asked == HTML {
@@ -1128,7 +1151,15 @@ impl Endpoint for Coverage {
                     ]
                 )
             );
-            return page_with(&self.web, inv, q.heading, asks(q), "", &status, Some(html));
+            return harness_page(
+                &self.web,
+                inv,
+                &rev_at,
+                q.heading,
+                asks(q),
+                &status,
+                PageBody::Html(html),
+            );
         }
         let bytes = match asked.as_str() {
             JSON => serde_json::to_vec_pretty(&result_json(&rows)).map_err(store_err)?,
@@ -1227,7 +1258,7 @@ impl Endpoint for FiringDay {
         if ![TURTLE, JSON, TEXT, HTML].contains(&asked.as_str()) {
             return Err(refuse_face(&asked, &[TURTLE, JSON, TEXT, HTML]));
         }
-        let harness = Harness::load_with(&self.web, &self.packs, inv).await?;
+        let (harness, rev_at) = Harness::for_face(&self.web, &self.packs, inv, &asked).await?;
         let triples = harness.construct(&FIRINGS_ON_DATE.replace("DAY", date))?;
         let rows = day_rows(&triples);
         if asked == HTML {
@@ -1245,10 +1276,11 @@ impl Endpoint for FiringDay {
             return harness_page(
                 &self.web,
                 inv,
+                &rev_at,
                 &format!("Harness firings on {date}"),
                 "Each control that refused or warned on this day (UTC), and how many times. Counts \
                  only: no command or session is shown.",
-                Some(html),
+                "", PageBody::Html(html),
             );
         }
         let bytes = match asked.as_str() {
@@ -2377,42 +2409,49 @@ fn coverage_html(harness: &Harness, q: &Question, rows: &Rows) -> Result<String>
 /// The slot a harness page's body goes into.
 const BODY_SLOT: &str = "harness";
 
-/// A harness page in gonk's chrome: the header, the theme, `title` as its `h1`, `message` under
-/// it, and `html` spliced into the body. `None` draws the page without a body, and `extra` is
-/// drawn before it (the sign-in notice).
+enum PageBody {
+    Html(String),
+    SignIn,
+    Empty,
+}
+
+/// The index and each detail page poll the same files, scoped to the requested root.
 fn harness_page(
     web: &Web,
     inv: &Invocation<'_>,
+    rev_at: &str,
     title: &str,
     message: &str,
-    html: Option<String>,
-) -> Result<Representation> {
-    page_with(web, inv, title, message, "", "", html)
-}
-
-fn page_with(
-    web: &Web,
-    inv: &Invocation<'_>,
-    title: &str,
-    message: &str,
-    extra: &str,
     status: &str,
-    html: Option<String>,
+    body: PageBody,
 ) -> Result<Representation> {
+    let mut rev_src = web::rev::HARNESS_PATH.to_string();
+    if let Some(root) = inv.optional_str("root")?.filter(|r| !r.is_empty()) {
+        rev_src.push_str(&format!("?root={}", url_segment(root)));
+    }
     let mut children = web::nav(
         web,
         inv.capability,
         &web::readable_ledgers(web, inv.capability),
         None,
     );
-    children.push_str(extra);
-    if html.is_some() {
-        children.push_str(&render::slot(BODY_SLOT));
-    }
+    let html = match body {
+        PageBody::Html(html) => {
+            children.push_str(&render::slot(BODY_SLOT));
+            html
+        }
+        PageBody::SignIn => {
+            children.push_str(&web::Lacking::repositories().element());
+            String::new()
+        }
+        PageBody::Empty => String::new(),
+    };
     let doc = envelope(
         "page",
         &[
             ("view", "harness"),
+            ("rev-at", rev_at),
+            ("rev-src", &rev_src),
             ("full", "true"),
             ("ui-theme", render::theme_of(inv)),
             (
@@ -2427,8 +2466,7 @@ fn page_with(
         &children,
     );
     let shell = render::render(&doc, true).map_err(web::render_err)?;
-    let page = render::splice(shell, &[(BODY_SLOT.to_string(), html.unwrap_or_default())])
-        .map_err(web::render_err)?;
+    let page = render::splice(shell, &[(BODY_SLOT.to_string(), html)]).map_err(web::render_err)?;
     Ok(web::html(page).with_expiry(ikigai_core::Expiry::Always))
 }
 
@@ -2446,6 +2484,7 @@ impl Endpoint for HarnessPage {
             return Err(Error::Endpoint("a page answers Source only".to_string()));
         }
         web::html_only(inv)?;
+        let rev_at = web::rev::harness_rev(inv, &self.web, &self.packs).await?;
         match Harness::load_with(&self.web, &self.packs, inv).await {
             Ok(harness) => {
                 let (html, status) = body(&self.web, &self.packs, inv, &harness).await?;
@@ -2465,24 +2504,38 @@ impl Endpoint for HarnessPage {
                         harness.root
                     )
                 };
-                page_with(&self.web, inv, "Harness", &message, "", &status, Some(html))
+                harness_page(
+                    &self.web,
+                    inv,
+                    &rev_at,
+                    "Harness",
+                    &message,
+                    &status,
+                    PageBody::Html(html),
+                )
             }
-            Err(Error::Denied(_)) => page_with(
+            Err(Error::Denied(_)) => {
+                harness_page(&self.web, inv, &rev_at, "Harness", "", "", PageBody::SignIn)
+            }
+            Err(Error::NotFound(why)) => harness_page(
                 &self.web,
                 inv,
+                &rev_at,
                 "Harness",
+                &format!("{why}."),
                 "",
-                &web::Lacking::repositories().element(),
-                "",
-                None,
+                PageBody::Empty,
             ),
-            Err(Error::NotFound(why)) => {
-                harness_page(&self.web, inv, "Harness", &format!("{why}."), None)
-            }
             // Two graphs that name one thing twice: the page is refused, in words.
-            Err(Error::Endpoint(why)) if why.starts_with(COLLISION) => {
-                harness_page(&self.web, inv, "Harness", &format!("{why}."), None)
-            }
+            Err(Error::Endpoint(why)) if why.starts_with(COLLISION) => harness_page(
+                &self.web,
+                inv,
+                &rev_at,
+                "Harness",
+                &format!("{why}."),
+                "",
+                PageBody::Empty,
+            ),
             Err(e) => Err(e),
         }
     }
