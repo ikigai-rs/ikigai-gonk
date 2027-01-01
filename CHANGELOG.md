@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The server states how long sessions last and what it keeps (ledger #4569).** A new module,
+  `src/practices.rs`, builds these statements from the server's configuration: the passkey
+  session's idle bound, write bound and end, the QUIC door's connection bounds, and how long
+  ledger items, comments, claims, history, deleted items and backups are kept. Each statement
+  has a check (Pass, Fail or Blocked) with its evidence. The passkey bounds are each tested on
+  both sides of the bound: the door answers before it, and at it refuses and keeps no record
+  of the session. The README's new section "What this server keeps, and for how long" says the
+  same in plain words. Nothing is served yet.
+
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.

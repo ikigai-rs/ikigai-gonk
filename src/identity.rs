@@ -314,6 +314,21 @@ pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
 /// everything its grant covers.
 pub const READ_ONLY_SESSION_SECONDS: u64 = 720 * 60 * 60;
 
+/// How long after its sign-in a session ends at the latest, for `gonk.http.session_max_hours`
+/// at `max_seconds`: the setting, clamped to [`READ_ONLY_SESSION_SECONDS`]. What
+/// [`Passkeys::with_max_seconds`] keeps and what [`crate::practices`] states, so the two
+/// cannot drift.
+pub fn session_end_seconds(max_seconds: u64) -> u64 {
+    max_seconds.clamp(1, READ_ONLY_SESSION_SECONDS)
+}
+
+/// How long after its sign-in a session may write, for `gonk.http.session_max_hours` at
+/// `max_seconds`: [`SESSION_SECONDS`], or the setting if that is shorter. What
+/// [`Passkeys::write_seconds`] answers and what [`crate::practices`] states.
+pub fn write_end_seconds(max_seconds: u64) -> u64 {
+    session_end_seconds(max_seconds).min(SESSION_SECONDS)
+}
+
 /// Whether every scope in `scopes` only reads (`urn:cap:<family>:read:…`). Anything else —
 /// write, claim, comment, an alias scheme, a token this rule does not know — is not a read,
 /// so a grant holding it is not read-only. A store budget (`urn:cap:store:budget:<ms>`) is
@@ -2698,7 +2713,7 @@ impl Passkeys {
     /// ([`Passkeys::write_seconds`]). Clamped to [`READ_ONLY_SESSION_SECONDS`]; the setting
     /// refuses more at load.
     pub fn with_max_seconds(mut self, seconds: u64) -> Passkeys {
-        self.max_seconds = seconds.clamp(1, READ_ONLY_SESSION_SECONDS);
+        self.max_seconds = session_end_seconds(seconds);
         self
     }
 
@@ -2711,7 +2726,7 @@ impl Passkeys {
     /// that is shorter. Absolute, never moved by use; past it the session keeps only its read
     /// scopes and its store budget ([`split_past_write`]).
     pub fn write_seconds(&self) -> u64 {
-        self.max_seconds.min(SESSION_SECONDS)
+        write_end_seconds(self.max_seconds)
     }
 
     /// How long a session whose grant holds `scopes` lasts at most: the setting if any scope
@@ -4750,6 +4765,116 @@ mod tests {
         assert!(rp.state.lock().unwrap().sessions.is_empty());
         let file = std::fs::read_to_string(rp.layout.sessions_json()).unwrap();
         assert!(!file.contains(&sha256_hex(token.as_bytes())), "{file}");
+    }
+
+    /// A door built from the configuration `text` as `main` builds it, and the passkey bound
+    /// [`crate::practices::statements`] states under the same configuration as `id`, in
+    /// seconds: the tests below move the clock by the STATED bound, so a statement that drifts
+    /// from what the door does fails them (ledger #4569).
+    fn configured(dir: &std::path::Path, text: &str, id: &str) -> (Passkeys, u64) {
+        let homes = crate::config::Homes {
+            home: dir.to_path_buf(),
+            config: dir.join("config"),
+            data: dir.join("data"),
+        };
+        let settings =
+            crate::config::settings(&crate::config::Flags::default(), text, &homes).unwrap();
+        let rp = Passkeys::new_at(Layout::in_config_home(dir), 1060, 1_000)
+            .with_idle_seconds(settings.session_idle_seconds)
+            .with_max_seconds(settings.session_max_seconds);
+        let stated = crate::practices::statements(&settings)
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        let seconds = match stated.claim {
+            ikigai_vocab::practices::Claim::KeptFor(d)
+            | ikigai_vocab::practices::Claim::HonoredWithin(d) => d.as_secs(),
+            other => panic!("{id} states no bound: {other:?}"),
+        };
+        (rp, seconds)
+    }
+
+    /// Whether the door holds no record of the session `token` opened: not in its table, and
+    /// not in `gonk/sessions.json`.
+    fn forgotten(rp: &Passkeys, token: &str) -> bool {
+        let key = sha256_hex(token.as_bytes());
+        let in_memory = rp.state.lock().unwrap().sessions.contains_key(&key);
+        let file = std::fs::read_to_string(rp.layout.sessions_json()).unwrap();
+        !in_memory && !file.contains(&key)
+    }
+
+    /// ★ The idle bound as stated (`passkey-session-idle`, ledger #4569), at the default
+    /// `gonk.http.session_idle_minutes`: a session no request has carried answers one second
+    /// before it, and at it is refused and forgotten, in memory and on disk.
+    #[test]
+    fn a_session_unused_for_the_idle_bound_is_refused_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, idle) = configured(dir.path(), "", "passkey-session-idle");
+        assert_eq!(idle, DEFAULT_IDLE_SECONDS);
+        let before = session_for(&rp, "YmVmb3Jl", 1_000);
+        let past = session_for(&rp, "cGFzdA", 1_000);
+        assert!(!forgotten(&rp, &past), "written at the sign-in");
+
+        assert!(rp.identity(&before, 1_000 + idle - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + idle).is_none());
+        assert!(forgotten(&rp, &past));
+        assert!(!forgotten(&rp, &before));
+    }
+
+    /// ★ The write bound as stated (`passkey-session-write`, ledger #4569). Under the default
+    /// `gonk.http.session_max_hours` a write grant's session writes one second before it, and
+    /// at it is refused and forgotten. With the setting at its most, the same bound takes
+    /// write away and the session only reads (the rest is [`only_reads_outlive_twelve_hours`]).
+    #[test]
+    fn a_session_past_the_write_bound_writes_no_more_and_by_default_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, write) = configured(dir.path(), "", "passkey-session-write");
+        assert_eq!(write, SESSION_SECONDS);
+        let before = session_for(&rp, "YmVmb3Jl", 1_000);
+        let past = session_for(&rp, "cGFzdA", 1_000);
+        // Keep the idle bound out of the way: a request every half hour.
+        for t in (1_000..1_000 + write).step_by(1_800) {
+            assert!(rp.identity(&before, t).is_some());
+            assert!(rp.identity(&past, t).is_some());
+        }
+        let who = rp.identity(&before, 1_000 + write - 1).unwrap();
+        assert!(!read_only(&who.scopes), "it still writes");
+        assert!(rp.identity(&past, 1_000 + write).is_none());
+        assert!(forgotten(&rp, &past));
+
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 43200\n";
+        let (rp, write) = configured(dir.path(), text, "passkey-session-write");
+        assert_eq!(write, SESSION_SECONDS, "write never outlives 12 hours");
+        let token = session_for(&rp, "cmVhZHM", 1_000);
+        assert!(!read_only(
+            &rp.identity(&token, 1_000 + write - 1).unwrap().scopes
+        ));
+        let who = rp.identity(&token, 1_000 + write).unwrap();
+        assert!(read_only(&who.scopes), "past the write bound it only reads");
+    }
+
+    /// ★ The session's end as stated (`passkey-session-end`, ledger #4569), with
+    /// `gonk.http.session_max_hours` at the most it accepts, 30 days: a read-only session
+    /// reads one second before it, and at it is refused and forgotten, in memory and on disk,
+    /// and a restart does not bring it back.
+    #[test]
+    fn a_session_past_its_end_is_refused_and_forgotten_even_at_thirty_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 43200\n";
+        let (rp, end) = configured(dir.path(), text, "passkey-session-end");
+        assert_eq!(end, READ_ONLY_SESSION_SECONDS);
+        let before = session_as(&rp, "YmVmb3Jl", "reader", Authority::Read, 1_000);
+        let past = session_as(&rp, "cGFzdA", "reader", Authority::Read, 1_000);
+
+        assert!(rp.identity(&before, 1_000 + end - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + end - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + end).is_none());
+        assert!(forgotten(&rp, &past));
+        let rp = restart(&rp, 1_000 + end);
+        assert!(rp.identity(&before, 1_000 + end).is_none());
+        assert!(forgotten(&rp, &before));
+        assert!(forgotten(&rp, &past));
     }
 
     /// ★ The file holds each token's hash, its principal, grant and times, and NEVER the token;

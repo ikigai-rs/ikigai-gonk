@@ -99,6 +99,45 @@ left as given, because a Unix socket path must stay under 104 bytes. `--port 107
 QUIC door to UDP 1070 as well. The browse family's `a11y.toml` layers are read and watched in
 the config home the server was given, not the process's (ledger #918).
 
+## What this server keeps, and for how long
+
+These are the same facts `src/practices.rs` states, each with the test or review that checks
+it (ledger #4569). Nothing here is served yet.
+
+**Passkey sign-ins (the browser door).** A session ends, and its record is deleted from memory
+and from `gonk/sessions.json`, at the first of these:
+
+- **Unused**: no request has carried it for `gonk.http.session_idle_minutes` (one hour by
+  default).
+- **Its end**: `gonk.http.session_max_hours` after the sign-in (12 hours by default, 30 days
+  at most).
+
+A session can write, claim and comment for 12 hours after its sign-in at most, or for
+`gonk.http.session_max_hours` if that is shorter. After that it can only read until its end.
+Using a session never moves either bound.
+
+**QUIC clients.** There is no session. A client presents its certificate when it opens a
+connection. The server closes every connection 10 minutes after it opened, or after 5 minutes
+with no traffic. A certificate removed from `clients.json` is refused at its next call, even on
+a connection that is already open. No test in this repository waits out the 5-minute idle
+close, so that check is Blocked.
+
+**The ledger.** Nothing in the ledger has a time limit:
+
+- **Items and their comments** stay until a person deletes the item.
+- **Claims and leases**: releasing a claim removes it from the item and adds a release event to
+  the item's history. An expired lease releases nothing and deletes nothing; another worker
+  takes the item over only by asking to. `gonk.ledger.lapse.every` only records that a lease
+  lapsed.
+- **History** (an item's events) stays with the item and is never pruned.
+- **Deleted items** move to their ledger's graveyard and stay there until a person purges them.
+  A purge destroys the item but keeps a tombstone: its number, when and why it was deleted and
+  purged, by whom, its size and its hash.
+- **Backups**: the server keeps the newest `gonk.backup.keep` archives (5 by default), one
+  every `gonk.backup.every` (24 hours by default). Each archive is a full copy, so a deleted or
+  purged item stays in every archive taken before, until rotation deletes that archive: about
+  5 days at the defaults.
+
 ## In a browser
 
 Open **<http://localhost:1062/>** — `localhost`, not `127.0.0.1`: a passkey is bound to a
