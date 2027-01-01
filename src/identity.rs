@@ -467,26 +467,56 @@ pub const INVITE_MINUTES: u64 = 30;
 /// can grow memory.
 pub const MAX_PENDING: usize = 256;
 
+/// Where the room for a session [`Passkeys::open_session_in`] opens comes from (ledger #5357).
+enum Room {
+    /// A new session: it adds one to the table, so a full server makes room or refuses.
+    New,
+    /// It replaces this session (its key in the table), ended in the same step: "Reopen
+    /// writes". It adds nothing, so a full or over-full server always has room.
+    Replaces(String),
+    /// The caller already ended this person's sessions for it ("Add grant", which ends them
+    /// before the wider grant is written, and checked for room before the invite was spent).
+    Reserved,
+}
+
 /// The most sessions the server holds at once when no `gonk.http.sessions.max` line says
 /// otherwise (ledger #5357; 256 before it).
 ///
-/// ★ Sized from the measured cost of one session
-/// (`one_sessions_memory_and_file_cost_fit_the_default_bound`, measured 2027-01-01): 354
-/// bytes in memory and 449 bytes in `gonk/sessions.json`, which is rewritten WHOLE on every
-/// sign-in, sign-out and `last_seen` refresh. At 1024 sessions that is about 0.35 MB held and
-/// a file of about 0.45 MB per write: memory would allow far more, the whole-file rewrite is
-/// what bounds it. 1024 is 128 people at [`DEFAULT_SESSIONS_PER_PERSON`].
+/// ★ Sized from the measured cost of one session (measured 2027-01-01): 547 bytes held in
+/// memory, measured by `tests/session_memory_5357.rs` with a counting allocator (the bytes a
+/// restarted relying party still holds after loading 1025 sessions, less what it holds after
+/// loading one, over 1024; the table's slots and growth included, allocator rounding not), and
+/// 449 bytes in `gonk/sessions.json` (`one_sessions_memory_and_file_cost_fit_the_default_bound`),
+/// which is rewritten WHOLE on every sign-in, sign-out and `last_seen` refresh. At 1024
+/// sessions that is about 0.56 MB held and a file of about 0.45 MB per write: memory would
+/// allow far more, the whole-file rewrite is what bounds it ([`MOST_MAX_SESSIONS`]). 1024 is
+/// 128 people at [`DEFAULT_SESSIONS_PER_PERSON`].
 ///
 /// Only a passkey can open a session, so no anonymous caller can fill it, and since
 /// [`DEFAULT_SESSIONS_PER_PERSON`] no single person can either. When it is full, a sign-in
-/// first drops expired and idle-bound sessions, then ONE session of anybody's unused for
-/// [`FULL_IDLE_SECONDS`]; it never ends a session used more recently than that. Past that it
-/// REFUSES, saying what is full and when to try again.
+/// first drops expired and idle-bound sessions, then as many sessions of anybody's unused for
+/// [`FULL_IDLE_SECONDS`] as it needs; it never ends a session used more recently than that.
+/// When that is not enough it REFUSES, ending nothing, and says what is full and when enough
+/// sessions can have gone to try again.
 pub const DEFAULT_MAX_SESSIONS: usize = 1024;
 
-/// The most `gonk.http.sessions.max` may say: each session is rewritten on every change
-/// ([`DEFAULT_MAX_SESSIONS`]), so a bound past this would make every sign-in write megabytes.
-pub const MOST_MAX_SESSIONS: usize = 65_536;
+/// The most `gonk.http.sessions.max` may say (ledger #5357): 16,384. ★ Measured, not
+/// computed: a sign-in into a full table, and the whole-file rewrite of `gonk/sessions.json`
+/// that a request refreshing `last_seen` does under the session lock, each grow with the table
+/// (`sign_in_time_at_each_bound`, a RELEASE build, 2027-01-01, on an Apple-silicon Mac):
+///
+/// | sessions | sign-in | rewrite under the lock |
+/// |---:|---:|---:|
+/// | 1,024 | 4.9 ms | 4.7 ms |
+/// | 8,192 | 14.3 ms | 13.3 ms |
+/// | 16,384 | 23.6 ms | 23.7 ms |
+/// | 32,768 | 46.7 ms | 45.1 ms |
+/// | 65,536 | 107.2 ms | 97.9 ms |
+///
+/// Neither may take more than 50 ms: every other request waits on that lock meanwhile.
+/// 32,768 is just under it on this machine and would not be on a slower host, so the bound
+/// is 16,384, about half of it. 65,536 (the first round's bound) took 0.78 s in a debug build.
+pub const MOST_MAX_SESSIONS: usize = 16_384;
 
 /// The most sessions one PERSON holds at once (over every passkey that names them, ledger
 /// #5357; a passkey naming no person counts as its own), when no
@@ -498,9 +528,11 @@ pub const MOST_MAX_SESSIONS: usize = 65_536;
 pub const DEFAULT_SESSIONS_PER_PERSON: usize = 8;
 
 /// How long a session must have gone unused before a sign-in into a FULL server may end it
-/// to make room (ledger #5357): 15 minutes. An open gonk page polls every few seconds, so a
-/// session unused this long has no open page; one used more recently is active and is never
-/// ended for someone else.
+/// to make room (ledger #5357): 15 minutes. A gonk page in a VISIBLE tab polls every few
+/// seconds, so its session is never this idle; one used more recently is active and is never
+/// ended for someone else. ★ A HIDDEN tab sends nothing (`pagePoll` in `web/gonk.js` skips
+/// its fetch while `document.hidden`), so a page left open in a background tab for 15 minutes
+/// CAN be signed out by a sign-in into a full server, and reads as signed out when shown.
 pub const FULL_IDLE_SECONDS: u64 = 15 * 60;
 
 /// The IRI prefix a signed-in passkey is NAMED by when the door stamps a write — the
@@ -2611,6 +2643,27 @@ impl Identity {
     }
 }
 
+/// The sentence a page says after an action ended `ended` of the person's own sessions to
+/// stay within `per_person` (`gonk.http.sessions.per_person`, ledger #5357), or `None` when it
+/// ended none: "You are signed in on 8 devices. The oldest was signed out." or "… The 5 oldest
+/// were signed out." Sign-in, "Reopen writes" and "Add grant" all answer it as `signedOutNotice`.
+pub fn signed_out_notice(per_person: usize, ended: usize) -> Option<String> {
+    if ended == 0 {
+        return None;
+    }
+    let devices = if per_person == 1 {
+        "1 device".to_string()
+    } else {
+        format!("{per_person} devices")
+    };
+    let gone = if ended == 1 {
+        "The oldest was signed out.".to_string()
+    } else {
+        format!("The {ended} oldest were signed out.")
+    };
+    Some(format!("You are signed in on {devices}. {gone}"))
+}
+
 /// [`Passkeys::labels`], for a caller with a layout and no server: the CURRENT label of every
 /// person IRI and passkey IRI this config home names, each as its PERSON's label.
 pub fn author_labels(layout: &Layout) -> BTreeMap<String, String> {
@@ -3313,6 +3366,18 @@ impl Passkeys {
         proof_key: Option<String>,
         now: u64,
     ) -> Result<(String, Identity), String> {
+        self.open_session_in(enrolled, op, proof_key, now, Room::New)
+    }
+
+    /// [`Passkeys::open_session`], saying where its room comes from ([`Room`]).
+    fn open_session_in(
+        &self,
+        enrolled: Enrolled,
+        op: &'static str,
+        proof_key: Option<String>,
+        now: u64,
+        room: Room,
+    ) -> Result<(String, Identity), String> {
         let scopes = scopes_of_all(&self.layout, &enrolled.grants)?;
         let token = random_b64_from(&self.random, 32)?;
         let expires = now + self.lifetime(&scopes);
@@ -3343,58 +3408,81 @@ impl Passkeys {
         // sessions of this credential, never the one this sign-in opens.
         self.read_log(&mut state);
         let idle = self.idle_seconds;
+        // Expired sessions always go, whatever this action then finds: they are over already.
         let before = state.sessions.len();
         state.sessions.retain(|_, s| s.over(now, idle).is_none());
         state.dirty |= state.sessions.len() != before;
+        // ★ Ledger #5357, second round: every session this action would end is worked out
+        // FIRST, and only an action that then has room ends any. A refused action ends no
+        // unexpired session, so a server holding more than `gonk.http.sessions.max` (an
+        // operator lowered it) refuses without signing anybody out.
+        let replaced = match &room {
+            Room::Replaces(key) if !state.sessions.contains_key(key) => {
+                self.save(&mut state);
+                return Err("that session ended while the passkey was answering".to_string());
+            }
+            Room::Replaces(key) => Some(key.clone()),
+            Room::New | Room::Reserved => None,
+        };
         // ★ This PERSON's own least recently used sessions (oldest `last_seen`, then oldest
         // sign-in), over every passkey that names them, make room for this one
         // ([`DEFAULT_SESSIONS_PER_PERSON`]); every other person's are untouched. A table an
         // older release wrote with more than the bound shrinks here, at this person's next
-        // sign-in.
-        let mut own: Vec<(u64, u64, String, String)> = state
+        // sign-in. The signing passkey's own sessions always count, so with `clients.json`
+        // unreadable the bound still holds over that passkey (its other passkeys' sessions
+        // are then counted with nobody, until the file reads again).
+        let mut own: Vec<(u64, u64, String)> = state
             .sessions
             .iter()
-            .filter(|(_, s)| person_of(&s.credential_id) == person)
-            .map(|(key, s)| (s.last_seen, s.issued, key.clone(), s.credential_id.clone()))
+            .filter(|(key, _)| Some(*key) != replaced.as_ref())
+            .filter(|(_, s)| {
+                s.credential_id == enrolled.credential_id || person_of(&s.credential_id) == person
+            })
+            .map(|(key, s)| (s.last_seen, s.issued, key.clone()))
             .collect();
+        own.sort_unstable();
         let surplus = (own.len() + 1).saturating_sub(self.sessions_per_person);
-        let mut ended: Vec<(String, &'static str)> = Vec::new();
-        if surplus > 0 {
-            own.sort_unstable();
-            for (_, _, key, credential) in own.into_iter().take(surplus) {
-                if state.sessions.remove(&key).is_some() {
-                    ended.push((credential, "session-bound"));
+        let own_ending: Vec<String> = own.into_iter().take(surplus).map(|o| o.2).collect();
+        // ★ A NEW session into a full server makes room from sessions nobody has used for
+        // [`FULL_IDLE_SECONDS`], least recently used first, and only as many as it needs. A
+        // session used more recently is never ended for someone else. An action that replaces
+        // the person's own session (reopening writes, adding a grant) adds nothing to the table,
+        // so it always has room.
+        let mut full_ending: Vec<String> = Vec::new();
+        if matches!(room, Room::New) {
+            let after = state.sessions.len() - own_ending.len() + 1;
+            let need = after.saturating_sub(self.max_sessions);
+            if need > 0 {
+                let mut stale: Vec<(u64, u64, &String)> = state
+                    .sessions
+                    .iter()
+                    .filter(|(key, _)| !own_ending.contains(key))
+                    .filter(|(_, s)| s.last_seen.saturating_add(FULL_IDLE_SECONDS) <= now)
+                    .map(|(key, s)| (s.last_seen, s.issued, key))
+                    .collect();
+                if stale.len() < need {
+                    let refusal = self.full_refusal(&state, &own_ending, need, now);
+                    self.save(&mut state);
+                    return Err(refusal);
                 }
+                stale.sort_unstable();
+                full_ending = stale.into_iter().take(need).map(|s| s.2.clone()).collect();
             }
+        }
+        if let Some(key) = &replaced {
+            state.sessions.remove(key);
             state.dirty = true;
         }
-        let signed_out = ended.len();
-        // ★ A full server makes room from sessions nobody has used for [`FULL_IDLE_SECONDS`],
-        // least recently used first, and only as many as this one sign-in needs. A session used
-        // more recently is somebody's open page, and is never ended for someone else.
-        let surplus = (state.sessions.len() + 1).saturating_sub(self.max_sessions);
-        if surplus > 0 {
-            let mut stale: Vec<(u64, u64, String)> = state
-                .sessions
-                .iter()
-                .filter(|(_, s)| s.last_seen.saturating_add(FULL_IDLE_SECONDS) <= now)
-                .map(|(key, s)| (s.last_seen, s.issued, key.clone()))
-                .collect();
-            stale.sort_unstable();
-            for (_, _, key) in stale.into_iter().take(surplus) {
+        let mut ended: Vec<(String, &'static str)> = Vec::new();
+        for (keys, why) in [(own_ending, "session-bound"), (full_ending, "server-full")] {
+            for key in keys {
                 if let Some(s) = state.sessions.remove(&key) {
-                    ended.push((s.credential_id, "server-full"));
+                    ended.push((s.credential_id, why));
                     state.dirty = true;
                 }
             }
         }
-        if state.sessions.len() >= self.max_sessions {
-            let refusal = self.full_refusal(&state, now);
-            self.save(&mut state);
-            drop(state);
-            self.log_ended(op, &ended);
-            return Err(refusal);
-        }
+        let signed_out = ended.iter().filter(|e| e.1 == "session-bound").count();
         state.sessions.insert(
             sha256_hex(token.as_bytes()),
             Session {
@@ -3424,22 +3512,55 @@ impl Passkeys {
         ))
     }
 
-    /// The refusal of a sign-in into a full server (ledger #5357): what is full, and when the
-    /// first session in it can be dropped at the earliest — when the least recently used one
-    /// has gone [`FULL_IDLE_SECONDS`] unused, or the first one ends, whichever is sooner.
-    fn full_refusal(&self, state: &State, now: u64) -> String {
-        let idle = self.idle_seconds.min(FULL_IDLE_SECONDS);
-        let free = state
+    /// Whether an action that replaces the sessions of `credentials` (one person's passkeys)
+    /// has room (ledger #5357): always when it replaces at least one, since it then adds
+    /// nothing; else only when the table, past its expired sessions, has a free place. Ends
+    /// nothing either way.
+    fn room_replacing(&self, credentials: &[String], now: u64) -> Result<(), String> {
+        let state = self.state.lock().map_err(|_| "passkey state poisoned")?;
+        let idle = self.idle_seconds;
+        let live: Vec<(&String, &Session)> = state
             .sessions
-            .values()
-            .map(|s| s.expires.min(s.last_seen.saturating_add(idle)))
-            .min()
-            .unwrap_or(now);
-        let minutes = free.saturating_sub(now).div_ceil(60).max(1);
+            .iter()
+            .filter(|(_, s)| s.over(now, idle).is_none())
+            .collect();
+        if live
+            .iter()
+            .any(|(_, s)| credentials.contains(&s.credential_id))
+            || live.len() < self.max_sessions
+        {
+            return Ok(());
+        }
+        let expired: Vec<String> = state
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.over(now, idle).is_some())
+            .map(|(key, _)| key.clone())
+            .collect();
+        Err(self.full_refusal(&state, &expired, live.len() + 1 - self.max_sessions, now))
+    }
+
+    /// The refusal of a sign-in into a full server (ledger #5357): what is full, and when
+    /// enough sessions can have gone for this one to fit. `need` sessions must go besides
+    /// `going` (this person's own, which would end anyway); each other session can go when it
+    /// has been unused for [`FULL_IDLE_SECONDS`] (or the idle bound, if shorter) or when it
+    /// ends, whichever is sooner, so the time is the `need`-th earliest of those. Above the
+    /// bound one session going is not enough, and the time says so.
+    fn full_refusal(&self, state: &State, going: &[String], need: usize, now: u64) -> String {
+        let idle = self.idle_seconds.min(FULL_IDLE_SECONDS);
+        let mut free: Vec<u64> = state
+            .sessions
+            .iter()
+            .filter(|(key, _)| !going.contains(key))
+            .map(|(_, s)| s.expires.min(s.last_seen.saturating_add(idle)))
+            .collect();
+        free.sort_unstable();
+        let at = free.get(need.max(1) - 1).copied().unwrap_or(now);
+        let minutes = at.saturating_sub(now).div_ceil(60).max(1);
         format!(
             "this server is full: it already holds its most signed-in sessions ({}, \
-             `gonk.http.sessions.max`), and every one was used in the last {} minutes. Try again \
-             in {minutes} minute{}",
+             `gonk.http.sessions.max`), and too few of them have gone {} minutes unused to make \
+             room. Try again in {minutes} minute{}",
             self.max_sessions,
             FULL_IDLE_SECONDS / 60,
             if minutes == 1 { "" } else { "s" },
@@ -3619,6 +3740,14 @@ impl Passkeys {
         let grant = live.grant;
         refuse_held(&current, &grant)?;
         scopes_of(&self.layout, &grant)?;
+        let proof_key = proof_key_of(&v)?;
+        // ★ Room is checked before the invite is spent or the grant written (ledger #5357):
+        // the session this opens replaces the person's own, ended below.
+        let mut credentials = self.credentials_of(&current.person);
+        if !credentials.contains(&current.credential_id) {
+            credentials.push(current.credential_id.clone());
+        }
+        self.room_replacing(&credentials, now)?;
         // Answered before the invite is spent, so a replayed answer cannot burn it; only the
         // signed-in passkey's own verified answer gets here ([`MAX_PENDING`]).
         self.answer_challenge(&verified.challenge, verified.expires, now)?;
@@ -3629,10 +3758,6 @@ impl Passkeys {
         // (ledger #3413).
         // ★ And every session of every OTHER passkey of this person (ledger #4305): the grant
         // is the person's, so each of them would read it.
-        let mut credentials = self.credentials_of(&current.person);
-        if !credentials.contains(&current.credential_id) {
-            credentials.push(current.credential_id.clone());
-        }
         for credential in &credentials {
             let ended = {
                 let mut state = self.state.lock().map_err(|_| "passkey state poisoned")?;
@@ -3673,10 +3798,8 @@ impl Passkeys {
             ));
         }
         drop(lock);
-        let proof_key = serde_json::from_slice::<Value>(body)
-            .map_err(|e| format!("not JSON: {e}"))
-            .and_then(|v| proof_key_of(&v))?;
-        let (token, identity) = self.open_session(current, "add-grant", proof_key, now)?;
+        let (token, identity) =
+            self.open_session_in(current, "add-grant", proof_key, now, Room::Reserved)?;
         Ok((token, identity, redeemed))
     }
 
@@ -3844,30 +3967,24 @@ impl Passkeys {
             write_passkey(&self.layout, &lock, &enrolled)?;
         }
         drop(lock);
-        // ★ The one session it replaces, and no other of this passkey.
-        let ended = {
-            let mut state = self.state.lock().map_err(|_| "passkey state poisoned")?;
-            let ended = state.sessions.remove(&key).is_some();
-            state.dirty |= ended;
-            self.save(&mut state);
-            ended
-        };
-        if !ended {
-            return Err("that session ended while the passkey was answering".to_string());
-        }
+        // ★ The one session it replaces, and no other of this passkey: ended in the same step
+        // that opens the new one, so the action needs no room and a refusal ends nothing.
+        let credential = enrolled.credential_id.clone();
+        let opened =
+            self.open_session_in(enrolled, "reassert", proof_key, now, Room::Replaces(key))?;
         self.audit(
             LOGOUT_CLASS,
             AuditLine {
                 op: "session",
                 door: "http",
                 outcome: "ok",
-                credential: Some(&enrolled.credential_id),
+                credential: Some(&credential),
                 authenticated: true,
                 sessions: 1,
                 why: Some("reasserted"),
             },
         );
-        self.open_session(enrolled, "reassert", proof_key, now)
+        Ok(opened)
     }
 
     /// End a session. Unknown tokens are not an error: signing out twice is still signed out.
@@ -4923,6 +5040,106 @@ mod tests {
         for t in [&a, &c, &token] {
             assert!(rp.identity(t, now).is_some(), "an active session ended");
         }
+    }
+
+    /// The measurement behind [`MOST_MAX_SESSIONS`] (ledger #5357), run by hand in a RELEASE
+    /// build: `cargo test --release --lib sign_in_time_at_each_bound -- --ignored --nocapture`.
+    /// For each table size it times one sign-in into a table one short of full (the people
+    /// scan, the plan and the whole-file rewrite of `gonk/sessions.json`) and one rewrite alone
+    /// (what a request refreshing `last_seen` does under the session lock).
+    #[test]
+    #[ignore = "a measurement, run by hand in a release build"]
+    fn sign_in_time_at_each_bound() {
+        for bound in [1_024usize, 4_096, 8_192, 16_384, 32_768, 65_536] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060);
+            rp.max_sessions = bound;
+            session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
+            let key = enrolled(&rp, "cmVhZGVy");
+            {
+                let mut state = rp.state.lock().unwrap();
+                state.sessions.clear();
+                for n in 0..bound - 1 {
+                    state.sessions.insert(
+                        format!("{n:064x}"),
+                        Session {
+                            credential_id: format!("cGVyc29u{n:08}"),
+                            grants: vec!["reader".to_string()],
+                            issued: 1_000,
+                            expires: 1_000 + SESSION_SECONDS,
+                            last_seen: 1_000,
+                            stored_seen: 1_000,
+                            proof_key: Some("B".repeat(87)),
+                        },
+                    );
+                }
+                state.dirty = true;
+            }
+            let started = std::time::Instant::now();
+            rp.open_session(key, "login", None, 1_001).unwrap();
+            let sign_in = started.elapsed();
+            let started = std::time::Instant::now();
+            {
+                let mut state = rp.state.lock().unwrap();
+                state.dirty = true;
+                rp.save(&mut state);
+            }
+            let rewrite = started.elapsed();
+            eprintln!("bound {bound}: sign-in {sign_in:?}, rewrite under the lock {rewrite:?}");
+        }
+    }
+
+    /// ★ Ledger #5357, second round: above the bound, one idle session going does not make
+    /// room, so the refusal's time is when ENOUGH can have gone. Five people's sessions, last
+    /// used a minute apart, in a table lowered to 2: a sixth person needs four to go, and the
+    /// fourth reaches [`FULL_IDLE_SECONDS`] unused at 180 + 900, not the first at 0 + 900.
+    #[test]
+    fn the_refusal_above_the_bound_says_when_enough_can_have_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060);
+        for (n, id) in ["YWFh", "YmJi", "Y2Nj", "ZGRk", "ZWVl"].iter().enumerate() {
+            session_as(&rp, id, "owner", Authority::Write, 1_000 + 60 * n as u64);
+        }
+        rp.max_sessions = 2;
+        session_as(&rp, "ZmZm", "owner", Authority::Write, 1_000);
+        let f = enrolled(&rp, "ZmZm");
+        rp.state
+            .lock()
+            .unwrap()
+            .sessions
+            .retain(|_, s| s.credential_id != "ZmZm");
+        let refused = rp
+            .open_session(f, "login", None, 1_300)
+            .expect_err("an over-full server refuses");
+        // 1000 + 180 + 900 = 2080, 780 s after 1300: 13 minutes (the first would say 10).
+        assert!(refused.ends_with("Try again in 13 minutes"), "{refused}");
+        assert_eq!(rp.state.lock().unwrap().sessions.len(), 5, "nothing ended");
+    }
+
+    /// ★ Ledger #5357, second round: with `clients.json` unreadable the person a passkey names
+    /// cannot be read, and the bound used to be skipped. It now counts the sessions of the
+    /// passkey signing in at least.
+    #[test]
+    fn an_unreadable_clients_json_still_bounds_the_passkey_signing_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let rp =
+            Passkeys::new(Layout::in_config_home(dir.path()), 1060).with_sessions_per_person(2);
+        session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
+        let key = enrolled(&rp, "cmVhZGVy");
+        std::fs::write(rp.layout.clients_json(), "not json").unwrap();
+        for n in 0..5 {
+            rp.open_session(key.clone(), "login", None, 1_001 + n)
+                .unwrap();
+        }
+        let held = rp
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .filter(|s| s.credential_id == "cmVhZGVy")
+            .count();
+        assert_eq!(held, 2);
     }
 
     /// ★ A `gonk/sessions.json` the last release wrote (format 2, up to 16 sessions per

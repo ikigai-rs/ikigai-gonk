@@ -27,7 +27,7 @@
 //! # gonk.http.session_idle_minutes = 60   # a passkey session with no request for this long
 //!                                       # ends (this IS the default; 1 to 60 × the line above)
 //! # gonk.http.sessions.max = 1024   # the most passkey sessions held at once (this IS the
-//!                                   # default; 1 to 65536)
+//!                                   # default; 1 to 16384)
 //! # gonk.http.sessions.per_person = 8   # the most one person holds; a sign-in past it ends
 //!                                       # that person's least recently used session (this IS
 //!                                       # the default; 1 to the line above)

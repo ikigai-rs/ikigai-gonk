@@ -6563,6 +6563,11 @@ impl Endpoint for PasskeyDoor {
                         "grant": who.enrolled.grant_names(),
                         "grants": who.enrolled.grants,
                         "added": added,
+                        // ★ Ledger #5357: the sessions of this person the new one ended.
+                        "signedOutNotice": identity::signed_out_notice(
+                            self.passkeys.sessions_per_person(),
+                            who.signed_out,
+                        ),
                     })),
                     &site.session_cookie(&token, seconds),
                 )
@@ -6584,7 +6589,10 @@ impl Endpoint for PasskeyDoor {
                         // within `gonk.http.sessions.per_person` (ledger #5357), and that
                         // bound: the page says so after it reloads.
                         "signedOut": who.signed_out,
-                        "perPerson": self.passkeys.sessions_per_person(),
+                        "signedOutNotice": identity::signed_out_notice(
+                            self.passkeys.sessions_per_person(),
+                            who.signed_out,
+                        ),
                     })),
                     &site.session_cookie(&token, seconds),
                 )
@@ -6619,6 +6627,11 @@ impl Endpoint for PasskeyDoor {
                 let seconds = who.expires.saturating_sub(now);
                 let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                 answer["sessionId"] = json!(identity::session_id(&token));
+                // ★ Ledger #5357: the sessions of this person the new one ended.
+                answer["signedOutNotice"] = json!(identity::signed_out_notice(
+                    self.passkeys.sessions_per_person(),
+                    who.signed_out,
+                ));
                 with_cookie(json_repr(answer), &site.session_cookie(&token, seconds))
             }
             // ★ A page cannot read its HttpOnly cookie (ledger #1591), so it names no token:
