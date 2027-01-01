@@ -500,7 +500,9 @@ pub struct Inquiry {
     pending: Kernel,
     spam: Kernel,
     confirmed: Kernel,
-    confirm_with_embedding: Option<Kernel>,
+    /// The kernel Confirm as spam and Spam on a held inquiry go through first, when an
+    /// embedding endpoint is configured.
+    with_embedding: Option<Kernel>,
 }
 
 impl Inquiry {
@@ -520,7 +522,8 @@ impl Inquiry {
         Self::new_with_embedder(owner, layers, door, None)
     }
 
-    /// Like [`Self::new`], with an optional model and private embedding source for Confirm as spam.
+    /// Like [`Self::new`], with an optional model and private embedding source for the spam
+    /// examples that Confirm as spam and Spam on a held inquiry keep.
     ///
     /// # Errors
     ///
@@ -564,7 +567,7 @@ impl Inquiry {
                 None,
             ))
         };
-        let confirm_with_embedding = embedding.map(|(model, source)| {
+        let with_embedding = embedding.map(|(model, source)| {
             kernel(
                 Mount::new(layers.clone())
                     .views([])
@@ -579,7 +582,7 @@ impl Inquiry {
             spam: view_kernel(View::Spam)?,
             confirmed: view_kernel(View::Confirmed)?,
             layers,
-            confirm_with_embedding,
+            with_embedding,
         }))
     }
 
@@ -643,10 +646,11 @@ impl Inquiry {
         )
         .with_arg("inquiry", ArgRef::Inline(id.as_bytes().to_vec()));
         let plain = self.kernel(view)?;
-        let answer = match (action, &self.confirm_with_embedding) {
-            (Action::ConfirmSpam, Some(embedded)) => {
+        let answer = match (action, &self.with_embedding) {
+            // Both actions that keep a spam example embed it (ledger #4862, ledger #4944).
+            (Action::ConfirmSpam | Action::HeldSpam, Some(embedded)) => {
                 match embedded.issue(request.clone(), capability).await {
-                    // ikigai-inquiry 0.3 embeds before any write. Only that local failure
+                    // ikigai-inquiry embeds before any write. Only that local failure
                     // permits a second invocation, now through the mount without an embedder.
                     Err(e) if embed::is_failure(&e) => plain.issue(request, capability).await,
                     result => result,

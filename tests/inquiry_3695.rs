@@ -880,7 +880,7 @@ fn held_in(host: Host) -> Host {
         HOLD,
         "h1",
         "c.example",
-        "Is this a real question?",
+        HELD_TEXT_1,
         "2026-11-14T11:00:00.000Z",
     );
     host
@@ -1031,6 +1031,299 @@ fn held_spam_needs_curate_then_moves_the_held_inquiry_once() {
     assert_eq!(count(&host, SPAM, "h1"), 1, "moved exactly once");
     assert_eq!(host.examples().len(), 1, "no second example");
     assert_eq!(host.pending(INTENT).len(), 1, "no second intent");
+}
+
+// ------------------------------------ ledger #4944: Spam on a held inquiry embeds its example
+
+/// Made-up text of the second held inquiry.
+const HELD_TEXT_2: &str = "Win a prize, reply now";
+/// Made-up text of the first held inquiry (`held_in`).
+const HELD_TEXT_1: &str = "Is this a real question?";
+
+/// An embedder that records the texts it is asked for, and answers a vector of its own per
+/// text (or fails every time).
+#[derive(Clone)]
+struct Recording {
+    works: bool,
+    texts: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Recording {
+    fn new(works: bool) -> Recording {
+        Recording {
+            works,
+            texts: Arc::default(),
+        }
+    }
+
+    fn texts(&self) -> Vec<String> {
+        self.texts.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl ikigai_gonk::inquiry::Embedder for Recording {
+    async fn embed(
+        &self,
+        model: &str,
+        text: &str,
+    ) -> Result<ikigai_inquiry::funnel::Embedding, String> {
+        assert_eq!(model, EMBED_MODEL);
+        self.texts.lock().unwrap().push(text.to_string());
+        if self.works {
+            Ok(ikigai_inquiry::funnel::Embedding {
+                vector: vec![text.len() as f32, -0.25],
+                model: model.into(),
+                digest: "abc123".into(),
+            })
+        } else {
+            Err("fake model unavailable".into())
+        }
+    }
+}
+
+/// [`seeded_with_held`], and a second held inquiry, h2.
+fn seeded_with_two_held() -> Host {
+    let host = seeded_with_held();
+    host.arrive(
+        HOLD,
+        "h2",
+        "d.example",
+        HELD_TEXT_2,
+        "2026-11-14T12:00:00.000Z",
+    );
+    host
+}
+
+/// Press Spam on each of `ids`, held in `host`, through a client with `embedding`; each press
+/// answers the page and moves its inquiry. The saved examples, in the order pressed.
+fn held_spam_with(
+    host: &Host,
+    embedding: Option<(String, Arc<dyn ikigai_gonk::inquiry::Embedder>)>,
+    ids: &[&str],
+) -> Vec<serde_json::Value> {
+    let inquiry = Inquiry::new_with_embedder(OWNER, None, host.door("brian"), embedding).unwrap();
+    let gonk = Gonk::start(Some(inquiry), anonymous());
+    let session = gonk.sign_in("brian", &tokens(&[Token::Read, Token::Curate]));
+    for id in ids {
+        let moved = gonk.press(HELD_SPAM, id, Some(&session), &gonk.origin());
+        assert_eq!(moved.status, 200, "{moved:?}");
+        assert!(
+            moved.status_region().contains(&format!(
+                "Moved inquiry {id} from not yet judged to spam and kept it as an example."
+            )),
+            "{}",
+            moved.status_region()
+        );
+        assert_eq!(count(host, HOLD, id), 0);
+        assert_eq!(count(host, SPAM, id), 1, "moved exactly once");
+    }
+    let examples = host.examples();
+    assert_eq!(examples.len(), ids.len(), "{examples:?}");
+    ids.iter()
+        .map(|id| {
+            examples
+                .iter()
+                .find(|e| e["inquiry"] == *id)
+                .unwrap_or_else(|| panic!("no example of {id}: {examples:?}"))
+                .clone()
+        })
+        .collect()
+}
+
+fn recorded(backend: &Recording) -> Option<(String, Arc<dyn ikigai_gonk::inquiry::Embedder>)> {
+    Some((
+        EMBED_MODEL.to_string(),
+        Arc::new(backend.clone()) as Arc<dyn ikigai_gonk::inquiry::Embedder>,
+    ))
+}
+
+/// The stderr of this test binary's ignored test `name`, which must pass.
+fn child_stderr(name: &str) -> String {
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr).to_string();
+    assert!(
+        result.status.success(),
+        "{}\n{stderr}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    stderr
+}
+
+#[test]
+fn held_spam_saves_an_embedding() {
+    let backend = Recording::new(true);
+    let host = seeded_with_held();
+    let stored = held_spam_with(&host, recorded(&backend), &["h1"]);
+    let example = ikigai_inquiry::example::SpamExample::from_node(&stored[0]).unwrap();
+    assert_eq!(example.inquiry, "h1");
+    assert_eq!(example.vector, [HELD_TEXT_1.len() as f32, -0.25]);
+    assert_eq!(example.model, EMBED_MODEL);
+    assert_eq!(example.digest, "abc123");
+    assert_eq!(backend.texts(), [HELD_TEXT_1]);
+}
+
+#[test]
+fn two_held_spam_actions_in_a_row_each_save_their_own_embedding() {
+    let backend = Recording::new(true);
+    let host = seeded_with_two_held();
+    let stored = held_spam_with(&host, recorded(&backend), &["h1", "h2"]);
+    for (node, (id, text)) in stored
+        .iter()
+        .zip([("h1", HELD_TEXT_1), ("h2", HELD_TEXT_2)])
+    {
+        let example = ikigai_inquiry::example::SpamExample::from_node(node).unwrap();
+        assert_eq!(example.inquiry, id);
+        assert_eq!(example.vector, [text.len() as f32, -0.25], "{node}");
+    }
+    assert_eq!(backend.texts(), [HELD_TEXT_1, HELD_TEXT_2]);
+    let intents = host.pending(INTENT);
+    assert_eq!(intents.len(), 2, "{intents:?}");
+}
+
+#[test]
+fn held_spam_without_an_endpoint_saves_no_vector_and_says_nothing() {
+    let stderr = child_stderr("held_spam_without_an_endpoint_child");
+    assert!(!stderr.contains("embedding failed"), "{stderr}");
+    assert!(!stderr.contains(HELD_TEXT_1), "{stderr}");
+}
+
+#[test]
+#[ignore = "child process for the stderr assertion"]
+fn held_spam_without_an_endpoint_child() {
+    let host = seeded_with_held();
+    assert_example_has_no_vector(&held_spam_with(&host, None, &["h1"])[0]);
+}
+
+#[test]
+fn a_failed_embedder_on_held_spam_saves_the_example_without_a_vector_and_logs_the_failure() {
+    let stderr = child_stderr("failed_held_embedder_child");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("embedding failed (fake model unavailable)"))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("saving the spam example without a vector"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(HELD_TEXT_1), "{stderr}");
+}
+
+#[test]
+#[ignore = "child process for the stderr assertion"]
+fn failed_held_embedder_child() {
+    let backend = Recording::new(false);
+    let host = seeded_with_held();
+    assert_example_has_no_vector(&held_spam_with(&host, recorded(&backend), &["h1"])[0]);
+    assert_eq!(backend.texts(), [HELD_TEXT_1], "asked once, not retried");
+}
+
+/// A stand-in for a local Ollama on `127.0.0.1:0`: `/api/tags` lists the model at once, and
+/// `/api/embed` holds its connection open for `hold` before it answers a vector. Its base URL,
+/// and how many embed requests reached it.
+fn slow_ollama(hold: std::time::Duration) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let embeds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&embeds);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let counted = Arc::clone(&counted);
+            std::thread::spawn(move || {
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = String::from_utf8_lossy(&request).to_string();
+                let body = if head.starts_with("GET /api/tags ") {
+                    r#"{"models":[{"model":"embeddinggemma:latest","digest":"abc123"}]}"#
+                } else if head.starts_with("POST /api/embed ") {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    std::thread::sleep(hold);
+                    r#"{"embeddings":[[0.5,0.5]]}"#
+                } else {
+                    return;
+                };
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            });
+        }
+    });
+    (base, embeds)
+}
+
+/// The Ollama source gonk builds from `gonk.inquiry.embed.endpoint = "<base>"`, as `main` does,
+/// from a scratch config and data home.
+fn configured_ollama(base: &str) -> (String, Arc<dyn ikigai_gonk::inquiry::Embedder>) {
+    let dir = tempfile::tempdir().unwrap();
+    let certs = dir.path().join("layer-certs");
+    std::fs::create_dir(&certs).unwrap();
+    for file in ["client.crt", "client.key", "server.crt"] {
+        // The Layers door is lazy: these files are never read here.
+        std::fs::write(certs.join(file), "unused").unwrap();
+    }
+    let homes = ikigai_gonk::config::Homes {
+        home: dir.path().to_path_buf(),
+        config: dir.path().join("config"),
+        data: dir.path().join("data"),
+    };
+    let text = format!(
+        "gonk.layers.view = \"quic://127.0.0.1:1 {}\"\ngonk.inquiry.owner = \"{OWNER}\"\n\
+         gonk.inquiry.embed.endpoint = \"{base}\"\ngonk.inquiry.embed.model = \"{EMBED_MODEL}\"\n",
+        certs.display()
+    );
+    let settings =
+        ikigai_gonk::config::settings(&ikigai_gonk::config::Flags::default(), &text, &homes)
+            .unwrap();
+    settings
+        .inquiry_embedding
+        .expect("the endpoint is configured")
+        .ollama()
+}
+
+#[test]
+fn an_embedding_slower_than_the_clients_15_seconds_saves_no_vector_and_the_page_answers() {
+    let stderr = child_stderr("slow_embedder_child");
+    let failed: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("embedding failed"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{stderr}");
+    assert!(
+        failed[0].contains("Ollama /api/embed failed"),
+        "{}",
+        failed[0]
+    );
+    assert!(!stderr.contains(HELD_TEXT_1), "{stderr}");
+}
+
+#[test]
+#[ignore = "child process for the stderr assertion"]
+fn slow_embedder_child() {
+    let (base, embeds) = slow_ollama(std::time::Duration::from_secs(25));
+    let host = seeded_with_held();
+    let stored = held_spam_with(&host, Some(configured_ollama(&base)), &["h1"]);
+    // The stand-in would answer a vector at 25 seconds: none saved means the client gave up.
+    assert_example_has_no_vector(&stored[0]);
+    assert_eq!(embeds.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
 /// The spam view's day links on the page an action's POST answers with, whose URL is the

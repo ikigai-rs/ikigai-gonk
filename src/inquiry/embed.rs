@@ -71,7 +71,8 @@ impl EmbedConfig {
         }))
     }
 
-    /// Build the source without making a network request. Only Confirm as spam uses it.
+    /// Build the source without making a network request. Confirm as spam and Spam on a held
+    /// inquiry use it.
     pub fn ollama(&self) -> (String, Arc<dyn Embedder>) {
         let base = self.endpoint.as_str().trim_end_matches('/');
         let agent = ureq::Agent::config_builder()
@@ -199,7 +200,8 @@ fn read_json(
 }
 
 pub(super) const SOURCE: &str = "urn:llm:embed";
-// A local-only signal that Confirm as spam stopped in its embedding step, before any write.
+// A local-only signal that Confirm as spam or held Spam stopped in its embedding step, before
+// any write.
 const FALLBACK: &str = "urn:iki:gonk:inquiry:embedding-failed";
 
 pub(super) fn is_failure(error: &Error) -> bool {

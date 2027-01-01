@@ -4017,7 +4017,8 @@ pages. The examples layer keeps spam a person confirmed for comparison with late
 The intents layer holds decisions until the server running the contact form applies them.
 Without `gonk.inquiry.owner`, Layers shows none of this guidance.
 
-To embed new confirmed spam examples, point gonk at your local Ollama service:
+To embed new spam examples, from Confirm as spam and from Spam on a held inquiry, point gonk
+at your local Ollama service:
 
 ```toml
 gonk.inquiry.embed.endpoint = "http://127.0.0.1:11434"
@@ -4026,11 +4027,12 @@ gonk.inquiry.embed.model = "embeddinggemma"
 
 The endpoint is optional and needs `gonk.inquiry.owner`. The model defaults to
 `embeddinggemma` when you set the endpoint. Use the same installed model and weights as the
-holding stage, which compares only vectors from the same model and digest. Confirm as spam
-sends the raw inquiry text to this Ollama service, but does not separately send sender metadata.
+holding stage, which compares only vectors from the same model and digest. Confirm as spam and
+Spam on a held inquiry send the raw inquiry text to this Ollama service, but do not separately
+send sender metadata.
 Only point the endpoint at an Ollama service you trust with that text.
 
-With no endpoint, gonk says once at startup that it saves confirmed examples without vectors.
+With no endpoint, gonk says once at startup that it saves spam examples without vectors.
 If Ollama fails, gonk logs the failure and still saves the example without a vector. Examples
 without vectors remain valid, but the holding stage skips them. They are not re-embedded on read.
 
