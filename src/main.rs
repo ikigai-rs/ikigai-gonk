@@ -1232,7 +1232,9 @@ fn serve(flags: &config::Flags) -> ! {
         };
         let passkeys = Passkeys::new(layout.clone(), port)
             .with_idle_seconds(settings.session_idle_seconds)
-            .with_max_seconds(settings.session_max_seconds);
+            .with_max_seconds(settings.session_max_seconds)
+            .with_max_sessions(settings.sessions_max)
+            .with_sessions_per_person(settings.sessions_per_person);
         let passkeys = match &settings.public_http {
             Some(public) => passkeys.with_public_site(identity::Site::public(&public.origin)),
             None => passkeys,

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **One person can no longer fill the server's sessions (ledger #5357).** The session limit
+  is now per person, over all of that person's passkeys: 8 by default
+  (`gonk.http.sessions.per_person`). Before, the limit was 16 per passkey. A new sign-in past
+  the limit ends that person's least recently used session, and the page says "You are signed
+  in on 8 devices. The oldest was signed out." The server's limit is now a setting,
+  `gonk.http.sessions.max`, and rises from 256 to 1024. That default comes from the measured
+  cost of one session: 354 bytes in memory and 449 bytes in `gonk/sessions.json`, which is
+  rewritten whole on every change. When the server is full, a sign-in first drops ended
+  sessions, then one session nobody has used for 15 minutes. It never ends a session used
+  more recently than that. If every session is in use, the refusal names the full limit and
+  says how many minutes to wait. What ends a session by age is unchanged.
+
+  ### Upgrade from older versions
+
+  A `gonk/sessions.json` written by an earlier release loads unchanged. A person who already
+  holds more than 8 sessions keeps every one of them until their next sign-in. That sign-in
+  ends their least recently used sessions down to 8, counting the new one, and the page says
+  so. Other people's sessions are not touched. To keep the old server limit, set
+  `gonk.http.sessions.max = 256`.
+
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.

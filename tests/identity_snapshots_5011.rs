@@ -445,6 +445,10 @@ struct Server {
     _home: tempfile::TempDir,
 }
 
+/// `gonk.http.sessions.max` of every server here: 256, what a host keeping the bound from
+/// before ledger #5357 sets, so the full-table snapshot seeds 256 sessions, not 1024.
+const SESSIONS_MAX: usize = 256;
+
 impl Server {
     fn start(seed: impl FnOnce(&quic::Layout)) -> Server {
         Server::lasting(identity::SESSION_SECONDS, seed)
@@ -481,7 +485,8 @@ impl Server {
             identity::now_seconds(),
             fixed_random(),
         )
-        .with_max_seconds(max_seconds);
+        .with_max_seconds(max_seconds)
+        .with_max_sessions(SESSIONS_MAX);
         let passkeys = match public {
             Some(public) => passkeys.with_public_site(identity::Site::public(public)),
             None => passkeys,
@@ -2285,8 +2290,8 @@ fn each_refusal_the_first_review_found() {
     assert_snapshot("refusals-3.txt", &r.out);
 }
 
-/// Part 1: a sign-in refused because [`identity::MAX_PENDING`] sessions are open, reached by
-/// SEEDING that many live sessions of another passkey (a sign-in trims only its own passkey's).
+/// Part 1: a sign-in refused because [`SESSIONS_MAX`] sessions are open, all used
+/// in the last minute, reached by SEEDING that many live sessions of another passkey (ledger #5357).
 #[test]
 fn a_sign_in_past_the_open_sessions_bound() {
     use sha2::{Digest, Sha256};
@@ -2297,7 +2302,7 @@ fn a_sign_in_past_the_open_sessions_bound() {
         std::fs::create_dir_all(dir).unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let sessions: serde_json::Map<String, serde_json::Value> = (0..identity::MAX_PENDING)
+        let sessions: serde_json::Map<String, serde_json::Value> = (0..SESSIONS_MAX)
             .map(|i| {
                 let hash: String = Sha256::digest(format!("seeded-{i}").as_bytes())
                     .iter()
@@ -2332,7 +2337,7 @@ fn a_sign_in_past_the_open_sessions_bound() {
     register_over_http(&server, &auth, &code);
     r.note(&format!(
         "{} live sessions of another passkey seeded; `software` enrolled, unrecorded",
-        identity::MAX_PENDING
+        SESSIONS_MAX
     ));
     r.files_or_unchanged();
     let c = r.step(

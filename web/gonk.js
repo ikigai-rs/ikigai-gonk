@@ -1972,6 +1972,11 @@
         clientDataJSON: toB64(r.clientDataJSON),
         signature: toB64(r.signature),
       });
+      // ★ The sign-in ended this person's least recently used session to stay within their
+      // bound (ledger #5357): said on the reloaded page, where the notice is read.
+      if (done && done.signedOut > 0) {
+        later("You are signed in on " + done.perPerson + " devices. The oldest was signed out.");
+      }
       await signalNames(cred, done);
       location.reload();
     } catch (err) {

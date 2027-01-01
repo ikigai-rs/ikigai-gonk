@@ -2379,10 +2379,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 37
+Content-Length: 177
 Connection: close
 body:
-denied: 256 sessions are already open
+denied: this server is full: it already holds its most signed-in sessions (256, `gonk.http.sessions.max`), and every one was used in the last 15 minutes. Try again in 14 minutes
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600

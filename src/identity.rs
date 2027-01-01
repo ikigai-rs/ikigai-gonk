@@ -453,10 +453,8 @@ pub const CHALLENGE_SECONDS: u64 = 5 * 60;
 /// How long an invite is valid by default.
 pub const INVITE_MINUTES: u64 = 30;
 
-/// The most sessions held at once. ★ The bound REFUSES past it rather than evicting: an
-/// evicted session would sign someone out with an error that names nothing. Only a passkey
-/// can open a session, so no anonymous caller can fill it, and since
-/// [`MAX_SESSIONS_PER_PASSKEY`] no single passkey can either.
+/// The most challenges a flood could once hold, and the server's session bound before ledger
+/// #5357 (now [`DEFAULT_MAX_SESSIONS`], `gonk.http.sessions.max`).
 ///
 /// ★ Challenges are NOT bounded by it, because they are not held (ledger
 /// [#2804](http://localhost:1062/l/default/item/2804)). Any process on this machine may mint
@@ -469,15 +467,41 @@ pub const INVITE_MINUTES: u64 = 30;
 /// can grow memory.
 pub const MAX_PENDING: usize = 256;
 
-/// The most sessions one passkey holds at once. ★ Past it, a sign-in by that passkey ENDS its
-/// own least recently used session (the oldest `last_seen`, then the oldest sign-in; in
-/// `Passkeys::open_session`), so the person signing in again is the only one signed out, on a
-/// device they used least recently. Without it [`MAX_PENDING`] counted
-/// every passkey's sessions together, and one passkey signing in that many times (an enrolled
-/// collaborator's, read-only included) refused every other passkey's sign-in. With it, filling
-/// [`MAX_PENDING`] takes `MAX_PENDING / MAX_SESSIONS_PER_PASSKEY` enrolled passkeys, and
-/// enrolling one takes an invite only the owner issues.
-pub const MAX_SESSIONS_PER_PASSKEY: usize = 16;
+/// The most sessions the server holds at once when no `gonk.http.sessions.max` line says
+/// otherwise (ledger #5357; 256 before it).
+///
+/// ★ Sized from the measured cost of one session
+/// (`one_sessions_memory_and_file_cost_fit_the_default_bound`, measured 2027-01-01): 354
+/// bytes in memory and 449 bytes in `gonk/sessions.json`, which is rewritten WHOLE on every
+/// sign-in, sign-out and `last_seen` refresh. At 1024 sessions that is about 0.35 MB held and
+/// a file of about 0.45 MB per write: memory would allow far more, the whole-file rewrite is
+/// what bounds it. 1024 is 128 people at [`DEFAULT_SESSIONS_PER_PERSON`].
+///
+/// Only a passkey can open a session, so no anonymous caller can fill it, and since
+/// [`DEFAULT_SESSIONS_PER_PERSON`] no single person can either. When it is full, a sign-in
+/// first drops expired and idle-bound sessions, then ONE session of anybody's unused for
+/// [`FULL_IDLE_SECONDS`]; it never ends a session used more recently than that. Past that it
+/// REFUSES, saying what is full and when to try again.
+pub const DEFAULT_MAX_SESSIONS: usize = 1024;
+
+/// The most `gonk.http.sessions.max` may say: each session is rewritten on every change
+/// ([`DEFAULT_MAX_SESSIONS`]), so a bound past this would make every sign-in write megabytes.
+pub const MOST_MAX_SESSIONS: usize = 65_536;
+
+/// The most sessions one PERSON holds at once (over every passkey that names them, ledger
+/// #5357; a passkey naming no person counts as its own), when no
+/// `gonk.http.sessions.per_person` line says otherwise. ★ Past it, a sign-in by any of that
+/// person's passkeys ENDS their own least recently used session (the oldest `last_seen`, then
+/// the oldest sign-in; in `Passkeys::open_session`), so the person signing in again is the only
+/// one signed out, on a device they used least recently, and the page says so. Before #5357
+/// the bound was 16 per passkey, so a person with several passkeys could hold 16 each.
+pub const DEFAULT_SESSIONS_PER_PERSON: usize = 8;
+
+/// How long a session must have gone unused before a sign-in into a FULL server may end it
+/// to make room (ledger #5357): 15 minutes. An open gonk page polls every few seconds, so a
+/// session unused this long has no open page; one used more recently is active and is never
+/// ended for someone else.
+pub const FULL_IDLE_SECONDS: u64 = 15 * 60;
 
 /// The IRI prefix a signed-in passkey is NAMED by when the door stamps a write — the
 /// `principal` the HTTP transport attaches (see [`crate::doors::http_principal`]), and the
@@ -2539,6 +2563,11 @@ pub struct Passkeys {
     /// `gonk.http.session_max_hours`, in seconds: see [`Passkeys::lifetime`] and
     /// [`Passkeys::write_seconds`].
     max_seconds: u64,
+    /// `gonk.http.sessions.max`: the most sessions held at once ([`DEFAULT_MAX_SESSIONS`]).
+    max_sessions: usize,
+    /// `gonk.http.sessions.per_person`: the most one person holds
+    /// ([`DEFAULT_SESSIONS_PER_PERSON`]).
+    sessions_per_person: usize,
     audit: Option<std::sync::Arc<crate::access::Record>>,
     /// Where the seal key, a challenge's nonce, a session token and a new person's id come
     /// from: the operating system, except in a snapshot test ([`Passkeys::with_random`]).
@@ -2563,6 +2592,10 @@ pub struct Identity {
     /// The grant's scopes the write bound took from `scopes`, which a fresh sign-in by the same
     /// passkey restores; empty before the write bound, and for a grant of reads and a store budget only.
     pub restore: Vec<String>,
+    /// How many of this person's own sessions the sign-in that opened this one ended to stay
+    /// within `gonk.http.sessions.per_person` (ledger #5357): the page says so. 0 for an
+    /// identity read from a request.
+    pub signed_out: usize,
 }
 
 impl Identity {
@@ -2682,6 +2715,8 @@ impl Passkeys {
             public: None,
             idle_seconds: DEFAULT_IDLE_SECONDS,
             max_seconds: SESSION_SECONDS,
+            max_sessions: DEFAULT_MAX_SESSIONS,
+            sessions_per_person: DEFAULT_SESSIONS_PER_PERSON,
             audit: None,
             random,
             state: Mutex::new(state),
@@ -2773,6 +2808,30 @@ impl Passkeys {
     pub fn auditing(mut self, record: std::sync::Arc<crate::access::Record>) -> Passkeys {
         self.audit = Some(record);
         self
+    }
+
+    /// The same relying party holding at most `sessions` sessions at once
+    /// (`gonk.http.sessions.max`, ledger #5357), at least 1.
+    pub fn with_max_sessions(mut self, sessions: usize) -> Passkeys {
+        self.max_sessions = sessions.max(1);
+        self
+    }
+
+    /// The same relying party letting one person hold at most `sessions` sessions at once
+    /// (`gonk.http.sessions.per_person`, ledger #5357), at least 1.
+    pub fn with_sessions_per_person(mut self, sessions: usize) -> Passkeys {
+        self.sessions_per_person = sessions.max(1);
+        self
+    }
+
+    /// `gonk.http.sessions.max`.
+    pub fn max_sessions(&self) -> usize {
+        self.max_sessions
+    }
+
+    /// `gonk.http.sessions.per_person`.
+    pub fn sessions_per_person(&self) -> usize {
+        self.sessions_per_person
     }
 
     /// The idle bound, in seconds.
@@ -3245,7 +3304,8 @@ impl Passkeys {
     /// Open a session for `enrolled`, as its grants resolve now: the token (the only copy) and
     /// the identity. `op` is the passkey resource operation that opens it (`login`, `add-grant`,
     /// `reassert`), named in the log line for any session it ends to stay within
-    /// [`MAX_SESSIONS_PER_PASSKEY`].
+    /// `gonk.http.sessions.per_person` ([`DEFAULT_SESSIONS_PER_PERSON`]) or to make room in a
+    /// full server ([`FULL_IDLE_SECONDS`]).
     fn open_session(
         &self,
         enrolled: Enrolled,
@@ -3257,6 +3317,27 @@ impl Passkeys {
         let token = random_b64_from(&self.random, 32)?;
         let expires = now + self.lifetime(&scopes);
         let write_expires = expires.min(now + self.write_seconds());
+        // Whom each session's passkey names now (ledger #5357). A passkey no longer enrolled, or
+        // a `clients.json` that cannot be read, counts as a person of its own: its sessions are
+        // then only ever counted with themselves, never with someone else's.
+        let people: BTreeMap<String, String> = read_passkeys(&self.layout)
+            .map(|enrolled| {
+                enrolled
+                    .into_values()
+                    .map(|e| (e.credential_id, e.person))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let person_of = |credential_id: &str| -> String {
+            people
+                .get(credential_id)
+                .cloned()
+                .unwrap_or_else(|| passkey_iri(credential_id))
+        };
+        let person = people
+            .get(&enrolled.credential_id)
+            .cloned()
+            .unwrap_or_else(|| enrolled.person.clone());
         let mut state = self.state.lock().map_err(|_| "passkey state poisoned")?;
         // ★ Before the new session exists: a revocation already in the log ends the OLD
         // sessions of this credential, never the one this sign-in opens.
@@ -3265,30 +3346,54 @@ impl Passkeys {
         let before = state.sessions.len();
         state.sessions.retain(|_, s| s.over(now, idle).is_none());
         state.dirty |= state.sessions.len() != before;
-        // ★ This passkey's own least recently used sessions (oldest `last_seen`, then oldest
-        // sign-in) make room for this one ([`MAX_SESSIONS_PER_PASSKEY`]); every other passkey's
-        // are untouched. A table an older release wrote with more than the bound shrinks here,
-        // at this passkey's next sign-in.
-        let mut own: Vec<(u64, u64, String)> = state
+        // ★ This PERSON's own least recently used sessions (oldest `last_seen`, then oldest
+        // sign-in), over every passkey that names them, make room for this one
+        // ([`DEFAULT_SESSIONS_PER_PERSON`]); every other person's are untouched. A table an
+        // older release wrote with more than the bound shrinks here, at this person's next
+        // sign-in.
+        let mut own: Vec<(u64, u64, String, String)> = state
             .sessions
             .iter()
-            .filter(|(_, s)| s.credential_id == enrolled.credential_id)
-            .map(|(key, s)| (s.last_seen, s.issued, key.clone()))
+            .filter(|(_, s)| person_of(&s.credential_id) == person)
+            .map(|(key, s)| (s.last_seen, s.issued, key.clone(), s.credential_id.clone()))
             .collect();
-        let surplus = (own.len() + 1).saturating_sub(MAX_SESSIONS_PER_PASSKEY);
-        let mut replaced = 0;
+        let surplus = (own.len() + 1).saturating_sub(self.sessions_per_person);
+        let mut ended: Vec<(String, &'static str)> = Vec::new();
         if surplus > 0 {
             own.sort_unstable();
-            for (_, _, key) in own.into_iter().take(surplus) {
-                replaced += usize::from(state.sessions.remove(&key).is_some());
+            for (_, _, key, credential) in own.into_iter().take(surplus) {
+                if state.sessions.remove(&key).is_some() {
+                    ended.push((credential, "session-bound"));
+                }
             }
             state.dirty = true;
         }
-        if state.sessions.len() >= MAX_PENDING {
+        let signed_out = ended.len();
+        // ★ A full server makes room from sessions nobody has used for [`FULL_IDLE_SECONDS`],
+        // least recently used first, and only as many as this one sign-in needs. A session used
+        // more recently is somebody's open page, and is never ended for someone else.
+        let surplus = (state.sessions.len() + 1).saturating_sub(self.max_sessions);
+        if surplus > 0 {
+            let mut stale: Vec<(u64, u64, String)> = state
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.last_seen.saturating_add(FULL_IDLE_SECONDS) <= now)
+                .map(|(key, s)| (s.last_seen, s.issued, key.clone()))
+                .collect();
+            stale.sort_unstable();
+            for (_, _, key) in stale.into_iter().take(surplus) {
+                if let Some(s) = state.sessions.remove(&key) {
+                    ended.push((s.credential_id, "server-full"));
+                    state.dirty = true;
+                }
+            }
+        }
+        if state.sessions.len() >= self.max_sessions {
+            let refusal = self.full_refusal(&state, now);
             self.save(&mut state);
             drop(state);
-            self.log_replaced(&enrolled.credential_id, op, replaced);
-            return Err(format!("{MAX_PENDING} sessions are already open"));
+            self.log_ended(op, &ended);
+            return Err(refusal);
         }
         state.sessions.insert(
             sha256_hex(token.as_bytes()),
@@ -3305,7 +3410,7 @@ impl Passkeys {
         state.dirty = true;
         self.save(&mut state);
         drop(state);
-        self.log_replaced(&enrolled.credential_id, op, replaced);
+        self.log_ended(op, &ended);
         Ok((
             token,
             Identity {
@@ -3314,28 +3419,55 @@ impl Passkeys {
                 expires,
                 write_expires,
                 restore: Vec::new(),
+                signed_out,
             },
         ))
     }
 
-    /// The `gonk:Logout` line for the `replaced` sessions of `credential_id` that `op` ended to
-    /// stay within [`MAX_SESSIONS_PER_PASSKEY`]; none when it ended none.
-    fn log_replaced(&self, credential_id: &str, op: &'static str, replaced: usize) {
-        if replaced == 0 {
-            return;
+    /// The refusal of a sign-in into a full server (ledger #5357): what is full, and when the
+    /// first session in it can be dropped at the earliest — when the least recently used one
+    /// has gone [`FULL_IDLE_SECONDS`] unused, or the first one ends, whichever is sooner.
+    fn full_refusal(&self, state: &State, now: u64) -> String {
+        let idle = self.idle_seconds.min(FULL_IDLE_SECONDS);
+        let free = state
+            .sessions
+            .values()
+            .map(|s| s.expires.min(s.last_seen.saturating_add(idle)))
+            .min()
+            .unwrap_or(now);
+        let minutes = free.saturating_sub(now).div_ceil(60).max(1);
+        format!(
+            "this server is full: it already holds its most signed-in sessions ({}, \
+             `gonk.http.sessions.max`), and every one was used in the last {} minutes. Try again \
+             in {minutes} minute{}",
+            self.max_sessions,
+            FULL_IDLE_SECONDS / 60,
+            if minutes == 1 { "" } else { "s" },
+        )
+    }
+
+    /// One `gonk:Logout` line for each passkey whose sessions `op` ended, each with its `why`:
+    /// `session-bound` to stay within `gonk.http.sessions.per_person`, `server-full` to make
+    /// room in a full server; none when it ended none.
+    fn log_ended(&self, op: &'static str, ended: &[(String, &'static str)]) {
+        let mut counts: BTreeMap<(&str, &'static str), usize> = BTreeMap::new();
+        for (credential, why) in ended {
+            *counts.entry((credential.as_str(), *why)).or_default() += 1;
         }
-        self.audit(
-            LOGOUT_CLASS,
-            AuditLine {
-                op,
-                door: "http",
-                outcome: "ok",
-                credential: Some(credential_id),
-                authenticated: true,
-                sessions: replaced,
-                why: Some("session-bound"),
-            },
-        );
+        for ((credential, why), sessions) in counts {
+            self.audit(
+                LOGOUT_CLASS,
+                AuditLine {
+                    op,
+                    door: "http",
+                    outcome: "ok",
+                    credential: Some(credential),
+                    authenticated: true,
+                    sessions,
+                    why: Some(why),
+                },
+            );
+        }
     }
 
     /// What redeeming `invite` while signed in with the session `token` would add, spending
@@ -4120,6 +4252,7 @@ impl Passkeys {
             expires,
             write_expires,
             restore,
+            signed_out: 0,
         })
     }
 
@@ -4593,32 +4726,80 @@ mod tests {
         assert_eq!(own.write_seconds(now), 0);
     }
 
-    /// One enrolled passkey (a collaborator's read-only one, say) cannot hold every session
-    /// slot. It signs in [`MAX_PENDING`] times and keeps them; the owner's next sign-in still
-    /// opens. It used to be refused, because the bound counted every passkey's sessions together.
+    /// The enrolled passkey `id`, as `clients.json` holds it now.
+    fn enrolled(rp: &Passkeys, id: &str) -> Enrolled {
+        read_passkeys(&rp.layout).unwrap().remove(id).unwrap()
+    }
+
+    /// Enroll a second passkey `id` for the PERSON `of`'s passkey names (ledger #5357): a
+    /// phone's beside a laptop's.
+    fn second_passkey(rp: &Passkeys, id: &str, of: &str) -> Enrolled {
+        let mut entry = enrolled(rp, of);
+        entry.credential_id = id.to_string();
+        entry.label = id.to_string();
+        write_passkey(&rp.layout, &rp.layout.lock_clients().unwrap(), &entry).unwrap();
+        enrolled(rp, id)
+    }
+
+    /// How many sessions the person `id`'s passkey names holds, over all their passkeys.
+    fn held_by_person(rp: &Passkeys, id: &str) -> usize {
+        let people = passkey_people(&rp.layout).unwrap();
+        let person = &people[&passkey_iri(id)];
+        rp.state
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .filter(|s| people.get(&passkey_iri(&s.credential_id)) == Some(person))
+            .count()
+    }
+
+    /// ★ Ledger #5357, the reproduction: sixteen people, each signing in sixteen times (the
+    /// old per-passkey bound), filled the old server bound of 256, and a seventeenth person was
+    /// refused. Now each person holds at most [`DEFAULT_SESSIONS_PER_PERSON`], so the same
+    /// sign-ins hold 128 sessions and the seventeenth person signs in.
     #[test]
-    fn one_passkey_signing_in_many_times_does_not_refuse_another_passkeys_sign_in() {
+    fn sixteen_people_signing_in_sixteen_times_do_not_refuse_a_seventeenth() {
+        let dir = tempfile::tempdir().unwrap();
+        let rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060).with_max_sessions(256);
+        for p in 0..16u64 {
+            let id = format!("cGVvcGxl{p:02}");
+            session_as(&rp, &id, "reader", Authority::Read, 1_000);
+            let key = enrolled(&rp, &id);
+            for n in 1..16 {
+                rp.open_session(key.clone(), "login", None, 1_000 + n)
+                    .unwrap();
+            }
+            assert_eq!(held_by_person(&rp, &id), DEFAULT_SESSIONS_PER_PERSON);
+        }
+        assert_eq!(rp.state.lock().unwrap().sessions.len(), 16 * 8);
+        session_as(&rp, "c2V2ZW50ZWVu", "owner", Authority::Write, 1_100);
+        let seventeenth = rp.open_session(enrolled(&rp, "c2V2ZW50ZWVu"), "login", None, 1_101);
+        assert!(
+            seventeenth.is_ok(),
+            "the seventeenth person is refused: {}",
+            seventeenth.err().unwrap_or_default()
+        );
+    }
+
+    /// One person (a collaborator's read-only passkey, say) cannot use up the server's bound:
+    /// signing in [`DEFAULT_MAX_SESSIONS`] times leaves them [`DEFAULT_SESSIONS_PER_PERSON`],
+    /// and the owner's next sign-in opens.
+    #[test]
+    fn one_person_cannot_use_up_the_servers_sessions() {
         let dir = tempfile::tempdir().unwrap();
         let rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060);
-        for _ in 0..MAX_PENDING {
-            let reader = read_passkeys(&rp.layout)
-                .ok()
-                .and_then(|mut p| p.remove("cmVhZGVy"));
-            match reader {
-                Some(reader) => {
-                    rp.open_session(reader, "login", None, 1_000).unwrap();
-                }
-                None => {
-                    session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
-                }
-            }
+        session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
+        let phone = second_passkey(&rp, "cGhvbmU", "cmVhZGVy");
+        let laptop = enrolled(&rp, "cmVhZGVy");
+        for n in 0..DEFAULT_MAX_SESSIONS as u64 {
+            let key = if n % 2 == 0 { &laptop } else { &phone };
+            rp.open_session(key.clone(), "login", None, 1_000 + n)
+                .unwrap();
         }
+        assert_eq!(held_by_person(&rp, "cmVhZGVy"), DEFAULT_SESSIONS_PER_PERSON);
         session_as(&rp, "b3duZXI", "owner", Authority::Write, 1_000);
-        let owner = read_passkeys(&rp.layout)
-            .unwrap()
-            .remove("b3duZXI")
-            .unwrap();
-        let opened = rp.open_session(owner, "login", None, 1_010);
+        let opened = rp.open_session(enrolled(&rp, "b3duZXI"), "login", None, 5_000);
         assert!(
             opened.is_ok(),
             "the owner cannot sign in: {}",
@@ -4626,30 +4807,32 @@ mod tests {
         );
     }
 
-    /// Past [`MAX_SESSIONS_PER_PASSKEY`], a passkey's new sign-in ends that passkey's OLDEST
-    /// session, and only that one: its newer sessions and every other passkey's stay live.
+    /// Past [`DEFAULT_SESSIONS_PER_PERSON`], a person's new sign-in, by ANY of their
+    /// passkeys, ends that person's OLDEST session, and only that one: their newer sessions
+    /// and every other person's stay live, and the identity says one was signed out.
     #[test]
-    fn a_passkeys_sign_in_past_its_bound_ends_its_own_oldest_session() {
+    fn a_persons_sign_in_past_their_bound_ends_their_own_oldest_session() {
         let dir = tempfile::tempdir().unwrap();
         let rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060);
         let other = session_as(&rp, "b3duZXI", "owner", Authority::Write, 999);
         let first = session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
-        let reader = read_passkeys(&rp.layout)
-            .unwrap()
-            .remove("cmVhZGVy")
-            .unwrap();
+        let phone = second_passkey(&rp, "cGhvbmU", "cmVhZGVy");
         let mut tokens = vec![first];
-        for n in 1..MAX_SESSIONS_PER_PASSKEY as u64 {
-            tokens.push(
-                rp.open_session(reader.clone(), "login", None, 1_000 + n)
-                    .unwrap()
-                    .0,
-            );
+        for n in 1..DEFAULT_SESSIONS_PER_PERSON as u64 {
+            let (token, who) = rp
+                .open_session(phone.clone(), "login", None, 1_000 + n)
+                .unwrap();
+            assert_eq!(who.signed_out, 0);
+            tokens.push(token);
         }
-        let now = 1_000 + MAX_SESSIONS_PER_PASSKEY as u64;
+        let now = 1_000 + DEFAULT_SESSIONS_PER_PERSON as u64;
         assert!(tokens.iter().all(|t| rp.identity(t, now).is_some()));
-        let (newest, _) = rp.open_session(reader, "login", None, now).unwrap();
-        assert!(rp.identity(&tokens[0], now).is_none(), "the oldest ended");
+        let (newest, who) = rp.open_session(phone, "login", None, now).unwrap();
+        assert_eq!(who.signed_out, 1, "the page is told one was signed out");
+        assert!(
+            rp.identity(&tokens[0], now).is_none(),
+            "the oldest ended, though another passkey of the person opened it"
+        );
         assert!(tokens[1..].iter().all(|t| rp.identity(t, now).is_some()));
         assert!(
             rp.identity(&newest, now).is_some(),
@@ -4657,33 +4840,22 @@ mod tests {
         );
         assert!(
             rp.identity(&other, now).is_some(),
-            "another passkey's session"
+            "another person's session"
         );
-        let held = rp
-            .state
-            .lock()
-            .unwrap()
-            .sessions
-            .values()
-            .filter(|s| s.credential_id == "cmVhZGVy")
-            .count();
-        assert_eq!(held, MAX_SESSIONS_PER_PASSKEY);
+        assert_eq!(held_by_person(&rp, "cmVhZGVy"), DEFAULT_SESSIONS_PER_PERSON);
     }
 
-    /// The session a sign-in past [`MAX_SESSIONS_PER_PASSKEY`] ends is the one used least
-    /// recently, not the oldest sign-in: a device signed in first but used every day stays
-    /// signed in, and a newer session nobody has used since is the one that ends.
+    /// The session a sign-in past the person's bound ends is the one used least recently,
+    /// not the oldest sign-in: a device signed in first but used every day stays signed in,
+    /// and a newer session nobody has used since is the one that ends.
     #[test]
-    fn a_passkeys_sign_in_past_its_bound_ends_its_least_recently_used_session() {
+    fn a_persons_sign_in_past_their_bound_ends_their_least_recently_used_session() {
         let dir = tempfile::tempdir().unwrap();
         let rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060);
         let daily = session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
-        let reader = read_passkeys(&rp.layout)
-            .unwrap()
-            .remove("cmVhZGVy")
-            .unwrap();
+        let reader = enrolled(&rp, "cmVhZGVy");
         let mut idle = Vec::new();
-        for n in 1..MAX_SESSIONS_PER_PASSKEY as u64 {
+        for n in 1..DEFAULT_SESSIONS_PER_PERSON as u64 {
             idle.push(
                 rp.open_session(reader.clone(), "login", None, 1_000 + n)
                     .unwrap()
@@ -4704,6 +4876,161 @@ mod tests {
         );
         assert!(idle[1..].iter().all(|t| rp.identity(t, now + 1).is_some()));
         assert!(rp.identity(&newest, now + 1).is_some());
+    }
+
+    /// ★ A full server never ends another person's ACTIVE session (ledger #5357). Full of
+    /// sessions used in the last [`FULL_IDLE_SECONDS`], a new person is refused, told what is
+    /// full and when to try again, and every session stays. Once some have gone unused that
+    /// long, the least recently used of them makes room; the one used recently stays.
+    #[test]
+    fn a_full_server_never_ends_another_persons_active_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let rp = Passkeys::new(Layout::in_config_home(dir.path()), 1060).with_max_sessions(3);
+        let a = session_as(&rp, "YWFh", "owner", Authority::Write, 1_000);
+        let b = session_as(&rp, "YmJi", "owner", Authority::Write, 1_010);
+        let c = session_as(&rp, "Y2Nj", "owner", Authority::Write, 1_020);
+        session_as(&rp, "ZGRk", "owner", Authority::Write, 1_000);
+        // That helper writes straight into the table: take the fourth out again.
+        let d = enrolled(&rp, "ZGRk");
+        rp.state
+            .lock()
+            .unwrap()
+            .sessions
+            .retain(|_, s| s.credential_id != "ZGRk");
+
+        let refused = rp
+            .open_session(d.clone(), "login", None, 1_060)
+            .expect_err("a full server refuses");
+        assert!(refused.contains("full"), "{refused}");
+        assert!(
+            refused.contains("(3, `gonk.http.sessions.max`)"),
+            "{refused}"
+        );
+        // The least recently used (`a`, at 1000) has gone 15 minutes unused at 1900.
+        assert!(refused.ends_with("Try again in 14 minutes"), "{refused}");
+        for t in [&a, &b, &c] {
+            assert!(rp.identity(t, 1_060).is_some(), "an active session ended");
+        }
+
+        // All three were last used at 1060 (just above). `a` and `c` are used again; `b` is
+        // not, and is the one that makes room.
+        let now = 1_060 + FULL_IDLE_SECONDS;
+        assert!(rp.identity(&a, now - 1).is_some());
+        assert!(rp.identity(&c, now - 1).is_some());
+        let (token, who) = rp.open_session(d, "login", None, now).unwrap();
+        assert_eq!(who.signed_out, 0, "nobody of this person's was signed out");
+        assert!(rp.identity(&b, now).is_none(), "the idle one made room");
+        for t in [&a, &c, &token] {
+            assert!(rp.identity(t, now).is_some(), "an active session ended");
+        }
+    }
+
+    /// ★ A `gonk/sessions.json` the last release wrote (format 2, up to 16 sessions per
+    /// passkey) loads whole: a person holding more than [`DEFAULT_SESSIONS_PER_PERSON`] keeps
+    /// every one until their next sign-in, which ends their least recently used sessions
+    /// down to the bound, new one included, and tells the page.
+    #[test]
+    fn sessions_an_older_release_wrote_load_and_shrink_at_the_next_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout::in_config_home(dir.path());
+        let rp = Passkeys::new_at(layout.clone(), 1060, 1_000);
+        session_as(&rp, "cmVhZGVy", "reader", Authority::Read, 1_000);
+        let other = session_as(&rp, "b3duZXI", "owner", Authority::Write, 1_000);
+        let other_hash = sha256_hex(other.as_bytes());
+        let reader = enrolled(&rp, "cmVhZGVy");
+        drop(rp);
+        // What the last release wrote: twelve sessions of one passkey, under its old bound of
+        // sixteen, beside another person's one. Written as text, the way that release did.
+        let mut sessions = Map::new();
+        let mut tokens = Vec::new();
+        for n in 0..12u64 {
+            let token = format!("older-release-token-{n:02}");
+            sessions.insert(
+                sha256_hex(token.as_bytes()),
+                json!({
+                    "principal": passkey_iri("cmVhZGVy"),
+                    "grants": ["reader"],
+                    "issued": 1_000 + n,
+                    "last_seen": 1_000 + n,
+                    "expires": 1_000 + SESSION_SECONDS,
+                    "proof_key": null,
+                }),
+            );
+            tokens.push(token);
+        }
+        sessions.insert(
+            other_hash,
+            json!({
+                "principal": passkey_iri("b3duZXI"),
+                "grants": ["owner"],
+                "issued": 1_000,
+                "last_seen": 1_000,
+                "expires": 1_000 + SESSION_SECONDS,
+                "proof_key": null,
+            }),
+        );
+        let log_seen = std::fs::metadata(audit_log(&layout))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        let file = json!({ "format": 2, "log_seen": log_seen, "sessions": sessions });
+        std::fs::write(layout.sessions_json(), file.to_string()).unwrap();
+
+        let rp = Passkeys::new_at(layout, 1060, 1_100);
+        assert!(
+            tokens.iter().all(|t| rp.identity(t, 1_100).is_some()),
+            "every session the older release wrote loads"
+        );
+        assert_eq!(
+            held_by_person(&rp, "cmVhZGVy"),
+            12,
+            "kept until the next sign-in"
+        );
+        let (newest, who) = rp.open_session(reader, "login", None, 1_200).unwrap();
+        assert_eq!(who.signed_out, 12 + 1 - DEFAULT_SESSIONS_PER_PERSON);
+        assert_eq!(held_by_person(&rp, "cmVhZGVy"), DEFAULT_SESSIONS_PER_PERSON);
+        // All were used at 1100 above, so the oldest sign-ins go first.
+        assert!(tokens[..5].iter().all(|t| rp.identity(t, 1_200).is_none()));
+        assert!(tokens[5..].iter().all(|t| rp.identity(t, 1_200).is_some()));
+        assert!(rp.identity(&newest, 1_200).is_some());
+        assert!(
+            rp.identity(&other, 1_200).is_some(),
+            "another person's session"
+        );
+    }
+
+    /// ★ What [`DEFAULT_MAX_SESSIONS`] is sized from (ledger #5357): one session as a sign-in
+    /// holds it (a 43-character credential id, one grant, a proof key, the 64-hex key) costs
+    /// about half a kilobyte in memory and less in `gonk/sessions.json`, so the default bound
+    /// holds well under a megabyte and writes a file of well under a megabyte.
+    #[test]
+    fn one_sessions_memory_and_file_cost_fit_the_default_bound() {
+        let session = Session {
+            credential_id: "A".repeat(43),
+            grants: vec!["reviewer".to_string()],
+            issued: 1_000,
+            expires: 1_000 + SESSION_SECONDS,
+            last_seen: 1_000,
+            stored_seen: 1_000,
+            proof_key: Some("B".repeat(87)),
+        };
+        let key = sha256_hex(b"token");
+        // The map's entry (key and value inline), and every heap allocation they own.
+        let memory = std::mem::size_of::<(String, Session)>()
+            + key.capacity()
+            + session.credential_id.capacity()
+            + session.grants.capacity() * std::mem::size_of::<String>()
+            + session.grants.iter().map(String::capacity).sum::<usize>()
+            + session.proof_key.as_ref().map_or(0, String::capacity);
+        let state = State {
+            sessions: HashMap::from([(key, session)]),
+            ..State::default()
+        };
+        let file = quic::pretty(&state.stored()).unwrap().len();
+        eprintln!("one session: {memory} bytes in memory, {file} bytes in sessions.json");
+        assert!(memory <= 512, "{memory}");
+        assert!(file <= 512, "{file}");
+        assert!(DEFAULT_MAX_SESSIONS * memory <= 512 * 1024);
+        assert!(DEFAULT_MAX_SESSIONS * file <= 512 * 1024);
     }
 
     /// A NEW relying party over the same state directory: what a restarted gonk builds.

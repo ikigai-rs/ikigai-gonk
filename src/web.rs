@@ -6580,6 +6580,11 @@ impl Endpoint for PasskeyDoor {
                         "label": who.enrolled.label,
                         "grant": who.enrolled.grant_names(),
                         "grants": who.enrolled.grants,
+                        // ★ How many of this person's own sessions the sign-in ended to stay
+                        // within `gonk.http.sessions.per_person` (ledger #5357), and that
+                        // bound: the page says so after it reloads.
+                        "signedOut": who.signed_out,
+                        "perPerson": self.passkeys.sessions_per_person(),
                     })),
                     &site.session_cookie(&token, seconds),
                 )

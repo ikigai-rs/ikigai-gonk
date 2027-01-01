@@ -221,6 +221,12 @@ What you will see:
    by gonk's user only, and a restarted gonk loads the ones that have not ended.
    `passkey logout --all`, `passkey revoke` and removing the passkey still end its sessions,
    in the file as well, even when run while gonk is stopped.
+   One person holds at most 8 sessions over all their passkeys
+   (`gonk.http.sessions.per_person`); a sign-in past that ends their least recently used
+   session, and the page says "You are signed in on 8 devices. The oldest was signed out."
+   The server holds at most 1024 (`gonk.http.sessions.max`). When it is full, a sign-in ends
+   one session nobody has used for 15 minutes, never one in use; if every session is in use,
+   the sign-in is refused with the minutes to wait.
 
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
@@ -5905,6 +5911,10 @@ gonk.backup.every = "24h"
                                       # its write lapses after 12 h whatever this says, reads go on
 # gonk.http.session_idle_minutes = 60   # a passkey session with no request for this long ends,
                                       # 1..(60 × session_max_hours)
+# gonk.http.sessions.max = 1024     # the most passkey sessions held at once, 1..65536
+# gonk.http.sessions.per_person = 8 # the most one person holds over all their passkeys,
+                                      # 1..sessions.max; a sign-in past it ends their least
+                                      # recently used session
 # gonk.toolbox.dist = "~/.local/share/ikigai-toolbox/dist"  # the RDF Toolbox's build; unset, no /toolbox
 # gonk.http.public_origin = "https://box.tail1.ts.net"  # a TLS proxy's origin (`tailscale serve`),
 # gonk.http.public_bind = "127.0.0.1:1063"              # and the loopback port it forwards to: both or neither

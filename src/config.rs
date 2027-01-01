@@ -26,6 +26,11 @@
 //!                                       # that it only reads
 //! # gonk.http.session_idle_minutes = 60   # a passkey session with no request for this long
 //!                                       # ends (this IS the default; 1 to 60 × the line above)
+//! # gonk.http.sessions.max = 1024   # the most passkey sessions held at once (this IS the
+//!                                   # default; 1 to 65536)
+//! # gonk.http.sessions.per_person = 8   # the most one person holds; a sign-in past it ends
+//!                                       # that person's least recently used session (this IS
+//!                                       # the default; 1 to the line above)
 //! # a browsable repository; repeatable
 //! gonk.browse.root = "core=~/git-personal/ikigai-core"
 //! # the GitHub repository a root's "On GitHub" links name, when its origin does not; repeatable
@@ -155,7 +160,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 86] = [
+const KEYS: [&str; 88] = [
     CACHE_POLICY_KEY,
     crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
@@ -198,6 +203,8 @@ const KEYS: [&str; 86] = [
     "gonk.http.anonymous_sparql_budget_ms",
     "gonk.http.session_idle_minutes",
     "gonk.http.session_max_hours",
+    "gonk.http.sessions.max",
+    "gonk.http.sessions.per_person",
     "gonk.http.public_origin",
     "gonk.http.public_bind",
     "gonk.browse.root",
@@ -968,6 +975,12 @@ pub struct Settings {
     /// (`gonk.http.session_max_hours`, default [`crate::identity::SESSION_SECONDS`]): see
     /// [`session_max_seconds`]. A session's write lapses 12 h after its sign-in whatever this is.
     pub session_max_seconds: u64,
+    /// The most passkey sessions held at once (`gonk.http.sessions.max`, default
+    /// [`crate::identity::DEFAULT_MAX_SESSIONS`]): see [`session_limits`].
+    pub sessions_max: usize,
+    /// The most passkey sessions one person holds at once (`gonk.http.sessions.per_person`,
+    /// default [`crate::identity::DEFAULT_SESSIONS_PER_PERSON`]): see [`session_limits`].
+    pub sessions_per_person: usize,
     /// The browsable roots, `(name, directory)`, `~/`-expanded and validated. Empty means
     /// the browse family is not composed at all.
     pub browse_roots: Vec<(String, PathBuf)>,
@@ -2751,6 +2764,10 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
     )?;
     let session_max_seconds =
         session_max_seconds(value_for(text, "gonk.http.session_max_hours").as_deref())?;
+    let (sessions_max, sessions_per_person) = session_limits(
+        value_for(text, "gonk.http.sessions.max").as_deref(),
+        value_for(text, "gonk.http.sessions.per_person").as_deref(),
+    )?;
     Ok(Settings {
         cache_policy: cache_policy(text)?,
         max_scoped_copy_quads: max_scoped_copy_quads(text)?,
@@ -2769,6 +2786,8 @@ pub fn settings(flags: &Flags, text: &str, homes: &Homes) -> Result<Settings, St
             session_max_seconds,
         )?,
         session_max_seconds,
+        sessions_max,
+        sessions_per_person,
         browse_roots,
         browse_github,
         harness,
@@ -3217,6 +3236,65 @@ pub fn session_idle_seconds(value: Option<&str>, max_seconds: u64) -> Result<u64
              {most} minutes after its sign-in, `gonk.http.session_max_hours`)"
         )),
     }
+}
+
+/// `gonk.http.sessions.max` and `gonk.http.sessions.per_person`, checked (ledger #5357): the
+/// most passkey sessions the server holds, a whole number from 1 to
+/// [`crate::identity::MOST_MAX_SESSIONS`], absent meaning
+/// [`crate::identity::DEFAULT_MAX_SESSIONS`]; and the most one person holds, from 1 to the
+/// first, absent meaning [`crate::identity::DEFAULT_SESSIONS_PER_PERSON`] (or the first, if
+/// that is smaller).
+///
+/// ```
+/// use ikigai_gonk::config::session_limits;
+/// assert_eq!(session_limits(None, None), Ok((1024, 8)));
+/// assert_eq!(session_limits(Some("4096"), Some("3")), Ok((4096, 3)));
+/// assert_eq!(session_limits(Some("4"), None), Ok((4, 4)));
+/// for bad in ["0", "65537", "-5", "many", ""] {
+///     let refusal = session_limits(Some(bad), None).unwrap_err();
+///     assert!(refusal.contains("gonk.http.sessions.max"), "{refusal}");
+/// }
+/// for bad in ["0", "1025", "x"] {
+///     let refusal = session_limits(None, Some(bad)).unwrap_err();
+///     assert!(refusal.contains("gonk.http.sessions.per_person"), "{refusal}");
+///     assert!(refusal.contains("from 1 to 1024"), "{refusal}");
+/// }
+/// ```
+///
+/// # Errors
+///
+/// When either is not a whole number in its range.
+pub fn session_limits(
+    max: Option<&str>,
+    per_person: Option<&str>,
+) -> Result<(usize, usize), String> {
+    use crate::identity::{DEFAULT_MAX_SESSIONS, DEFAULT_SESSIONS_PER_PERSON, MOST_MAX_SESSIONS};
+    let max = match max {
+        None => DEFAULT_MAX_SESSIONS,
+        Some(value) => match value.trim().parse::<usize>() {
+            Ok(n) if (1..=MOST_MAX_SESSIONS).contains(&n) => n,
+            _ => {
+                return Err(format!(
+                    "gonk.http.sessions.max = `{value}` is not a whole number from 1 to \
+                     {MOST_MAX_SESSIONS} (the most passkey sessions the server holds at once)"
+                ));
+            }
+        },
+    };
+    let per_person = match per_person {
+        None => DEFAULT_SESSIONS_PER_PERSON.min(max),
+        Some(value) => match value.trim().parse::<usize>() {
+            Ok(n) if (1..=max).contains(&n) => n,
+            _ => {
+                return Err(format!(
+                    "gonk.http.sessions.per_person = `{value}` is not a whole number from 1 to \
+                     {max} (the most passkey sessions one person holds at once, at most \
+                     `gonk.http.sessions.max`)"
+                ));
+            }
+        },
+    };
+    Ok((max, per_person))
 }
 
 /// `gonk.nl.ask`: the model door a draft is asked through. Refused unless it is a provider's
