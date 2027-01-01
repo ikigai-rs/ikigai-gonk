@@ -316,17 +316,17 @@ impl Health {
     }
 
     fn rebase(&self, last: Option<u64>, now: u64) -> Option<RebasedPhase> {
-        let filing = last?;
+        let filing = last.filter(|&at| at > now)?;
         // Anchor a future filing once, including on startup. Re-clamping to now at every
         // attempt would move the deadline forward forever until the clock catches up.
-        self.rebased
-            .filter(|phase| phase.filing == filing)
-            .or_else(|| {
-                (filing > now).then_some(RebasedPhase {
+        Some(
+            self.rebased
+                .filter(|phase| phase.filing == filing)
+                .unwrap_or(RebasedPhase {
                     filing,
                     anchor: now,
-                })
-            })
+                }),
+        )
     }
 }
 
@@ -918,6 +918,22 @@ mod tests {
             f.step(job, due);
             assert_eq!(f.items("crew").items.len(), 2);
         }
+    }
+
+    #[test]
+    fn a_forward_clock_correction_restores_the_filing_phase() {
+        let f = Fixture::new(HOURLY);
+        f.step(f.job(), FIRST);
+        f.close(&f.items("crew").items[0].iri);
+
+        let rolled_back = FIRST - 3 * HOUR - 17 * 60_000;
+        assert_eq!(f.step(f.job(), rolled_back), rolled_back + HOUR);
+        let next = f.step(f.job(), FIRST + 5 * 60_000);
+        assert_eq!(f.items("crew").items.len(), 1);
+        assert_eq!(next, FIRST + HOUR);
+
+        f.step(f.job(), FIRST + HOUR);
+        assert_eq!(f.items("crew").items.len(), 2);
     }
 
     #[test]

@@ -545,6 +545,10 @@
   - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant
     changes.
 
+- **A clock correction no longer makes a schedule file early (ledger #4750).** If the clock
+  steps back and then catches up to the last filing, the schedule again counts its interval
+  from that filing. No stored data changes.
+
 ## 0.1.3
 
 - Optional arguments now report invalid values that previously selected a default silently. Omitting an argument still selects its default. No stored data changes.
