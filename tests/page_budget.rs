@@ -61,6 +61,16 @@ fn seed(hub: &Kernel, graph: &browse::Graph) {
     ));
     load(hub, "urn:iki:ledger:graph:default", &data);
 
+    for name in ["alpha", "beta"] {
+        let data = format!(
+            r#"@prefix l: <https://ikigai-rs.dev/ns/ledger#> .
+@prefix d: <http://purl.org/dc/terms/> .
+<urn:iki:ledger:{name}:counter> a l:Counter ; l:lastNumber 1 .
+<urn:iki:ledger:{name}:item:1> a l:Item ; l:number 1 ; d:title "Budget item in {name}" ; l:status l:open ; d:created "2026-09-01T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> ."#
+        );
+        load(hub, &format!("urn:iki:ledger:graph:{name}"), &data);
+    }
+
     // Pending, serious findings with selectors, as in tests/queue.rs.
     let mut findings = String::from(
         r#"@prefix oa: <http://www.w3.org/ns/oa#> .
@@ -148,7 +158,11 @@ fn page_budget() {
         .with_clock(clock.clone()),
     );
     seed(&hub, &graph);
-    let names = ["default".to_string()];
+    let names = [
+        "default".to_string(),
+        "alpha".to_string(),
+        "beta".to_string(),
+    ];
     let mut grants = grants_for_all(&names, Authority::Write).unwrap();
     grants.extend(browse_graph_grants(Authority::Write).unwrap());
     grants.extend([

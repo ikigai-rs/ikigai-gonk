@@ -943,11 +943,15 @@ When a closed item has no `closedAt`, the chart explains how to run `backfill-cl
 “2 items cannot be closed as things stand” beside the ledger's counts. Follow it to
 `/l/{ledger}/doctor#stuck` for the open items and the first reason for each. Follow an
 item link to see whether its close condition is met, waiting or cannot be met as things
-stand. “What is missing” leads to the unmet requirements on that page.
+stand. “What is missing” leads to the unmet requirements on that page. A missing item links
+to its page when the viewer can read its ledger; otherwise it is shown by its IRI and the
+state this ledger recorded. If the ledger cannot check a condition, the item page shows
+its reason.
 
 The count comes from `urn:iki:ledger:ledgers`, the reasons from the ledger's `doctor` and
 the item's state and gaps from `item:{id}:condition`, all under the viewer's grant. The
-chart poll updates the link every 30 seconds. Zero leaves the link out. With scripts off,
+chart poll updates the link every 30 seconds. Each chart reads only its own ledger's inventory;
+a failed count is retried after a write to that ledger or one minute. Zero leaves the link out. With scripts off,
 follow the same links and reload to see later writes. No migration is needed. Ledgers
 without close conditions show the same charts and items as before.
 

@@ -643,6 +643,20 @@ off nothing changes: the name is not shown, as before.
 | Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0, on the header with the new block. CI axe over the complete fixtures runs on the pull request |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
+## Close-condition follow-up (ledger #4831)
+
+The item page links each missing item the viewer may read and explains unreadable items
+in a sentence after the list. A condition refusal is shown as text. The list and links
+remain native HTML and need no script.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Escaping, readable links, unreadable IRI and refusal text | Pass | `cargo test --locked --test dashboard_poll_2967` exercises the item and Doctor pages, a real 199-party refusal, a readable link and an unreadable party. |
+| Page shape and palette | Pass | `cargo test --locked --test shared_ui_2834 --test accessibility_1651` (second round). |
+| Automated WCAG rules | Blocked | The hosted axe job checks the existing fixtures; this revision has not yet completed that job. |
+| Keyboard, scripts disabled, 320 px reflow and zoom | Blocked | No browser walkthrough of this revision yet. The earlier run above predates the missing-item links. |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
+
 ## References
 
 - [Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/)

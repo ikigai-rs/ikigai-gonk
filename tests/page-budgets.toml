@@ -15,9 +15,10 @@ calls = [26, 29]
 
 # Long Markdown body and 100 comments, including their controls.
 # Ledger #4831 adds the condition resource and its reads of the item and requirements.
+# The three-ledger fixture adds two header links; item gzip rises to 4,759 bytes.
 [item]
 raw = [91901, 101091]
-gzip = [4258, 4684]
+gzip = [4759, 5235]
 js = [278183, 301690]
 css = [57041, 62745]
 wire = [429105, 472016]
@@ -34,16 +35,17 @@ wire = [478685, 526554]
 requests = [9, 10]
 calls = [7, 8]
 
-# One ledger's daily chart and accessible data table.
-# Ledger #4831 adds the inventory and eight reads for the fixture ledger with a counter.
+# Three ledgers' daily charts and accessible data tables.
+# Ledger #4831: two more charts raise raw to 23,273 and gzip to 4,885 bytes;
+# two inventories, their chart reads and cached wrapper calls raise calls to 39.
 [dashboard]
-raw = [12898, 14188]
-gzip = [4111, 4522]
+raw = [23273, 25601]
+gzip = [4885, 5374]
 js = [278183, 301690]
 css = [57041, 62745]
 wire = [349525, 384478]
 requests = [9, 10]
-calls = [12, 13]
+calls = [39, 43]
 
 # List refresh reads the revision only, without a store query.
 [ledger_poll]
@@ -100,21 +102,23 @@ calls = [0, 0]
 # Grouped header adds named lists and reserved count slots (ledger #5297).
 # Ledger #5265: each ledger the reader may decide is also read for its waiting questions
 # (`items awaiting=person`, every page), one more call per such ledger: 20 to 24.
+# Two extra fixture ledgers add two reads and their header links: raw 6,872, gzip 2,704, calls 28.
 [decision]
-raw = [6416, 6600]
-gzip = [2590, 2650]
+raw = [6872, 7559]
+gzip = [2704, 2975]
 js = [278183, 301690]
 css = [57588, 62745]
 wire = [347571, 379679]
 requests = [10, 11]
-calls = [24, 26]
+calls = [28, 31]
 
 # Ledger #5269: the decision page's refresh reads its token from memory, without a store query.
+# Two fixture ledgers add their revision tokens: raw 178, gzip 138, wire 670 bytes.
 [decision_poll]
-raw = [118, 130]
-gzip = [119, 131]
+raw = [178, 196]
+gzip = [138, 152]
 js = [0, 0]
 css = [0, 0]
-wire = [610, 671]
+wire = [670, 737]
 requests = [1, 1]
 calls = [0, 0]

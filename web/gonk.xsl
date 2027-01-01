@@ -26,7 +26,7 @@
 -->
   <xsl:output method="html" omit-xml-declaration="yes"/>
   <!-- ⚠ A space between two elements is <xsl:value-of select="' '"/>, never
-       <xsl:value-of select="' '"/> and never &#160;: xrust 2.2 drops a whitespace-only xsl:text
+       <xsl:text> </xsl:text> and never &#160;: xrust 2.2 drops a whitespace-only xsl:text
        (it never preserves xsl:text) and any text node of only no-break spaces (its test is
        str::trim), so either renders as nothing and two words run together (ledger #1693).
        A space INSIDE other text (<xsl:text> · </xsl:text>) survives.
@@ -3407,7 +3407,8 @@
     </dl>
     <xsl:if test="view:closeMissing">
       <h2 id="close-missing">What is missing from the close condition</h2>
-      <ul class="close-missing"><xsl:for-each select="view:closeMissing"><li><xsl:value-of select="."/></li></xsl:for-each></ul>
+      <ul class="close-missing"><xsl:for-each select="view:closeMissing"><li><xsl:value-of select="view:before"/><xsl:choose><xsl:when test="view:href"><a><xsl:attribute name="href"><xsl:value-of select="view:href"/></xsl:attribute><xsl:value-of select="view:party"/></a></xsl:when><xsl:otherwise><xsl:value-of select="view:party"/></xsl:otherwise></xsl:choose><xsl:value-of select="view:after"/></li></xsl:for-each></ul>
+      <xsl:if test="view:closeMissingUnreadable"><p>An item in a ledger you cannot read is shown by its IRI, with the state this ledger recorded.</p></xsl:if>
     </xsl:if>
   </xsl:template>
 

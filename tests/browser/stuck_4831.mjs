@@ -90,7 +90,24 @@ try {
   await write("sink urn:iki:ledger:link item=2 content=1 type=parent");
   await count.waitFor({ state: "detached", timeout: 45000 });
   assert(await live.evaluate(() => window.originalDocument === document));
-  console.log("Keyboard links worked and the count cleared without a reload.");
+  for (const theme of ["auto", "light", "dark", "high-contrast"]) {
+    for (const width of [320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(base + "/l/default/item/1?theme=" + theme);
+      const axe = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      assert.deepEqual(axe.violations.map((v) => v.id), []);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.equal(await page.locator("#close-missing + ul li a").innerText(), "#2");
+    }
+  }
+  await still.goto(base + "/l/default/item/1");
+  const missingItem = still.locator("#close-missing + ul li a");
+  assert.equal(await missingItem.innerText(), "#2");
+  await missingItem.click();
+  assert.match(still.url(), /\/l\/default\/item\//);
+  assert.match(await still.locator("h1").innerText(), /Child/);
+  console.log("Keyboard links worked, the count cleared without a reload, and the missing item link worked without script.");
 } finally {
   await browser.close();
   server.kill("SIGINT");

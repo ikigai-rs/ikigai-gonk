@@ -267,7 +267,9 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
         // What an open Dashboard polls (ledger #2967).
         .bind(
             template(crate::dashboard::CHART_TEMPLATE),
-            crate::dashboard::ChartFragment,
+            crate::dashboard::ChartFragment {
+                web: Arc::clone(&web),
+            },
         )
         .bind(
             template(crate::dashboard::AGENTS_TEMPLATE),
@@ -4278,13 +4280,13 @@ async fn item_card(
 
 /// The item's Turtle face carries ready conditions only. Read the close state and gaps
 /// together from the ledger's condition resource, under this same viewer.
-async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &str) {
+async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &str) -> Vec<String> {
     let Some(item) = graph
         .subjects_of_type(&format!("{LEDGER_NS}Item"))
         .into_iter()
         .next()
     else {
-        return;
+        return Vec::new();
     };
     let read = async {
         let request = with(
@@ -4295,17 +4297,24 @@ async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &s
         serde_json::from_slice::<serde_json::Value>(&fetch(inv, request).await?)
             .map_err(|e| Error::Endpoint(e.to_string()))
     };
-    let Ok(doc) = read.await else {
-        graph.view(
-            &item,
-            "closeCondition",
-            "Close condition could not be read.",
-        );
-        return;
+    let doc = match read.await {
+        Ok(doc) => doc,
+        Err(Error::Conflict(reason)) => {
+            graph.view(&item, "closeCondition", reason);
+            return Vec::new();
+        }
+        Err(_) => {
+            graph.view(
+                &item,
+                "closeCondition",
+                "Close condition could not be read.",
+            );
+            return Vec::new();
+        }
     };
     let close = &doc["close"];
     if close.is_null() {
-        return;
+        return Vec::new();
     }
     let words = match close["state"].as_str() {
         Some("met") => "Close condition is met.",
@@ -4314,27 +4323,78 @@ async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &s
         _ => "Close condition could not be read.",
     };
     graph.view(&item, "closeCondition", words);
+    let mut rows = Vec::new();
     if let Some(gaps) = close["missing"].as_array() {
         for gap in gaps {
             let requirement = close["requirements"]
                 .as_array()
                 .and_then(|rows| rows.iter().find(|row| row["iri"] == gap["requirement"]));
             let label = requirement.and_then(|row| row["label"].as_str());
-            let party = gap["party"].as_str().map(|iri| {
+            let party_iri = gap["party"].as_str();
+            let display = party_iri.map(|iri| {
                 requirement
                     .and_then(|row| row["parties"].as_array())
                     .and_then(|rows| rows.iter().find(|row| row["party"] == iri))
                     .and_then(|row| row["display"].as_str())
                     .unwrap_or(iri)
             });
-            let detail = [label, party, gap["why"].as_str(), gap["kind"].as_str()]
+            let mut href = None;
+            let mut unreadable = false;
+            let party = party_iri.map(|iri| match Ledger::item_iri(iri) {
+                Some((ledger, canonical)) if require_read(inv.capability, &ledger).is_ok() => {
+                    if let Some((_, id)) = canonical.rsplit_once(":item:") {
+                        href = Some(format!(
+                            "{}/item/{}",
+                            ledger_href(&ledger),
+                            ikigai_fn::html::url_segment(id)
+                        ));
+                    }
+                    display.unwrap_or(iri)
+                }
+                Some(_) => {
+                    unreadable = true;
+                    iri
+                }
+                None => display.unwrap_or(iri),
+            });
+            if unreadable {
+                graph.view(&item, "closeMissingUnreadable", "true");
+            }
+            let before = label
+                .map(|label| {
+                    if party.is_some() {
+                        format!("{label} — ")
+                    } else {
+                        label.to_string()
+                    }
+                })
+                .unwrap_or_default();
+            let suffix = [gap["why"].as_str(), gap["kind"].as_str()]
                 .into_iter()
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" — ");
-            graph.view(&item, "closeMissing", detail);
+            let after = if suffix.is_empty() {
+                String::new()
+            } else if before.is_empty() && party.is_none() {
+                suffix
+            } else {
+                format!(" — {suffix}")
+            };
+            let mut fields = element("before", &[], &before);
+            if let Some(party) = party {
+                fields.push_str(&element("party", &[], party));
+                if let Some(href) = href {
+                    fields.push_str(&element("href", &[], &href));
+                }
+            }
+            fields.push_str(&element("after", &[], &after));
+            let marker = format!("gonk-close-missing-{}", rows.len());
+            graph.view(&item, "closeMissing", &marker);
+            rows.push(render::wrap("closeMissing", &[], &fields));
         }
     }
+    rows
 }
 
 /// [`item_card`], drawing back a write the ledger refused because the item changed since its
@@ -4360,7 +4420,7 @@ async fn item_card_with(
     );
     let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
-    enrich_close_condition(&mut graph, inv, &ledger.item(id)).await;
+    let missing_rows = enrich_close_condition(&mut graph, inv, &ledger.item(id)).await;
     enrich_states(&mut graph, inv).await;
     enrich_questions(&mut graph, inv, &web.passkeys, ledger, id).await;
     enrich_blocked(vec![&mut graph], inv).await;
@@ -4407,6 +4467,13 @@ async fn item_card_with(
     let mut xml = item_chips(&graph, &web.display, |item| {
         LabelFilters::link_chips(&graph, item, ledger)
     })?;
+    for (index, row) in missing_rows.iter().enumerate() {
+        let marker = format!("<view:closeMissing>gonk-close-missing-{index}</view:closeMissing>");
+        if !xml.contains(&marker) {
+            return Err(render_err(format!("the item's XML holds no `{marker}`")));
+        }
+        xml = xml.replacen(&marker, row, 1);
+    }
     for (placeholder, fragment) in &rendered {
         // A literal's text is escaped in the XML, so this element can only be the one the
         // graph wrote: a body that spells it out arrives as `&lt;view:rendered&gt;`.

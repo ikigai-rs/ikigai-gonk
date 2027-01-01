@@ -19,7 +19,7 @@
 //!
 //! ★ **What one page costs.** The counts are cached and a chart's render is keyed on its document
 //! (`render::rendered_chunks`), so a load between writes asks the store nothing for any ledger.
-//! The Ledgers panel also reads the viewer's cached ledger inventory once for its stuck counts.
+//! Each chart reads the cached inventory under its ledger's read grants for its stuck count.
 //! After a write the ledger refreshes that inventory and the written ledger's daily series.
 //! The agent panels' cost is [`crate::agents`]'s.
 //!
@@ -67,8 +67,8 @@
 
 use async_trait::async_trait;
 use ikigai_core::{
-    Capability, Description, Endpoint, EndpointSpace, Error, Exact, Invocation, Representation,
-    Result, Verb,
+    BodyIssue, Capability, Description, Endpoint, EndpointSpace, Error, Exact, Expiry, Invocation,
+    Iri, ReprType, Representation, Result, Scope, Verb,
 };
 use ikigai_fn::html::{attr, html_text, url_segment};
 use ikigai_ledger::Ledger;
@@ -710,27 +710,87 @@ pub(crate) async fn drawn_chart(inv: &Invocation<'_>, chart: Chart) -> Result<St
     render::splice(html, &slots).map_err(crate::web::render_err)
 }
 
-/// One cached inventory for the entire panel. A refused inventory must not look like zero.
-async fn inventory(inv: &Invocation<'_>) -> Result<ikigai_ledger::json::LedgersDocument> {
-    let read = with(
-        request(Verb::Source, "urn:iki:ledger:ledgers")?,
-        "as",
-        "application/json",
-    );
-    // The inventory refuses the entire list for a ledger grant without graph access.
-    // Drop only those incomplete grants, just as the menu skips those ledgers.
-    let answer = match inv.capability.scopes() {
-        None => inv.issue(read).await?,
-        Some(scopes) => {
-            let readable = scopes.iter().filter(|scope| {
-                scope
-                    .strip_prefix("urn:cap:ledger:read:")
-                    .and_then(|name| Ledger::parse(name).ok())
-                    .is_none_or(|ledger| require_read(inv.capability, &ledger).is_ok())
-            });
-            inv.issue_attenuated(read, readable.cloned()).await?
+// A short-lived answer on failure, held in the hub's existing cache. The scoped
+// endpoint does its ledger read through the hub independently: a failed subrequest
+// otherwise makes a fallback uncacheable. Its explicit graph threads and deadline
+// bound that fallback, while a successful answer retains the ledger's own expiry.
+const INVENTORY_CACHE: &str = "urn:iki:gonk:dashboard:inventory";
+const INVENTORY_SPACE: &str = "urn:iki:gonk:space:dashboard-inventory";
+
+struct InventoryRead(Arc<ikigai_core::Kernel>);
+
+#[async_trait]
+impl Endpoint for InventoryRead {
+    async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
+        let ledger = Ledger::parse(inv.inline_str("ledger")?)?;
+        require_read(inv.capability, &ledger)?;
+        let read = with(
+            request(Verb::Source, "urn:iki:ledger:ledgers")?,
+            "as",
+            "application/json",
+        );
+        match self
+            .0
+            .issue_with_context(read, inv.capability, inv.issue_context().clone())
+            .await
+        {
+            Ok(answer) => Ok(answer),
+            Err(_) => {
+                let expiry = inv
+                    .operational_now()
+                    .map_or(Expiry::Always, |now| Expiry::At(now.plus_millis(60_000)));
+                Ok(
+                    Representation::new(ReprType::new("application/json"), Vec::new())
+                        .with_expiry(expiry)
+                        .depends_on(ikigai_store::graph_thread(&ledger.graph()))
+                        .depends_on(ikigai_store::UPDATE_THREAD)
+                        .depends_on(ikigai_store::LOAD_THREAD),
+                )
+            }
         }
-    };
+    }
+    fn name(&self) -> &str {
+        "dashboard-inventory"
+    }
+    fn describe(&self) -> Description {
+        Description::new(self.name()).verb(Verb::Source)
+    }
+}
+
+/// Read just this ledger's inventory, using the viewer's attenuated capability.
+async fn inventory(
+    web: &Web,
+    inv: &Invocation<'_>,
+    ledger: &Ledger,
+) -> Result<ikigai_ledger::json::LedgersDocument> {
+    require_read(inv.capability, ledger)?;
+    let capability = inv.capability.attenuate([
+        ledger.cap_read(),
+        ikigai_store::cap_read_graph(&ledger.graph()),
+    ]);
+    let space = EndpointSpace::new().bind(
+        Exact::new(INVENTORY_CACHE),
+        InventoryRead(Arc::clone(&web.hub)),
+    );
+    let scope = Scope::empty().with_named(
+        Iri::parse(INVENTORY_SPACE).expect("constant IRI"),
+        Arc::new(space),
+    );
+    let read = with(
+        request(Verb::Source, INVENTORY_CACHE)?,
+        "ledger",
+        ledger.name(),
+    );
+    let answer = web
+        .hub
+        .issue_with(
+            read,
+            &capability,
+            BodyIssue::new()
+                .in_scope(scope)
+                .with_context(inv.issue_context().clone()),
+        )
+        .await?;
     serde_json::from_slice(&answer.bytes)
         .map_err(|e| Error::Endpoint(format!("Cannot read the ledger inventory: {e}")))
 }
@@ -738,11 +798,12 @@ async fn inventory(inv: &Invocation<'_>) -> Result<ikigai_ledger::json::LedgersD
 /// A Dashboard chart as its fragment, or `None` when this viewer may not read the ledger's counts.
 /// The page and the poll both come through here, so they cannot draw different things.
 async fn chart_fragment(
+    web: &Web,
     inv: &Invocation<'_>,
     ledger: &Ledger,
-    inventory: &Result<ikigai_ledger::json::LedgersDocument>,
 ) -> Result<Option<String>> {
     let href = ledger_href(ledger);
+    let inventory = inventory(web, inv, ledger).await;
     let stuck = inventory.as_ref().ok().map(|doc| {
         doc.ledgers
             .iter()
@@ -866,9 +927,8 @@ async fn panel_html(
         Tab::Cache | Tab::System => crate::operator::panel(web, inv, tab).await,
         Tab::Ledgers => {
             let mut charts = Vec::new();
-            let inventory = inventory(inv).await;
             for ledger in menu_order(ledgers) {
-                if let Some(chart) = chart_fragment(inv, ledger, &inventory).await? {
+                if let Some(chart) = chart_fragment(web, inv, ledger).await? {
                     charts.push(chart);
                 }
             }
@@ -1344,7 +1404,9 @@ pub(crate) fn bind_operator(mut space: EndpointSpace, web: &Arc<Web>) -> Endpoin
 }
 
 /// `urn:iki:gonk:fragment:dashboard-chart:{ledger}`: what an open Dashboard asks for one chart.
-pub struct ChartFragment;
+pub struct ChartFragment {
+    pub web: Arc<Web>,
+}
 
 #[async_trait]
 impl Endpoint for ChartFragment {
@@ -1352,7 +1414,7 @@ impl Endpoint for ChartFragment {
         html_only(inv)?;
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
-        chart_fragment(inv, &ledger, &inventory(inv).await)
+        chart_fragment(&self.web, inv, &ledger)
             .await?
             .map(html)
             .ok_or_else(|| Error::Denied("this grant does not read that ledger's counts".into()))
