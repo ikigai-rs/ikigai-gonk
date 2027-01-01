@@ -277,6 +277,25 @@ impl Door for AfterPost {
     }
 }
 
+/// Park the follower's second long poll, once its first has answered: the gap between two polls
+/// (ledger #5290). Every other call goes straight through.
+struct GapFeed {
+    inner: Arc<dyn Door>,
+    polls: AtomicUsize,
+    hold: ReadHold,
+}
+
+impl Door for GapFeed {
+    fn call(&self, request: Request) -> Result<Representation, Error> {
+        if request.target.as_str() == "urn:layers:feed"
+            && self.polls.fetch_add(1, Ordering::SeqCst) == 1
+        {
+            self.hold.wait()?;
+        }
+        self.inner.call(request)
+    }
+}
+
 struct HeldEntries {
     inner: Arc<dyn Door>,
     armed: AtomicBool,
@@ -434,6 +453,7 @@ struct Response {
 
 struct Gonk {
     addr: SocketAddr,
+    view: Option<Arc<LayersView>>,
     layout: quic::Layout,
     _config: tempfile::TempDir,
 }
@@ -478,7 +498,7 @@ impl Gonk {
             revs: Default::default(),
             decision: Default::default(),
         });
-        let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view);
+        let pages = layers_view::bind(web::space(Arc::clone(&face)), &face, view.clone());
         let http = Arc::new(doors::http_kernel(Arc::clone(&hub), pages));
         let door = doors::HttpDoor {
             anonymous,
@@ -499,6 +519,7 @@ impl Gonk {
         });
         Gonk {
             addr,
+            view,
             layout,
             _config: config,
         }
@@ -637,6 +658,31 @@ fn eventually(within: Duration, mut check: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(50));
     }
     check()
+}
+
+/// Whether `check` holds within `within`, asked again each time the view's copy changes: a wait
+/// on the follower's own signal, with no clock between two asks (ledger #5290). `within` only
+/// bounds a test that would otherwise hang.
+fn on_change(view: &LayersView, within: Duration, mut check: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + within;
+    loop {
+        let seen = view.epoch();
+        if check() {
+            return true;
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        view.wait_past(seen, left);
+    }
+}
+
+impl Gonk {
+    /// [`on_change`] on this server's view.
+    fn on_change(&self, within: Duration, check: impl FnMut() -> bool) -> bool {
+        on_change(self.view.as_ref().expect("a Layers view"), within, check)
+    }
 }
 
 fn subscribe(gonk: &Gonk) {
@@ -857,8 +903,7 @@ fn unread_counts_respect_the_filter() {
     host.publish("A patch", &[PATCH]);
     host.publish("A feature", &[FEATURE]);
     assert!(
-        eventually(Duration::from_secs(10), || {
-            view.refresh().unwrap();
+        on_change(&view, Duration::from_secs(10), || {
             view.unread("anonymous", None) == Some(1)
         }),
         "only the feature is new: {:?}",
@@ -1030,7 +1075,7 @@ fn posts_show_immediately_even_when_the_feed_is_held() {
 fn talk_page_with(gonk: &Gonk, text: &str) -> String {
     let mut page = String::new();
     assert!(
-        eventually(Duration::from_secs(10), || {
+        gonk.on_change(Duration::from_secs(10), || {
             page = gonk.page("/layers/talk").body;
             page.contains(text)
         }),
@@ -1243,13 +1288,69 @@ fn the_ask_form_posts_a_question_with_its_subject_to_the_viewers_own_channel() {
     // In that channel the question links back to the feed entry.
     let mut channel = String::new();
     assert!(
-        eventually(Duration::from_secs(10), || {
+        gonk.on_change(Duration::from_secs(10), || {
             channel = gonk.page("/layers/talk").body;
             channel.contains(&format!("/layers/releases#entry-{id}"))
         }),
         "{channel}"
     );
     assert!(channel.contains("an entry of Releases"), "{channel}");
+}
+
+/// An entry stored while the follower is between two long polls is answered by the next poll
+/// at once (ledger #5290): that poll starts after the last position read, so the entry is
+/// already past it. The follower waits 60 seconds at the door; a missed entry would show only
+/// when that wait ran out, and the test gives it far less.
+#[test]
+fn an_entry_stored_between_two_polls_shows_without_waiting_for_the_poll_to_time_out_5290() {
+    let host = Host::open();
+    let gap = Arc::new(GapFeed {
+        inner: host.door("brian"),
+        polls: AtomicUsize::new(0),
+        hold: ReadHold::default(),
+    });
+    let view = LayersView::new(
+        Arc::clone(&gap) as Arc<dyn Door>,
+        "scratch-door".to_string(),
+        None,
+        Waits { feed_secs: 60 },
+    );
+    view.refresh().unwrap();
+    let gonk = Gonk::start(Some(Arc::clone(&view)), tokens());
+    view.start();
+
+    // The first poll answers with this entry; the follower reads it and polls again, and that
+    // second poll is held before it reaches the door.
+    host.talk("Before the gap");
+    gap.hold.wait_until_entered();
+    let before = gonk.page("/layers/talk").body;
+    assert!(before.contains("Before the gap"), "{before}");
+    assert!(!before.contains("In the gap"), "{before}");
+
+    // Stored in the gap, with no poll at the door.
+    host.talk("In the gap");
+    let held = view.mark(&["talk"]);
+    let released = Instant::now();
+    gap.hold.release();
+
+    // The copy moves when the follower reads the entry; the page draws what the copy holds.
+    assert!(
+        on_change(&view, Duration::from_secs(20), || view.mark(&["talk"])
+            != held),
+        "the follower never read the entry stored between its polls"
+    );
+    let shown = released.elapsed();
+    // ⚠ Fails now and then on a loaded machine: the follower's position moves past the entry
+    // while its read of `entries` does not bring it, and the page never shows it. That is the
+    // skip-for-good case ledger #5380 holds the fix for; this test is its reproduction.
+    let page = gonk.page("/layers/talk").body;
+    assert!(
+        page.contains("In the gap"),
+        "the follower moved to {} and the host holds the entry ({}), yet the page lacks it: {page}",
+        view.mark(&["talk"]),
+        host.entries("talk").contains("In the gap"),
+    );
+    eprintln!("an entry stored between two polls was shown {shown:?} after the poll went out");
 }
 
 #[test]
@@ -1359,7 +1460,7 @@ fn the_feed_token_moves_with_the_copy_and_stands_without() {
     host.publish("Version 2.0", &[RELEASE]);
     view.refresh().expect("the scratch door answers");
     assert!(
-        eventually(Duration::from_secs(5), || feed_rev(&gonk) != first),
+        gonk.on_change(Duration::from_secs(5), || feed_rev(&gonk) != first),
         "an entry read into the copy is news"
     );
     let now = feed_rev(&gonk);
