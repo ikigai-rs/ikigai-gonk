@@ -760,7 +760,9 @@ impl Endpoint for InventoryRead {
         "dashboard-inventory"
     }
     fn describe(&self) -> Description {
-        Description::new(self.name()).verb(Verb::Source)
+        Description::new(self.name())
+            .verb(Verb::Source)
+            .input(crate::web::arg("ledger", "the ledger whose count is read"))
     }
 }
 

@@ -977,3 +977,58 @@ fn stuck_conditions_follow_the_ledger_on_the_page_and_each_chart_poll() {
     assert!(met.contains("Close condition is met."));
     assert!(!met.contains("#close-missing"));
 }
+
+/// The graph writes its values in text order, where the eleventh would come before the third.
+#[test]
+fn more_than_ten_missing_items_keep_the_ledgers_order() {
+    let server = Server::readers(&["default"], &["default"]);
+    server.file("default", "Parent");
+    let parent = server.item_iri("default", "1");
+    let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n");
+    for n in 2..=13 {
+        server.file("default", "Child");
+        let child = server.item_iri("default", &n.to_string());
+        data.push_str(&format!("<{child}> l:parent <{parent}> .\n"));
+    }
+    server.load("default", &data);
+    server.act("default", "item:1:condition", &[("content", CONDITION)]);
+    let answer = futures::executor::block_on(server.hub.issue(
+        request(
+            Verb::Source,
+            "urn:iki:ledger:default:item:1:condition",
+            &[("as", "application/json")],
+        ),
+        &Capability::root(),
+    ))
+    .unwrap();
+    let condition: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let close = &condition["close"];
+    let wanted: Vec<String> = close["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gap| {
+            close["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| row["parties"].as_array().unwrap())
+                .find(|row| row["party"] == gap["party"])
+                .unwrap()["display"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(wanted.len(), 12, "{close}");
+    let page = server.page_at("/l/default/item/1");
+    let list = page.split_once("class=\"close-missing\"").unwrap().1;
+    let list = list.split_once("</ul>").unwrap().0;
+    let shown: Vec<String> = list
+        .split("</a>")
+        .filter_map(|part| part.rsplit_once('>'))
+        .map(|(_, words)| words.to_string())
+        .take(12)
+        .collect();
+    assert_eq!(shown, wanted, "{list}");
+}

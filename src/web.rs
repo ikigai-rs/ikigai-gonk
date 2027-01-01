@@ -4389,7 +4389,8 @@ async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &s
                 }
             }
             fields.push_str(&element("after", &[], &after));
-            let marker = format!("gonk-close-missing-{}", rows.len());
+            // Padded, because the graph writes its values in text order.
+            let marker = format!("gonk-close-missing-{:05}", rows.len());
             graph.view(&item, "closeMissing", &marker);
             rows.push(render::wrap("closeMissing", &[], &fields));
         }
@@ -4468,7 +4469,8 @@ async fn item_card_with(
         LabelFilters::link_chips(&graph, item, ledger)
     })?;
     for (index, row) in missing_rows.iter().enumerate() {
-        let marker = format!("<view:closeMissing>gonk-close-missing-{index}</view:closeMissing>");
+        let marker =
+            format!("<view:closeMissing>gonk-close-missing-{index:05}</view:closeMissing>");
         if !xml.contains(&marker) {
             return Err(render_err(format!("the item's XML holds no `{marker}`")));
         }
