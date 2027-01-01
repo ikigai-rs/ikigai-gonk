@@ -734,8 +734,15 @@ impl Endpoint for InventoryRead {
             .issue_with_context(read, inv.capability, inv.issue_context().clone())
             .await
         {
-            Ok(answer) => Ok(answer),
-            Err(_) => {
+            Ok(answer)
+                if serde_json::from_slice::<ikigai_ledger::json::LedgersDocument>(
+                    &answer.bytes,
+                )
+                .is_ok() =>
+            {
+                Ok(answer)
+            }
+            _ => {
                 let expiry = inv
                     .operational_now()
                     .map_or(Expiry::Always, |now| Expiry::At(now.plus_millis(60_000)));
