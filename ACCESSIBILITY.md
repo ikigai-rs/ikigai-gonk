@@ -653,8 +653,9 @@ remain native HTML and need no script.
 |---|---|---|
 | Escaping, readable links, unreadable IRI and refusal text | Pass | `cargo test --locked --test dashboard_poll_2967` exercises the item and Doctor pages, a real 199-party refusal, a readable link and an unreadable party. |
 | Page shape and palette | Pass | `cargo test --locked --test shared_ui_2834 --test accessibility_1651` (second round). |
-| Automated WCAG rules | Blocked | The hosted axe job checks the existing fixtures; this revision has not yet completed that job. |
-| Keyboard, scripts disabled, 320 px reflow and zoom | Blocked | No browser walkthrough of this revision yet. The earlier run above predates the missing-item links. |
+| Automated WCAG rules and 320/1280 px reflow | Pass | `tests/browser/stuck_4831.mjs`, Deno 2.9.7, Playwright 1.64.0, Chromium 156.0.8078.4 and axe-core 4.13.0 on Linux: all four themes, including the item page with a missing-item link. |
+| Keyboard and scripts disabled | Pass | The same browser test follows the missing-item link with Tab and Enter and with scripts disabled. |
+| 200% CSS zoom | Pass | The same browser test checks all three pages at 1280 px before adding the missing-item link. |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
 ## References

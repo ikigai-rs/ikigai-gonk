@@ -549,7 +549,10 @@ fn measure_thirty_one_chart_polls() {
     }
     server.load("bench00", &data);
     for name in &names {
-        server.ok(&format!("/dashboard/chart/{name}"));
+        let chart = server.ok(&format!("/dashboard/chart/{name}"));
+        assert!(!chart
+            .body
+            .contains("Close condition counts are unavailable"));
     }
     server.file(&names[0], "write before measurement");
     let start = Instant::now();
@@ -558,7 +561,10 @@ fn measure_thirty_one_chart_polls() {
             for name in batch {
                 let server = &server;
                 scope.spawn(move || {
-                    server.ok(&format!("/dashboard/chart/{name}"));
+                    let chart = server.ok(&format!("/dashboard/chart/{name}"));
+                    assert!(!chart
+                        .body
+                        .contains("Close condition counts are unavailable"));
                 });
             }
         });
@@ -621,6 +627,26 @@ fn missing_unreadable_party_shows_iri_and_explanation() {
     assert!(!page.contains("Private title must stay private"), "{page}");
     assert!(page.contains("An item in a ledger you cannot read is shown by its IRI, with the state this ledger recorded."), "{page}");
     assert!(!page.contains("href=\"/l/secret/item/"), "{page}");
+    let reader = Capability::scoped(grants_for_all(&["default".into()], Authority::Read).unwrap());
+    let answer = futures::executor::block_on(server.hub.issue(
+        request(
+            Verb::Source,
+            "urn:iki:ledger:default:item:1:condition",
+            &[("as", "application/json")],
+        ),
+        &reader,
+    ))
+    .unwrap();
+    let condition: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let why = condition["close"]["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gap| gap["party"] == secret)
+        .unwrap()["why"]
+        .as_str()
+        .unwrap();
+    assert!(page.contains(why), "{page}");
 }
 
 #[test]
@@ -634,6 +660,7 @@ fn requirement_markup_is_escaped_on_doctor_and_item() {
     for path in ["/l/default/doctor", "/l/default/item/1"] {
         let page = server.page_at(path);
         assert!(page.contains("&lt;script&gt;"), "{path}: {page}");
+        assert!(page.contains("quote"), "{path}: {page}");
         assert!(!page.contains("<script> &quot;quote"), "{path}: {page}");
     }
 }
@@ -743,6 +770,12 @@ fn a_failed_inventory_is_isolated_and_cached_until_a_write() {
         &reader,
     );
     let before = calls.load(Ordering::SeqCst);
+    server.file("default", "another ledger changed");
+    assert!(server
+        .ok("/dashboard/chart/other")
+        .body
+        .contains("Close condition counts are unavailable"));
+    assert_eq!(calls.load(Ordering::SeqCst), before);
     assert_eq!(
         one_poll(
             &server,

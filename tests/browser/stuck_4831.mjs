@@ -101,6 +101,14 @@ try {
       assert.equal(await page.locator("#close-missing + ul li a").innerText(), "#2");
     }
   }
+  await page.goto(base + "/l/default/item/1");
+  const keyboardItem = page.locator("#close-missing + ul li a");
+  for (let i = 0; i < 50 && !(await keyboardItem.evaluate(el => el === document.activeElement)); i++) {
+    await page.keyboard.press("Tab");
+  }
+  assert(await keyboardItem.evaluate(el => el === document.activeElement && el.matches(":focus-visible")));
+  await page.keyboard.press("Enter");
+  assert.match(await page.locator("h1").innerText(), /Child/);
   await still.goto(base + "/l/default/item/1");
   const missingItem = still.locator("#close-missing + ul li a");
   assert.equal(await missingItem.innerText(), "#2");
