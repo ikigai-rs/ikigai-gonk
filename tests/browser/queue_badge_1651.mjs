@@ -281,46 +281,34 @@ try {
     viewport: { width: 1280, height: 720 },
   });
   const plain = await off.newPage();
-  plain.on("request", async (request) => {
-    if (request.method() === "POST") {
-      const { origin, "sec-fetch-site": site } = await request.allHeaders();
-      console.log(`a plain form's POST: Origin ${origin}, Sec-Fetch-Site ${site}`);
-    }
-  });
-  const open = await plain.goto(`${base}/l/default`);
-  check(open.status() === 200, `with no script the ledger answers ${open.status()}`);
-  const canFile = await plain.locator("#file-content").count();
-  console.log(`with no script the ledger's filing form is drawn: ${canFile}`);
-  if (canFile) {
-    await plain.fill("#file-content", "Filed with no script\n\nIts body.");
-    const [filed] = await Promise.all([
-      plain.waitForNavigation(),
-      plain.locator("form.file button[type=submit]").first().click(),
-    ]);
-    check(filed.status() === 200, `filing answers ${filed.status()} at ${plain.url()}`);
+  // A navigation can read with the session cookie, but only the script can sign a write.
+  for (const path of ["/l/default", "/l/default/item/1"]) {
+    const response = await plain.goto(`${base}${path}`);
+    check(response.status() === 200, `${path} reads without scripts`);
     check(
-      (await plain.locator("body").innerText()).includes("Filed with no script"),
-      "and the answer is a page holding the new item",
+      (await plain.locator("main").innerText()).includes("A scratch item"),
+      `${path} shows the item filed earlier`,
     );
-
-    await plain.goto(`${base}/l/default/item/2`);
-    for (const [action, then] of [["close", "closed"], ["reopen", "open"]]) {
-      const form = plain.locator(`form:has(input[name="_action"][value="${action}"])`).first();
-      check((await form.count()) === 1, `the item page has a ${action} form`);
-      if (await form.count()) {
-        const [answer] = await Promise.all([
-          plain.waitForNavigation(),
-          form.locator("button[type=submit], button:not([type])").first().click(),
-        ]);
-        check(answer.status() === 200, `${action} answers ${answer.status()} at ${plain.url()}`);
-        check(
-          (await plain.locator("body").innerText()).toLowerCase().includes(then),
-          `and the page says ${then}`,
-        );
-      }
+    if (path === "/l/default") {
+      check(
+        await plain.locator("#ledger").getByText("Filing an item requires JavaScript.", { exact: true }).isVisible(),
+        "the ledger explains why filing is unavailable",
+      );
+      check(await plain.getByRole("search").isVisible(), "search is still available");
     }
-  } else {
-    check(false, "the signed-in session does not reach a page with JavaScript off");
+    // Include forms behind disclosures, even if the disclosure starts closed.
+    await plain.locator("details").evaluateAll((nodes) => nodes.forEach((d) => (d.open = true)));
+    for (const width of [1280, 320]) {
+      await plain.setViewportSize({ width, height: 720 });
+      check(
+        await plain.locator("form[method=post]:visible, form[data-ui-write]:visible").count() === 0,
+        `${path} offers no write form at ${width} px without scripts`,
+      );
+      check(
+        await plain.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        `${path} fits at ${width} px without scripts`,
+      );
+    }
   }
   await off.close();
 

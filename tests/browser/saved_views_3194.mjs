@@ -40,21 +40,26 @@ try {
             await page.goto(`http://127.0.0.1:${server.addr.port}/${file}.html?theme=${theme}`);
             if (file !== "views") {
               const toggle = page.locator(".save-filter summary");
-              await toggle.focus();
-              await page.keyboard.press("Enter");
-              const form = page.getByRole("form", { name: "Save this filter", exact: true });
-              assert.ok(await form.isVisible());
-              await page.getByLabel("View name", { exact: true }).fill("my-triage");
-              assert.equal(await form.locator("input[name=op]").getAttribute("value"), "save-filter");
-              assert.equal(await form.locator("input[name=sort]").getAttribute("value"), "priority,-number");
-              assert.equal(await form.locator("input[name=projects]").getAttribute("value"), "work,overlap");
+              if (javaScriptEnabled) {
+                await toggle.focus();
+                await page.keyboard.press("Enter");
+                const form = page.getByRole("form", { name: "Save this filter", exact: true });
+                assert.ok(await form.isVisible());
+                await page.getByLabel("View name", { exact: true }).fill("my-triage");
+                assert.equal(await form.locator("input[name=op]").getAttribute("value"), "save-filter");
+                assert.equal(await form.locator("input[name=sort]").getAttribute("value"), "priority,-number");
+                assert.equal(await form.locator("input[name=projects]").getAttribute("value"), "work,overlap");
+                await form.getByRole("button", { name: "Save filter", exact: true }).focus();
+                assert.ok(await form.getByRole("button", { name: "Save filter", exact: true }).evaluate(node => node === document.activeElement));
+              } else {
+                assert.ok(await toggle.isHidden());
+                assert.ok(await page.locator(".save-filter form").isHidden());
+              }
               const groups = page.locator(".project-views");
               assert.equal(await groups.count(), 2);
               for (const group of await groups.all()) {
                 assert.equal(await group.getByRole("link", { name: "triage", exact: true }).getAttribute("href"), "/view/triage");
               }
-              await form.getByRole("button", { name: "Save filter", exact: true }).focus();
-              assert.ok(await form.getByRole("button", { name: "Save filter", exact: true }).evaluate(node => node === document.activeElement));
             } else {
               assert.equal(await page.locator("input[name=filter-projects]").getAttribute("value"), "work,overlap");
               assert.equal(await page.locator("input[name=filter-sort]").getAttribute("value"), "priority,-number");
