@@ -1635,7 +1635,7 @@ fn drop_when(gonk: &Gonk, request: &Request, what: &str, mut ready: impl FnMut()
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         let invocation = Invocation::with_issuer(request, &route.bindings, &cap, &*gonk.http);
-        let mut working = Box::pin(route.endpoint.invoke(&invocation));
+        let mut working = std::pin::pin!(route.endpoint.invoke(&invocation));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         loop {
             assert!(

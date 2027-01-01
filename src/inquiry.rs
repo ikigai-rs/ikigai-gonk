@@ -700,7 +700,16 @@ impl Inquiry {
 /// Not covered: a second gonk process, or anything else, writing the same layers. The crate's
 /// own conflict check on its write is all that stands between those.
 #[derive(Default)]
-struct Turns(std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+struct Turns(std::sync::Mutex<HashMap<String, Turn>>);
+
+/// One inquiry's entry in [`Turns`].
+#[derive(Default)]
+struct Turn {
+    /// How many [`Ticket`]s are out. Counted here, under the table's lock, so the last one to go
+    /// always sees that it is the last, also when two go at the same moment.
+    tickets: usize,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
 
 /// A hold on one id's entry in [`Turns`]; lock [`Ticket::lock`] to take the turn.
 struct Ticket<'a> {
@@ -710,12 +719,15 @@ struct Ticket<'a> {
 }
 
 impl Turns {
-    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, Turn>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn ticket(&self, id: &str) -> Ticket<'_> {
-        let lock = Arc::clone(self.table().entry(id.to_string()).or_default());
+        let mut table = self.table();
+        let turn = table.entry(id.to_string()).or_default();
+        turn.tickets += 1;
+        let lock = Arc::clone(&turn.lock);
         Ticket {
             turns: self,
             id: id.to_string(),
@@ -724,9 +736,7 @@ impl Turns {
     }
 
     fn acting_on(&self, id: &str) -> usize {
-        self.table()
-            .get(id)
-            .map_or(0, |lock| Arc::strong_count(lock) - 1)
+        self.table().get(id).map_or(0, |turn| turn.tickets)
     }
 
     fn held(&self) -> usize {
@@ -737,10 +747,11 @@ impl Turns {
 impl Drop for Ticket<'_> {
     fn drop(&mut self) {
         let mut table = self.turns.table();
-        // The table's own reference and this ticket's: no other action holds or waits on it.
-        // New tickets are only made under the same table lock, so none can appear meanwhile.
-        if Arc::strong_count(&self.lock) == 2 {
-            table.remove(&self.id);
+        if let Some(turn) = table.get_mut(&self.id) {
+            turn.tickets -= 1;
+            if turn.tickets == 0 {
+                table.remove(&self.id);
+            }
         }
     }
 }
