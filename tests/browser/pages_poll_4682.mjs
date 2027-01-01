@@ -176,12 +176,17 @@ try {
     await act({ _ledger: "default", _action: "append", content: "first sample" });
     await act({ _ledger: "default", _action: "append", content: "second sample" });
 
-    // A ledger list has no draw-time token. Hold its first answer until a write is complete;
-    // its verification read must notice that write without waiting for another revision.
+    // Exercise the fallback used by parts without a draw-time token. Strip the ledger's token
+    // from this one response, then hold the first answer until the write is complete.
     let releaseFirst;
     const gate = new Promise((resolve) => { releaseFirst = resolve; });
     let requested;
     const firstStarted = new Promise((resolve) => { requested = resolve; });
+    await page.route("**/l/default", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/ data-rev-at=(?:"[^"]*"|'[^']*')/, "");
+      await route.fulfill({ response, body });
+    }, { times: 1 });
     await page.route("**/l/default/rev", async (route) => {
       requested();
       await gate;

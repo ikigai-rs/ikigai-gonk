@@ -2508,6 +2508,8 @@ async fn ledger_listing(
     // The page is still this ledger's (its header, its filing form), so it reads this
     // ledger even when `ledgers=` lists others; the union's own grants are the ledger's call.
     require_read(inv.capability, ledger)?;
+    // Sample before the listing's reads, so the first poll can catch a write during them.
+    let rev_at = rev::ledger_rev(web, ledger).await.unwrap_or_default();
     if !matches!(status, "open" | "closed" | "all") {
         return Err(Error::InvalidArgument {
             name: "status".to_string(),
@@ -2762,6 +2764,7 @@ async fn ledger_listing(
             ),
             ("title", &title),
             ("ledger", ledger.name()),
+            ("rev-at", &rev_at),
             ("status", status),
             ("text", text.unwrap_or("")),
             ("labels", labels.unwrap_or("")),

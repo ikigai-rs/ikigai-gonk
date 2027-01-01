@@ -575,6 +575,9 @@
     return "New changes to this page are waiting. They show when you finish what you are doing.";
   }
 
+  // A draw-time revision is metadata, not a visible change to the part.
+  const comparablePage = (html) => html.replace(/ data-rev-at="[^"]*"/, "");
+
   // The list a `data-digest` part says, without its times.
   const digestOf = (elt) => (elt && elt.getAttribute ? elt.getAttribute("data-digest") : null);
 
@@ -635,7 +638,7 @@
           pageHoldWhy = null;
           return;
         }
-        const fresh = next && drawn.length === 1 && drawn[0] === next ? next.outerHTML : null;
+        const fresh = next && drawn.length === 1 && drawn[0] === next ? comparablePage(next.outerHTML) : null;
         if (now && now.elt === part.elt && fresh !== null && fresh === pageSeen) {
           pageHeld = false;
           pageHoldWhy = null;
@@ -888,7 +891,7 @@
           // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
           // a change between its reads and this first poll is not lost.
           const at = part.elt.getAttribute("data-rev-at");
-          if (!part.inner) pageSeen = part.elt.outerHTML;
+          if (!part.inner) pageSeen = comparablePage(part.elt.outerHTML);
           if (at === null) {
             // This part cannot say what it was drawn from. Verify it once after taking the
             // baseline, so a write between the draw and this answer cannot disappear.

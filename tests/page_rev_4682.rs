@@ -140,6 +140,32 @@ fn a_write_through_the_kernel_moves_the_token() {
 }
 
 #[test]
+fn ledger_list_carries_the_revision_from_before_its_reads() {
+    let (runtime, hub, http, _config) = served(1);
+    let answer = runtime
+        .block_on(http.issue(
+            request(Verb::Source, "urn:iki:gonk:page:ledger:default", &[]),
+            &reader(),
+        ))
+        .unwrap();
+    let page = String::from_utf8(answer.bytes).unwrap();
+    let drawn = page
+        .split("data-rev-at='")
+        .nth(1)
+        .unwrap()
+        .split('\'')
+        .next()
+        .unwrap();
+    write(
+        &runtime,
+        &hub,
+        "urn:iki:ledger:append",
+        &[("content", "between reads")],
+    );
+    assert_ne!(drawn, rev(&runtime, &http));
+}
+
+#[test]
 fn an_idle_poll_asks_the_store_nothing() {
     let (runtime, hub, http, _config) = served(25);
     rev(&runtime, &http);
@@ -468,8 +494,9 @@ fn the_facet_counts_are_asked_again_when_their_list_is_redrawn() {
     let fragment = String::from_utf8(fragment.bytes).unwrap();
     // The page's markup is serialized with single quotes and attributes in name order.
     let section = fragment
-        .find("<section class='ledger' data-rev-src='/l/default/rev' id='ledger'>")
-        .expect("the redraw's part, which names its token for a named view of it");
+        .find("<section class='ledger' data-rev-at='")
+        .expect("the redraw's part, which names its draw-time token");
+    assert!(fragment[section..].contains("data-rev-src='/l/default/rev' id='ledger'>"));
     let asks = fragment
         .find("id='listing-facet'")
         .expect("the counts' placeholder");

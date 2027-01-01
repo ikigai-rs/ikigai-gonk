@@ -2708,6 +2708,9 @@
       <xsl:if test="@ledger != ''">
         <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
       </xsl:if>
+      <xsl:if test="@rev-at != ''">
+        <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
+      </xsl:if>
       <header class="ledger-head">
         <h1><xsl:value-of select="@title"/></h1>
         <xsl:apply-templates select="view:union"/>
