@@ -155,7 +155,7 @@ pub const BACKUP_DIR_NAME: &str = "backups";
 pub const DEFAULT_QUEUE_SERIOUS: &str = "critical,major";
 
 /// Every key this server reads.
-const KEYS: [&str; 86] = [
+const KEYS: [&str; 89] = [
     CACHE_POLICY_KEY,
     crate::shadow::KEY,
     CACHE_ENTRIES_KEY,
@@ -221,6 +221,9 @@ const KEYS: [&str; 86] = [
     "gonk.backup.every",
     "gonk.backup.keep",
     crate::backup::rehearse::KEY,
+    crate::backup::EXPORT_IDLE_KEY,
+    crate::backup::EXPORT_TOTAL_KEY,
+    crate::backup::EXPORT_PER_CALLER_KEY,
     "gonk.script.dir",
     "gonk.script.anonymous_runs_per_minute",
     crate::sensor::EVERY_KEY,
@@ -1188,6 +1191,9 @@ pub struct BackupPolicy {
     /// `gonk.backup.rehearse` (ledger #4837): how often a scheduled backup is restored into a
     /// fresh private directory and verified, or `None` (the default) for never.
     pub rehearse: Option<crate::backup::rehearse::Cadence>,
+    /// `gonk.export.idle`, `gonk.export.total` and `gonk.export.per_caller` (ledger #4447): a
+    /// graph export's limits on its reader, each defaulted when its line is absent.
+    pub export: crate::backup::ExportLimits,
 }
 
 impl Settings {
@@ -3418,6 +3424,47 @@ fn backup_policy(flags: &Flags, text: &str, homes: &Homes) -> Result<BackupPolic
         keep,
         every,
         rehearse,
+        export: export_limits(text)?,
+    })
+}
+
+/// A graph export's limits from `gonk.export.*` (ledger #4447), each its default when absent.
+/// A limit of zero is refused: it would end every export before its first chunk.
+fn export_limits(text: &str) -> Result<crate::backup::ExportLimits, String> {
+    use crate::backup::{EXPORT_IDLE_KEY, EXPORT_PER_CALLER_KEY, EXPORT_TOTAL_KEY};
+    let defaults = crate::backup::ExportLimits::default();
+    let span = |key: &str, default: Duration| -> Result<Duration, String> {
+        let Some(spelled) = value_for(text, key) else {
+            return Ok(default);
+        };
+        ikigai_time::parse_schedule(&spelled)
+            .map(|schedule| schedule.interval())
+            .ok()
+            .filter(|span| *span >= Duration::from_secs(1))
+            .ok_or_else(|| {
+                format!(
+                    "{key}: `{spelled}` is not a duration of a second or more, like `60s`, `10m` \
+                     or `2h`"
+                )
+            })
+    };
+    let per_caller = match value_for(text, EXPORT_PER_CALLER_KEY) {
+        None => defaults.per_caller,
+        Some(spelled) => spelled
+            .trim()
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| {
+                format!(
+                    "{EXPORT_PER_CALLER_KEY}: `{spelled}` is not a count of exports (1 or more)"
+                )
+            })?,
+    };
+    Ok(crate::backup::ExportLimits {
+        idle: span(EXPORT_IDLE_KEY, defaults.idle)?,
+        total: span(EXPORT_TOTAL_KEY, defaults.total)?,
+        per_caller,
     })
 }
 
@@ -4306,6 +4353,33 @@ mod tests {
         let zero = settings(&Flags::default(), "gonk.backup.keep = \"0\"\n", &homes())
             .expect_err("a rotation that keeps nothing");
         assert!(zero.contains("delete the backup it just took"), "{zero}");
+    }
+
+    /// `gonk.export.*` through `backup_policy` (ledger #4447): absent is the stated default,
+    /// each key reads, and a zero or a word that is not a duration stops the start.
+    #[test]
+    fn the_export_limits_read_their_keys_and_default_as_stated() {
+        let read = |text: &str| backup_policy(&Flags::default(), text, &homes());
+        let defaults = read("").unwrap().export;
+        assert_eq!(defaults.idle, Duration::from_secs(60));
+        assert_eq!(defaults.total, Duration::from_secs(60 * 60));
+        assert_eq!(defaults.per_caller, 1);
+        let set = read(
+            "gonk.export.idle = \"90s\"\ngonk.export.total = \"3h\"\ngonk.export.per_caller = 2\n",
+        )
+        .unwrap()
+        .export;
+        assert_eq!(set.idle, Duration::from_secs(90));
+        assert_eq!(set.total, Duration::from_secs(3 * 3_600));
+        assert_eq!(set.per_caller, 2);
+        for bad in [
+            "gonk.export.idle = \"0s\"\n",
+            "gonk.export.total = \"soon\"\n",
+            "gonk.export.per_caller = 0\n",
+        ] {
+            let refused = read(bad).expect_err(bad);
+            assert!(refused.starts_with("gonk.export."), "{refused}");
+        }
     }
 
     /// `gonk.backup.rehearse` through `backup_policy` (ledger #4837): absent is off, each

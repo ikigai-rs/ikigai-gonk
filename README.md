@@ -5526,7 +5526,27 @@ windows of at most 100,000 quads and 16 MiB (further bounded by the caller's ans
 Each window must be produced within the caller's time budget. **The streamed total has no
 ceiling beyond those per-window bounds**: a 5,000,000-quad ledger is about 928 MiB. A window
 past a bound, or a read error, ends the stream with an error, so a failed export is never
-mistaken for a complete one. At most two exports read at once; a third is refused `RetryAfter`.
+mistaken for a complete one.
+
+**A client must read an export steadily** (ledger #4447). An export holds a store snapshot for
+as long as it is open, so it has limits on its reader, each a config key:
+
+| Key | Default | What it ends |
+| --- | --- | --- |
+| `gonk.export.idle` | `60s` | an export whose reader has read nothing for that long since its last chunk |
+| `gonk.export.total` | `60m` | an export still open that long after it started |
+| `gonk.export.per_caller` | `1` | a second export asked for by a caller while one of its exports is open (refused `RetryAfter`) |
+
+At most two exports read at once on one server; one past that is refused `RetryAfter` with the
+number of seconds until a slot can be free. "One caller" is the principal the door names: a
+signed-in person over HTTP, a client certificate over QUIC. A caller the door names no one for
+(the owner's socket, an anonymous loopback reader) is held to the two server-wide slots and the
+two time limits, not to `per_caller`. An export ended by a limit ends with an error saying which
+limit and its value, never a clean end: what was read before it is not a complete export, and
+the export must be started again. Over HTTP the headers are already sent by then, so the client sees the
+connection close before the end of the body and not the sentence: treat a transfer that did not
+finish as a failed export. An hour at the default is enough for 928 MiB at about
+270 KB a second; raise `gonk.export.total` for a larger ledger over a slower line.
 
 Reading an export back is the operator's restore path, not the tenant's. No tenant grant holds
 a raw write of a ledger graph, and `urn:iki:store:load` is bounded per call, so an operator
@@ -5885,6 +5905,9 @@ gonk.mount = "prefer urn:llm:=quic://127.0.0.1:4433 ~/.config/ikigai/gonk/quic/p
 gonk.backup.every = "24h"
 # gonk.backup.keep = 5                # how many archives the rotation keeps
 # gonk.backup.dir = "~/.ikigai/backups"
+# gonk.export.idle = "60s"            # a graph export's reader may read nothing this long
+# gonk.export.total = "60m"           # one graph export may take this long, start to end
+# gonk.export.per_caller = 1          # graph exports one caller may read at once
 # gonk.ledger.lapse.every = "5m"      # record lapsed leases in every ledger on a timer; never
                                       # releases one (no line: no sweep, as before)
 # gonk.script.dir = "~/.ikigai/scripts"   # where published scripts and their runs live
