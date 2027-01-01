@@ -944,7 +944,7 @@ fn serve(flags: &config::Flags) -> ! {
                 .map(|config| config.ollama());
             if embedding.is_none() {
                 eprintln!(
-                    "gonk inquiry: no {} configured; confirmed spam examples are saved without vectors",
+                    "gonk inquiry: no {} configured; spam examples are saved without vectors",
                     ikigai_gonk::inquiry::EMBED_ENDPOINT_KEY
                 );
             }

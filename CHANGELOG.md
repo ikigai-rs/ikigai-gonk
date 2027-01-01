@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Spam on a held inquiry embeds its example through the local Ollama, like Confirm as spam
+  (ledger #4944).** Where `gonk.inquiry.embed.endpoint` is set, the example that Spam on a
+  held inquiry keeps now gets a vector, so the holding stage can compare later inquiries with
+  it. With no endpoint nothing changes. If the embedding fails or takes longer than 15
+  seconds in all (the `/api/tags` lookup and the `/api/embed` call together; before, each of
+  the two had 15 seconds), the example is still saved without a vector and the failure goes
+  to stderr, without the inquiry's text. The startup line without an endpoint now says "spam
+  examples are saved without vectors". The raw text of a held inquiry marked as spam now goes
+  to the configured Ollama service, as Confirm as spam's already does.
+  - One action at a time works on one inquiry in a gonk process, on every inquiry page. A
+    second press on the same inquiry waits for the first, then gets the answer it got without
+    an embedder: the inquiry was already taken. Before, a second press during a slow embedding
+    worked on the same copy, so Spam then Not spam left the message in both the inquiries and
+    spam, and Spam twice kept two examples. Actions on other inquiries do not wait. A second
+    gonk process on the same layers is not covered.
+  - **Upgrade from older versions:** nothing persisted changes. Examples kept earlier without a
+    vector stay as they are and are not re-embedded.
+
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.
