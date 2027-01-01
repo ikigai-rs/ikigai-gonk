@@ -5543,7 +5543,9 @@ signed-in person over HTTP, a client certificate over QUIC. A caller the door na
 (the owner's socket, an anonymous loopback reader) is held to the two server-wide slots and the
 two time limits, not to `per_caller`. An export ended by a limit ends with an error saying which
 limit and its value, never a clean end: what was read before it is not a complete export, and
-the export must be started again. An hour at the default is enough for 928 MiB at about
+the export must be started again. Over HTTP the headers are already sent by then, so the client sees the
+connection close before the end of the body and not the sentence: treat a transfer that did not
+finish as a failed export. An hour at the default is enough for 928 MiB at about
 270 KB a second; raise `gonk.export.total` for a larger ledger over a slower line.
 
 Reading an export back is the operator's restore path, not the tenant's. No tenant grant holds

@@ -478,7 +478,7 @@ impl Dataset {
 
     /// End every graph export past one of its limits now, dropping its snapshot and giving its
     /// slot back; how many were ended. The next export asked for does this first, and a reaper
-    /// thread does it on its own while any export is open.
+    /// thread, started with the first export, does it on its own.
     pub fn sweep_exports(&self) -> usize {
         self.exports.sweep()
     }

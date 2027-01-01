@@ -12,6 +12,10 @@
   reader gets an error item naming the limit and its value and saying to start again, never a
   clean end. A refused export is `RetryAfter` with the limit named and the seconds until a slot
   can be free.
+  Upgrading: nothing stored changes and no key is required. A person or certificate that runs two
+  exports at once now has the second refused; run them one after the other, or set
+  `gonk.export.per_caller = 2`. An export over a slow line that takes more than an hour needs a
+  larger `gonk.export.total`.
 
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
