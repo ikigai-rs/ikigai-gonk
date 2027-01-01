@@ -1,4 +1,4 @@
-//! The environment every `git` gonk runs gets (ledger #3489).
+//! The environment every `git` gonk runs gets (ledger #3489, ledger #5687).
 //!
 //! gonk runs `git -C <dir>` in its browse roots, its configured repositories and its managed
 //! checkouts, and a root may be a SUBDIRECTORY of a clone. Tracked content there that spells a
@@ -8,12 +8,29 @@
 //! `remote.origin.url` names whatever repository its author likes. So is an inherited
 //! `GIT_DIR`-family variable, which replaces the directory gonk named with another.
 //!
-//! [`harden`] closes both, as ikigai-repo PR 31 (ledger #3487) did for its own git:
-//! `safe.bareRepository=explicit` through `GIT_CONFIG_COUNT` (command-line scope, which git
-//! honors for that key where a repository's own config is not), and the repository-locating
-//! variables removed. A checkout's own `.git` is still found: `explicit` refuses only a bare
-//! repository git DISCOVERED. ikigai-repo does not export its helper, so this mirrors it; one
-//! shared helper should exist.
+//! Two helpers, one per kind of git run:
+//!
+//! - [`harden`], for git that must reach its remote (`git clone`, `git fetch`, and a `git
+//!   merge` that may need a partial clone's missing contents): the repository-locating
+//!   variables (`LOCATING`) removed, and `safe.bareRepository=explicit` through
+//!   `GIT_CONFIG_COUNT` (command-line scope, which git honors for that key where a
+//!   repository's own config is not). A checkout's own `.git` is still found: `explicit`
+//!   refuses only a bare repository git DISCOVERED. Its credentials are left alone.
+//! - [`harden_local`], for a read that answers from what the repository on disk holds (a page
+//!   view, a resource read, a local check before a fetch). All of [`harden`], and:
+//!   - `core.fsmonitor=false` and `core.hooksPath=/dev/null` in the same command-line scope,
+//!     so no configured program runs on a read: a monitor daemon git would start, or a hook
+//!     (ikigai-browse's `harden_git` and ikigai-repo's `PROTECTED_CONFIG` pass the same).
+//!   - `GIT_NO_LAZY_FETCH=1`: in a partial clone (`--filter=blob:none`) git downloads an
+//!     object it lacks the moment something asks for it. A read must not: it would depend on
+//!     the network and the remote, and write the repository on disk. git older than 2.45
+//!     may not know this variable, so also
+//!   - `GIT_ALLOW_PROTOCOL=none`: no transport is allowed, so a lazy fetch that does start
+//!     is refused before it connects. A read of a missing object fails instead.
+//!   - the GitHub tokens (`TOKENS`) removed: a local read has no use for them.
+//!
+//! This mirrors ikigai-repo PR 31 (ledger #3487) and ikigai-browse's reads; neither exports its
+//! helper, so one shared helper should exist.
 
 use std::process::Command;
 
@@ -46,24 +63,46 @@ const TOKENS: [&str; 4] = [
     "GITHUB_ENTERPRISE_TOKEN",
 ];
 
-/// Refuse a discovered bare repository and drop the inherited repository-locating variables.
-/// For git that may reach the network (a clone or fetch): its credentials are left alone.
-pub fn harden(command: &mut Command) -> &mut Command {
+/// The command-line configuration every git run gets: refuse a discovered bare repository.
+const CONFIG: [(&str, &str); 1] = [("safe.bareRepository", "explicit")];
+
+/// The command-line configuration a local read adds: no monitor daemon, no hook.
+const LOCAL_CONFIG: [(&str, &str); 2] =
+    [("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null")];
+
+/// Drop the inherited repository-locating variables and set `config` in command-line scope.
+fn locate_only_here(command: &mut Command, config: &[(&str, &str)]) {
     for name in LOCATING {
         command.env_remove(name);
     }
-    command
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "safe.bareRepository")
-        .env("GIT_CONFIG_VALUE_0", "explicit")
+    command.env("GIT_CONFIG_COUNT", config.len().to_string());
+    for (i, (key, value)) in config.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{i}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{i}"), value);
+    }
 }
 
-/// [`harden`], and the GitHub tokens removed: for a read of the local repository only.
+/// Refuse a discovered bare repository and drop the inherited repository-locating variables.
+/// For git that may reach the network (a clone or fetch): its credentials are left alone, and
+/// a partial clone may still fetch what it lacks.
+pub fn harden(command: &mut Command) -> &mut Command {
+    locate_only_here(command, &CONFIG);
+    command
+}
+
+/// [`harden`], with no monitor or hook, no fetch of any kind and the GitHub tokens removed:
+/// for a read of the local repository only. A partial clone's missing object is an error,
+/// never a download.
 pub fn harden_local(command: &mut Command) -> &mut Command {
     for name in TOKENS {
         command.env_remove(name);
     }
-    harden(command)
+    let config: Vec<_> = CONFIG.iter().chain(&LOCAL_CONFIG).copied().collect();
+    locate_only_here(command, &config);
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "none")
 }
 
 /// Scratch repositories shaped as a pull request's author could shape them.
@@ -91,6 +130,78 @@ pub(crate) mod fixture {
         pub fn escape(&self) -> PathBuf {
             self.clone.join("escape")
         }
+    }
+
+    /// A blob-less partial clone (`--filter=blob:none --no-checkout`) of `source` over
+    /// `file://`, with the source still there: a lazy fetch would succeed.
+    pub struct Partial {
+        pub _dir: tempfile::TempDir,
+        pub source: PathBuf,
+        pub clone: PathBuf,
+        /// The full SHA of the source's HEAD; its history renames `a.rs` to `b.rs` and adds a
+        /// `#[test]` in between.
+        pub head: String,
+        /// The blob of `b.rs` at HEAD, which the clone does not hold.
+        pub blob: String,
+    }
+
+    /// The source and its partial clone (see [`Partial`]).
+    pub fn partial() -> Partial {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let source = root.join("source");
+        std::fs::create_dir(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        write(&source.join("a.rs"), "fn a() {}\n");
+        git(&source, &["add", "-A"]);
+        git(&source, &["commit", "-q", "-m", "one"]);
+        write(&source.join("a.rs"), "fn a() {}\n#[test]\nfn t() {}\n");
+        git(&source, &["commit", "-q", "-am", "a test"]);
+        git(&source, &["mv", "a.rs", "b.rs"]);
+        git(&source, &["commit", "-q", "-m", "rename"]);
+        git(&source, &["config", "uploadpack.allowFilter", "true"]);
+        let head = git(&source, &["rev-parse", "HEAD"]);
+        let blob = git(&source, &["rev-parse", "HEAD:b.rs"]);
+        let clone = root.join("clone");
+        let url = format!("file://{}", source.display());
+        git(
+            &root,
+            &[
+                "clone",
+                "-q",
+                "--filter=blob:none",
+                "--no-checkout",
+                "--",
+                &url,
+                "clone",
+            ],
+        );
+        let p = Partial {
+            _dir: dir,
+            source,
+            clone,
+            head,
+            blob,
+        };
+        assert!(
+            !has_object(&p.clone, &p.blob),
+            "the clone starts without it"
+        );
+        p
+    }
+
+    /// Whether `dir`'s repository holds `oid`, asked so the asking cannot fetch it.
+    pub fn has_object(dir: &Path, oid: &str) -> bool {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["cat-file", "-e", oid])
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "none")
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
     }
 
     pub fn git(dir: &Path, args: &[&str]) -> String {
@@ -237,6 +348,88 @@ mod tests {
         let envs: Vec<_> = command.get_envs().collect();
         for name in ["GIT_DIR", "GIT_CONFIG_PARAMETERS", "GH_TOKEN"] {
             assert!(envs.contains(&(name.as_ref(), None)), "{name} removed");
+        }
+    }
+}
+
+/// Ledger #5687: a local read never fetches; a clone or a fetch still does.
+#[cfg(test)]
+mod partial_clone {
+    use super::fixture::*;
+    use super::*;
+
+    fn cat(hardened: fn(&mut Command) -> &mut Command, p: &Partial) -> std::process::Output {
+        hardened(Command::new("git").arg("-C").arg(&p.clone))
+            .args(["cat-file", "-p", &p.blob])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_local_read_of_a_missing_blob_is_refused_and_fetches_nothing() {
+        let p = partial();
+        let out = cat(harden_local, &p);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("promisor remote"),
+            "{out:?}"
+        );
+        assert!(!has_object(&p.clone, &p.blob), "the read fetched the blob");
+        // The source was reachable all along: the same read unhardened for the network
+        // downloads it. This is what `harden_local` stops.
+        let out = cat(harden, &p);
+        assert!(out.status.success(), "{out:?}");
+        assert!(has_object(&p.clone, &p.blob));
+    }
+
+    #[test]
+    fn harden_still_clones_and_fetches() {
+        let p = partial();
+        let root = p.clone.parent().unwrap();
+        let url = format!("file://{}", p.source.display());
+        let out = harden(Command::new("git").arg("-C").arg(root))
+            .args(["clone", "-q", "--filter=blob:none", "--", &url, "again"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "clone: {out:?}");
+        // A checkout brings HEAD's blob: that is a lazy fetch, under `harden`.
+        assert!(has_object(&root.join("again"), &p.blob));
+
+        std::fs::write(p.source.join("c.rs"), "fn c() {}\n").unwrap();
+        git(&p.source, &["add", "-A"]);
+        git(&p.source, &["commit", "-q", "-m", "more"]);
+        let new_head = git(&p.source, &["rev-parse", "HEAD"]);
+        let out = harden(Command::new("git").arg("-C").arg(&p.clone))
+            .args(["fetch", "-q", "origin"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "fetch: {out:?}");
+        assert!(has_object(&p.clone, &new_head));
+    }
+
+    #[test]
+    fn a_local_read_runs_no_monitor_or_hook() {
+        let p = partial();
+        for (key, value) in [
+            ("safe.bareRepository", "explicit"),
+            ("core.fsmonitor", "false"),
+            ("core.hooksPath", "/dev/null"),
+        ] {
+            let out = harden_local(Command::new("git").arg("-C").arg(&p.clone))
+                .args(["config", "--get", key])
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), value, "{key}");
+        }
+        let mut command = Command::new("git");
+        harden_local(&mut command);
+        let envs: Vec<_> = command.get_envs().collect();
+        for (name, value) in [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "none")] {
+            assert!(
+                envs.contains(&(name.as_ref(), Some(value.as_ref()))),
+                "{name}"
+            );
         }
     }
 }

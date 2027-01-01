@@ -754,10 +754,26 @@ fn stream(mut command: Command, deadline: Instant, mut on_line: impl FnMut(&[u8]
             "history: no such commit: {stderr}"
         )));
     }
+    if lacks_objects(&stderr) {
+        return Err(Error::Endpoint(format!(
+            "history: this root is a partial clone, and the file contents the test counts \
+             read are not in it. A read never downloads them, so no series was answered \
+             rather than one that counts none. Fetching them into the clone (`git backfill`, \
+             git 2.49 or later) or a clone without `--filter` answers. git said: {stderr}"
+        )));
+    }
     Err(Error::Endpoint(format!(
         "history: git exited {}: {stderr}",
         status.code().unwrap_or(-1)
     )))
+}
+
+/// Whether git's `stderr` says it stopped at an object a partial clone lacks, which
+/// [`harden_local`](crate::git_env::harden_local) keeps it from fetching: `could not fetch
+/// <oid> from promisor remote`, whether `GIT_NO_LAZY_FETCH` or `GIT_ALLOW_PROTOCOL=none`
+/// stopped it (as git 2.43 words it).
+fn lacks_objects(stderr: &str) -> bool {
+    stderr.contains("from promisor remote") || stderr.contains("lazy fetching disabled")
 }
 
 fn timeout() -> Error {
@@ -1048,5 +1064,32 @@ mod tests {
         let budget = Duration::from_secs(30);
         assert!(count(&p.secret, &p.secret_sha, 2, budget).is_ok());
         assert!(count(&p.escape(), &p.secret_sha, 2, budget).is_err());
+    }
+
+    /// Ledger #5687: a partial clone lacks the file contents pass 2 reads. The count says so
+    /// in words, fetches none of them, and answers no series rather than one with no tests.
+    #[test]
+    fn a_partial_clone_says_what_it_lacks_and_fetches_nothing() {
+        let p = crate::git_env::fixture::partial();
+        let budget = Duration::from_secs(30);
+        let answer = count(&p.clone, &p.head, 2, budget);
+        match &answer {
+            Err(Error::Endpoint(why)) => {
+                assert!(why.contains("partial clone"), "{why}");
+                assert!(why.contains("not in it"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(!crate::git_env::fixture::has_object(&p.clone, &p.blob));
+        // The full source counts the test the partial clone could not read.
+        let series = count(&p.source, &p.head, 2, budget).unwrap();
+        let commits: u32 = series.weeks.iter().map(|w| w.commits).sum();
+        assert_eq!(commits, 3);
+        let added: u32 = series
+            .weeks
+            .iter()
+            .map(|w| w.added.iter().sum::<u32>())
+            .sum();
+        assert!(added >= 1, "{added}");
     }
 }

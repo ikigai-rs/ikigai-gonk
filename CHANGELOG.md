@@ -6,6 +6,20 @@
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.
 
+- **A git read never fetches (ledger #5687).** In a partial clone (`git clone
+  --filter=blob:none`), git downloads an object it lacks as soon as something asks for it.
+  gonk's local reads (the Git object view, the history series, the "On GitHub" facts and
+  `gonk checkout`'s checks) now answer only from what the clone holds: they run with
+  `GIT_NO_LAZY_FETCH=1` and `GIT_ALLOW_PROTOCOL=none`, so a read of a missing object fails and
+  the repository on disk is left as it was. They also run with `core.fsmonitor=false` and
+  `core.hooksPath=/dev/null`, as ikigai-browse's reads do. `gonk checkout`'s clone, fetch and
+  fast-forward still fetch. The history series of a partial clone that lacks the file contents
+  its test counts read answers no series: it says the root is a partial clone, which contents are
+  missing, and how to get them.
+  - **Upgrade from older versions:** nothing stored changes. A root that is a partial clone
+    no longer downloads anything when its pages are read, so a page that used to fill itself in
+    by fetching now says what is missing.
+
 - **Browse keeps the selected line and keyboard focus during live updates (ledger #5376).**
   Selecting a line as a file opens no longer reloads the file. An unchanged file stays in
   place. When the file changes, Browse highlights the selected line again, restores focus

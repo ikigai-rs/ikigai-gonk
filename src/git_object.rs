@@ -468,8 +468,7 @@ fn git_records(
         .arg(dir)
         .arg("--no-replace-objects")
         .args(args)
-        // A local read must not fetch a promisor's missing objects, or wait for a person.
-        .env("GIT_NO_LAZY_FETCH", "1")
+        // A local read must not wait for a person. (It never fetches: `harden_local`.)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

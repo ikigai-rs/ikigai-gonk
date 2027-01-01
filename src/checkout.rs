@@ -394,7 +394,7 @@ fn run_all(
         let repo = Repo {
             name: name.clone(),
             url: git
-                .run(Some(&path), &["remote", "get-url", "origin"])
+                .read(Some(&path), &["remote", "get-url", "origin"])
                 .unwrap_or_default(),
         };
         // `update`, never `checkout`: the directory exists, and --all never clones.
@@ -561,7 +561,7 @@ fn checkout(git: &Git, repo: &Repo, path: &Path) -> Outcome {
         if let Err(e) = git.run(None, &["clone", "--quiet", "--", &repo.url, &path_text]) {
             return Outcome::Failed(format!("git clone failed: {e}"));
         }
-        return match git.run(Some(path), &["rev-parse", "--short", "HEAD"]) {
+        return match git.read(Some(path), &["rev-parse", "--short", "HEAD"]) {
             Ok(head) => Outcome::Cloned { head },
             // An empty repository clones with no HEAD commit; it is still a checkout.
             Err(_) => Outcome::Cloned {
@@ -593,7 +593,7 @@ impl From<String> for Stop {
 /// Fetch and fast-forward an existing clone — or say why not, having changed nothing.
 fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
     let top = git
-        .run(Some(path), &["rev-parse", "--show-toplevel"])
+        .read(Some(path), &["rev-parse", "--show-toplevel"])
         .map_err(|_| format!("{} exists and is not a git checkout", path.display()))?;
     let (top, here) = (
         std::fs::canonicalize(&top).unwrap_or_else(|_| PathBuf::from(&top)),
@@ -607,7 +607,7 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
         )));
     }
     let origin = git
-        .run(Some(path), &["remote", "get-url", "origin"])
+        .read(Some(path), &["remote", "get-url", "origin"])
         .map_err(|_| "it has no `origin` remote to fetch from".to_string())?;
     if same_remote(&origin) != same_remote(&repo.url) {
         return Err(Stop::Refuse(format!(
@@ -616,7 +616,7 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
             repo.url
         )));
     }
-    let changes = git.run(Some(path), &["status", "--porcelain"])?;
+    let changes = git.read(Some(path), &["status", "--porcelain"])?;
     if !changes.is_empty() {
         return Err(Stop::Refuse(format!(
             "it has local changes ({} path(s); `git -C {} status`). A managed checkout is \
@@ -626,7 +626,7 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
         )));
     }
     let default = git
-        .run(
+        .read(
             Some(path),
             &[
                 "symbolic-ref",
@@ -644,7 +644,7 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
         })?;
     let branch = default.strip_prefix("origin/").unwrap_or(&default);
     let current = git
-        .run(Some(path), &["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .read(Some(path), &["symbolic-ref", "--quiet", "--short", "HEAD"])
         .unwrap_or_else(|_| "(detached HEAD)".to_string());
     if current != branch {
         return Err(Stop::Refuse(format!(
@@ -653,7 +653,7 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
     }
     git.run(Some(path), &["fetch", "--quiet", "--prune", "origin"])
         .map_err(|e| Stop::Fail(format!("git fetch failed: {e}")))?;
-    let counts = git.run(
+    let counts = git.read(
         Some(path),
         &[
             "rev-list",
@@ -666,13 +666,13 @@ fn update(git: &Git, repo: &Repo, path: &Path) -> Result<Outcome, Stop> {
         .split_once(char::is_whitespace)
         .and_then(|(a, b)| Some((a.trim().parse::<u64>().ok()?, b.trim().parse::<u64>().ok()?)))
         .ok_or_else(|| format!("could not read `git rev-list` output `{counts}`"))?;
-    let head = git.run(Some(path), &["rev-parse", "--short", "HEAD"])?;
+    let head = git.read(Some(path), &["rev-parse", "--short", "HEAD"])?;
     match (ahead, behind) {
         (0, 0) => Ok(Outcome::UpToDate { head }),
         (0, behind) => {
             git.run(Some(path), &["merge", "--ff-only", "--quiet", &default])
                 .map_err(|e| Stop::Fail(format!("git merge --ff-only failed: {e}")))?;
-            let to = git.run(Some(path), &["rev-parse", "--short", "HEAD"])?;
+            let to = git.read(Some(path), &["rev-parse", "--short", "HEAD"])?;
             Ok(Outcome::Updated {
                 from: head,
                 to,
@@ -899,17 +899,34 @@ impl Git {
     fn new() -> Git {
         let configured = std::env::var_os("GIT_SSH_COMMAND").is_some()
             || Git { ssh: None }
-                .run(None, &["config", "--get", "core.sshCommand"])
+                .read(None, &["config", "--get", "core.sshCommand"])
                 .is_ok_and(|v| !v.is_empty());
         Git {
             ssh: (!configured).then_some("ssh -o BatchMode=yes"),
         }
     }
 
-    /// Run git, answering its trimmed stdout, or its stderr as the error.
+    /// Run git that may reach the remote (`clone`, `fetch`, and the `merge --ff-only` that
+    /// checks out what a fetch brought, which in a partial clone may need contents it lacks),
+    /// answering its trimmed stdout, or its stderr as the error.
     fn run(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
+        self.exec(false, dir, args)
+    }
+
+    /// [`Git::run`] for a read of the local repository only
+    /// ([`harden_local`](crate::git_env::harden_local)): it never fetches, and no configured
+    /// monitor or hook runs.
+    fn read(&self, dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
+        self.exec(true, dir, args)
+    }
+
+    fn exec(&self, local: bool, dir: Option<&Path>, args: &[&str]) -> Result<String, String> {
         let mut command = Command::new("git");
-        crate::git_env::harden(&mut command);
+        if local {
+            crate::git_env::harden_local(&mut command);
+        } else {
+            crate::git_env::harden(&mut command);
+        }
         if let Some(dir) = dir {
             command.arg("-C").arg(dir);
         }
@@ -1069,10 +1086,22 @@ mod tests {
     fn checkout_git_runs_no_planted_fsmonitor() {
         let p = crate::git_env::fixture::planted();
         let git = Git { ssh: None };
-        assert!(git.run(Some(&p.clone), &["status", "--porcelain"]).is_ok());
+        assert!(git.read(Some(&p.clone), &["status", "--porcelain"]).is_ok());
         assert!(git
-            .run(Some(&p.adopt()), &["status", "--porcelain"])
+            .read(Some(&p.adopt()), &["status", "--porcelain"])
             .is_err());
         assert!(!p.marker.exists(), "the committed fsmonitor ran");
+    }
+
+    /// Ledger #5687: checkout's local reads never fetch; its `run` (clone, fetch, merge) does.
+    #[test]
+    fn checkout_reads_fetch_nothing_and_its_fetch_still_fetches() {
+        let p = crate::git_env::fixture::partial();
+        let git = Git { ssh: None };
+        let blob = p.blob.as_str();
+        assert!(git.read(Some(&p.clone), &["cat-file", "-p", blob]).is_err());
+        assert!(!crate::git_env::fixture::has_object(&p.clone, blob));
+        assert!(git.run(Some(&p.clone), &["cat-file", "-p", blob]).is_ok());
+        assert!(crate::git_env::fixture::has_object(&p.clone, blob));
     }
 }
