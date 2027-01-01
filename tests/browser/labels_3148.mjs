@@ -60,10 +60,12 @@ try {
             assert.ok(await stop.evaluate((node) => node === document.activeElement), String(stop));
           }
           if (file !== "ledger.html") {
-            // The saved-filter disclosure (PR 381) comes before the filter links.
-            await page.keyboard.press("Tab");
-            assert.ok(await page.locator(".save-filter summary").evaluate((node) => node === document.activeElement));
-            assert.equal(await page.locator(".save-filter summary").textContent(), "Save this filter");
+            // Only a browser that can sign writes offers Save this filter before the links.
+            if (javaScriptEnabled) {
+              await page.keyboard.press("Tab");
+              assert.ok(await page.locator(".save-filter summary").evaluate((node) => node === document.activeElement));
+              assert.equal(await page.locator(".save-filter summary").textContent(), "Save this filter");
+            }
             await page.keyboard.press("Tab");
             assert.ok(await page.getByRole("link", { name: "Clear label filters", exact: true }).evaluate((node) => node === document.activeElement));
             assert.equal(await page.getByRole("link", { name: "Exclude blocked", exact: true }).count(), 0);

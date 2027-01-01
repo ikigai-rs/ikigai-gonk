@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
+  The ledger and item pages hide forms that need a script to sign changes. You can still
+  search the ledger and read items.
+
 - **Browse keeps the selected line and keyboard focus during live updates (ledger #5376).**
   Selecting a line as a file opens no longer reloads the file. An unchanged file stays in
   place. When the file changes, Browse highlights the selected line again, restores focus

@@ -2789,6 +2789,7 @@
         <xsl:otherwise><xsl:apply-templates select="view:flash"/></xsl:otherwise>
       </xsl:choose>
       <xsl:if test="@can-write = 'true'">
+        <noscript><p class="panel">Filing an item requires JavaScript.</p></noscript>
         <form data-ui-write="" class="panel file" method="post" action="/act" hx-post="/act" hx-target="#ledger" hx-swap="outerHTML">
           <input type="hidden" name="_action" value="append"/>
           <input type="hidden" name="_then" value="items"/>

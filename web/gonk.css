@@ -110,6 +110,13 @@ summary { cursor: pointer; color: var(--accent); }
 .file { display: grid; gap: 0.5rem; }
 .file button { justify-self: start; }
 
+/* Writes need a signature from the page script. Hide write-only panels and
+ * disclosures too, so they leave no empty headings or keyboard stops. */
+@media (scripting: none) {
+  #ledger .save-filter, #ledger form[data-ui-write],
+  #item .actions, #item section.danger, #item form[data-ui-write] { display: none; }
+}
+
 .ledger-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 1rem; margin-bottom: var(--gap); }
 .ledger-head h1 { margin: 0; }
 .ledger-head > .union { flex-basis: 100%; margin: 0; }
