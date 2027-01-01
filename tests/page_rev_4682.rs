@@ -207,7 +207,7 @@ fn the_page_redraw_holds_for_a_decision_in_progress() {
         "\"This item changed. The new version shows when you send or clear what you typed.\"",
         "\"This item changed. The new version shows when you leave the form.\"",
         "if (pageRev === null) {",
-        "if (rev === pageRev) return;",
+        "if (rev === pageRev && !pageVerify) return;",
         "if (!next || !now || now.elt !== part.elt || pageBusy(now)) {",
         "window.scrollTo(x, y);",
         "if (document.hidden || liveRemembered()) {",

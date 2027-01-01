@@ -175,11 +175,34 @@ try {
   try {
     await act({ _ledger: "default", _action: "append", content: "first sample" });
     await act({ _ledger: "default", _action: "append", content: "second sample" });
+
+    // A ledger list has no draw-time token. Hold its first answer until a write is complete;
+    // its verification read must notice that write without waiting for another revision.
+    let releaseFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    let requested;
+    const firstStarted = new Promise((resolve) => { requested = resolve; });
+    await page.route("**/l/default/rev", async (route) => {
+      requested();
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    await page.goto(`${base}/l/default`);
+    await page.locator("#ledger").waitFor();
+    await firstStarted;
+    await act({ _ledger: "default", _action: "append", content: "arrived before first poll" });
+    check(!(await page.locator("#ledger").innerText()).includes("arrived before first poll"),
+      "the list read precedes the write");
+    releaseFirst();
+    check(await until(async () => (await page.locator("#ledger").innerText()).includes("arrived before first poll"), 10_000),
+      "the first poll verifies the list and shows the write");
+
     await act({ _ledger: "default", _action: "label", item: "1", content: "alpha" });
 
     // 1. The facet counts on the ledger page.
     await page.goto(`${base}/l/default`);
     await page.locator("#listing-facet[data-loaded]").waitFor();
+    await page.waitForLoadState("networkidle");
     check((await page.locator("#listing-facet").innerText()).includes("alpha"), "the counts load with the page");
     // The baseline: the first token answer.
     await until(async () => tokenAsks.some((a) => a === "/l/default/rev"), 5_000);

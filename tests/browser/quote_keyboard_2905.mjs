@@ -68,7 +68,8 @@ try {
   );
   const invite = said.match(/http:\/\/\S*#invite=\S+/)[0];
 
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const cdp = await page.context().newCDPSession(page);
@@ -242,6 +243,31 @@ try {
   assert.equal(await page.locator(`input.${LINE}`).count(), 1);
   assert.equal(await page.locator("#L3.browse-line-annotated").count(), 1);
 
+  // Ledger #5679: the first revision answer waits until a second page has written an
+  // annotation. The file read is complete before the write, with no timing pause.
+  const writer = await page.context().newPage();
+  await writer.goto(file);
+  await writer.locator('form.browse-annotate input[name="exact"]').waitFor();
+  let releasePoll;
+  const gate = new Promise((resolve) => { releasePoll = resolve; });
+  let pollRequested;
+  const pollStarted = new Promise((resolve) => { pollRequested = resolve; });
+  await page.route("**/rev/browse?root=demo", async (route) => {
+    pollRequested();
+    await gate;
+    await route.continue();
+  }, { times: 1 });
+  await open(file);
+  await pollStarted;
+  assert.equal(await page.getByText("Written between reads").count(), 0);
+  await writer.locator('form.browse-annotate input[name="exact"]').fill("// line 8");
+  await writer.locator('form.browse-annotate textarea[name="body"]').fill("Written between reads");
+  await writer.locator('form.browse-annotate button[type="submit"]').click();
+  await writer.getByText("Written between reads").first().waitFor();
+  releasePoll();
+  await page.getByText("Written between reads").first().waitFor({ timeout: 5000 });
+  await writer.close();
+
   // A pointer's path is unchanged, and the line field follows it.
   await open(file);
   await page.locator('a.browse-ln[href="#L6"]').click();
@@ -285,7 +311,9 @@ try {
     for (let node; (node = nodes.nextNode());) window.original.push(node);
     window.startPoll();
   });
-  await firstPoll;
+  const pollResponse = await firstPoll;
+  const drawnRev = await page.locator("#browse").getAttribute("data-rev-at");
+  const answerRev = (await pollResponse.text()).match(/data-rev="([^"]*)"/)[1];
   await page.waitForLoadState("networkidle");
   const unchanged = async () => {
     assert.ok(
@@ -296,7 +324,8 @@ try {
     assert.ok(await page.evaluate(() => document.querySelector("#L3").matches(":target")));
   };
   await unchanged();
-  assert.equal(reads, 1, "the first poll needs no second file read");
+  assert.equal(reads, drawnRev === answerRev ? 1 : 2,
+    "the first poll compares the file only if the root moved after the read");
 
   // Coming back to a visible tab asks immediately. Keep asking until the
   // root watch has seen the write and the page has read the file again.

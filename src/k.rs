@@ -87,15 +87,14 @@
 //!   at its door"): this door stamps `made=single` on every finding Sink, and refuses a
 //!   command or form that names `made` or `batch` itself.
 //!
-//! # The answer is the target's answer, whole
+//! # The target's answer and the browse revision
 //!
-//! A `source` returns the representation the resource produced — its bytes, its media type,
-//! its cache validity and its golden threads — not a copy of the bytes in a fresh envelope.
-//! That is what makes the adapter invisible: a cacheable read stays cacheable to the hub
-//! that caches it, and a watcher's thread still cuts the entry the hub holds. It is also why
-//! this resource declares no `outputs` and waives three of `ikigai-conformance`'s checks
-//! (see `tests/conformance.rs`): its faces, its capability floor and its cache validity all
-//! belong to whatever the command names, and are not knowable until it is read.
+//! A source normally passes the target's bytes, media type, cache validity and golden threads
+//! through unchanged. An HTML repository view additionally starts with an inert template carrying
+//! the root epoch sampled before the read. This answer is uncacheable at the adapter, while the
+//! target's own cached reads and their invalidation threads are unchanged. The browse poller uses
+//! the marker to detect a write between drawing the view and the first revision answer.
+//! The adapter declares no `outputs` because the faces and capability floor belong to the target.
 //!
 //! # ⚠ What this door does NOT bound: what one click costs
 //!
@@ -235,9 +234,27 @@ impl KAdapter {
     }
 
     /// `source <iri> [k=v …]` — one read, under the caller's capability, answered with the
-    /// representation the resource produced (its media type, its bytes, its golden threads).
+    /// representation the resource produced, with a revision marker on repository HTML.
     async fn source(&self, inv: &Invocation<'_>, command: Command) -> Result<Representation> {
         self.check_declared(&command, Verb::Source)?;
+        // Capture the root epoch before the source reads. The inert marker travels with this
+        // particular HTML answer, including navigation within the browse region.
+        let target = command.target.as_str();
+        let root = target
+            .strip_prefix("urn:repo:")
+            .and_then(|rest| rest.split_once(':'))
+            .map(|(root, _)| root);
+        let revision = root
+            .filter(|_| {
+                command
+                    .args
+                    .iter()
+                    .any(|(k, v)| k == "as" && v == "text/html")
+            })
+            .map(|root| crate::web::rev::browse_root_rev(&self.web, inv.capability, root))
+            // An unwatched root has no epoch. Let the poller verify the answer instead of
+            // treating the sentinel as a draw-time revision.
+            .filter(|rev| rev != "-" && !rev.ends_with("=-"));
         // ★ Pending findings drawn on the FILE page (ledger
         // [#496](http://localhost:1060/l/default/item/496)). Brian: "Show everything other
         // than critical and major as annotations on the file page" — and, the same day,
@@ -282,7 +299,17 @@ impl KAdapter {
         if let Some(words) = proposals {
             request = request.with_arg("proposals", ArgRef::Inline(words.into_bytes()));
         }
-        inv.issue(request).await
+        let mut answer = inv.issue(request).await?;
+        if let Some(rev) = revision {
+            let marker = format!(
+                "<template data-browse-rev=\"{}\"></template>",
+                ikigai_fn::html::attr(&rev)
+            );
+            answer.bytes.splice(0..0, marker.bytes());
+            // The epoch is sampled for this answer, so the adapter itself must not cache it.
+            answer.expiry = ikigai_core::Expiry::Always;
+        }
+        Ok(answer)
     }
 
     /// Whether the target's own contract declares `name` as an input of `verb` — the

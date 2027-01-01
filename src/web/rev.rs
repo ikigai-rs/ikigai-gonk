@@ -523,16 +523,24 @@ pub(crate) fn browse_rev(inv: &Invocation<'_>, web: &Web) -> Result<String> {
         .map(str::trim)
         .filter(|r| !r.is_empty());
     Ok(match asked {
-        Some(root) if crate::k::reads_root(inv.capability, root) => {
-            let epoch = web.epochs.as_ref().and_then(|e| e.stamp(root));
-            match epoch {
-                Some(n) => format!("{root}={n}"),
-                None => format!("{root}=-"),
-            }
-        }
-        Some(_) => "-".to_string(),
+        Some(root) => browse_root_rev(web, inv.capability, root),
         None => crate::k::readable_roots(web, inv.capability).join(";"),
     })
+}
+
+/// The same root token for a browse answer, captured before its content is read.
+pub(crate) fn browse_root_rev(
+    web: &Web,
+    capability: &ikigai_core::Capability,
+    root: &str,
+) -> String {
+    if !crate::k::reads_root(capability, root) {
+        return "-".to_string();
+    }
+    match web.epochs.as_ref().and_then(|e| e.stamp(root)) {
+        Some(n) => format!("{root}={n}"),
+        None => format!("{root}=-"),
+    }
 }
 
 /// The browse pages' token endpoint: the root watch's epoch, or the readable roots' names.

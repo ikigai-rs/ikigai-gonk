@@ -232,6 +232,48 @@ fn the_harness_pages_are_wired_to_the_same_redraw() {
 const BROWSE: &str = "urn:iki:gonk:fragment:rev:browse";
 
 #[test]
+fn browse_answer_keeps_revision_from_before_an_annotation() {
+    let dir = scratch();
+    std::fs::write(dir.path().join("README.md"), "Hello world\n").unwrap();
+    let served = served(&dir);
+    let issue = |request, cap: Capability| {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(ikigai_gonk::stack::THREAD_STACK_BYTES)
+                .spawn_scoped(s, || block_on(Kernel::issue(&served.http, request, &cap)))
+                .unwrap()
+                .join()
+                .unwrap()
+                .unwrap()
+        })
+    };
+    let request = Request::new(Verb::Source, Iri::parse("urn:iki:gonk:k").unwrap()).with_arg(
+        "c",
+        ArgRef::Inline(b"source urn:repo:demo:file:README.md as=text/html".to_vec()),
+    );
+    let page = String::from_utf8(issue(request, root_reader()).bytes).unwrap();
+    let drawn = page
+        .split("data-browse-rev=\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next());
+    let mut write = Request::new(Verb::Sink, Iri::parse("urn:iki:annotation:race").unwrap());
+    for (name, value) in [
+        ("target", "urn:repo:demo:file:README.md"),
+        ("exact", "Hello"),
+        ("body", "New annotation"),
+    ] {
+        write = write.with_arg(name, ArgRef::Inline(value.as_bytes().to_vec()));
+    }
+    issue(write, Capability::root());
+    let first_poll = served.token(BROWSE, Some("demo"), &root_reader());
+    assert_ne!(
+        drawn.expect("the page carries its draw-time revision"),
+        first_poll,
+        "the first poll detects the annotation"
+    );
+}
+
+#[test]
 fn an_edit_in_the_root_moves_the_browse_token_and_nothing_else_does() {
     let dir = scratch();
     let served = served(&dir);
@@ -279,7 +321,7 @@ fn the_browse_pages_are_wired_to_the_same_redraw() {
         "const BROWSE_ROUTE = /^\\/browse(?:\\/(.*))?$/;",
         "rev: \"/rev/browse?root=\" + encodeURIComponent(root[1]),",
         "url: \"/k?c=\" + encodeURIComponent(\"source \" + iri + args + \" as=text/html\"),",
-        "if (e.detail.xhr) pageRestart(e.detail.xhr.responseText);",
+        "pageRestart(e.detail.xhr.responseText);",
         "if (fresh === pageSeen) {\n      pageHeld = false;\n      return;",
         "if (fresh !== null && fresh === pageSeen) return;",
         "if (part.elt.getAttribute(\"data-view-url\") !== location.pathname + location.search) return;",

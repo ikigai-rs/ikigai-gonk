@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep browse pages current when an annotation arrives between drawing the page and its first revision poll. Other live pages verify their initial state when a draw-time revision is unavailable.
+
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.
