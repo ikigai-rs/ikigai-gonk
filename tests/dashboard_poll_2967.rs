@@ -416,16 +416,16 @@ fn a_poll_between_writes_asks_the_store_nothing() {
     let chart = "urn:iki:gonk:fragment:dashboard-chart:default";
     let table = "urn:iki:gonk:fragment:dashboard-agents:default";
 
-    assert_eq!(one_poll(&server, chart, &reader), (1, 1), "cold");
+    assert_eq!(one_poll(&server, chart, &reader), (9, 1), "cold");
     assert_eq!(one_poll(&server, table, &reader), (1, 1), "cold");
     for _ in 0..3 {
         assert_eq!(one_poll(&server, chart, &reader), (0, 0), "idle");
         assert_eq!(one_poll(&server, table, &reader), (0, 0), "idle");
     }
-    // A write: one read of the counts and one drawing of the chart whose numbers moved; a table
+    // As on a cold load, one daily series and eight inventory reads for the written ledger. A table
     // with no agents is read again and its document has not changed, so it is not drawn.
     server.file("default", "another");
-    assert_eq!(one_poll(&server, chart, &reader), (1, 1), "after a write");
+    assert_eq!(one_poll(&server, chart, &reader), (9, 1), "after a write");
     assert_eq!(one_poll(&server, table, &reader), (1, 0), "after a write");
     assert_eq!(one_poll(&server, chart, &reader), (0, 0), "idle again");
 }
@@ -474,4 +474,117 @@ fn an_update_has_no_motion_and_the_fragment_adds_no_box() {
     assert!(!CSS.contains(".htmx-swapping"), "no swap transition");
     assert!(!CSS.contains(".htmx-settling"), "no settle transition");
     assert!(CSS.contains("@media (prefers-reduced-motion: reduce)"));
+}
+
+const CONDITION: &str = include_str!("fixtures/close_condition_4831.ttl");
+
+#[test]
+fn stuck_conditions_follow_the_ledger_on_the_page_and_each_chart_poll() {
+    let server = Server::readers(&["default", "secret"], &["default"]);
+    for ledger in ["default", "secret"] {
+        server.file(ledger, "Parent");
+        server.file(ledger, "Child");
+    }
+    server.act("secret", "item:1:condition", &[("content", CONDITION)]);
+    let path = "/dashboard/chart/default";
+    let initial = server.ok(path);
+    assert!(!server.page().contains("cannot be closed"));
+    assert_eq!(server.get("/l/secret/doctor", "").status, 403);
+    assert_eq!(server.get("/dashboard/chart/secret", "").status, 403);
+    assert!(!server
+        .page_at("/l/default/item/1")
+        .contains("Close condition"));
+
+    server.act("default", "item:1:condition", &[("content", CONDITION)]);
+    let one = server.if_none_match(path, &initial.etag());
+    assert_eq!(one.status, 200);
+    let sentence = "1 item cannot be closed as things stand";
+    assert!(one.body.contains(sentence));
+    let page = server.page();
+    assert_eq!(page.matches(sentence).count(), 1);
+    assert!(page.contains("href=\"/l/default/doctor#stuck\""));
+    let item = server.page_at("/l/default/item/1");
+    assert!(item.contains("cannot be met as things stand"));
+    assert!(item.contains("href=\"#close-missing\""));
+    assert!(item.contains("id=\"close-missing\""));
+    assert!(item.contains("child work"));
+
+    server.act("default", "item:2:condition", &[("content", CONDITION)]);
+    let two = server.if_none_match(path, &one.etag());
+    assert_eq!(two.status, 200);
+    assert!(two
+        .body
+        .contains("2 items cannot be closed as things stand"));
+    let doctor = server.page_at("/l/default/doctor");
+    let list = doctor
+        .split_once("id=\"stuck\"")
+        .unwrap()
+        .1
+        .split_once("</ol>")
+        .unwrap()
+        .0;
+    assert_eq!(list.matches("<li").count(), 2);
+    assert_eq!(list.matches("has too few parties.").count(), 2);
+    let reader = Capability::scoped(grants_for_all(&["default".into()], Authority::Read).unwrap());
+    let json = |iri| {
+        let answer = futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, iri, &[("as", "application/json")]),
+            &reader,
+        ))
+        .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&answer.bytes).unwrap()
+    };
+    let inventory = json("urn:iki:ledger:ledgers");
+    assert_eq!(
+        inventory["ledgers"][0]["condition_stuck"],
+        list.matches("<li").count()
+    );
+    let diagnosis = json("urn:iki:ledger:default:doctor");
+    for problem in diagnosis["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["check"] == "condition-stuck")
+    {
+        let id = problem["item"]["iri"]
+            .as_str()
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap();
+        assert!(list.contains(&format!("href=\"/l/default/item/{id}\"")));
+        assert!(
+            list.replace("&apos;", "'")
+                .replace("&quot;", "\"")
+                .contains(problem["detail"].as_str().unwrap()),
+            "{list}"
+        );
+    }
+    server.act(
+        "default",
+        "link",
+        &[("item", "#2"), ("content", "#1"), ("type", "parent")],
+    );
+    let freed = server.if_none_match(path, &two.etag());
+    assert_eq!(freed.status, 200);
+    assert!(freed.body.contains(sentence));
+    assert_eq!(server.if_none_match(path, &freed.etag()).status, 304);
+    assert!(server
+        .page_at("/l/default/item/1")
+        .contains("Close condition is waiting"));
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Delete, "urn:iki:ledger:default:item:2:condition", &[]),
+        &Capability::root(),
+    ))
+    .unwrap();
+    let none = server.if_none_match(path, &freed.etag());
+    assert_eq!(none.status, 200);
+    assert!(!none.body.contains("cannot be closed"));
+    assert!(!server.page_at("/l/default/doctor").contains("id=\"stuck\""));
+    server.act("default", "close", &[("item", "2"), ("reason", "done")]);
+    let met = server.page_at("/l/default/item/1");
+    assert!(met.contains("Close condition is met."));
+    assert!(!met.contains("#close-missing"));
 }

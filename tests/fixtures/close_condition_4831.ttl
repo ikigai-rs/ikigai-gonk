@@ -1,0 +1,5 @@
+@prefix ledger: <https://ikigai-rs.dev/ns/ledger#> .
+[] a ledger:Condition ; ledger:requires [
+    <http://www.w3.org/2000/01/rdf-schema#label> "child work" ;
+    ledger:partyLink ledger:parent
+] .

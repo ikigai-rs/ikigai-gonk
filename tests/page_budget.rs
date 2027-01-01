@@ -32,6 +32,8 @@ fn load(hub: &Kernel, graph: &str, ttl: &str) {
 
 fn seed(hub: &Kernel, graph: &browse::Graph) {
     let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n@prefix d: <http://purl.org/dc/terms/> .\n");
+    // The ledger inventory recognizes a ledger by the counter append creates.
+    data.push_str("<urn:iki:ledger:default:counter> a l:Counter ; l:lastNumber 5000 .\n");
     for n in 1..=5000 {
         data.push_str(&format!(
             r#"<urn:iki:ledger:item:{n}> a l:Item; l:number {n}; d:title "Budget item {n}";

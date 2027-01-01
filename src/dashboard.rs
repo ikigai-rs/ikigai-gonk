@@ -18,10 +18,10 @@
 //! past the viewer's time budget says that instead (`unread`).
 //!
 //! ★ **What one page costs.** The counts are cached and a chart's render is keyed on its document
-//! (`render::rendered_chunks`), so a load between writes asks the store nothing for any ledger. ⚠
-//! A write to ANY ledger costs the next load one store query per ledger, because a store read
-//! rests on the store's write thread rather than on one ledger's, and one transform, for the chart
-//! whose numbers moved (`tests/dashboard_2542.rs`). The agent panels' cost is [`crate::agents`]'s.
+//! (`render::rendered_chunks`), so a load between writes asks the store nothing for any ledger.
+//! The Ledgers panel also reads the viewer's cached ledger inventory once for its stuck counts.
+//! After a write the ledger refreshes that inventory and the written ledger's daily series.
+//! The agent panels' cost is [`crate::agents`]'s.
 //!
 //! ★ **Two tabs, and only the one shown costs anything** (ledger
 //! [#2971](http://localhost:1062/l/default/item/2971)). [`Tab::Ledgers`] and [`Tab::Agents`] each
@@ -710,11 +710,46 @@ pub(crate) async fn drawn_chart(inv: &Invocation<'_>, chart: Chart) -> Result<St
     render::splice(html, &slots).map_err(crate::web::render_err)
 }
 
+/// One cached inventory for the entire panel. A refused inventory must not look like zero.
+async fn inventory(inv: &Invocation<'_>) -> Result<ikigai_ledger::json::LedgersDocument> {
+    let read = with(
+        request(Verb::Source, "urn:iki:ledger:ledgers")?,
+        "as",
+        "application/json",
+    );
+    // The inventory refuses the entire list for a ledger grant without graph access.
+    // Drop only those incomplete grants, just as the menu skips those ledgers.
+    let answer = match inv.capability.scopes() {
+        None => inv.issue(read).await?,
+        Some(scopes) => {
+            let readable = scopes.iter().filter(|scope| {
+                scope
+                    .strip_prefix("urn:cap:ledger:read:")
+                    .and_then(|name| Ledger::parse(name).ok())
+                    .is_none_or(|ledger| require_read(inv.capability, &ledger).is_ok())
+            });
+            inv.issue_attenuated(read, readable.cloned()).await?
+        }
+    };
+    serde_json::from_slice(&answer.bytes)
+        .map_err(|e| Error::Endpoint(format!("Cannot read the ledger inventory: {e}")))
+}
+
 /// A Dashboard chart as its fragment, or `None` when this viewer may not read the ledger's counts.
 /// The page and the poll both come through here, so they cannot draw different things.
-async fn chart_fragment(inv: &Invocation<'_>, ledger: &Ledger) -> Result<Option<String>> {
+async fn chart_fragment(
+    inv: &Invocation<'_>,
+    ledger: &Ledger,
+    inventory: &Result<ikigai_ledger::json::LedgersDocument>,
+) -> Result<Option<String>> {
     let href = ledger_href(ledger);
-    let Some(chart) = chart_chunk(inv, ledger, Lines::Both, Some(&href)).await else {
+    let stuck = inventory.as_ref().ok().map(|doc| {
+        doc.ledgers
+            .iter()
+            .find(|row| row.name == ledger.name())
+            .map_or(0, |row| row.condition_stuck)
+    });
+    let Some(chart) = chart_chunk(inv, ledger, Lines::Both, Some((&href, stuck))).await else {
         return Ok(None);
     };
     let is_live = chart.live;
@@ -743,7 +778,7 @@ pub(crate) async fn chart_chunk(
     inv: &Invocation<'_>,
     ledger: &Ledger,
     lines: Lines,
-    link: Option<&str>,
+    link: Option<(&str, Option<usize>)>,
 ) -> Option<Chart> {
     let id = format!("chart-{}", ledger.name());
     let table_label = match link {
@@ -755,8 +790,18 @@ pub(crate) async fn chart_chunk(
         ("title", link.map_or(lines.title(), |_| ledger.name())),
         ("table-label", table_label.as_str()),
     ];
-    if let Some(href) = link {
+    let sentence;
+    if let Some((href, stuck)) = link {
         common.push(("href", href));
+        match stuck {
+            Some(0) => {}
+            Some(n) => {
+                let noun = if n == 1 { "item" } else { "items" };
+                sentence = format!("{n} {noun} cannot be closed as things stand");
+                common.push(("stuck", &sentence));
+            }
+            None => common.push(("inventory-error", "Close condition counts are unavailable.")),
+        }
     }
     let mut rows = String::new();
     let mut live = true;
@@ -821,8 +866,9 @@ async fn panel_html(
         Tab::Cache | Tab::System => crate::operator::panel(web, inv, tab).await,
         Tab::Ledgers => {
             let mut charts = Vec::new();
+            let inventory = inventory(inv).await;
             for ledger in menu_order(ledgers) {
-                if let Some(chart) = chart_fragment(inv, ledger).await? {
+                if let Some(chart) = chart_fragment(inv, ledger, &inventory).await? {
                     charts.push(chart);
                 }
             }
@@ -1306,7 +1352,7 @@ impl Endpoint for ChartFragment {
         html_only(inv)?;
         let ledger = Ledger::parse(&binding(inv, "ledger")?)?;
         require_read(inv.capability, &ledger)?;
-        chart_fragment(inv, &ledger)
+        chart_fragment(inv, &ledger, &inventory(inv).await)
             .await?
             .map(html)
             .ok_or_else(|| Error::Denied("this grant does not read that ledger's counts".into()))

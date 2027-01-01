@@ -3581,6 +3581,7 @@ impl Endpoint for DoctorView {
             Some(ledger.name()),
         );
         let mut problems = String::new();
+        let mut stuck = String::new();
         for problem in &doc.problems {
             let number = problem.item.display.clone().unwrap_or_default();
             let id = problem
@@ -3589,7 +3590,12 @@ impl Endpoint for DoctorView {
                 .rsplit_once(":item:")
                 .map(|(_, id)| id.to_string())
                 .unwrap_or_default();
-            problems.push_str(&render::wrap(
+            let list = if problem.check == "condition-stuck" {
+                &mut stuck
+            } else {
+                &mut problems
+            };
+            list.push_str(&render::wrap(
                 "problem",
                 &[
                     ("check", &problem.check),
@@ -3602,6 +3608,9 @@ impl Endpoint for DoctorView {
                     element("remedy", &[], &problem.remedy)
                 ),
             ));
+        }
+        if !stuck.is_empty() {
+            problems.push_str(&render::wrap("stuck", &[], &stuck));
         }
         children.push_str(&render::wrap(
             "doctor",
@@ -4267,6 +4276,67 @@ async fn item_card(
     item_card_with(web, inv, ledger, id, full, flash, None).await
 }
 
+/// The item's Turtle face carries ready conditions only. Read the close state and gaps
+/// together from the ledger's condition resource, under this same viewer.
+async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &str) {
+    let Some(item) = graph
+        .subjects_of_type(&format!("{LEDGER_NS}Item"))
+        .into_iter()
+        .next()
+    else {
+        return;
+    };
+    let read = async {
+        let request = with(
+            request(Verb::Source, &format!("{iri}:condition"))?,
+            "as",
+            "application/json",
+        );
+        serde_json::from_slice::<serde_json::Value>(&fetch(inv, request).await?)
+            .map_err(|e| Error::Endpoint(e.to_string()))
+    };
+    let Ok(doc) = read.await else {
+        graph.view(
+            &item,
+            "closeCondition",
+            "Close condition could not be read.",
+        );
+        return;
+    };
+    let close = &doc["close"];
+    if close.is_null() {
+        return;
+    }
+    let words = match close["state"].as_str() {
+        Some("met") => "Close condition is met.",
+        Some("waiting") => "Close condition is waiting.",
+        Some("stuck") => "Close condition cannot be met as things stand.",
+        _ => "Close condition could not be read.",
+    };
+    graph.view(&item, "closeCondition", words);
+    if let Some(gaps) = close["missing"].as_array() {
+        for gap in gaps {
+            let requirement = close["requirements"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["iri"] == gap["requirement"]));
+            let label = requirement.and_then(|row| row["label"].as_str());
+            let party = gap["party"].as_str().map(|iri| {
+                requirement
+                    .and_then(|row| row["parties"].as_array())
+                    .and_then(|rows| rows.iter().find(|row| row["party"] == iri))
+                    .and_then(|row| row["display"].as_str())
+                    .unwrap_or(iri)
+            });
+            let detail = [label, party, gap["why"].as_str(), gap["kind"].as_str()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" — ");
+            graph.view(&item, "closeMissing", detail);
+        }
+    }
+}
+
 /// [`item_card`], drawing back a write the ledger refused because the item changed since its
 /// page was drawn (ledger #5488): see [`Refused`].
 async fn item_card_with(
@@ -4290,6 +4360,7 @@ async fn item_card_with(
     );
     let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
+    enrich_close_condition(&mut graph, inv, &ledger.item(id)).await;
     enrich_states(&mut graph, inv).await;
     enrich_questions(&mut graph, inv, &web.passkeys, ledger, id).await;
     enrich_blocked(vec![&mut graph], inv).await;

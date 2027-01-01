@@ -786,3 +786,26 @@ markup, control or focus order changed. Every test is in `tests/passkey_invite_r
 | axe-core on the used and the expired refusal, in the page | Pass (local, 2026-12-31) | `tests/browser/public_invite_5369.mjs`: `@axe-core/playwright` 4.13.0, Playwright 1.64.0, Chromium 156.0.8078.4, no violations; CI does not repeat it |
 | The two label refusals in a browser | Blocked | No browser run; the page shows them as it shows any refusal of a label |
 | Screen reader, magnifier, speech input, switch access and braille, in a page or a terminal | Blocked | Not run: none was available |
+
+## Close conditions on the Dashboard, Doctor and item pages (ledger #4831)
+
+The count link names the number of open items that cannot be closed as things stand.
+Doctor groups those items in an ordered list with reasons. The item status links to
+missing requirements. All three pages use the existing themes and native links.
+Local checks on January 1, 2027 used Playwright 1.64.0, Chromium 156.0.8078.4 and
+axe-core 4.13.0 on macOS.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Palette and page shape | Pass | `cargo test --locked --test shared_ui_2834 --test accessibility_1651 --test web` and `claim_kind_775` |
+| CI axe fixture | Pass | `examples/axe_site.rs` generated 45 pages. Local axe scans of dashboard.html, doctor.html and item.html found no WCAG A/AA violations in the four theme runs. |
+| Live changes | Pass | `tests/browser/stuck_4831.mjs` saw the link appear and disappear on the original document. |
+| Keyboard and focus | Pass | Tab and Enter followed all three links with visible focus in `stuck_4831.mjs`. |
+| Scripts disabled | Pass | The same script followed the count, item and missing requirement links with JavaScript disabled at 320 CSS px. |
+| Reflow and axe | Pass | `stuck_4831.mjs` checked all three pages at 320 and 1280 CSS px in auto, light, dark and high contrast. No horizontal page scroll or axe violation. |
+| 200% CSS zoom | Pass | The browser script doubled the CSS zoom on each page at 1280 px and checked page width. |
+| Screen reader | Blocked | No screen reader run. |
+| Magnifier | Blocked | No magnifier run. |
+| Speech input | Blocked | No speech input run. |
+| Switch access | Blocked | No switch device run. |
+| Braille | Blocked | No braille display run. |

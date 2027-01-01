@@ -14,6 +14,7 @@ requests = [11, 12]
 calls = [26, 29]
 
 # Long Markdown body and 100 comments, including their controls.
+# Ledger #4831 adds the condition resource and its reads of the item and requirements.
 [item]
 raw = [91901, 101091]
 gzip = [4258, 4684]
@@ -21,7 +22,7 @@ js = [278183, 301690]
 css = [57041, 62745]
 wire = [429105, 472016]
 requests = [10, 11]
-calls = [23, 25]
+calls = [31, 34]
 
 # One full page of 50 serious findings and decision forms.
 [queue]
@@ -34,6 +35,7 @@ requests = [9, 10]
 calls = [7, 8]
 
 # One ledger's daily chart and accessible data table.
+# Ledger #4831 adds the inventory and eight reads for the fixture ledger with a counter.
 [dashboard]
 raw = [12898, 14188]
 gzip = [4111, 4522]
@@ -41,7 +43,7 @@ js = [278183, 301690]
 css = [57041, 62745]
 wire = [349525, 384478]
 requests = [9, 10]
-calls = [3, 3]
+calls = [12, 13]
 
 # List refresh reads the revision only, without a store query.
 [ledger_poll]
@@ -74,6 +76,7 @@ requests = [1, 1]
 calls = [1, 1]
 
 # A matching chart validator must return 304 with no body.
+# Ledger #4831 adds one inventory cache hit, with no additional store reads.
 [dashboard_poll]
 raw = [0, 0]
 gzip = [0, 0]
@@ -81,7 +84,7 @@ js = [0, 0]
 css = [0, 0]
 wire = [442, 486]
 requests = [1, 1]
-calls = [2, 2]
+calls = [3, 3]
 
 # The shared restart check returns just the process ID.
 [instance_poll]
