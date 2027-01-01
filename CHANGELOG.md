@@ -545,6 +545,10 @@
   - **Upgrade from older versions:** nothing to do; nothing stored, no route and no grant
     changes.
 
+- **Browse root changes refresh the kernel catalog and action list (ledger #4641).**
+  Adding or removing a root while gonk runs now updates the tools agents can discover
+  without a restart.
+
 ## 0.1.3
 
 - Optional arguments now report invalid values that previously selected a default silently. Omitting an argument still selects its default. No stored data changes.

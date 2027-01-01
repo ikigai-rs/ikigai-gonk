@@ -365,6 +365,65 @@ fn a_re_arrangement_cuts_every_answer_the_old_one_served() {
     drop((watch, next_watch));
 }
 
+/// The catalog can share one description across roots. The action list names
+/// each root's concrete endpoints, so warm it before replacing the roots.
+fn check_discovery_after_replace(before: &[&str], after: &[&str], removed: &[String]) {
+    use ikigai_core::Capability;
+    use ikigai_gonk::browse;
+    use ikigai_store::DurableStore;
+    use std::sync::Arc;
+
+    let repos = tempfile::tempdir().unwrap();
+    let graph = browse::Graph::chosen();
+    let (store, _handle) =
+        DurableStore::in_memory_shared_declaring(graph.sharer_writes()).expect("a store");
+    let writer = store.shared_writer().expect("a writer");
+    let wire = |names: &[&str]| {
+        let roots = names
+            .iter()
+            .map(|name| (name.to_string(), repo(repos.path(), name)))
+            .collect();
+        browse::wire(roots, writer.clone(), None, None, &graph, None).space
+    };
+    let family = Arc::new(wire(before));
+    let hub = ikigai_gonk::compose_with(
+        store,
+        Some(Arc::clone(&family)),
+        Vec::new(),
+        Vec::new(),
+        None,
+        None,
+        None,
+    );
+    let root = Capability::root();
+    let check = |names: &[&str]| {
+        let actions = text(futures::executor::block_on(
+            hub.issue(request(Verb::Source, "urn:kernel:actions", None), &root),
+        ));
+        for name in ["a", "b"] {
+            let tree = format!("urn:repo:{name}:tree");
+            assert_eq!(
+                actions.contains(&tree),
+                names.contains(&name),
+                "urn:kernel:actions listing {tree} for roots {names:?}"
+            );
+        }
+    };
+    check(before);
+    family.replace(&hub, &wire(after), removed);
+    check(after);
+}
+
+#[test]
+fn discovery_lists_an_added_browse_root() {
+    check_discovery_after_replace(&["a"], &["a", "b"], &[]);
+}
+
+#[test]
+fn discovery_forgets_a_removed_browse_root() {
+    check_discovery_after_replace(&["a", "b"], &["a"], &["b".to_string()]);
+}
+
 /// #2392: configuration order and an appended live root must not dictate listing order.
 #[test]
 fn root_listings_sort_by_name_before_and_after_a_live_addition() {

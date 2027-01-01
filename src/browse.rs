@@ -699,6 +699,8 @@ impl CachedReads {
             kernel.cut(root_thread(root));
             kernel.cut(wide_thread(root));
         }
+        // The catalog and action list depend on the kernel's bindings thread.
+        kernel.bindings_changed();
     }
     /// Say which graph browse writes, for [`Self::observe_store_writes`].
     #[must_use]
