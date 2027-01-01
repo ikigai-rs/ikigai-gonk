@@ -532,6 +532,7 @@
   function pageBusy(part) {
     if (scrolledPast(part)) return true;
     if (typedInside(part)) return true;
+    if (part.inner && browseFocus(part.elt)) return false;
     const focused = part.elt.contains(document.activeElement) && document.activeElement !== part.elt;
     // ★ The item's page (ledger #5265, rework 2): a change held over typed text was promised to
     // show "when you send or clear what you typed", so once the text is cleared, focus left in
@@ -554,6 +555,8 @@
 
   // A field holding text its person typed and has not sent.
   function unsent(f) {
+    // A quote or line number supplied by the line hook is safe to fill again.
+    if (f.value === f.dataset.gonkFilled) return false;
     return f.type !== "hidden" && f.type !== "checkbox" && f.type !== "radio" && f.type !== "submit" && f.value !== f.defaultValue;
   }
 
@@ -579,7 +582,8 @@
     // #5269): it ends only when the held change is shown or the list says again what is drawn,
     // so the sentence is said once per hold, a second change during it stays silent, and a
     // fetch that fails leaves the change held.
-    const digested = !!digestOf(part.elt);
+    // Browse compares the whole adapter answer instead of a digest attribute.
+    const digested = part.inner || !!digestOf(part.elt);
     if (!digested && pageBusy(part)) {
       if (!pageHeld) announce(heldWords(part));
       pageHeld = true;
@@ -594,12 +598,12 @@
       .then((text) => {
         pageAsking = false;
         if (text === null) return;
-        const holder = document.createElement("template");
-        holder.innerHTML = text;
         if (part.inner) {
-          browseRedraw(part, holder.innerHTML);
+          browseRedraw(part, text);
           return;
         }
+        const holder = document.createElement("template");
+        holder.innerHTML = text;
         let next = holder.content.getElementById(part.id);
         // The index and the Stalled claims render a different page, with no such part, when the
         // reader has lost every ledger they could read: draw that page's own content instead of
@@ -768,64 +772,65 @@
     if (said && document.activeElement !== said) said.focus();
   });
 
-  // A repository's view, redrawn inside `#browse` (group 5): only when the answer differs from
-  // what was last drawn, only while the region shows this URL's view, and never over a decision.
+  // Only let a refresh through focus when we can find the same control again.
+  // Other controls keep the normal hold until the reader moves on.
+  function browseFocus(region) {
+    const f = document.activeElement;
+    if (!region.contains(f) || f === region) return null;
+    if (f.id) return "#" + CSS.escape(f.id);
+    for (const attr of ["hx-get", "href"]) {
+      const value = f.getAttribute(attr);
+      if (value) return f.localName + "[" + attr + "=" + CSS.escape(value) + "]";
+    }
+    if (f.matches("pre.browse-code")) return "pre.browse-code";
+    if (!f.closest("form.browse-annotate")) return null;
+    for (const selector of [
+      ".gonk-quote-line", ".gonk-quote-go", "input[name=exact]", "textarea[name=body]", "button[type=submit]",
+    ]) {
+      if (f.matches(selector)) return "form.browse-annotate " + selector;
+    }
+    return null;
+  }
+
+  // Compare the adapter's actual answers, before htmx and the line hook edit the DOM.
+  // Swap the answer we checked, with no second request that could race a new draft.
   function browseRedraw(part, fresh) {
-    if (fresh === pageSeen) return;
     const now = pagePart();
     if (!now || now.elt !== part.elt || now.url !== part.url) return;
     if (part.elt.getAttribute("data-view-url") !== location.pathname + location.search) return;
+    if (fresh === pageSeen) {
+      pageHeld = false;
+      return;
+    }
     if (pageBusy(now)) {
+      if (!pageHeld) announce(heldWords(now));
       pageHeld = true;
       return;
     }
-    pageSeen = fresh;
     if (!window.htmx) return;
+    const active = document.activeElement;
+    const focus = browseFocus(part.elt);
     const x = window.scrollX;
     const y = window.scrollY;
-    browseQuiet = true;
-    window.htmx
-      .ajax("GET", part.url, { target: part.elt, swap: "innerHTML" })
-      .then(() => {
-        window.scrollTo(x, y);
-        announce("This page was updated.");
-      })
-      .catch(() => {
-        browseQuiet = false;
-      });
+    window.htmx.swap(part.elt, fresh, { swapStyle: "innerHTML", settleDelay: 0 }, {
+      eventInfo: { target: part.elt, requestConfig: { path: part.url } },
+    });
+    pageSeen = fresh;
+    // The old :target left with the old line. Navigate to the same fragment
+    // without adding a history entry, then restore focus and the reading position.
+    if (LINE_HASH.test(location.hash) && part.elt.querySelector(location.hash)) location.replace(location.href);
+    const restore = focus ? part.elt.querySelector(focus) : active;
+    if (restore && restore !== document.activeElement) restore.focus({ preventScroll: true });
+    window.scrollTo(x, y);
+    announce("This page was updated.");
   }
-
-  // What the region shows as its baseline: the adapter's own answer, as the redraw will compare
-  // it (the region itself has been through htmx and the page's handlers by now).
-  function browseBaseline(part, gen) {
-    const headers = { "HX-Request": "true", Accept: "text/html" };
-    fetch(part.url, { cache: "no-store", credentials: "same-origin", headers })
-      .then((res) => (res.ok ? res.text() : null))
-      .then((text) => {
-        if (gen !== pageGen || text === null) return;
-        const holder = document.createElement("template");
-        holder.innerHTML = text;
-        pageSeen = holder.innerHTML;
-      })
-      .catch(() => {});
-  }
-
-  // A person's own move in the region (a link, Back) is a new view: a new baseline. The redraw's
-  // own swap is not.
-  let browseQuiet = false;
-  document.addEventListener("htmx:afterSettle", (e) => {
-    const target = e.detail && e.detail.target;
-    if (!target || target.id !== "browse") return;
-    if (browseQuiet) browseQuiet = false;
-    else if (BROWSE_ROUTE.test(location.pathname)) pageRestart();
-  });
 
   // Starts the poll afresh for whatever this URL shows now (a Dashboard tab switch changes it
   // without a page load): the first answer is the new baseline, and an answer still on its way
   // from before is dropped.
-  function pageRestart() {
+  function pageRestart(seen = null) {
     pageRev = null;
-    pageSeen = null;
+    pageSeen = seen;
     pageHeld = false;
     pageHoldWhy = null;
     pagePoll();
@@ -835,7 +840,8 @@
     clearTimeout(pageTimer);
     const gen = ++pageGen;
     const part = pagePart();
-    if (!part) return;
+    // A browse view starts its own poll as soon as its first answer is drawn.
+    if (!part || (part.inner && !part.elt.hasAttribute("data-view-url"))) return;
     const later = (secs) => {
       if (gen === pageGen) pageTimer = setTimeout(pagePoll, Math.max(5, secs || 15) * 1000);
     };
@@ -860,8 +866,7 @@
           // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
           // a change between its reads and this first poll is not lost.
           const at = part.elt.getAttribute("data-rev-at");
-          if (part.inner) browseBaseline(part, gen);
-          else pageSeen = part.elt.outerHTML;
+          if (!part.inner) pageSeen = part.elt.outerHTML;
           if (at === null) {
             pageRev = rev;
             return;
@@ -1142,13 +1147,13 @@
       form.insertBefore(button, quote.closest("label"));
       form.insertBefore(label, button);
       const m = location.hash.match(LINE_HASH);
-      if (m) input.value = m[1];
+      if (m) input.value = input.dataset.gonkFilled = m[1];
     }
   }
 
   function showLine(n) {
     for (const input of document.querySelectorAll("#browse input.gonk-quote-line")) {
-      input.value = n;
+      input.value = input.dataset.gonkFilled = n;
     }
   }
 
@@ -1372,8 +1377,13 @@
     if (!target || target.id !== "browse") return;
     const config = e.detail.requestConfig;
     const url = pageUrlOf(config && config.path);
-    if (!url || url === here()) return;
-    history.pushState({ browse: url }, "", url);
+    if (!url) return;
+    // A line can be selected before afterSettle. Its popstate must already
+    // know which view is on screen, or it will load that view all over again.
+    target.setAttribute("data-view-url", url);
+    if (url !== here()) history.pushState({ browse: url }, "", url);
+    // Only navigation brought an XHR. A live swap already has its own revision.
+    if (e.detail.xhr) pageRestart(e.detail.xhr.responseText);
   });
 
   window.addEventListener("popstate", () => {
@@ -1389,14 +1399,6 @@
       target: "#browse",
       swap: "innerHTML",
     });
-  });
-
-  // Which page URL the region is showing, so a fragment-only Back reloads nothing.
-  document.addEventListener("htmx:afterSettle", (e) => {
-    const target = e.detail && e.detail.target;
-    if (!target || target.id !== "browse") return;
-    const url = pageUrlOf(e.detail.requestConfig && e.detail.requestConfig.path);
-    if (url) target.setAttribute("data-view-url", url);
   });
 
   // --------------------------------------------- the Dashboard's polling (ledger #2967)

@@ -279,10 +279,11 @@ fn the_browse_pages_are_wired_to_the_same_redraw() {
         "const BROWSE_ROUTE = /^\\/browse(?:\\/(.*))?$/;",
         "rev: \"/rev/browse?root=\" + encodeURIComponent(root[1]),",
         "url: \"/k?c=\" + encodeURIComponent(\"source \" + iri + args + \" as=text/html\"),",
-        "if (fresh === pageSeen) return;",
+        "if (e.detail.xhr) pageRestart(e.detail.xhr.responseText);",
+        "if (fresh === pageSeen) {\n      pageHeld = false;\n      return;",
         "if (fresh !== null && fresh === pageSeen) return;",
         "if (part.elt.getAttribute(\"data-view-url\") !== location.pathname + location.search) return;",
-        ".ajax(\"GET\", part.url, { target: part.elt, swap: \"innerHTML\" })",
+        "window.htmx.swap(part.elt, fresh, { swapStyle: \"innerHTML\", settleDelay: 0 }",
     ] {
         assert!(JS.contains(wired), "web/gonk.js: {wired}");
     }
