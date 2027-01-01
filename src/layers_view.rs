@@ -1653,6 +1653,32 @@ impl LayersView {
         });
     }
 
+    /// The copy's change count: it moves on every change to what was read, the follower's and a
+    /// post's alike.
+    pub fn epoch(&self) -> u64 {
+        lock(&self.state).epoch
+    }
+
+    /// Block until the copy's change count moves past `seen`, at most `within`; the count then.
+    /// What waits for the follower to read something waits on the follower's own signal with it,
+    /// never on a clock (ledger #5290).
+    pub fn wait_past(&self, seen: u64, within: Duration) -> u64 {
+        let deadline = Instant::now() + within;
+        let mut state = lock(&self.state);
+        while state.epoch == seen {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        state.epoch
+    }
+
     /// Block until the door has been read once (or found unreachable), at most `within`.
     pub fn wait_first_read(&self, within: Duration) {
         let deadline = Instant::now() + within;
