@@ -207,16 +207,17 @@ is C++.
 
    The gain is decision 1's cost, reversed.
 
-3. **Take clang off the runbooks with a prebuilt gonk binary instead.** *Recommendation:
-   yes.* Fold gonk into the prebuilt Linux binaries the cli is getting (ledger #5130,
-   ikigai-rs/.github PR 20). The cli note already calls those the bigger win for
-   newcomers. *Cost:*
-   - one release job for gonk;
-   - a glibc floor (the cli's is 2.35; RHEL 9, at 2.34, and musl hosts still build from
-     source with clang);
+3. **Take clang off the runbooks with a prebuilt gonk binary for Linux too.**
+   *Recommendation: yes.* Most of this exists. gonk's `release.yml` already attaches a signed
+   macOS binary to every `ledger-v*` tag, and the shared workflow it calls
+   (`ikigai-rs/.github`, `release-binaries.yml`) already builds the cli's `x86_64` and
+   `aarch64` Linux binaries, RocksDB included, in a container that sets the floor at glibc
+   2.28. ikigai-cli has shipped them since 0.8.0 (ledger #5130, #5157). *Cost:*
+   - two more targets and `clang-devel` in gonk's `release.yml`, proved by a dry run;
+   - systems with a glibc older than 2.28, and musl hosts, still build from source with clang;
    - `docs/fresh-machine.md` and the starter's worker README split into "download" and
-     "build from source";
-   - a signature or checksum story for the download.
+     "build from source", with the checksum check the macOS archive already has;
+   - Linux archives are not signed. They carry a SHA-256 sum and a build attestation.
 
 4. **A `rocksdb` feature that is on by default, so CI and contributors can opt out.**
    *Recommendation: no, for now.* The opt-out build could only serve tests, and the server
