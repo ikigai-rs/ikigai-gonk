@@ -651,6 +651,7 @@ impl Endpoint for BrowseRoots {
             ));
         }
         web::html_only(inv)?;
+        let rev_at = web::rev::browse_rev(inv, &self.web)?;
         let roots = readable_roots(&self.web, inv.capability);
         let mut children = web::nav(
             &self.web,
@@ -686,6 +687,7 @@ impl Endpoint for BrowseRoots {
             "page",
             &[
                 ("view", "roots"),
+                ("rev-at", &rev_at),
                 ("full", "true"),
                 ("ui-theme", crate::render::theme_of(inv)),
                 (

@@ -35,7 +35,13 @@ const SEGMENT = "# ikigai-log v1\n@prefix harness: <https://ikigai-rs.dev/ns/har
   "@name     urn:log:harness:tree-demo\n@instance urn:iki:harness:tree:demo\n" +
   "@level    log:info\n@started  2026-11-01T00:00:00.000Z\n@prev     genesis\n\n";
 await Deno.writeTextFile(`${repo}/.gonk/state/harness/firings.log`, SEGMENT);
-await Deno.mkdir(`${scratch}/config`);
+await Deno.mkdir(`${scratch}/config/gonk`, { recursive: true });
+await Deno.writeTextFile(
+  `${scratch}/config/gonk/display-rules.ttl`,
+  `@prefix d: <urn:iki:gonk:display#> .
+<urn:iki:gonk:display-rule:label:repo> a d:Rule; d:prefix "repo:"; d:group true .
+`,
+);
 await Deno.writeTextFile(
   `${scratch}/config/config.toml`,
   `gonk.port = ${port}\ngonk.browse.root = "demo=${repo}"\n`,
@@ -67,7 +73,8 @@ try {
     }
   }
   const invited = await new Deno.Command(binary, {
-    args: ["passkey", "invite", "keyboard", "--ledger", "default=delete", "--browse", "read", ...homes],
+    args: ["passkey", "invite", "keyboard", "--ledger", "default=delete", "--browse", "read",
+      "--scope", "urn:cap:store:read:graph:urn:iki:gonk:views:declaration", ...homes],
   }).output();
   const said = new TextDecoder().decode(invited.stdout);
   assert.ok(invited.success, said + new TextDecoder().decode(invited.stderr));
@@ -103,14 +110,21 @@ try {
 
   const act = signedAct(await context.newPage(), base);
   await act({ _ledger: "default", _action: "append", content: "first sample" });
-  await act({ _ledger: "default", _action: "label", item: "1", content: "alpha" });
+  await act({ _ledger: "default", _action: "label", item: "1", content: "repo:one" });
 
   const pages = [
     ["/l/default", "ledger"],
     ["/l/default/item/1", "item"],
+    ["/l/default/lifecycle", "lifecycle"],
+    ["/l/default/doctor", "doctor"],
+    ["/l/default/facet?page=true", "listing-facet"],
+    ["/l/default/group/label/cmVwbzpvbmU", "group-page"],
     ["/l", "ledgers-index"],
     ["/dashboard/stalled", "dashboard-panel-stalled"],
     ["/harness", "harness"],
+    ["/harness/control/require-claim?root=demo", "harness"],
+    ["/views", "views"],
+    ["/inquiry/view/name/pending", "inquiry"],
     ["/browse", "roots"],
     ["/feed", "feeds"],
     ["/decision", "decision"],
@@ -118,7 +132,7 @@ try {
   for (const [where, id] of pages) {
     let reads = 0;
     const count = (request) => {
-      if (new URL(request.url()).pathname === where) reads++;
+      if (new URL(request.url()).pathname === new URL(where, base).pathname) reads++;
     };
     page.on("request", count);
     const asked = page.waitForResponse((res) => /\/rev(\/|$)/.test(new URL(res.url()).pathname));
@@ -135,6 +149,50 @@ try {
     check(reads === 1, `${where}: read once (${reads})`);
     page.off("request", count);
   }
+  // Exercise the missing-revision fallback against markup changed by the session
+  // script. Let the first answer arrive only after the signed-out notice is hidden.
+  await page.route("**/feed", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/ data-rev-at=(?:"[^"]*"|'[^']*')/, "");
+    await route.fulfill({ response, body });
+  }, { times: 1 });
+  await page.route("**/rev/feed", async (route) => {
+    await page.locator("#auth-who").waitFor();
+    await route.continue();
+  }, { times: 1 });
+  const verified = page.waitForResponse((res) =>
+    res.url() === base + "/feed" && res.request().resourceType() === "fetch"
+  );
+  await page.goto(base + "/feed");
+  await verified;
+  await page.waitForLoadState("networkidle");
+  check(!/was updated/.test(await page.locator("#status").textContent()),
+    "verifying the original feed ignores the script's sign-in changes");
+
+  // Hold the first poll until sign-in has settled. The next read returns the real
+  // server page, replacing the older content and its sign-in notice.
+  let release;
+  const ready = new Promise((resolve) => { release = resolve; });
+  await page.route("**/feed", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("</h1>", "</h1><p id='old-feed'>Earlier feed</p>");
+    await route.fulfill({ response, body });
+  }, { times: 1 });
+  await page.route("**/rev/feed", async (route) => {
+    await ready;
+    const response = await route.fetch();
+    const body = (await response.text()).replace('data-rev="', 'data-rev="changed-');
+    await route.fulfill({ response, body });
+  }, { times: 1 });
+  await page.goto(base + "/feed");
+  await page.locator("#old-feed").waitFor();
+  await page.locator("#auth-who").waitFor();
+  const out = page.locator("#feeds .signed-out");
+  await out.waitFor({ state: "attached" });
+  check(!(await out.isVisible()), "the signed-in reader starts with the sign-in sentence hidden");
+  release();
+  await page.locator("#old-feed").waitFor({ state: "detached" });
+  check(!(await out.isVisible()), "a feed redraw keeps the sign-in sentence hidden");
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

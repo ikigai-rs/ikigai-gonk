@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Keep browse pages current when an annotation arrives between drawing the page and its first revision poll. Other live pages verify their initial state when a draw-time revision is unavailable.
+- **Browse shows annotations added while the page opens (ledger #5679).**
+  Other live pages also pick up changes made while they load, without waiting for
+  another change.
 
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still

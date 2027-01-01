@@ -228,7 +228,6 @@
     root.querySelectorAll(WRITES).forEach((el) => el.setAttribute("data-ui-write", ""));
   }
   document.addEventListener("htmx:afterSwap", (e) => markWrites(e.target));
-  markWrites(document);
 
   // ------------------------------------------------- the queue's news, and who is mid-decision
   //
@@ -348,7 +347,7 @@
   //
   // ★ The Queue's pattern above, generalized to the ledger page (`/l/{L}`) and an item's page
   // (`/l/{L}/item/{N}`). `/l/{L}/rev` answers one token for the ledger's whole state, computed
-  // from two kernel-cached ledger reads (src/web/rev.rs), and says how often to ask
+  // from an in-memory counter (src/web/rev.rs), and says how often to ask
   // (`data-every`, 15 s). Later answers redraw only when the token moves. The first answer is
   // compared to the part's draw-time token, when it has one. Otherwise a
   // verification read closes the gap before the first answer. "Has this changed" is the token,
@@ -576,7 +575,19 @@
   }
 
   // A draw-time revision is metadata, not a visible change to the part.
-  const comparablePage = (html) => html.replace(/ data-rev-at="[^"]*"/, "");
+  // A tab switch brings only the Stalled panel's contents. Compare that same
+  // portion on a full navigation and on a redraw, without the tab's script-given role.
+  const comparablePage = (elt) => elt.id === "dashboard-panel-stalled"
+    ? elt.innerHTML
+    : elt.outerHTML.replace(/ data-rev-at="[^"]*"/, "");
+
+  // Capture the server markup before marking forms, setting tab roles or drawing
+  // the session notice. Browse gets its original answer from the adapter instead.
+  {
+    const part = pagePart();
+    if (part && !part.inner) pageSeen = comparablePage(part.elt);
+  }
+  markWrites(document);
 
   // The list a `data-digest` part says, without its times.
   const digestOf = (elt) => (elt && elt.getAttribute ? elt.getAttribute("data-digest") : null);
@@ -638,7 +649,7 @@
           pageHoldWhy = null;
           return;
         }
-        const fresh = next && drawn.length === 1 && drawn[0] === next ? comparablePage(next.outerHTML) : null;
+        const fresh = next && drawn.length === 1 && drawn[0] === next ? comparablePage(next) : null;
         if (now && now.elt === part.elt && fresh !== null && fresh === pageSeen) {
           pageHeld = false;
           pageHoldWhy = null;
@@ -681,6 +692,7 @@
         if (kept) cardRestore(next, kept);
         for (const elt of drawn) {
           if (elt.nodeType !== 1) continue;
+          drawNotices(elt);
           markWrites(elt);
           if (window.htmx) window.htmx.process(elt);
         }
@@ -854,7 +866,7 @@
   function pageRestart(seen = null) {
     pageViewGen++;
     pageRev = null;
-    pageSeen = seen === null ? null : browseContent(seen);
+    if (seen !== null) pageSeen = browseContent(seen);
     pageVerify = false;
     pageHeld = false;
     pageHoldWhy = null;
@@ -891,7 +903,6 @@
           // A part that says which token it was drawn at (`data-rev-at`) is compared with it, so
           // a change between its reads and this first poll is not lost.
           const at = part.elt.getAttribute("data-rev-at");
-          if (!part.inner) pageSeen = comparablePage(part.elt.outerHTML);
           if (at === null) {
             // This part cannot say what it was drawn from. Verify it once after taking the
             // baseline, so a write between the draw and this answer cannot disappear.
@@ -1757,6 +1768,14 @@
       return;
     }
     panel.innerHTML = html;
+    const mark = panel.querySelector(":scope > template[data-rev-at]");
+    if (mark) {
+      panel.setAttribute("data-rev-at", mark.getAttribute("data-rev-at"));
+      mark.remove();
+    } else {
+      panel.removeAttribute("data-rev-at");
+    }
+    pageSeen = panel.id === "dashboard-panel-stalled" ? comparablePage(panel) : null;
     window.htmx.process(panel);
     liveAnswered();
     // The Stalled claims poll their token; the other panels have their own fragments' timers.

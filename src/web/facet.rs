@@ -348,6 +348,11 @@ impl Endpoint for Facet {
              BIND(COALESCE(STR(?p), \"unset\") AS ?value) }} GROUP BY ?value"
         );
         let mut counted: BTreeMap<(String, String), u64> = BTreeMap::new();
+        let rev_at = if json {
+            String::new()
+        } else {
+            rev::ledger_rev(&self.web, &ledger).await?
+        };
         let selected = union(inv, &ledger, &listing, &self.web.projects).await?;
         let graphs = selected.clone().unwrap_or_else(|| vec![ledger.clone()]);
         let mut reads = Vec::with_capacity(graphs.len() * 2);
@@ -461,6 +466,8 @@ impl Endpoint for Facet {
         content.push_str(&render::wrap(
             "facet",
             &[
+                ("ledger", ledger.name()),
+                ("rev-at", &rev_at),
                 ("empty", flag(empty)),
                 ("labels", flag(!labels.is_empty())),
                 ("priorities", flag(!priorities.is_empty())),

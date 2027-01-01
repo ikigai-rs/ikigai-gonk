@@ -1072,7 +1072,7 @@ pub(crate) fn offered(web: &Web, capability: &Capability, tab: Tab) -> bool {
 }
 
 /// A tab's link and its panel's element: the panel it shows holds [`PANEL_SLOT`], the other nothing.
-fn tabs_and_panels(shown: Tab, tabs: &[Tab]) -> String {
+fn tabs_and_panels(shown: Tab, tabs: &[Tab], rev_at: Option<&str>) -> String {
     let mut links = String::new();
     let mut panels = String::new();
     for &tab in tabs {
@@ -1090,6 +1090,9 @@ fn tabs_and_panels(shown: Tab, tabs: &[Tab]) -> String {
         link.extend([("href", path.as_str()), ("panel-href", panel_path.as_str())]);
         links.push_str(&element("dashboard-tab", &link, ""));
         panels.push_str(&if tab == shown {
+            if let Some(at) = rev_at {
+                attributes.push(("rev-at", at));
+            }
             wrap("dashboard-panel", &attributes, &render::slot(PANEL_SLOT))
         } else {
             element("dashboard-panel", &attributes, "")
@@ -1144,12 +1147,17 @@ impl Endpoint for DashboardPage {
                 render::render(&doc, true).map_err(crate::web::render_err)?,
             ));
         }
+        let rev_at = if self.tab == Tab::Stalled {
+            Some(crate::web::rev::stalled_rev(inv, &self.web).await)
+        } else {
+            None
+        };
         let panel = if pending {
             self.tab.pending()
         } else {
             panel_html(&self.web, inv, &ledgers, self.tab).await?
         };
-        children.push_str(&tabs_and_panels(self.tab, &tabs));
+        children.push_str(&tabs_and_panels(self.tab, &tabs, rev_at.as_deref()));
         let title = format!("Dashboard: {}", self.tab.label());
         let doc = envelope(
             "page",
@@ -1229,7 +1237,17 @@ impl Endpoint for PanelFragment {
         html_only(inv)?;
         self.tab.require(inv.capability)?;
         let ledgers = readable_ledgers(&self.web, inv.capability);
-        Ok(html(panel_html(&self.web, inv, &ledgers, self.tab).await?))
+        // On a tab switch only the contents travel. Give the existing panel its new baseline.
+        let mut body = String::new();
+        if self.tab == Tab::Stalled {
+            let at = crate::web::rev::stalled_rev(inv, &self.web).await;
+            body = format!(
+                "<template data-rev-at=\"{}\"></template>",
+                ikigai_fn::html::attr(&at)
+            );
+        }
+        body.push_str(&panel_html(&self.web, inv, &ledgers, self.tab).await?);
+        Ok(html(body))
     }
 
     fn name(&self) -> &str {

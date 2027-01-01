@@ -819,7 +819,7 @@ fn page(
     view: View,
     title: &str,
     body: Option<String>,
-    message: &str,
+    rev_at: String,
     status: Option<&Status>,
 ) -> Result<Representation> {
     let ledgers = web::readable_ledgers(web, inv.capability);
@@ -833,6 +833,7 @@ fn page(
     }
     let mut attributes = vec![
         ("view", "inquiry".to_string()),
+        ("rev-at", rev_at),
         ("full", "true".to_string()),
         ("ui-theme", render::theme_of(inv).to_string()),
         (
@@ -850,14 +851,20 @@ fn page(
         ("spam-href", SPAM_PATH.to_string()),
         ("confirmed-href", CONFIRMED_PATH.to_string()),
     ];
-    if !message.is_empty() {
-        attributes.push(("message", message.to_string()));
-    }
     if body.is_some() {
         if let Some(day) = day_of(title) {
             attributes.push(("day", day.to_string()));
         }
     } else {
+        attributes.push((
+            "message",
+            format!(
+                "The inquiry client is not configured on this server. Add one line to config.toml \
+             and restart gonk: the owner whose inquiry layers it shows. It reaches them through \
+             the Layers page's door, as the identity the {} line names.",
+                crate::layers_view::KEY
+            ),
+        ));
         attributes.push(("config", format!("{KEY} = \"<owner>\"")));
     }
     if let Some(status) = status {
@@ -873,24 +880,6 @@ fn page(
     let html = render::splice(shell, &[(BODY_SLOT.to_string(), body.unwrap_or_default())])
         .map_err(web::render_err)?;
     Ok(web::html(html).with_expiry(Expiry::Always))
-}
-
-/// The page an unconfigured server answers at every view: what is missing and the line to add.
-fn not_configured(web: &Web, inv: &Invocation<'_>, view: View) -> Result<Representation> {
-    page(
-        web,
-        inv,
-        view,
-        "Inquiries",
-        None,
-        &format!(
-            "The inquiry client is not configured on this server. Add one line to config.toml \
-             and restart gonk: the owner whose inquiry layers it shows. It reaches them through \
-             the Layers page's door, as the identity the {} line names.",
-            crate::layers_view::KEY
-        ),
-        None,
-    )
 }
 
 /// Both the view and the answer to its form read the same position in the list.
@@ -1045,8 +1034,9 @@ impl Endpoint for ViewPage {
         }
         web::html_only(inv)?;
         let view = view_binding(inv)?;
+        let rev_at = inquiry_rev(inv, &self.layers);
         let Some(inquiry) = &self.inquiry else {
-            return not_configured(&self.web, inv, view);
+            return page(&self.web, inv, view, "Inquiries", None, rev_at, None);
         };
         inquiry.require(inv.capability, Some(&[Token::Read]), "read the inquiries")?;
         let at = place(inv, view)?;
@@ -1054,7 +1044,7 @@ impl Endpoint for ViewPage {
         let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
         let body = at.mark(view, &title, body);
-        let answer = page(&self.web, inv, view, &title, Some(body), "", None)?;
+        let answer = page(&self.web, inv, view, &title, Some(body), rev_at, None)?;
         mark_seen(inv, shown);
         Ok(answer)
     }
@@ -1122,11 +1112,20 @@ impl Endpoint for ActionPost {
             }
             Err(e) => return Err(e),
         };
+        let rev_at = inquiry_rev(inv, &self.layers);
         let shown = shown_now(&self.layers, inquiry, view);
         let html = inquiry.view(view, &at, inv.capability).await?;
         let (title, body) = parts(&html)?;
         let body = at.mark(view, &title, body);
-        let answer = page(&self.web, inv, view, &title, Some(body), "", Some(&status))?;
+        let answer = page(
+            &self.web,
+            inv,
+            view,
+            &title,
+            Some(body),
+            rev_at,
+            Some(&status),
+        )?;
         mark_seen(inv, shown);
         Ok(answer)
     }
@@ -1176,6 +1175,19 @@ pub(crate) struct InquiryRev {
     pub(crate) views: crate::layers_view::Views,
 }
 
+fn inquiry_rev(inv: &Invocation<'_>, views: &crate::layers_view::Views) -> String {
+    match (views.inquiry_layers(inv), views.current()) {
+        (Some(layers), Some(view)) => view.mark(&[
+            &layers.inquiry,
+            &layers.spam,
+            &layers.holding,
+            &layers.examples,
+            &layers.intents,
+        ]),
+        _ => "-".to_string(),
+    }
+}
+
 #[async_trait]
 impl Endpoint for InquiryRev {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
@@ -1184,16 +1196,7 @@ impl Endpoint for InquiryRev {
                 "a revision answers Source only".to_string(),
             ));
         }
-        let rev = match (self.views.inquiry_layers(inv), self.views.current()) {
-            (Some(layers), Some(view)) => view.mark(&[
-                &layers.inquiry,
-                &layers.spam,
-                &layers.holding,
-                &layers.examples,
-                &layers.intents,
-            ]),
-            _ => "-".to_string(),
-        };
+        let rev = inquiry_rev(inv, &self.views);
         Ok(crate::web::rev::token(&rev))
     }
 

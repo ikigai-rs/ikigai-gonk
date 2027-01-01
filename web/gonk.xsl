@@ -1097,6 +1097,8 @@
        filter work with no script, and the answer is the page with what changed said above it. -->
   <xsl:template name="feed">
     <section id="feeds" class="panel layers" aria-labelledby="feeds-title">
+      <xsl:attribute name="data-rev-src">/rev/feed</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="feeds-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:signin"/>
       <div id="layers-banner"><xsl:apply-templates select="view:notice"/></div>
@@ -1208,6 +1210,8 @@
        token gets no forms at all, not disabled ones. -->
   <xsl:template name="views">
     <section id="views" class="panel views" aria-labelledby="views-title">
+      <xsl:attribute name="data-rev-src">/rev/views</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="views-title"><xsl:value-of select="@title"/></h1>
       <xsl:apply-templates select="view:flash" mode="announce"/>
       <p class="note"><xsl:value-of select="@intro"/></p>
@@ -1381,6 +1385,8 @@
        not read says so in words rather than showing a number it does not have. -->
   <xsl:template name="ledgers">
     <section id="ledgers-index" class="panel ledgers-index" aria-labelledby="ledgers-title">
+      <xsl:attribute name="data-rev-src">/rev/ledgers</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="ledgers-title"><xsl:value-of select="@title"/></h1>
       <p class="note"><xsl:value-of select="@count"/></p>
       <div class="table-wrap">
@@ -1431,6 +1437,10 @@
 
   <xsl:template match="view:dashboard-panel">
     <section class="dashboard-section">
+      <xsl:if test="@rev-at">
+        <xsl:attribute name="data-rev-src">/rev/stalled</xsl:attribute>
+        <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
+      </xsl:if>
       <xsl:attribute name="id">dashboard-panel-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:attribute name="aria-labelledby">dashboard-tab-<xsl:value-of select="@name"/></xsl:attribute>
       <xsl:if test="@current != 'true'"><xsl:attribute name="hidden">hidden</xsl:attribute></xsl:if>
@@ -1608,6 +1618,8 @@
        whose grant reads no repository, and the body src/harness.rs draws into the slot. -->
   <xsl:template name="harness">
     <section id="harness" class="panel harness" aria-labelledby="harness-title">
+      <xsl:attribute name="data-rev-src"><xsl:value-of select="@rev-src"/></xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="harness-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -1623,6 +1635,8 @@
        splices into the slot. Unconfigured, the line to add instead. -->
   <xsl:template name="inquiry">
     <section id="inquiry" class="panel inquiry" aria-labelledby="inquiry-title">
+      <xsl:attribute name="data-rev-src">/rev/inquiry</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="inquiry-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -1655,6 +1669,8 @@
 
   <xsl:template name="roots">
     <section id="roots" class="panel roots" aria-labelledby="roots-title">
+      <xsl:attribute name="data-rev-src">/rev/browse</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1 id="roots-title"><xsl:value-of select="@title"/></h1>
       <xsl:if test="@message != ''">
         <p class="note"><xsl:value-of select="@message"/></p>
@@ -2891,6 +2907,8 @@
 
   <xsl:template match="view:facet">
     <div id="listing-facet" data-loaded="true">
+      <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <p>Counts cover the whole filtered list, including items on other pages. Include keeps only items with that label; Exclude leaves them out. Priority counts are informational.</p>
       <xsl:choose>
         <xsl:when test="@empty = 'true'"><p>No labels or priorities match.</p></xsl:when>
@@ -2958,6 +2976,8 @@
 
   <xsl:template name="group-page">
     <section class="panel" id="group-page" tabindex="-1">
+      <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <h1><xsl:value-of select="@title"/></h1>
       <p><a><xsl:attribute name="href"><xsl:value-of select="@ledger-url"/></xsl:attribute>Back to ledger</a></p>
       <p><xsl:value-of select="@count"/></p>
@@ -3112,6 +3132,8 @@
   <!-- Ledger #1617: the configured lifecycle, with counts from the viewer's ledger. -->
   <xsl:template match="view:lifecycle">
     <section id="lifecycle" class="panel lifecycle" aria-labelledby="lifecycle-title">
+      <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <p class="crumbs"><a><xsl:attribute name="href"><xsl:value-of select="@ledger-href"/></xsl:attribute><xsl:value-of select="@ledger"/></a></p>
       <h1 id="lifecycle-title"><xsl:value-of select="@name"/><xsl:text> lifecycle</xsl:text></h1>
       <p class="note"><xsl:value-of select="view:summary"/></p>
@@ -3139,6 +3161,8 @@
        this page acts, because the doctor never repairs. -->
   <xsl:template match="view:doctor">
     <section id="doctor" class="panel doctor" aria-labelledby="doctor-title">
+      <xsl:attribute name="data-rev-src">/l/<xsl:value-of select="@ledger"/>/rev</xsl:attribute>
+      <xsl:attribute name="data-rev-at"><xsl:value-of select="@rev-at"/></xsl:attribute>
       <p class="crumbs"><a><xsl:attribute name="href"><xsl:value-of select="@ledger-href"/></xsl:attribute><xsl:value-of select="@ledger"/></a></p>
       <h1 id="doctor-title">Doctor</h1>
       <!-- Ledger #1604: ONE sentence, in reading order, never a grid (`.meta` is the item

@@ -213,7 +213,7 @@ pub(crate) async fn index_rev(inv: &Invocation<'_>, web: &Web) -> String {
 /// running out is NOT a write, so no ledger stamp moves for it; the ledger's own `stalled`
 /// read (kernel-cached until the next running lease ends) is what changes, so it is in the
 /// token. `ago` is left out: it moves with the clock, not with the claims.
-async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
+pub(crate) async fn stalled_rev(inv: &Invocation<'_>, web: &Web) -> String {
     let mut out = index_rev(inv, web).await;
     for ledger in readable_ledgers(web, inv.capability) {
         let Ok(read) = request(Verb::Source, &format!("{}stalled", ledger.prefix())) else {

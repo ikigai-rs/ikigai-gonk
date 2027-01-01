@@ -5382,11 +5382,13 @@ async fn feeds_page(
     inv: &Invocation<'_>,
     flash: Option<(&str, &str)>,
 ) -> Result<String> {
+    let rev_at = feeds_rev(inv, web, views);
     let view = views.current();
     let ledgers = web::readable_ledgers(web, inv.capability);
     let mut children = web::nav_on_feeds(web, inv.capability, &ledgers);
     let mut attributes = vec![
         ("view", "feed".to_string()),
+        ("rev-at", rev_at),
         ("full", "true".to_string()),
         ("ui-theme", crate::render::theme_of(inv).to_string()),
         (
@@ -5571,6 +5573,28 @@ struct FeedsRev {
     view: Views,
 }
 
+fn feeds_rev(inv: &Invocation<'_>, web: &Web, views: &Views) -> String {
+    if !inv.capability.allows(CAP_READ) {
+        "-".to_string()
+    } else {
+        use std::hash::{Hash, Hasher};
+        let mut digest = std::collections::hash_map::DefaultHasher::new();
+        match views.current() {
+            Some(view) => {
+                view.subscribed_mark(&viewer(inv)).hash(&mut digest);
+                format!(
+                    "{}.{:016x}.{}.{:016x}",
+                    web.revs.epoch(),
+                    view.copy,
+                    view.mark(&[]),
+                    digest.finish()
+                )
+            }
+            None => "none".to_string(),
+        }
+    }
+}
+
 #[async_trait]
 impl Endpoint for FeedsRev {
     async fn invoke(&self, inv: &Invocation<'_>) -> Result<Representation> {
@@ -5579,25 +5603,7 @@ impl Endpoint for FeedsRev {
                 "a revision answers Source only".to_string(),
             ));
         }
-        let rev = if !inv.capability.allows(CAP_READ) {
-            "-".to_string()
-        } else {
-            use std::hash::{Hash, Hasher};
-            let mut digest = std::collections::hash_map::DefaultHasher::new();
-            match self.view.current() {
-                Some(view) => {
-                    view.subscribed_mark(&viewer(inv)).hash(&mut digest);
-                    format!(
-                        "{}.{:016x}.{}.{:016x}",
-                        self.web.revs.epoch(),
-                        view.copy,
-                        view.mark(&[]),
-                        digest.finish()
-                    )
-                }
-                None => "none".to_string(),
-            }
-        };
+        let rev = feeds_rev(inv, &self.web, &self.view);
         Ok(crate::web::rev::token(&rev))
     }
 
