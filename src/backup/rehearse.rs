@@ -2040,6 +2040,7 @@ mod tests {
                 keep: 5,
                 every,
                 rehearse,
+                export: Default::default(),
             };
         let day = Some(Duration::from_secs(86_400));
         let host = host(false);

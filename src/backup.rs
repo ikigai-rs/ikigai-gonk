@@ -114,7 +114,10 @@ mod chunked;
 mod export;
 pub mod rehearse;
 pub use chunked::{BACKUP_CHUNKS, RESTORE_CHUNKS};
-pub use export::EXPORT_GRAPH;
+pub use export::{
+    ExportLimits, DEFAULT_EXPORTS_PER_CALLER, DEFAULT_EXPORT_IDLE, DEFAULT_EXPORT_TOTAL,
+    EXPORT_GRAPH, EXPORT_IDLE_KEY, EXPORT_PER_CALLER_KEY, EXPORT_TOTAL_KEY,
+};
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -451,9 +454,40 @@ pub struct Dataset {
     handle: Arc<ikigai_store::Store>,
     time: ikigai_store::TimeBudget,
     answer: ikigai_store::AnswerBudget,
+    /// The graph exports reading this dataset now, and their limits (ledger #4447).
+    exports: Arc<export::Exports>,
 }
 
 impl Dataset {
+    /// This dataset with a graph export's limits set to `limits` (`gonk.export.*`, ledger
+    /// [#4447](http://localhost:1062/l/default/item/4447)). Set before any export opens: the
+    /// exports already reading keep the limits they were opened under.
+    pub fn with_export_limits(mut self, limits: ExportLimits) -> Dataset {
+        let clock = self.exports.clock().clone();
+        self.exports = Arc::new(export::Exports::new(limits, clock));
+        self
+    }
+
+    /// This dataset with the graph exports' limits read from `clock` rather than the native
+    /// elapsed clock: a test moves it by hand, so no test sleeps.
+    pub fn with_export_clock(mut self, clock: ikigai_core::MonotonicClock) -> Dataset {
+        let limits = *self.exports.limits();
+        self.exports = Arc::new(export::Exports::new(limits, clock));
+        self
+    }
+
+    /// End every graph export past one of its limits now, dropping its snapshot and giving its
+    /// slot back; how many were ended. The next export asked for does this first, and a reaper
+    /// thread does it on its own while any export is open.
+    pub fn sweep_exports(&self) -> usize {
+        self.exports.sweep()
+    }
+
+    /// How many graph exports hold a slot now.
+    pub fn exports_reading(&self) -> usize {
+        self.exports.reading()
+    }
+
     /// The dataset `store` holds, read through `handle` (the handle `store`'s shared
     /// constructor returned), under `store`'s time and answer budgets as they are now.
     pub fn new(store: &ikigai_store::DurableStore, handle: Arc<ikigai_store::Store>) -> Dataset {
@@ -461,6 +495,10 @@ impl Dataset {
             handle,
             time: store.time_budget(),
             answer: store.answer_budget(),
+            exports: Arc::new(export::Exports::new(
+                ExportLimits::default(),
+                ikigai_core::MonotonicClock::native(),
+            )),
         }
     }
 }

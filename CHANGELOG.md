@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **A graph export now has limits on its reader (ledger #4447).** `urn:iki:gonk:export:graph`
+  holds a store snapshot and one of the server's two export slots while it is open, and nothing
+  bounded how long that was. Now an export is ended when its
+  reader reads nothing for `gonk.export.idle` (default 60 s) or when it is still open after
+  `gonk.export.total` (default 60 minutes), and one caller (the principal the door names) may
+  read `gonk.export.per_caller` exports at once (default 1). An ended export's snapshot is
+  dropped and its slot freed at once, by the next export asked for or by a reaper thread, and its
+  reader gets an error item naming the limit and its value and saying to start again, never a
+  clean end. A refused export is `RetryAfter` with the limit named and the seconds until a slot
+  can be free.
+
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still
   search the ledger and read items.

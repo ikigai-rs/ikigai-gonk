@@ -520,7 +520,8 @@ fn serve(flags: &config::Flags) -> ! {
         warn_unmigrated(&handle, &browse_graph, &store_path, &settings.socket);
     }
     // What the backup reads, and under which of the store's bounds (ledger #1699).
-    let dataset = backup::Dataset::new(&store, Arc::clone(&handle));
+    let dataset = backup::Dataset::new(&store, Arc::clone(&handle))
+        .with_export_limits(settings.backup.export);
     // ★ The store's OWN writer (ledger #1252): browse's writes commit on the thread and
     // under the lock every store door uses, and carry the declaration made above. Kept, so a
     // re-arrangement of the roots (ledger #2154) builds over the same one.

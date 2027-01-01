@@ -1262,6 +1262,7 @@ fn a_restart_does_not_postpone_the_next_backup_and_the_status_says_when_it_is_du
         keep: settings.keep,
         every: Some(day),
         rehearse: None,
+        export: Default::default(),
     };
     let (jobs, first) = backup::registry(&settings, &policy, &next).expect("scheduled");
     assert_eq!(
