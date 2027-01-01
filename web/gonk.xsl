@@ -26,7 +26,7 @@
 -->
   <xsl:output method="html" omit-xml-declaration="yes"/>
   <!-- ⚠ A space between two elements is <xsl:value-of select="' '"/>, never
-       <xsl:text> </xsl:text> and never &#160;: xrust 2.2 drops a whitespace-only xsl:text
+       <xsl:value-of select="' '"/> and never &#160;: xrust 2.2 drops a whitespace-only xsl:text
        (it never preserves xsl:text) and any text node of only no-break spaces (its test is
        str::trim), so either renders as nothing and two words run together (ledger #1693).
        A space INSIDE other text (<xsl:text> · </xsl:text>) survives.
@@ -3355,7 +3355,7 @@
       <p class="badges"><xsl:call-template name="badges"/></p>
       <xsl:if test="view:closeCondition">
         <p><xsl:value-of select="view:closeCondition"/>
-          <xsl:if test="view:closeMissing"><xsl:text> </xsl:text><a href="#close-missing">What is missing</a></xsl:if>
+          <xsl:if test="view:closeMissing"><xsl:value-of select="' '"/><a href="#close-missing">What is missing</a></xsl:if>
         </p>
       </xsl:if>
       <!-- A repo: label's way into its repository, present only for a root this caller may read
