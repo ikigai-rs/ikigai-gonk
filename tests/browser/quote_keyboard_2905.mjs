@@ -16,6 +16,7 @@ lines[3] = "";
 const text = lines.join("\n") + "\n";
 await Deno.mkdir(`${scratch}/repo/src`, { recursive: true });
 await Deno.writeTextFile(`${scratch}/repo/src/lib.rs`, text);
+await Deno.writeTextFile(`${scratch}/repo/src/live.rs`, text);
 await Deno.mkdir(`${scratch}/config`);
 await Deno.writeTextFile(
   `${scratch}/config/config.toml`,
@@ -163,7 +164,7 @@ try {
   );
 
   // The same from the button, by Space, over a quote the hook filled.
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("5");
   await page.keyboard.press("Tab");
   assert.equal(await focused(), GO);
@@ -179,7 +180,7 @@ try {
     ["999", /This file has 80 lines/],
     ["abc", /line number/],
   ]) {
-    await page.keyboard.press("Control+A");
+    await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type(wanted);
     await page.keyboard.press("Enter");
     assert.match(await status(), sentence);
@@ -196,7 +197,7 @@ try {
     LINE,
   );
   await tabTo("exact");
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Delete");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await focused(), GO);
@@ -206,12 +207,12 @@ try {
 
   // A quote the person typed is never overwritten, and the field says why nothing moved.
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("my own words");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   assert.equal(await focused(), LINE);
-  await page.keyboard.press("Control+A");
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("9");
   await page.keyboard.press("Enter");
   assert.equal(await field("exact"), "my own words");
@@ -247,6 +248,89 @@ try {
   await settled("exact", "// line 6");
   assert.equal(await page.locator(`input.${LINE}`).inputValue(), "6");
   assert.match(await status(), /The annotate quote is now line 6\./);
+
+  // Ledger #5376. Select a line between the swap and settle, when the line is
+  // already usable. A fragment move fires popstate even without pressing Back.
+  await page.addInitScript(() => {
+    // Let the two status panels load before taking the full node snapshot.
+    const get = window.fetch;
+    const ready = new Promise((resolve) => { window.startPoll = resolve; });
+    window.fetch = async (...args) => {
+      if (args[0] === "/rev/browse?root=demo") await ready;
+      return get(...args);
+    };
+    window.addEventListener("htmx:afterSwap", (e) => {
+      if (e.detail.target.id !== "browse" || window.line) return;
+      window.line = document.getElementById("L3");
+      document.querySelector('a.browse-ln[href="#L3"]').click();
+    });
+    window.addEventListener("htmx:afterSettle", (e) => {
+      if (e.detail.target.id !== "browse" || window.go) return;
+      window.go = document.querySelector(".gonk-quote-go");
+      window.go.focus();
+    });
+  });
+  let reads = 0;
+  page.on("request", (request) => {
+    const command = new URL(request.url()).searchParams.get("c");
+    if (command?.startsWith("source urn:repo:demo:file:src/live.rs ")) reads++;
+  });
+  const firstPoll = page.waitForResponse(base + "/rev/browse?root=demo");
+  await page.setViewportSize({ width: 320, height: 720 });
+  await open(`${base}/browse/urn:repo:demo:file:src/live.rs`);
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    const nodes = document.createNodeIterator(document.getElementById("browse"));
+    window.original = [window.line];
+    for (let node; (node = nodes.nextNode());) window.original.push(node);
+    window.startPoll();
+  });
+  await firstPoll;
+  await page.waitForLoadState("networkidle");
+  const unchanged = async () => {
+    assert.ok(
+      await page.evaluate(() => window.original.every((node) => node.isConnected)),
+      "an unchanged file keeps every node",
+    );
+    assert.ok(await page.evaluate(() => document.activeElement === window.go));
+    assert.ok(await page.evaluate(() => document.querySelector("#L3").matches(":target")));
+  };
+  await unchanged();
+  assert.equal(reads, 1, "the first poll needs no second file read");
+
+  // Coming back to a visible tab asks immediately. Keep asking until the
+  // root watch has seen the write and the page has read the file again.
+  const writeAndPoll = async (path, contents) => {
+    const count = reads;
+    await Deno.writeTextFile(scratch + "/repo/" + path, contents);
+    for (let tries = 0; reads === count; tries++) {
+      assert.ok(tries < 100, "the changed root triggers a file comparison");
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.waitForTimeout(100);
+    }
+    await page.waitForLoadState("networkidle");
+  };
+  await writeAndPoll("other.txt", "elsewhere\n");
+  await unchanged();
+  await writeAndPoll("src/live.rs", text.replace("true;", "false;"));
+  await settled("exact", "let quoted = false;");
+  assert.match(await page.locator("#L3").innerText(), /let quoted = false;/);
+  assert.ok(await page.evaluate(() => document.querySelector("#L3").matches(":target")));
+  assert.equal(await focused(), GO);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  // A real change waits for an unsent note, even after focus leaves the box.
+  const note = page.locator("form.browse-annotate textarea[name=body]");
+  await note.fill("Still typing");
+  await page.keyboard.press("Tab");
+  await writeAndPoll("src/live.rs", text);
+  await page.waitForFunction(() => document.getElementById("status").textContent.includes("waiting"));
+  assert.equal(await note.inputValue(), "Still typing");
+  assert.match(await page.locator("#L3").innerText(), /let quoted = false;/);
+  await note.fill("");
+  await settled("exact", "let quoted = true;");
+  assert.equal(await focused(), "body");
+  console.log("An unchanged file keeps its nodes. A changed file keeps the target and focus.");
 
   assert.deepEqual(errors, []);
   console.log(`The keyboard fills the annotate quote in ${browser.version()}`);

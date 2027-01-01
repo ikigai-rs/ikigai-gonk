@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Browse keeps the selected line and keyboard focus during live updates (ledger #5376).**
+  Selecting a line as a file opens no longer reloads the file. An unchanged file stays in
+  place. When the file changes, Browse highlights the selected line again, restores focus
+  and waits for unsent text to be sent or cleared.
+
 - **A page's save or close is refused when the item changed since the page was opened (ledger
   #5488).** Every form that replaces something sends what the page showed: the item page's
   Save (title, body and priority), Close and Reopen send the item's `if_digest`, Close also its

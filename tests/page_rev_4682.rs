@@ -437,7 +437,7 @@ fn the_tab_switch_restarts_the_poll_and_a_redraw_keeps_the_panel_role() {
     const JS: &str = include_str!("../web/gonk.js");
     for wired in [
         "    pageRestart();\n  }",
-        "function pageRestart() {",
+        "function pageRestart(seen = null) {",
         "if (gen !== pageGen) return;",
         "const role = part.elt.getAttribute(\"role\");",
         "next.setAttribute(\"role\", role);",
