@@ -370,11 +370,9 @@ mod partial_clone {
     fn a_local_read_of_a_missing_blob_is_refused_and_fetches_nothing() {
         let p = partial();
         let out = cat(harden_local, &p);
+        // git's words differ by version (2.43: `could not fetch … from promisor remote`;
+        // 2.56: `Not a valid object name …`): the failure and the absence are what count.
         assert!(!out.status.success(), "{out:?}");
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains("promisor remote"),
-            "{out:?}"
-        );
         assert!(!has_object(&p.clone, &p.blob), "the read fetched the blob");
         // The source was reachable all along: the same read unhardened for the network
         // downloads it. This is what `harden_local` stops.
