@@ -1340,8 +1340,16 @@ fn an_entry_stored_between_two_polls_shows_without_waiting_for_the_poll_to_time_
         "the follower never read the entry stored between its polls"
     );
     let shown = released.elapsed();
+    // ⚠ Fails now and then on a loaded machine: the follower's position moves past the entry
+    // while its read of `entries` does not bring it, and the page never shows it. That is the
+    // skip-for-good case ledger #5380 holds the fix for; this test is its reproduction.
     let page = gonk.page("/layers/talk").body;
-    assert!(page.contains("In the gap"), "{page}");
+    assert!(
+        page.contains("In the gap"),
+        "the follower moved to {} and the host holds the entry ({}), yet the page lacks it: {page}",
+        view.mark(&["talk"]),
+        host.entries("talk").contains("In the gap"),
+    );
     eprintln!("an entry stored between two polls was shown {shown:?} after the poll went out");
 }
 
