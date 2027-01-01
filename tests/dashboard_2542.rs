@@ -515,9 +515,12 @@ fn a_load_between_writes_asks_the_store_nothing_and_a_write_redraws_one_chart() 
     assert_eq!(one_load(&server, &reader), (36, 4, 4));
     // Between writes the daily series and inventory all hit the cache.
     assert_eq!(one_load(&server, &reader), (0, 0, 4));
-    // A write rereads the written ledger and hits eight cached inventory reads for each other ledger.
+    // A write rereads at most the written ledger's daily series and inventory; the
+    // other three inventories remain cached under their own attenuated grants.
     server.seed("beta", 1, 0);
-    assert_eq!(one_load(&server, &reader), (33, 1, 4));
+    let (queries, transforms, counts) = one_load(&server, &reader);
+    assert!(queries <= 9, "after a write: {queries} store calls");
+    assert_eq!((transforms, counts), (1, 4));
     assert_eq!(one_load(&server, &reader), (0, 0, 4));
     server.issue(
         Verb::Sink,
@@ -527,7 +530,12 @@ fn a_load_between_writes_asks_the_store_nothing_and_a_write_redraws_one_chart() 
     assert!(server
         .ok("/dashboard")
         .contains("1 item cannot be closed as things stand"));
-    // The anonymous HTTP grant and this scoped reader have distinct inventory entries.
-    assert_eq!(one_load(&server, &reader), (33, 1, 4));
+    // The HTTP load may have warmed the attenuated inventory for this reader.
+    let (queries, transforms, counts) = one_load(&server, &reader);
+    assert!(
+        queries <= 9,
+        "after a condition write: {queries} store calls"
+    );
+    assert_eq!((transforms, counts), (1, 4));
     assert_eq!(one_load(&server, &reader), (0, 0, 4));
 }
