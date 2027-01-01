@@ -50,7 +50,7 @@
 //! the model, and neither do the client's `urn:iki:inquiry:` names. A write leaves only when
 //! `urn:layers:me` says the identity is a PERSON (`PersonWrites`), so what an action writes is
 //! stamped as that person, never as this server. An optional Ollama source is bound only
-//! in the private kernel for Confirm as spam.
+//! in the private kernel for Confirm as spam and Spam on a held inquiry.
 //!
 //! # ★ Who may use it: a signed-in passkey holding the owner's inquiry tokens
 //!
@@ -76,7 +76,8 @@
 //! same-origin rule (`crate::doors::http_refusal`) like every other write, and another page's
 //! navigation keeps none of these tokens (`crate::admit::FOREIGN_PAGE_KEEPS`).
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, PoisonError};
 
 use async_trait::async_trait;
 use ikigai_core::{
@@ -503,6 +504,8 @@ pub struct Inquiry {
     /// The kernel Confirm as spam and Spam on a held inquiry go through first, when an
     /// embedding endpoint is configured.
     with_embedding: Option<Kernel>,
+    /// One action at a time on one inquiry ([`Turns`]).
+    turns: Turns,
 }
 
 impl Inquiry {
@@ -583,6 +586,7 @@ impl Inquiry {
             confirmed: view_kernel(View::Confirmed)?,
             layers,
             with_embedding,
+            turns: Turns::default(),
         }))
     }
 
@@ -646,6 +650,10 @@ impl Inquiry {
         )
         .with_arg("inquiry", ArgRef::Inline(id.as_bytes().to_vec()));
         let plain = self.kernel(view)?;
+        // The crate reads the inquiry, embeds, and only then writes: with a slow model that gap
+        // is seconds long. Wait for any other action on the same id here (ledger #4944).
+        let ticket = self.turns.ticket(id);
+        let _turn = ticket.lock.lock().await;
         let answer = match (action, &self.with_embedding) {
             // Both actions that keep a spam example embed it (ledger #4862, ledger #4944).
             (Action::ConfirmSpam | Action::HeldSpam, Some(embedded)) => {
@@ -659,6 +667,81 @@ impl Inquiry {
             _ => plain.issue(request, capability).await,
         }?;
         Ok(String::from_utf8_lossy(&answer.bytes).trim().to_string())
+    }
+
+    /// How many actions on inquiry `id` are working or waiting their turn now. For tests.
+    #[doc(hidden)]
+    pub fn acting_on(&self, id: &str) -> usize {
+        self.turns.acting_on(id)
+    }
+
+    /// How many inquiries the turn table holds now: only those with an action working or
+    /// waiting. For tests.
+    #[doc(hidden)]
+    pub fn turns_held(&self) -> usize {
+        self.turns.held()
+    }
+}
+
+/// One action at a time on one inquiry, in this process (ledger #4944).
+///
+/// The crate's actions read the inquiry's copy, may embed it (seconds, with a slow model), and
+/// only then write. Two presses on the same inquiry would both work on the same copy: Spam then
+/// Not spam left the message in two layers. So every action, on every page, takes its
+/// inquiry's turn first; a second press waits for the first and then gets the answer it would
+/// get without an embedder (the inquiry was already taken). Actions on other inquiries do not
+/// wait.
+///
+/// The table holds an entry only while an action on that id works or waits: the last
+/// [`Ticket`] to go removes it, whether its request finished or was dropped while it worked or
+/// waited. A dropped request releases its turn too (tokio's lock is released by dropping its
+/// guard, and a dropped waiter leaves the queue).
+///
+/// Not covered: a second gonk process, or anything else, writing the same layers. The crate's
+/// own conflict check on its write is all that stands between those.
+#[derive(Default)]
+struct Turns(std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
+
+/// A hold on one id's entry in [`Turns`]; lock [`Ticket::lock`] to take the turn.
+struct Ticket<'a> {
+    turns: &'a Turns,
+    id: String,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Turns {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<()>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ticket(&self, id: &str) -> Ticket<'_> {
+        let lock = Arc::clone(self.table().entry(id.to_string()).or_default());
+        Ticket {
+            turns: self,
+            id: id.to_string(),
+            lock,
+        }
+    }
+
+    fn acting_on(&self, id: &str) -> usize {
+        self.table()
+            .get(id)
+            .map_or(0, |lock| Arc::strong_count(lock) - 1)
+    }
+
+    fn held(&self) -> usize {
+        self.table().len()
+    }
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        let mut table = self.turns.table();
+        // The table's own reference and this ticket's: no other action holds or waits on it.
+        // New tickets are only made under the same table lock, so none can appear meanwhile.
+        if Arc::strong_count(&self.lock) == 2 {
+            table.remove(&self.id);
+        }
     }
 }
 

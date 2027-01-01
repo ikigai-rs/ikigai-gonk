@@ -1,7 +1,7 @@
 //! A private Ollama source for the inquiry client's `urn:llm:embed` contract.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use ikigai_core::{
@@ -16,6 +16,9 @@ use url::Url;
 pub const EMBED_ENDPOINT_KEY: &str = "gonk.inquiry.embed.endpoint";
 /// The optional model at that endpoint, defaulting to `embeddinggemma`.
 pub const EMBED_MODEL_KEY: &str = "gonk.inquiry.embed.model";
+/// How long one embedding may take in all: the `/api/tags` lookup and the `/api/embed` call
+/// together, so an action's page waits no longer than this for Ollama.
+const EMBED_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct EmbedConfig {
@@ -78,7 +81,7 @@ impl EmbedConfig {
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(15)))
+            .timeout_global(Some(EMBED_LIMIT))
             .build()
             .into();
         (
@@ -122,13 +125,36 @@ impl Ollama {
     fn request_embedding(&self, model: &str, text: &str) -> std::result::Result<Embedding, String> {
         // Ollama's embed response has no digest. Look up the installed weights, as the
         // holding stage's Ollama backend does. The digest is not a hash of the input.
-        let listing = read_json("/api/tags", self.agent.get(&self.tags).call())?;
+        // One deadline for both requests (ledger #4944): the second gets what the first left.
+        let deadline = Instant::now() + EMBED_LIMIT;
+        let left = |path: &str| {
+            Some(deadline.saturating_duration_since(Instant::now()))
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| {
+                    format!(
+                        "Ollama {path} not sent: the {} seconds for one embedding had passed",
+                        EMBED_LIMIT.as_secs()
+                    )
+                })
+        };
+        let listing = read_json(
+            "/api/tags",
+            self.agent
+                .get(&self.tags)
+                .config()
+                .timeout_global(Some(left("/api/tags")?))
+                .build()
+                .call(),
+        )?;
         let (model, digest) = installed(&listing, model)?;
         let payload = json!({ "model": model, "input": text }).to_string();
         let answer = read_json(
             "/api/embed",
             self.agent
                 .post(&self.embed)
+                .config()
+                .timeout_global(Some(left("/api/embed")?))
+                .build()
                 .header("Content-Type", "application/json")
                 .send(payload.as_bytes()),
         )?;

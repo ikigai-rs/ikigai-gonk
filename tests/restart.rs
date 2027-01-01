@@ -555,7 +555,7 @@ fn the_inquiry_startup_warns_once_only_when_embedding_is_unconfigured() {
         "gonk.layers.view = \"quic://127.0.0.1:1 {}\"\ngonk.inquiry.owner = \"brian\"\n",
         certs.display()
     );
-    let line = "spam examples are saved without vectors";
+    let line = "configured; spam examples are saved without vectors";
     scratch.write_config(&base);
     {
         let running = scratch.serve(&[]);

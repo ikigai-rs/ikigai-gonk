@@ -4033,8 +4033,14 @@ send sender metadata.
 Only point the endpoint at an Ollama service you trust with that text.
 
 With no endpoint, gonk says once at startup that it saves spam examples without vectors.
-If Ollama fails, gonk logs the failure and still saves the example without a vector. Examples
+If Ollama fails, or the lookup of the model and the embedding together take longer than 15
+seconds, gonk logs the failure and still saves the example without a vector. Examples
 without vectors remain valid, but the holding stage skips them. They are not re-embedded on read.
+
+One action at a time works on one inquiry in a gonk process, on every inquiry page: a second
+press on the same inquiry waits for the first and is then told the inquiry was already taken.
+Actions on other inquiries do not wait. A second gonk process on the same layers is not
+covered.
 
 | path | what |
 |---|---|

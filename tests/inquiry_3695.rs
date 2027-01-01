@@ -1225,10 +1225,13 @@ fn failed_held_embedder_child() {
     assert_eq!(backend.texts(), [HELD_TEXT_1], "asked once, not retried");
 }
 
-/// A stand-in for a local Ollama on `127.0.0.1:0`: `/api/tags` lists the model at once, and
-/// `/api/embed` holds its connection open for `hold` before it answers a vector. Its base URL,
-/// and how many embed requests reached it.
-fn slow_ollama(hold: std::time::Duration) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+/// A stand-in for a local Ollama on `127.0.0.1:0`: `/api/tags` lists the model after
+/// `tags_hold`, and `/api/embed` holds its connection open for `hold` before it answers a
+/// vector. Its base URL, and how many embed requests reached it.
+fn slow_ollama(
+    tags_hold: std::time::Duration,
+    hold: std::time::Duration,
+) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let embeds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1248,6 +1251,7 @@ fn slow_ollama(hold: std::time::Duration) -> (String, Arc<std::sync::atomic::Ato
                 }
                 let head = String::from_utf8_lossy(&request).to_string();
                 let body = if head.starts_with("GET /api/tags ") {
+                    std::thread::sleep(tags_hold);
                     r#"{"models":[{"model":"embeddinggemma:latest","digest":"abc123"}]}"#
                 } else if head.starts_with("POST /api/embed ") {
                     counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1318,12 +1322,401 @@ fn an_embedding_slower_than_the_clients_15_seconds_saves_no_vector_and_the_page_
 #[test]
 #[ignore = "child process for the stderr assertion"]
 fn slow_embedder_child() {
-    let (base, embeds) = slow_ollama(std::time::Duration::from_secs(25));
+    let (base, embeds) = slow_ollama(
+        std::time::Duration::ZERO,
+        std::time::Duration::from_secs(25),
+    );
     let host = seeded_with_held();
     let stored = held_spam_with(&host, Some(configured_ollama(&base)), &["h1"]);
     // The stand-in would answer a vector at 25 seconds: none saved means the client gave up.
     assert_example_has_no_vector(&stored[0]);
     assert_eq!(embeds.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// The 15 seconds are for the whole embedding, `/api/tags` and `/api/embed` together: each
+/// request here answers within 15 seconds, but the two take 20, so no vector is saved and the
+/// page answers (round 2 of ledger #4944).
+#[test]
+fn the_15_seconds_cover_both_ollama_requests_together() {
+    let stderr = child_stderr("slow_tags_and_embed_child");
+    let failed: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("embedding failed"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{stderr}");
+    assert!(
+        failed[0].contains("Ollama /api/embed failed"),
+        "{}",
+        failed[0]
+    );
+    assert!(!stderr.contains(HELD_TEXT_1), "{stderr}");
+}
+
+#[test]
+#[ignore = "child process for the stderr assertion"]
+fn slow_tags_and_embed_child() {
+    let (base, embeds) = slow_ollama(
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(10),
+    );
+    let host = seeded_with_held();
+    let stored = held_spam_with(&host, Some(configured_ollama(&base)), &["h1"]);
+    // Each request alone is within 15 seconds, so with a limit per request the stand-in's
+    // vector would be saved at 20 seconds: none saved means the two shared one limit.
+    assert_example_has_no_vector(&stored[0]);
+    assert_eq!(embeds.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+// ------------------------------------- round 2 of ledger #4944: two presses on one inquiry
+
+/// A slow embedder: each call counts itself, then waits until the test opens the gate, so a
+/// second press can arrive while the first one is still embedding. A gate, not a sleep, so the
+/// test does not depend on timing.
+#[derive(Clone)]
+struct Gated {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    gate: Arc<tokio::sync::Semaphore>,
+}
+
+impl Gated {
+    fn new() -> Gated {
+        Gated {
+            calls: Arc::default(),
+            gate: Arc::new(tokio::sync::Semaphore::new(0)),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn open(&self) {
+        self.gate.add_permits(1000);
+    }
+}
+
+/// Opens the gate when dropped, so a failed assertion never leaves a press waiting on it.
+struct OpenOnDrop<'a>(&'a Gated);
+
+impl Drop for OpenOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+#[async_trait::async_trait]
+impl ikigai_gonk::inquiry::Embedder for Gated {
+    async fn embed(
+        &self,
+        model: &str,
+        text: &str,
+    ) -> Result<ikigai_inquiry::funnel::Embedding, String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.gate.acquire().await.unwrap().forget();
+        Ok(ikigai_inquiry::funnel::Embedding {
+            vector: vec![text.len() as f32, 0.5],
+            model: model.into(),
+            digest: "abc123".into(),
+        })
+    }
+}
+
+/// Poll `done` until it holds; a minute at most.
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < until,
+            "waited a minute for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A client over `host` whose embedder is a shut [`Gated`], its gonk, and a session with the
+/// read, triage and curate tokens.
+fn gated(host: &Host) -> (Gated, Arc<Inquiry>, Gonk, String) {
+    let backend = Gated::new();
+    let inquiry = Inquiry::new_with_embedder(
+        OWNER,
+        None,
+        host.door("brian"),
+        Some((
+            EMBED_MODEL.to_string(),
+            Arc::new(backend.clone()) as Arc<dyn ikigai_gonk::inquiry::Embedder>,
+        )),
+    )
+    .unwrap();
+    let gonk = Gonk::start(Some(Arc::clone(&inquiry)), anonymous());
+    let session = gonk.sign_in(
+        "brian",
+        &tokens(&[Token::Read, Token::Triage, Token::Curate]),
+    );
+    (backend, inquiry, gonk, session)
+}
+
+/// Press `first` on `id`, and while it is still embedding (when it embeds at all), press
+/// `second` on the same `id`; only once the second is waiting its turn (or has answered, which
+/// is the defect) open the embedder's gate. Both answers, and the embedder.
+fn two_presses(host: &Host, first: &str, second: &str, id: &str) -> (Response, Response, Gated) {
+    let (backend, inquiry, gonk, session) = gated(host);
+    let (a, b) = std::thread::scope(|scope| {
+        let _open = OpenOnDrop(&backend);
+        let a = scope.spawn(|| gonk.press(first, id, Some(&session), &gonk.origin()));
+        wait_until("the first press to embed or answer", || {
+            backend.calls() == 1 || a.is_finished()
+        });
+        let b = scope.spawn(|| gonk.press(second, id, Some(&session), &gonk.origin()));
+        // Waiting its turn is the fix; answering, or embedding too, is the defect.
+        wait_until("the second press to wait, embed or answer", || {
+            inquiry.acting_on(id) == 2 || backend.calls() == 2 || b.is_finished()
+        });
+        backend.open();
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert_eq!(a.status, 200, "{a:?}");
+    assert_eq!(b.status, 200, "{b:?}");
+    assert_eq!(inquiry.acting_on(id), 0);
+    assert_eq!(inquiry.turns_held(), 0, "the turn table keeps nothing");
+    (a, b, backend)
+}
+
+fn assert_refused(page: &Response) {
+    assert!(
+        page.status_region().contains("flash error"),
+        "{}",
+        page.status_region()
+    );
+}
+
+fn held_example_of(host: &Host, id: &str) -> ikigai_inquiry::example::SpamExample {
+    let examples = host.examples();
+    assert_eq!(examples.len(), 1, "one example: {examples:?}");
+    let example = ikigai_inquiry::example::SpamExample::from_node(&examples[0])
+        .unwrap_or_else(|| panic!("the example has its vector: {examples:?}"));
+    assert_eq!(example.inquiry, id);
+    example
+}
+
+#[test]
+fn held_spam_then_not_spam_while_it_embeds_leaves_it_only_in_spam() {
+    let host = seeded_with_held();
+    let (spam, not_spam, backend) = two_presses(&host, HELD_SPAM, HELD_NOT_SPAM, "h1");
+    assert!(
+        spam.status_region()
+            .contains("Moved inquiry h1 from not yet judged to spam"),
+        "{}",
+        spam.status_region()
+    );
+    assert_refused(&not_spam);
+    assert!(host.ids(HOLD).is_empty());
+    assert_eq!(count(&host, SPAM, "h1"), 1);
+    assert_eq!(count(&host, INQUIRY, "h1"), 0, "not also in the inquiries");
+    held_example_of(&host, "h1");
+    let intents = host.pending(INTENT);
+    assert_eq!(intents.len(), 1, "{intents:?}");
+    assert_eq!(intents[0]["intent"], "train-spam");
+    assert_eq!(backend.calls(), 1);
+}
+
+#[test]
+fn held_spam_twice_while_it_embeds_keeps_one_example() {
+    let host = seeded_with_held();
+    let (first, again, backend) = two_presses(&host, HELD_SPAM, HELD_SPAM, "h1");
+    assert!(
+        first
+            .status_region()
+            .contains("Moved inquiry h1 from not yet judged to spam"),
+        "{}",
+        first.status_region()
+    );
+    assert_refused(&again);
+    assert_eq!(count(&host, SPAM, "h1"), 1);
+    held_example_of(&host, "h1");
+    assert_eq!(host.pending(INTENT).len(), 1, "no second intent");
+    assert_eq!(backend.calls(), 1, "the second press embeds nothing");
+}
+
+#[test]
+fn held_not_spam_then_spam_keeps_no_example() {
+    let host = seeded_with_held();
+    let (not_spam, spam, backend) = two_presses(&host, HELD_NOT_SPAM, HELD_SPAM, "h1");
+    assert!(
+        not_spam
+            .status_region()
+            .contains("Moved inquiry h1 from not yet judged to your inquiries."),
+        "{}",
+        not_spam.status_region()
+    );
+    assert_refused(&spam);
+    assert!(host.ids(HOLD).is_empty());
+    assert_eq!(count(&host, INQUIRY, "h1"), 1);
+    assert_eq!(count(&host, SPAM, "h1"), 0);
+    assert!(host.examples().is_empty());
+    assert_eq!(backend.calls(), 0);
+}
+
+#[test]
+fn confirm_spam_then_not_spam_while_it_embeds_leaves_it_only_in_spam() {
+    let host = seeded();
+    let (confirm, not_spam, backend) = two_presses(&host, CONFIRM_SPAM, NOT_SPAM, "s1");
+    assert!(
+        confirm.status_region().contains("kept it as an example"),
+        "{}",
+        confirm.status_region()
+    );
+    assert_refused(&not_spam);
+    assert_eq!(host.ids(SPAM), ["s1"]);
+    assert_eq!(host.pending(SPAM)[0]["reason"], "confirmed");
+    assert_eq!(count(&host, INQUIRY, "s1"), 0, "not also in the inquiries");
+    held_example_of(&host, "s1");
+    assert_eq!(host.pending(INTENT).len(), 1);
+    assert_eq!(backend.calls(), 1);
+}
+
+#[test]
+fn confirm_spam_twice_while_it_embeds_keeps_one_example() {
+    let host = seeded();
+    let (confirm, again, backend) = two_presses(&host, CONFIRM_SPAM, CONFIRM_SPAM, "s1");
+    assert!(
+        confirm.status_region().contains("kept it as an example"),
+        "{}",
+        confirm.status_region()
+    );
+    // After its turn, the second press finds s1 already confirmed: the crate answers its
+    // sentence again and keeps nothing more, as it does without an embedder.
+    assert!(
+        again.status_region().contains("kept it as an example"),
+        "{}",
+        again.status_region()
+    );
+    assert_eq!(host.ids(SPAM), ["s1"]);
+    held_example_of(&host, "s1");
+    assert_eq!(host.pending(INTENT).len(), 1, "no second intent");
+    assert_eq!(backend.calls(), 1, "the second press embeds nothing");
+}
+
+#[test]
+fn not_spam_then_confirm_spam_keeps_no_example() {
+    let host = seeded();
+    let (not_spam, confirm, backend) = two_presses(&host, NOT_SPAM, CONFIRM_SPAM, "s1");
+    assert!(
+        !not_spam.status_region().contains("flash error"),
+        "{not_spam:?}"
+    );
+    assert_refused(&confirm);
+    assert!(host.ids(SPAM).is_empty());
+    assert_eq!(count(&host, INQUIRY, "s1"), 1);
+    assert!(host.examples().is_empty());
+    assert_eq!(backend.calls(), 0);
+}
+
+/// The held-spam action on `id`, as the page space answers a POST to it, under the root
+/// authority.
+fn held_spam_request(id: &str) -> Request {
+    Request::new(
+        Verb::Sink,
+        Iri::parse("urn:iki:gonk:inquiry:view:name:pending:action:name:held-spam").unwrap(),
+    )
+    .with_arg(
+        "content",
+        ArgRef::Inline(format!("inquiry={id}").into_bytes()),
+    )
+}
+
+/// Drive `request` on `gonk`'s page space until `ready` holds, then drop it unfinished, as a
+/// request whose browser went away is dropped.
+fn drop_when(gonk: &Gonk, request: &Request, what: &str, mut ready: impl FnMut() -> bool) {
+    use ikigai_core::{Invocation, Resolution, Scope};
+    let Resolution::Hit(route) = gonk.page_space.resolve(request, &Scope::empty()) else {
+        panic!("missing endpoint for {}", request.target);
+    };
+    let cap = Capability::root();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let invocation = Invocation::with_issuer(request, &route.bindings, &cap, &*gonk.http);
+        let mut working = Box::pin(route.endpoint.invoke(&invocation));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            assert!(
+                futures::poll!(working.as_mut()).is_pending(),
+                "the request answered before {what}"
+            );
+            if ready() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "waited a minute for {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    });
+}
+
+#[test]
+fn a_press_dropped_while_it_embeds_leaves_the_inquiry_free() {
+    let host = seeded_with_held();
+    let (backend, inquiry, gonk, session) = gated(&host);
+    drop_when(&gonk, &held_spam_request("h1"), "the embedding", || {
+        backend.calls() == 1
+    });
+    assert_eq!(
+        inquiry.acting_on("h1"),
+        0,
+        "the dropped press holds nothing"
+    );
+    assert_eq!(inquiry.turns_held(), 0, "the turn table keeps nothing");
+    assert_eq!(host.ids(HOLD), ["h1"], "the dropped press wrote nothing");
+    // The next press is not kept waiting by the dropped one.
+    let moved = gonk.press(HELD_NOT_SPAM, "h1", Some(&session), &gonk.origin());
+    assert_eq!(moved.status, 200, "{moved:?}");
+    assert!(
+        moved
+            .status_region()
+            .contains("Moved inquiry h1 from not yet judged to your inquiries."),
+        "{}",
+        moved.status_region()
+    );
+    assert!(host.examples().is_empty());
+    assert_eq!(inquiry.turns_held(), 0);
+}
+
+#[test]
+fn a_press_dropped_while_it_waits_leaves_the_turn_to_the_first() {
+    let host = seeded_with_two_held();
+    let (backend, inquiry, gonk, session) = gated(&host);
+    std::thread::scope(|scope| {
+        let _open = OpenOnDrop(&backend);
+        let first = scope.spawn(|| gonk.press(HELD_SPAM, "h1", Some(&session), &gonk.origin()));
+        wait_until("the first press to embed", || backend.calls() == 1);
+        drop_when(&gonk, &held_spam_request("h1"), "the wait", || {
+            inquiry.acting_on("h1") == 2 || backend.calls() == 2
+        });
+        assert_eq!(inquiry.acting_on("h1"), 1, "only the first press is left");
+        // An action on another inquiry does not wait for h1's.
+        let other = gonk.press(HELD_NOT_SPAM, "h2", Some(&session), &gonk.origin());
+        assert!(
+            other
+                .status_region()
+                .contains("Moved inquiry h2 from not yet judged to your inquiries."),
+            "{}",
+            other.status_region()
+        );
+        assert!(!first.is_finished());
+        backend.open();
+        let first = first.join().unwrap();
+        assert!(
+            first
+                .status_region()
+                .contains("Moved inquiry h1 from not yet judged to spam"),
+            "{}",
+            first.status_region()
+        );
+    });
+    assert_eq!(backend.calls(), 1);
+    held_example_of(&host, "h1");
+    assert_eq!(inquiry.turns_held(), 0, "the turn table keeps nothing");
 }
 
 /// The spam view's day links on the page an action's POST answers with, whose URL is the
