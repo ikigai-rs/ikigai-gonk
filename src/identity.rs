@@ -4890,7 +4890,8 @@ mod tests {
     #[test]
     fn a_session_unused_for_the_idle_bound_is_refused_and_forgotten() {
         let dir = tempfile::tempdir().unwrap();
-        let (rp, idle) = configured(dir.path(), "", "passkey-session-idle");
+        let (rp, kept) = configured(dir.path(), "", "passkey-session-idle");
+        let idle = kept - SESSION_SWEEP_SECONDS;
         assert_eq!(idle, DEFAULT_IDLE_SECONDS);
         let before = session_for(&rp, "YmVmb3Jl", 1_000);
         let past = session_for(&rp, "cGFzdA", 1_000);
@@ -4943,7 +4944,8 @@ mod tests {
     fn a_session_past_its_end_is_refused_and_forgotten_even_at_thirty_days() {
         let dir = tempfile::tempdir().unwrap();
         let text = "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 43200\n";
-        let (rp, end) = configured(dir.path(), text, "passkey-session-end");
+        let (rp, kept) = configured(dir.path(), text, "passkey-session-end");
+        let end = kept - SESSION_SWEEP_SECONDS;
         assert_eq!(end, READ_ONLY_SESSION_SECONDS);
         let before = session_as(&rp, "YmVmb3Jl", "reader", Authority::Read, 1_000);
         let past = session_as(&rp, "cGFzdA", "reader", Authority::Read, 1_000);
@@ -4959,7 +4961,7 @@ mod tests {
     }
 
     /// ★ An ended session's record goes even when nobody presents it (ledger #4569,
-    /// `passkey-session-record`). First the defect: a session past its idle bound, and one
+    /// both bounds' statements). First the defect: a session past its idle bound, and one
     /// past its end, that nobody presents are STILL in memory and in `gonk/sessions.json`
     /// with the clock moved past both, since only presenting one, a sign-in or a start removed
     /// them. Then the sweep the timer runs every [`SESSION_SWEEP_SECONDS`], run here by hand
@@ -4970,14 +4972,11 @@ mod tests {
         use std::sync::{Arc, Mutex};
         let dir = tempfile::tempdir().unwrap();
         let text = "gonk.http.session_idle_minutes = 60\ngonk.http.session_max_hours = 2\n";
-        let (rp, idle) = configured(dir.path(), text, "passkey-session-idle");
-        let (_, end) = configured(dir.path(), text, "passkey-session-end");
-        let (_, kept) = configured(dir.path(), text, "passkey-session-record");
-        assert_eq!((idle, end), (3_600, 7_200));
-        assert_eq!(
-            kept, SESSION_SWEEP_SECONDS,
-            "stated from the timer's own constant"
-        );
+        let (rp, idle_kept) = configured(dir.path(), text, "passkey-session-idle");
+        let (_, end_kept) = configured(dir.path(), text, "passkey-session-end");
+        let (idle, end, kept) = (3_600, 7_200, SESSION_SWEEP_SECONDS);
+        // What is stated as kept is the session's bound plus the timer's own period.
+        assert_eq!((idle_kept, end_kept), (idle + kept, end + kept));
         let lines = Arc::new(Mutex::new(Vec::<String>::new()));
         let keep = Arc::clone(&lines);
         let rp = rp.auditing(crate::access::Record::to(Arc::new(move |l: &str| {

@@ -10,8 +10,8 @@
 
 - **The server states how long sign-in sessions and QUIC connections last (ledger #4569).**
   A new module, `src/practices.rs`, builds these statements from the server's configuration:
-  when a passkey session is refused (unused, past writing, at its end), how soon its record
-  is deleted after that, and when the QUIC door closes a connection. Each statement has a
+  how long a passkey session is kept (unused, and from its sign-in) and may write, and when
+  the QUIC door closes a connection. Each statement has a
   check (Pass, Fail or Blocked) with its evidence. The README's new section "What this server
   keeps, and for how long" says the same in plain words. It also covers the ledger and its
   backups, which are not stated in the module until the shared vocabulary has a term for "kept

@@ -7,15 +7,15 @@
 //! constants each door itself uses, never from numbers typed here, so a statement cannot
 //! drift from what the door does:
 //!
-//! - **The passkey door** (HTTP): two facts with two times. A session is REFUSED at once at
-//!   each bound: the idle bound ([`Settings::session_idle_seconds`]), the write bound
-//!   ([`crate::identity::write_end_seconds`]) and the session's end
-//!   ([`crate::identity::session_end_seconds`], 30 days at most). Each is proved on both sides
-//!   by a test in `crate::identity` that moves the clock to just before the bound (the door
-//!   answers) and to the bound (the door refuses, and neither memory nor `gonk/sessions.json`
-//!   holds the session). Its RECORD is deleted within
-//!   [`crate::identity::SESSION_SWEEP_SECONDS`] after it ended, by the timer that removes
-//!   ended sessions nobody presents ([`crate::identity::Passkeys::sweep_ended`]).
+//! - **The passkey door** (HTTP): a session is REFUSED at once at its idle bound
+//!   ([`Settings::session_idle_seconds`]) and at its end
+//!   ([`crate::identity::session_end_seconds`], 30 days at most), and its RECORD is deleted
+//!   within [`crate::identity::SESSION_SWEEP_SECONDS`] after that, by the timer that removes
+//!   ended sessions nobody presents ([`crate::identity::Passkeys::sweep_ended`]). So what is
+//!   stated as kept is the bound plus that time, and the check says when it is refused. Its
+//!   permission to write ends at [`crate::identity::write_end_seconds`]. Tests in
+//!   `crate::identity` move the clock to both sides of each bound. None of this is stated as a
+//!   revocation ([`Claim::HonoredWithin`]): nobody revoked a session that ran out.
 //! - **The QUIC door**: no session, a client certificate presented when a connection opens.
 //!   A connection is closed [`crate::quic::MAX_CONNECTION_AGE`] after it opened, and after
 //!   [`ikigai_quic::DEFAULT_IDLE_TIMEOUT`] with no traffic; a removed certificate is refused
@@ -62,59 +62,71 @@ fn passkey_door(settings: &Settings) -> Vec<PracticeStatement> {
     let idle = settings.session_idle_seconds;
     let write = write_end_seconds(settings.session_max_seconds);
     let end = session_end_seconds(settings.session_max_seconds);
+    // A session is refused at its bound and its record goes at the next removal.
+    let kept = |bound: u64| Duration::from_secs(bound + SESSION_SWEEP_SECONDS);
+    let sweep = span(SESSION_SWEEP_SECONDS);
     vec![
         PracticeStatement::new(
             "passkey-session-idle",
-            PracticeArea::Revocation,
-            "a passkey session no request has carried, counted from its last request",
-            Claim::HonoredWithin(Duration::from_secs(idle)),
+            PracticeArea::Retention,
+            "a passkey session nobody uses, counted from its last request",
+            Claim::KeptFor(kept(idle)),
         )
         .config_key("gonk.http.session_idle_minutes")
         .check(test(
             CheckResult::Pass,
-            "identity::tests::a_session_unused_for_the_idle_bound_is_refused_and_forgotten",
-            "a session answers one second before the idle bound, and at it is refused",
+            "identity::tests::a_session_unused_for_the_idle_bound_is_refused_and_forgotten, \
+             identity::tests::an_ended_session_nobody_presents_is_deleted_by_the_sweep",
+            &format!(
+                "a session is refused {} after its last request, and its record is gone from \
+                 memory and from gonk/sessions.json within {sweep} more, whether or not anyone \
+                 presents it again",
+                span(idle)
+            ),
         )),
         PracticeStatement::new(
             "passkey-session-write",
-            PracticeArea::Revocation,
-            "a passkey session's write, claim and comment scopes, counted from its sign-in",
-            Claim::HonoredWithin(Duration::from_secs(write)),
+            PracticeArea::Retention,
+            "a passkey session's permission to write, claim and comment, counted from its sign-in",
+            Claim::KeptFor(Duration::from_secs(write)),
         )
         .config_key("gonk.http.session_max_hours")
         .check(test(
             CheckResult::Pass,
             "identity::tests::a_session_past_the_write_bound_writes_no_more_and_by_default_is_forgotten",
             "a session writes one second before the write bound; at it, it only reads, and \
-             under the default setting it is refused and gone from memory and the file",
+             under the default setting it is refused",
         )),
         PracticeStatement::new(
             "passkey-session-end",
-            PracticeArea::Revocation,
-            "a passkey session, counted from its sign-in, 30 days at most",
-            Claim::HonoredWithin(Duration::from_secs(end)),
+            PracticeArea::Retention,
+            "a passkey session, counted from its sign-in",
+            Claim::KeptFor(kept(end)),
         )
         .config_key("gonk.http.session_max_hours")
         .check(test(
             CheckResult::Pass,
-            "identity::tests::a_session_past_its_end_is_refused_and_forgotten_even_at_thirty_days",
-            "a session reads one second before its end, set to the 30-day most, and at it is \
-             refused",
-        )),
-        PracticeStatement::new(
-            "passkey-session-record",
-            PracticeArea::Retention,
-            "the record of an ended passkey session, in memory and in gonk/sessions.json, \
-             counted from when it ended, whether or not anyone presents it again",
-            Claim::KeptFor(Duration::from_secs(SESSION_SWEEP_SECONDS)),
-        )
-        .check(test(
-            CheckResult::Pass,
-            "identity::tests::an_ended_session_nobody_presents_is_deleted_by_the_sweep",
-            "a session that ended at its idle bound or its end, and that nobody presents, is \
-             still held until the sweep runs, and gone after the sweep at the stated bound",
+            "identity::tests::a_session_past_its_end_is_refused_and_forgotten_even_at_thirty_days, \
+             identity::tests::an_ended_session_nobody_presents_is_deleted_by_the_sweep",
+            &format!(
+                "a session is refused {} after its sign-in (30 days is the most the setting \
+                 accepts), and its record is gone from memory and from gonk/sessions.json \
+                 within {sweep} more, whether or not anyone presents it again",
+                span(end)
+            ),
         )),
     ]
+}
+
+/// `seconds` in words, in the largest whole unit.
+fn span(seconds: u64) -> String {
+    let (n, unit) = match seconds {
+        s if s > 0 && s % 86_400 == 0 => (s / 86_400, "day"),
+        s if s > 0 && s % 3_600 == 0 => (s / 3_600, "hour"),
+        s if s > 0 && s % 60 == 0 => (s / 60, "minute"),
+        s => (s, "second"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 fn quic_door() -> Vec<PracticeStatement> {
@@ -194,16 +206,15 @@ mod tests {
         assert_eq!(text.lines().count(), 1 + all.len(), "{text}");
         assert!(
             text.contains(
-                "Revocation, a passkey session no request has carried, counted from its last \
-             request: no longer honored 1 hour after revocation, at most"
+                "Retention, a passkey session nobody uses, counted from its last request: \
+                 kept at most 65 minutes, then deleted"
             ),
             "{text}"
         );
         assert!(
             text.contains(
-                "Retention, the record of an ended passkey session, in memory and in \
-             gonk/sessions.json, counted from when it ended, whether or not anyone presents it \
-             again: kept at most 5 minutes, then deleted"
+                "a session is refused 1 hour after its last request, and its record is gone \
+                 from memory and from gonk/sessions.json within 5 minutes more"
             ),
             "{text}"
         );
@@ -219,33 +230,34 @@ mod tests {
     /// defaults, and a setting at the most it accepts.
     #[test]
     fn the_passkey_bounds_follow_the_configuration() {
+        let kept = |seconds: u64| Claim::KeptFor(Duration::from_secs(seconds));
         let all = statements(&settings(""));
-        let hours = |h: u64| Claim::HonoredWithin(Duration::from_secs(h * 3_600));
-        assert_eq!(claim(&all, "passkey-session-idle"), &hours(1));
         assert_eq!(
-            claim(&all, "passkey-session-write"),
-            &Claim::HonoredWithin(Duration::from_secs(12 * 3_600))
+            claim(&all, "passkey-session-idle"),
+            &kept(3_600 + SESSION_SWEEP_SECONDS)
         );
-        assert_eq!(claim(&all, "passkey-session-end"), &hours(12));
+        assert_eq!(claim(&all, "passkey-session-write"), &kept(12 * 3_600));
+        assert_eq!(
+            claim(&all, "passkey-session-end"),
+            &kept(12 * 3_600 + SESSION_SWEEP_SECONDS)
+        );
 
         let all = statements(&settings(
             "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 30\n",
         ));
         assert_eq!(
             claim(&all, "passkey-session-idle"),
-            &Claim::HonoredWithin(Duration::from_secs(1_800))
-        );
-        assert_eq!(
-            claim(&all, "passkey-session-record"),
-            &Claim::KeptFor(Duration::from_secs(SESSION_SWEEP_SECONDS)),
-            "the record's bound is the sweep's period, whatever the session's bounds"
+            &kept(1_800 + SESSION_SWEEP_SECONDS)
         );
         assert_eq!(
             claim(&all, "passkey-session-write"),
-            &Claim::HonoredWithin(Duration::from_secs(12 * 3_600)),
+            &kept(12 * 3_600),
             "write never outlives 12 hours"
         );
-        assert_eq!(claim(&all, "passkey-session-end"), &hours(720));
+        assert_eq!(
+            claim(&all, "passkey-session-end"),
+            &kept(720 * 3_600 + SESSION_SWEEP_SECONDS)
+        );
     }
 
     /// The QUIC bounds are the constants the door is served with.
