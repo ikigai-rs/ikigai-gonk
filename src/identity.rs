@@ -329,6 +329,32 @@ pub fn write_end_seconds(max_seconds: u64) -> u64 {
     session_end_seconds(max_seconds).min(SESSION_SECONDS)
 }
 
+/// How often ended sessions are removed when nobody presents them (ledger #4569): the
+/// period of [`start_session_sweep`]'s timer. A session is refused the moment it ends
+/// ([`Passkeys::identity`]); its record, in memory and in `gonk/sessions.json`, is deleted
+/// within this long after that, by [`Passkeys::sweep_ended`], even on a server nobody uses.
+pub const SESSION_SWEEP_SECONDS: u64 = 5 * 60;
+
+/// Remove ended sessions from `passkeys` every [`SESSION_SWEEP_SECONDS`], on the timer this
+/// server's other repeated work runs on ([`crate::backup::BackupTimer`], as the lapse sweep
+/// uses it), on its own thread. A run that fails says so once on stderr and the next run
+/// goes on. The sweep stops when the returned handle is dropped, so `main` keeps it for as
+/// long as the door serves.
+pub fn start_session_sweep(passkeys: std::sync::Arc<Passkeys>) -> ikigai_time::TimerHandle {
+    use ikigai_time::TimerBackend;
+    let every = std::time::Duration::from_secs(SESSION_SWEEP_SECONDS);
+    let timer = crate::backup::BackupTimer::new(every, crate::backup::NextRun::default());
+    timer.start(
+        every,
+        true,
+        std::sync::Arc::new(move || {
+            if let Err(e) = passkeys.sweep_ended(now_seconds()) {
+                eprintln!("ikigai-gonk: ended sessions not removed this run: {e}");
+            }
+        }),
+    )
+}
+
 /// Whether every scope in `scopes` only reads (`urn:cap:<family>:read:…`). Anything else —
 /// write, claim, comment, an alias scheme, a token this rule does not know — is not a read,
 /// so a grant holding it is not read-only. A store budget (`urn:cap:store:budget:<ms>`) is
@@ -3937,6 +3963,61 @@ impl Passkeys {
         self.identity_at(sha256_hex(token.as_bytes()), now)
     }
 
+    /// Delete every session past its idle bound or its end at `now`, with nobody presenting
+    /// it: what [`start_session_sweep`]'s timer runs every [`SESSION_SWEEP_SECONDS`] (ledger
+    /// #4569). The session lock is held only to find and remove them, and
+    /// `gonk/sessions.json` is rewritten only when one was removed. Each removed session
+    /// writes the [`LOGOUT_CLASS`] line a session that ends when it is presented writes
+    /// (`op` `session`, `why` `idle` or `expired`). Returns how many were removed; a table
+    /// with none ended, or no session at all, is left alone. `Err` only when the session
+    /// table cannot be locked.
+    pub fn sweep_ended(&self, now: u64) -> Result<usize, String> {
+        let ended: Vec<(String, &'static str)> = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "passkey state poisoned".to_string())?;
+            if state.sessions.is_empty() {
+                return Ok(0);
+            }
+            let idle = self.idle_seconds;
+            let over: Vec<(String, &'static str)> = state
+                .sessions
+                .iter()
+                .filter_map(|(key, s)| s.over(now, idle).map(|why| (key.clone(), why)))
+                .collect();
+            if over.is_empty() {
+                return Ok(0);
+            }
+            let ended = over
+                .into_iter()
+                .filter_map(|(key, why)| {
+                    state.sessions.remove(&key).map(|s| (s.credential_id, why))
+                })
+                .collect();
+            state.dirty = true;
+            // A write that fails is said once on stderr by `save`, and tried again at the
+            // next change: the sessions are gone from memory either way.
+            self.save(&mut state);
+            ended
+        };
+        for (credential, why) in &ended {
+            self.audit(
+                LOGOUT_CLASS,
+                AuditLine {
+                    op: "session",
+                    door: "http",
+                    outcome: "ok",
+                    credential: Some(credential),
+                    authenticated: true,
+                    sessions: 1,
+                    why: Some(why),
+                },
+            );
+        }
+        Ok(ended.len())
+    }
+
     /// End EVERY session of the passkey `credential_id` — what signing out does now that the
     /// page cannot read its own token (the cookie is HttpOnly), so it cannot name the one
     /// session to end. Returns how many ended; writes one `gonk:Logout` line.
@@ -4875,6 +4956,87 @@ mod tests {
         assert!(rp.identity(&before, 1_000 + end).is_none());
         assert!(forgotten(&rp, &before));
         assert!(forgotten(&rp, &past));
+    }
+
+    /// ★ An ended session's record goes even when nobody presents it (ledger #4569,
+    /// `passkey-session-record`). First the defect: a session past its idle bound, and one
+    /// past its end, that nobody presents are STILL in memory and in `gonk/sessions.json`
+    /// with the clock moved past both, since only presenting one, a sign-in or a start removed
+    /// them. Then the sweep the timer runs every [`SESSION_SWEEP_SECONDS`], run here by hand
+    /// at the stated bound after each ended: it removes each, and writes the line a
+    /// presented ended session writes; before a session ends, it leaves it alone.
+    #[test]
+    fn an_ended_session_nobody_presents_is_deleted_by_the_sweep() {
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_idle_minutes = 60\ngonk.http.session_max_hours = 2\n";
+        let (rp, idle) = configured(dir.path(), text, "passkey-session-idle");
+        let (_, end) = configured(dir.path(), text, "passkey-session-end");
+        let (_, kept) = configured(dir.path(), text, "passkey-session-record");
+        assert_eq!((idle, end), (3_600, 7_200));
+        assert_eq!(
+            kept, SESSION_SWEEP_SECONDS,
+            "stated from the timer's own constant"
+        );
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let keep = Arc::clone(&lines);
+        let rp = rp.auditing(crate::access::Record::to(Arc::new(move |l: &str| {
+            keep.lock().unwrap().push(l.to_string())
+        })));
+        // `quiet` is never presented again: it ends at `1_000 + idle`. `busy` is presented
+        // every half hour, so it ends at `1_000 + end`, and then nobody presents it.
+        let quiet = session_for(&rp, "cXVpZXQ", 1_000);
+        let busy = session_for(&rp, "YnVzeQ", 1_000);
+        for t in (1_000 + 1_800..1_000 + end).step_by(1_800) {
+            assert!(rp.identity(&busy, t).is_some());
+        }
+
+        // The defect, without the sweep: at `1_000 + end + kept` both have ended, nobody
+        // has presented either since, and both records are still held in memory and in the
+        // file. Nothing but the sweep below removes them.
+        assert!(!forgotten(&rp, &quiet), "the idle session's record stays");
+        assert!(!forgotten(&rp, &busy), "the ended session's record stays");
+
+        // Before either ends the sweep removes nothing, and it removes nothing it should not.
+        assert_eq!(rp.sweep_ended(1_000 + idle - 1).unwrap(), 0);
+        // At the stated bound after the idle end: `quiet` goes, `busy` stays.
+        assert_eq!(rp.sweep_ended(1_000 + idle + kept).unwrap(), 1);
+        assert!(forgotten(&rp, &quiet));
+        assert!(!forgotten(&rp, &busy));
+        assert_eq!(rp.sweep_ended(1_000 + end - 1).unwrap(), 0);
+        assert!(!forgotten(&rp, &busy));
+        // At the stated bound after `busy`'s end, it goes too.
+        assert_eq!(rp.sweep_ended(1_000 + end + kept).unwrap(), 1);
+        assert!(forgotten(&rp, &busy));
+
+        let lines = lines.lock().unwrap();
+        let ended: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("urn:iki:gonk:passkey:session"))
+            .collect();
+        assert_eq!(ended.len(), 2, "{lines:?}");
+        assert!(ended[0].contains("idle"), "{}", ended[0]);
+        assert!(ended[1].contains("expired"), "{}", ended[1]);
+    }
+
+    /// The sweep leaves a quiet table alone (ledger #4569): with no session, or with none
+    /// ended, it removes nothing and does not rewrite `gonk/sessions.json`.
+    #[test]
+    fn the_sweep_rewrites_nothing_when_nothing_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, _) = configured(dir.path(), "", "passkey-session-idle");
+        let _ = std::fs::remove_file(rp.layout.sessions_json());
+        assert_eq!(rp.sweep_ended(1_000 + 86_400).unwrap(), 0);
+        assert!(!rp.layout.sessions_json().exists(), "no session: no write");
+
+        let token = session_for(&rp, "bGl2ZQ", 1_000);
+        std::fs::remove_file(rp.layout.sessions_json()).unwrap();
+        assert_eq!(rp.sweep_ended(1_000 + 60).unwrap(), 0);
+        assert!(
+            !rp.layout.sessions_json().exists(),
+            "nothing ended: no write"
+        );
+        assert!(rp.identity(&token, 1_000 + 60).is_some());
     }
 
     /// ★ The file holds each token's hash, its principal, grant and times, and NEVER the token;

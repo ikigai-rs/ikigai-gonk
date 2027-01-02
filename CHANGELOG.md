@@ -2,14 +2,20 @@
 
 ## Unreleased
 
-- **The server states how long sessions last and what it keeps (ledger #4569).** A new module,
-  `src/practices.rs`, builds these statements from the server's configuration: the passkey
-  session's idle bound, write bound and end, the QUIC door's connection bounds, and how long
-  ledger items, comments, claims, history, deleted items and backups are kept. Each statement
-  has a check (Pass, Fail or Blocked) with its evidence. The passkey bounds are each tested on
-  both sides of the bound: the door answers before it, and at it refuses and keeps no record
-  of the session. The README's new section "What this server keeps, and for how long" says the
-  same in plain words. Nothing is served yet.
+- **Ended sign-in sessions are removed every 5 minutes, even on a quiet server (ledger
+  #4569).** Before, an ended passkey session was refused at once, but its record stayed in
+  memory and in `gonk/sessions.json` until someone presented it again, anybody signed in, or
+  the server restarted. Now a timer removes ended sessions every 5 minutes. It writes the same
+  sign-out log line as before, and rewrites the file only when it removed something.
+
+- **The server states how long sign-in sessions and QUIC connections last (ledger #4569).**
+  A new module, `src/practices.rs`, builds these statements from the server's configuration:
+  when a passkey session is refused (unused, past writing, at its end), how soon its record
+  is deleted after that, and when the QUIC door closes a connection. Each statement has a
+  check (Pass, Fail or Blocked) with its evidence. The README's new section "What this server
+  keeps, and for how long" says the same in plain words. It also covers the ledger and its
+  backups, which are not stated in the module until the shared vocabulary has a term for "kept
+  with no time limit". Nothing is served yet.
 
 - **With JavaScript off, the ledger explains why filing is unavailable (ledger #5377).**
   The ledger and item pages hide forms that need a script to sign changes. You can still

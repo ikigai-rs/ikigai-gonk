@@ -101,11 +101,15 @@ the config home the server was given, not the process's (ledger #918).
 
 ## What this server keeps, and for how long
 
-These are the same facts `src/practices.rs` states, each with the test or review that checks
-it (ledger #4569). Nothing here is served yet.
+This section covers four things only: passkey sign-ins, QUIC connections, the ledger and its
+backups. It is not everything the server keeps. Logs, review results and other records have
+their own settings and are not described here.
 
-**Passkey sign-ins (the browser door).** A session ends, and its record is deleted from memory
-and from `gonk/sessions.json`, at the first of these:
+`src/practices.rs` states the sign-in and connection facts, each with the test that checks it
+(ledger #4569). The ledger and backup facts are stated only here for now: the shared vocabulary
+has no term yet for "kept with no time limit". Nothing here is served yet.
+
+**Passkey sign-ins (the browser door).** A session is refused at once at the first of these:
 
 - **Unused**: no request has carried it for `gonk.http.session_idle_minutes` (one hour by
   default).
@@ -115,6 +119,10 @@ and from `gonk/sessions.json`, at the first of these:
 A session can write, claim and comment for 12 hours after its sign-in at most, or for
 `gonk.http.session_max_hours` if that is shorter. After that it can only read until its end.
 Using a session never moves either bound.
+
+An ended session's record, in memory and in `gonk/sessions.json`, is deleted within 5 minutes
+after the session ended. The server removes ended sessions every 5 minutes, even when nobody
+uses it. A session that someone presents after it ended is deleted at that moment.
 
 **QUIC clients.** There is no session. A client presents its certificate when it opens a
 connection. The server closes every connection 10 minutes after it opened, or after 5 minutes

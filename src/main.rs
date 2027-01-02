@@ -1241,6 +1241,9 @@ fn serve(flags: &config::Flags) -> ! {
             Some(record) => passkeys.auditing(Arc::clone(record)),
             None => passkeys,
         });
+        // ★ Ended sessions are removed every `SESSION_SWEEP_SECONDS` even when nobody presents
+        // them (ledger #4569); the sweep runs as long as this handle is held.
+        let _session_sweep = identity::start_session_sweep(Arc::clone(&passkeys));
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
             ledgers: settings.http_ledgers.clone(),
