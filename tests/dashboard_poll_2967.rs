@@ -7,12 +7,13 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use ikigai_core::{ArgRef, Capability, Iri, Kernel, Request, TraceEvent, Tracer, Verb};
 use ikigai_gonk::grants::{grants_for_all, Authority};
 use ikigai_gonk::identity::Passkeys;
-use ikigai_gonk::{compose, dashboard, doors, quic, web};
+use ikigai_gonk::{compose_with, dashboard, doors, quic, web};
 use ikigai_ledger::Ledger;
 use ikigai_store::DurableStore;
 
@@ -58,6 +59,23 @@ fn request(verb: Verb, iri: &str, args: &[(&str, &str)]) -> Request {
 impl Server {
     /// A server configured with `configured` ledgers, whose anonymous caller reads `readable`.
     fn readers(configured: &[&str], readable: &[&str]) -> Server {
+        Self::readers_with(configured, readable, Vec::new())
+    }
+
+    fn readers_with(
+        configured: &[&str],
+        readable: &[&str],
+        mounted: Vec<Arc<dyn ikigai_core::Space>>,
+    ) -> Server {
+        Self::readers_with_clock(configured, readable, mounted, None)
+    }
+
+    fn readers_with_clock(
+        configured: &[&str],
+        readable: &[&str],
+        mounted: Vec<Arc<dyn ikigai_core::Space>>,
+        clock: Option<Arc<dyn ikigai_core::Clock>>,
+    ) -> Server {
         let names: Vec<String> = readable.iter().map(|s| s.to_string()).collect();
         let anonymous = grants_for_all(&names, Authority::Read).unwrap();
         // The door's stacks, as `main` builds them: the agent questions go deep.
@@ -72,7 +90,20 @@ impl Server {
         let addr = listener.local_addr().unwrap();
         let config = tempfile::tempdir().unwrap();
         let layout = quic::Layout::in_config_home(config.path());
-        let hub = Arc::new(compose(DurableStore::in_memory().unwrap()));
+        let hub = compose_with(
+            DurableStore::in_memory().unwrap(),
+            None,
+            mounted,
+            Vec::new(),
+            None,
+            None,
+            None,
+        );
+        let hub = Arc::new(if let Some(clock) = clock {
+            hub.with_clock(clock)
+        } else {
+            hub
+        });
         let passkeys = Arc::new(Passkeys::new(layout, addr.port()));
         let face = Arc::new(web::Web {
             hub: Arc::clone(&hub),
@@ -182,6 +213,34 @@ impl Server {
 
     fn file(&self, ledger: &str, title: &str) {
         self.act(ledger, "append", &[("content", title)]);
+    }
+
+    fn item_iri(&self, ledger: &str, id: &str) -> String {
+        let iri = Ledger::parse(ledger).unwrap().item(id);
+        let answer = futures::executor::block_on(self.hub.issue(
+            request(Verb::Source, &iri, &[("as", "application/json")]),
+            &Capability::root(),
+        ))
+        .unwrap();
+        let doc: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+        doc["item"]["iri"].as_str().unwrap().to_string()
+    }
+
+    fn load(&self, ledger: &str, turtle: &str) {
+        let graph = Ledger::parse(ledger).unwrap().graph();
+        futures::executor::block_on(self.hub.issue(
+            request(
+                Verb::Sink,
+                "urn:iki:store:load",
+                &[
+                    ("graph", &graph),
+                    ("format", "text/turtle"),
+                    ("content", turtle),
+                ],
+            ),
+            &Capability::root(),
+        ))
+        .unwrap();
     }
 
     /// Lose every `closedAt` in `ledger`, the state `counts` refuses until a backfill.
@@ -416,18 +475,347 @@ fn a_poll_between_writes_asks_the_store_nothing() {
     let chart = "urn:iki:gonk:fragment:dashboard-chart:default";
     let table = "urn:iki:gonk:fragment:dashboard-agents:default";
 
-    assert_eq!(one_poll(&server, chart, &reader), (1, 1), "cold");
+    assert_eq!(one_poll(&server, chart, &reader), (9, 1), "cold");
     assert_eq!(one_poll(&server, table, &reader), (1, 1), "cold");
     for _ in 0..3 {
         assert_eq!(one_poll(&server, chart, &reader), (0, 0), "idle");
         assert_eq!(one_poll(&server, table, &reader), (0, 0), "idle");
     }
-    // A write: one read of the counts and one drawing of the chart whose numbers moved; a table
+    // As on a cold load, one daily series and eight inventory reads for the written ledger. A table
     // with no agents is read again and its document has not changed, so it is not drawn.
     server.file("default", "another");
-    assert_eq!(one_poll(&server, chart, &reader), (1, 1), "after a write");
+    assert_eq!(one_poll(&server, chart, &reader), (9, 1), "after a write");
     assert_eq!(one_poll(&server, table, &reader), (1, 0), "after a write");
     assert_eq!(one_poll(&server, chart, &reader), (0, 0), "idle again");
+}
+
+#[test]
+fn one_chart_does_not_read_another_ledger() {
+    let server = Server::readers(&["default", "other"], &["default", "other"]);
+    server.file("default", "one");
+    server.file("other", "two");
+    let reader = Capability::scoped(
+        grants_for_all(&["default".into(), "other".into()], Authority::Read).unwrap(),
+    );
+    let trace = Arc::new(Collect::default());
+    server.hub.set_tracer(trace.clone());
+    futures::executor::block_on(server.http.issue_traced(
+        request(
+            Verb::Source,
+            "urn:iki:gonk:fragment:dashboard-chart:default",
+            &[],
+        ),
+        &reader,
+        Arc::new(Collect::default()),
+    ))
+    .unwrap();
+    server.hub.clear_tracer();
+    let events = trace.0.lock().unwrap();
+    let store = events
+        .iter()
+        .filter(|e| e.target.starts_with("urn:iki:store:"))
+        .count();
+    assert_eq!(store, 9, "one chart should read only one ledger");
+    let reads: Vec<_> = events
+        .iter()
+        .filter(|e| e.target == "urn:iki:ledger:ledgers")
+        .collect();
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    let scopes = reads[0].capability.as_ref().unwrap();
+    assert_eq!(scopes.len(), 2, "{scopes:?}");
+    assert!(scopes.contains(&"urn:cap:ledger:read:default".to_string()));
+    assert!(scopes.contains(&ikigai_store::cap_read_graph(
+        &Ledger::parse("default").unwrap().graph()
+    )));
+}
+
+#[test]
+#[ignore = "timing measurement"]
+fn measure_thirty_one_chart_polls() {
+    use std::time::Instant;
+    let names: Vec<String> = (0..31).map(|n| format!("bench{n:02}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let server = Arc::new(Server::readers(&refs, &refs));
+    for name in &names {
+        server.file(name, "sample item");
+    }
+    let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> . @prefix d: <http://purl.org/dc/terms/> .\n");
+    for n in 2..=5000 {
+        let item = format!("urn:iki:ledger:bench00:item:budget{n:05}");
+        data.push_str(&format!("<{item}> a l:Item; l:number {n}; l:status l:open; d:title \"Budget item {n}\"; d:created \"2026-01-01T00:00:00Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime> .\n"));
+        if n <= 501 {
+            data.push_str(&format!("<{item}> l:closeWhen <{item}:condition> . <{item}:condition> a l:Condition; l:requires <{item}:requirement> . <{item}:requirement> a l:Requirement; l:partyLink l:parent; l:onItem <{item}> .\n"));
+        }
+    }
+    server.load("bench00", &data);
+    for name in &names {
+        let chart = server.ok(&format!("/dashboard/chart/{name}"));
+        assert!(!chart
+            .body
+            .contains("Close condition counts are unavailable"));
+    }
+    server.file(&names[0], "write before measurement");
+    let start = Instant::now();
+    for batch in names.chunks(6) {
+        std::thread::scope(|scope| {
+            for name in batch {
+                let server = &server;
+                scope.spawn(move || {
+                    let chart = server.ok(&format!("/dashboard/chart/{name}"));
+                    assert!(!chart
+                        .body
+                        .contains("Close condition counts are unavailable"));
+                });
+            }
+        });
+    }
+    eprintln!(
+        "31 polls, 6 at once after one write: {} ms",
+        start.elapsed().as_millis()
+    );
+}
+
+#[test]
+fn a_condition_with_too_many_parties_shows_the_ledgers_reason() {
+    let server = Server::readers(&["default"], &["default"]);
+    server.file("default", "Parent");
+    let parent = server.item_iri("default", "1");
+    server.act("default", "item:1:condition", &[("content", CONDITION)]);
+    let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n");
+    for n in 0..199 {
+        data.push_str(&format!("<urn:iki:ledger:default:item:child{n:04}{}> a l:Item; l:status l:open; l:parent <{parent}> .\n", "x".repeat(200)));
+    }
+    server.load("default", &data);
+    let result = futures::executor::block_on(server.hub.issue(
+        request(
+            Verb::Source,
+            "urn:iki:ledger:default:item:1:condition",
+            &[("as", "application/json")],
+        ),
+        &Capability::root(),
+    ));
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("expected ledger refusal"),
+    };
+    let ikigai_core::Error::Conflict(reason) = error else {
+        panic!("expected ledger refusal: {error}")
+    };
+    assert!(reason.contains("host's bound"), "{reason}");
+    let page = server.page_at("/l/default/item/1");
+    assert!(page.contains("close condition cannot be checked"), "{page}");
+    assert!(page.contains("host&apos;s bound"), "{page}");
+}
+
+#[test]
+fn missing_unreadable_party_shows_iri_and_explanation() {
+    let server = Server::readers(&["default", "secret"], &["default"]);
+    server.file("default", "Parent");
+    server.file("secret", "Private title must stay private");
+    let parent = server.item_iri("default", "1");
+    let secret = server.item_iri("secret", "1");
+    let related = CONDITION.replace("ledger:parent", "ledger:related");
+    server.act("default", "item:1:condition", &[("content", &related)]);
+    server.load(
+        "default",
+        &format!(
+            "@prefix l: <https://ikigai-rs.dev/ns/ledger#> . <{parent}> l:related <{secret}> ."
+        ),
+    );
+    let page = server.page_at("/l/default/item/1");
+    assert!(page.contains(&secret), "{page}");
+    assert!(!page.contains("Private title must stay private"), "{page}");
+    assert!(page.contains("An item in a ledger you cannot read is shown by its IRI, with the state this ledger recorded."), "{page}");
+    assert!(!page.contains("href=\"/l/secret/item/"), "{page}");
+    let reader = Capability::scoped(grants_for_all(&["default".into()], Authority::Read).unwrap());
+    let answer = futures::executor::block_on(server.hub.issue(
+        request(
+            Verb::Source,
+            "urn:iki:ledger:default:item:1:condition",
+            &[("as", "application/json")],
+        ),
+        &reader,
+    ))
+    .unwrap();
+    let condition: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let why = condition["close"]["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|gap| gap["party"] == secret)
+        .unwrap()["why"]
+        .as_str()
+        .unwrap();
+    assert!(page.contains(why), "{page}");
+}
+
+#[test]
+fn requirement_markup_is_escaped_on_doctor_and_item() {
+    let server = Server::readers(&["default"], &["default"]);
+    server.file("default", "Parent");
+    let condition = CONDITION
+        .replace("child work", "&lt;not XML&gt;")
+        .replace("&lt;not XML&gt;", r#"<script> \"quote\""#);
+    server.act("default", "item:1:condition", &[("content", &condition)]);
+    for path in ["/l/default/doctor", "/l/default/item/1"] {
+        let page = server.page_at(path);
+        assert!(page.contains("&lt;script&gt;"), "{path}: {page}");
+        assert!(page.contains("quote"), "{path}: {page}");
+        assert!(!page.contains("<script> &quot;quote"), "{path}: {page}");
+    }
+}
+
+struct RefusedCondition;
+#[async_trait::async_trait]
+impl ikigai_core::Endpoint for RefusedCondition {
+    async fn invoke(
+        &self,
+        _: &ikigai_core::Invocation<'_>,
+    ) -> ikigai_core::Result<ikigai_core::Representation> {
+        Err(ikigai_core::Error::Conflict(
+            "condition has too many parties <script> & \"quote\"".into(),
+        ))
+    }
+    fn name(&self) -> &str {
+        "refused-condition"
+    }
+    fn describe(&self) -> ikigai_core::Description {
+        ikigai_core::Description::new(self.name()).verb(Verb::Source)
+    }
+}
+
+#[test]
+fn the_item_page_explains_a_refused_condition() {
+    let overlay = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ledger:default:item:1:condition"),
+        RefusedCondition,
+    );
+    let server = Server::readers_with(&["default"], &["default"], vec![Arc::new(overlay)]);
+    server.file("default", "parent");
+    let page = server.page_at("/l/default/item/1");
+    assert!(
+        page.contains("condition has too many parties &lt;script&gt; &amp;"),
+        "{page}"
+    );
+    assert!(!page.contains("<script> &"));
+}
+
+struct MovingClock(AtomicU64);
+impl ikigai_core::Clock for MovingClock {
+    fn now(&self) -> ikigai_core::Time {
+        ikigai_core::Time::from_millis(self.0.load(Ordering::SeqCst))
+    }
+}
+
+struct BrokenInventory(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl ikigai_core::Endpoint for BrokenInventory {
+    async fn invoke(
+        &self,
+        inv: &ikigai_core::Invocation<'_>,
+    ) -> ikigai_core::Result<ikigai_core::Representation> {
+        if inv.capability.allows("urn:cap:ledger:read:other") {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            return Err(ikigai_core::Error::Endpoint("injected failure".into()));
+        }
+        let body = r#"{"schema":1,"ledgers":[{"name":"default","graph":"urn:iki:ledger:graph:default","open":2,"total":2,"condition_stuck":2}]}"#;
+        Ok(ikigai_core::Representation::new(
+            ikigai_core::ReprType::new("application/json"),
+            body.as_bytes().to_vec(),
+        )
+        .cacheable())
+    }
+    fn name(&self) -> &str {
+        "broken-inventory"
+    }
+    fn describe(&self) -> ikigai_core::Description {
+        ikigai_core::Description::new(self.name()).verb(Verb::Source)
+    }
+}
+
+#[test]
+fn a_failed_inventory_is_isolated_and_cached_until_a_write() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let overlay = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ledger:ledgers"),
+        BrokenInventory(calls.clone()),
+    );
+    let server = Server::readers_with(
+        &["default", "other"],
+        &["default", "other"],
+        vec![Arc::new(overlay)],
+    );
+    server.file("default", "one");
+    server.file("other", "two");
+    assert!(server
+        .ok("/dashboard/chart/default")
+        .body
+        .contains("2 items cannot be closed"));
+    assert!(server
+        .ok("/dashboard/chart/other")
+        .body
+        .contains("Close condition counts are unavailable"));
+    assert!(server
+        .ok("/dashboard/chart/other")
+        .body
+        .contains("Close condition counts are unavailable"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let reader = Capability::scoped(
+        grants_for_all(&["default".into(), "other".into()], Authority::Read).unwrap(),
+    );
+    one_poll(
+        &server,
+        "urn:iki:gonk:fragment:dashboard-chart:other",
+        &reader,
+    );
+    let before = calls.load(Ordering::SeqCst);
+    server.file("default", "another ledger changed");
+    assert!(server
+        .ok("/dashboard/chart/other")
+        .body
+        .contains("Close condition counts are unavailable"));
+    assert_eq!(calls.load(Ordering::SeqCst), before);
+    assert_eq!(
+        one_poll(
+            &server,
+            "urn:iki:gonk:fragment:dashboard-chart:other",
+            &reader
+        )
+        .0,
+        0
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), before);
+    server.file("other", "changed");
+    assert!(server
+        .ok("/dashboard/chart/other")
+        .body
+        .contains("Close condition counts are unavailable"));
+    assert_eq!(calls.load(Ordering::SeqCst), before + 1);
+}
+
+#[test]
+fn a_failed_inventory_is_retried_after_one_minute() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let clock = Arc::new(MovingClock(AtomicU64::new(1_798_070_400_000)));
+    let overlay = ikigai_core::EndpointSpace::new().bind(
+        ikigai_core::Exact::new("urn:iki:ledger:ledgers"),
+        BrokenInventory(calls.clone()),
+    );
+    let server = Server::readers_with_clock(
+        &["other"],
+        &["other"],
+        vec![Arc::new(overlay)],
+        Some(clock.clone()),
+    );
+    server.file("other", "one");
+    server.ok("/dashboard/chart/other");
+    clock.0.fetch_add(59_999, Ordering::SeqCst);
+    server.ok("/dashboard/chart/other");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    clock.0.fetch_add(1, Ordering::SeqCst);
+    server.ok("/dashboard/chart/other");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
 
 /// The script's half is run by `tests/browser/dashboard_poll_2967.mjs`; this pins it as WIRING, so
@@ -474,4 +862,173 @@ fn an_update_has_no_motion_and_the_fragment_adds_no_box() {
     assert!(!CSS.contains(".htmx-swapping"), "no swap transition");
     assert!(!CSS.contains(".htmx-settling"), "no settle transition");
     assert!(CSS.contains("@media (prefers-reduced-motion: reduce)"));
+}
+
+const CONDITION: &str = include_str!("fixtures/close_condition_4831.ttl");
+
+#[test]
+fn stuck_conditions_follow_the_ledger_on_the_page_and_each_chart_poll() {
+    let server = Server::readers(&["default", "secret"], &["default"]);
+    for ledger in ["default", "secret"] {
+        server.file(ledger, "Parent");
+        server.file(ledger, "Child");
+    }
+    server.act("secret", "item:1:condition", &[("content", CONDITION)]);
+    let path = "/dashboard/chart/default";
+    let initial = server.ok(path);
+    assert!(!server.page().contains("cannot be closed"));
+    assert_eq!(server.get("/l/secret/doctor", "").status, 403);
+    assert_eq!(server.get("/dashboard/chart/secret", "").status, 403);
+    assert!(!server
+        .page_at("/l/default/item/1")
+        .contains("Close condition"));
+
+    server.act("default", "item:1:condition", &[("content", CONDITION)]);
+    let one = server.if_none_match(path, &initial.etag());
+    assert_eq!(one.status, 200);
+    let sentence = "1 item cannot be closed as things stand";
+    assert!(one.body.contains(sentence));
+    let page = server.page();
+    assert_eq!(page.matches(sentence).count(), 1);
+    assert!(page.contains("href=\"/l/default/doctor#stuck\""));
+    let item = server.page_at("/l/default/item/1");
+    assert!(item.contains("cannot be met as things stand"));
+    assert!(item.contains("href=\"#close-missing\""));
+    assert!(item.contains("id=\"close-missing\""));
+    assert!(item.contains("child work"));
+
+    server.act("default", "item:2:condition", &[("content", CONDITION)]);
+    let two = server.if_none_match(path, &one.etag());
+    assert_eq!(two.status, 200);
+    assert!(two
+        .body
+        .contains("2 items cannot be closed as things stand"));
+    let doctor = server.page_at("/l/default/doctor");
+    let list = doctor
+        .split_once("id=\"stuck\"")
+        .unwrap()
+        .1
+        .split_once("</ol>")
+        .unwrap()
+        .0;
+    assert_eq!(list.matches("<li").count(), 2);
+    assert_eq!(list.matches("has too few parties.").count(), 2);
+    let reader = Capability::scoped(grants_for_all(&["default".into()], Authority::Read).unwrap());
+    let json = |iri| {
+        let answer = futures::executor::block_on(Kernel::issue(
+            &server.hub,
+            request(Verb::Source, iri, &[("as", "application/json")]),
+            &reader,
+        ))
+        .unwrap();
+        serde_json::from_slice::<serde_json::Value>(&answer.bytes).unwrap()
+    };
+    let inventory = json("urn:iki:ledger:ledgers");
+    assert_eq!(
+        inventory["ledgers"][0]["condition_stuck"],
+        list.matches("<li").count()
+    );
+    let diagnosis = json("urn:iki:ledger:default:doctor");
+    for problem in diagnosis["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["check"] == "condition-stuck")
+    {
+        let id = problem["item"]["iri"]
+            .as_str()
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap();
+        assert!(list.contains(&format!("href=\"/l/default/item/{id}\"")));
+        assert!(
+            list.replace("&apos;", "'")
+                .replace("&quot;", "\"")
+                .contains(problem["detail"].as_str().unwrap()),
+            "{list}"
+        );
+    }
+    server.act(
+        "default",
+        "link",
+        &[("item", "#2"), ("content", "#1"), ("type", "parent")],
+    );
+    let freed = server.if_none_match(path, &two.etag());
+    assert_eq!(freed.status, 200);
+    assert!(freed.body.contains(sentence));
+    assert_eq!(server.if_none_match(path, &freed.etag()).status, 304);
+    let item = server.page_at("/l/default/item/1");
+    assert!(item.contains("Close condition is waiting"));
+    assert!(item.contains("/l/default/item/"), "{item}");
+    assert!(item.contains(">#2</a>"), "{item}");
+    futures::executor::block_on(Kernel::issue(
+        &server.hub,
+        request(Verb::Delete, "urn:iki:ledger:default:item:2:condition", &[]),
+        &Capability::root(),
+    ))
+    .unwrap();
+    let none = server.if_none_match(path, &freed.etag());
+    assert_eq!(none.status, 200);
+    assert!(!none.body.contains("cannot be closed"));
+    assert!(!server.page_at("/l/default/doctor").contains("id=\"stuck\""));
+    server.act("default", "close", &[("item", "2"), ("reason", "done")]);
+    let met = server.page_at("/l/default/item/1");
+    assert!(met.contains("Close condition is met."));
+    assert!(!met.contains("#close-missing"));
+}
+
+/// The graph writes its values in text order, where the eleventh would come before the third.
+#[test]
+fn more_than_ten_missing_items_keep_the_ledgers_order() {
+    let server = Server::readers(&["default"], &["default"]);
+    server.file("default", "Parent");
+    let parent = server.item_iri("default", "1");
+    let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n");
+    for n in 2..=13 {
+        server.file("default", "Child");
+        let child = server.item_iri("default", &n.to_string());
+        data.push_str(&format!("<{child}> l:parent <{parent}> .\n"));
+    }
+    server.load("default", &data);
+    server.act("default", "item:1:condition", &[("content", CONDITION)]);
+    let answer = futures::executor::block_on(server.hub.issue(
+        request(
+            Verb::Source,
+            "urn:iki:ledger:default:item:1:condition",
+            &[("as", "application/json")],
+        ),
+        &Capability::root(),
+    ))
+    .unwrap();
+    let condition: serde_json::Value = serde_json::from_slice(&answer.bytes).unwrap();
+    let close = &condition["close"];
+    let wanted: Vec<String> = close["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|gap| {
+            close["requirements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|row| row["parties"].as_array().unwrap())
+                .find(|row| row["party"] == gap["party"])
+                .unwrap()["display"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(wanted.len(), 12, "{close}");
+    let page = server.page_at("/l/default/item/1");
+    let list = page.split_once("class=\"close-missing\"").unwrap().1;
+    let list = list.split_once("</ul>").unwrap().0;
+    let shown: Vec<String> = list
+        .split("</a>")
+        .filter_map(|part| part.rsplit_once('>'))
+        .map(|(_, words)| words.to_string())
+        .take(12)
+        .collect();
+    assert_eq!(shown, wanted, "{list}");
 }

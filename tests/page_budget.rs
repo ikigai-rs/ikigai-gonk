@@ -32,6 +32,8 @@ fn load(hub: &Kernel, graph: &str, ttl: &str) {
 
 fn seed(hub: &Kernel, graph: &browse::Graph) {
     let mut data = String::from("@prefix l: <https://ikigai-rs.dev/ns/ledger#> .\n@prefix d: <http://purl.org/dc/terms/> .\n");
+    // The ledger inventory recognizes a ledger by the counter append creates.
+    data.push_str("<urn:iki:ledger:default:counter> a l:Counter ; l:lastNumber 5000 .\n");
     for n in 1..=5000 {
         data.push_str(&format!(
             r#"<urn:iki:ledger:item:{n}> a l:Item; l:number {n}; d:title "Budget item {n}";
@@ -58,6 +60,16 @@ fn seed(hub: &Kernel, graph: &browse::Graph) {
         "A paragraph describing the work and its acceptance criteria.\\n\\n".repeat(500)
     ));
     load(hub, "urn:iki:ledger:graph:default", &data);
+
+    for name in ["alpha", "beta"] {
+        let data = format!(
+            r#"@prefix l: <https://ikigai-rs.dev/ns/ledger#> .
+@prefix d: <http://purl.org/dc/terms/> .
+<urn:iki:ledger:{name}:counter> a l:Counter ; l:lastNumber 1 .
+<urn:iki:ledger:{name}:item:1> a l:Item ; l:number 1 ; d:title "Budget item in {name}" ; l:status l:open ; d:created "2026-09-01T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime> ."#
+        );
+        load(hub, &format!("urn:iki:ledger:graph:{name}"), &data);
+    }
 
     // Pending, serious findings with selectors, as in tests/queue.rs.
     let mut findings = String::from(
@@ -146,7 +158,11 @@ fn page_budget() {
         .with_clock(clock.clone()),
     );
     seed(&hub, &graph);
-    let names = ["default".to_string()];
+    let names = [
+        "default".to_string(),
+        "alpha".to_string(),
+        "beta".to_string(),
+    ];
     let mut grants = grants_for_all(&names, Authority::Write).unwrap();
     grants.extend(browse_graph_grants(Authority::Write).unwrap());
     grants.extend([

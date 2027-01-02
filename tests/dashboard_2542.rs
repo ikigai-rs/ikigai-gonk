@@ -431,6 +431,7 @@ fn half_a_grant_reads_nothing_and_is_absent() {
     server.seed("alpha", 1, 0);
     let page = server.ok("/dashboard");
     assert_eq!(charted(&page), ["default"]);
+    assert!(!page.contains("Close condition counts are unavailable"));
 }
 
 #[test]
@@ -509,14 +510,32 @@ fn a_load_between_writes_asks_the_store_nothing_and_a_write_redraws_one_chart() 
     let names: Vec<String> = NAMES.iter().map(|s| s.to_string()).collect();
     let reader = Capability::scoped(grants_for_all(&names, Authority::Read).unwrap());
 
-    // Cold: each ledger's counts, one store query each, and one transform each for its chart. The
+    // Cold: one daily series and eight inventory reads per ledger, one transform each. The
     // agents are the other tab's (ledger #2971; `tests/agents_2820.rs` holds that tab's cost).
-    assert_eq!(one_load(&server, &reader), (4, 4, 4));
-    // Between writes: four cached reads, and nothing below them.
+    assert_eq!(one_load(&server, &reader), (36, 4, 4));
+    // Between writes the daily series and inventory all hit the cache.
     assert_eq!(one_load(&server, &reader), (0, 0, 4));
-    // Store 0.5 and ledger 0.21.1 hang counts on each ledger's graph thread: a write
-    // rereads only that ledger. Only its chart is redrawn, keyed on its changed document.
+    // A write rereads at most the written ledger's daily series and inventory; the
+    // other three inventories remain cached under their own attenuated grants.
     server.seed("beta", 1, 0);
-    assert_eq!(one_load(&server, &reader), (1, 1, 4));
+    let (queries, transforms, counts) = one_load(&server, &reader);
+    assert!(queries <= 9, "after a write: {queries} store calls");
+    assert_eq!((transforms, counts), (1, 4));
+    assert_eq!(one_load(&server, &reader), (0, 0, 4));
+    server.issue(
+        Verb::Sink,
+        "urn:iki:ledger:beta:item:1:condition",
+        &[("content", include_str!("fixtures/close_condition_4831.ttl"))],
+    );
+    assert!(server
+        .ok("/dashboard")
+        .contains("1 item cannot be closed as things stand"));
+    // The HTTP load may have warmed the attenuated inventory for this reader.
+    let (queries, transforms, counts) = one_load(&server, &reader);
+    assert!(
+        queries <= 9,
+        "after a condition write: {queries} store calls"
+    );
+    assert_eq!((transforms, counts), (1, 4));
     assert_eq!(one_load(&server, &reader), (0, 0, 4));
 }

@@ -816,7 +816,7 @@ there.
 | --- | --- | --- |
 | `/` | `urn:iki:gonk:page:home` | the first readable ledger |
 | `/l` | `urn:iki:gonk:page:ledgers` | every ledger this grant may read, with its open and total counts: the header menu's "All ledgers" |
-| `/dashboard` · `/dashboard/ledgers` · `/dashboard/agents` | `urn:iki:gonk:page:dashboard` · `…:dashboard:ledgers` · `…:dashboard:agents` | the Dashboard's two tabs, each its own page, for every ledger this grant may read: a chart of open and closed counts over time, or a table of the agents. `/dashboard` is the first tab |
+| `/dashboard` · `/dashboard/ledgers` · `/dashboard/agents` | `urn:iki:gonk:page:dashboard` · `…:dashboard:ledgers` · `…:dashboard:agents` | the Ledgers and Agents tabs for every ledger this grant may read. Ledgers charts open and closed items and links each nonzero stuck count to Doctor. Agents lists the agents. `/dashboard` is the first tab |
 | `/decision` | `urn:iki:gonk:page:decision` · `urn:iki:gonk:decision` | what waits for your decision across every ledger this grant may read: the open `needs-person` items, then the hand-backs (and the review Queue's row), each where you may decide. `as=application/json` (or the second IRI) is the same rows and parts as data (see "Waiting for your decision") |
 | `/decision/rows` · `/rev/decision` | `urn:iki:gonk:fragment:decision` · `urn:iki:gonk:fragment:rev:decision` | the decision page's body without the frame, and its change token (from memory, no store read), which the page polls every 15 s |
 | `/workspace/{+iri}` | `urn:iki:gonk:ui:door:page:workspace:{+iri}` | a workspace in ikigai-ui's shell, its panes lenses, read as the caller. A navigation with only the cookie gets the shell and a note; the page's script fetches the workspace signed |
@@ -825,11 +825,11 @@ there.
 | `/lens/name/{lens}/resource/{+iri}` · `/ui/view/resource/{+iri}` | `urn:iki:gonk:ui:door:lens:{lens}:resource:{+iri}` · `urn:iki:gonk:ui:door:view:resource:{+iri}` | one lensed view as a page in the shell, for the lenses served (ikigai-ui's `contact-graph`, `contact-table`, `contact-list` and `graph`; any other is `404`, in the path or in a `lens=` argument; a stored pane naming one says in words that it is not served here, and a save through the page naming one is refused); a resource's view, through `graph` |
 | `/ui/{tokens.css,shell.js,htmx,scene-renderer.js,base.css}` | `urn:iki:ui:…` · `urn:iki:gonk:ui:door:artifact:…` | the shell's artifacts. Nothing else of ikigai-ui's space is reachable by name: the workspace page's own names resolve only inside its level |
 | `/dashboard/panel/ledgers` · `/dashboard/panel/agents` | `urn:iki:gonk:fragment:dashboard-panel:ledgers` · `…:agents` | one tab's panel, what an open Dashboard fetches once on a switch to it |
-| `/dashboard/chart/{ledger}` · `/dashboard/agents/{ledger}` · `/dashboard/agents-note` | `urn:iki:gonk:fragment:dashboard-chart:{ledger}` · `…:dashboard-agents:{ledger}` · `…:dashboard-agents-note` | what an open Dashboard polls every 30 s for the tab it shows: one chart, or one agent table and the minute the tables are as of; `If-None-Match` answers 304 while unchanged |
+| `/dashboard/chart/{ledger}` · `/dashboard/agents/{ledger}` · `/dashboard/agents-note` | `urn:iki:gonk:fragment:dashboard-chart:{ledger}` · `…:dashboard-agents:{ledger}` · `…:dashboard-agents-note` | what an open Dashboard polls every 30 s for the tab it shows: one chart with its stuck count, or one agent table and the minute the tables are as of; `If-None-Match` answers 304 while unchanged |
 | `/dashboard/cache` · `/dashboard/system` · `/dashboard/panel/{cache,system}` · `/dashboard/part/{part}` | `urn:iki:gonk:page:dashboard:{cache,system}` · `urn:iki:gonk:fragment:dashboard-panel:{cache,system}` · `urn:iki:gonk:fragment:dashboard-part:{part}` | the operator's two tabs, their panels and each part as polled; each answers `403` without its capability |
 | `/l/{ledger}` · `/l/{ledger}/items` | `urn:iki:gonk:page:ledger:{ledger}` · `…:fragment:items:{ledger}` | a ledger, page and fragment, with the chart of its counts under the status line |
-| `/l/{ledger}/item/{id}` · `…/card` | `urn:iki:gonk:page:item:{ledger}:{id}` · `…:fragment:item:…` | one item |
-| `/l/{ledger}/doctor` | `urn:iki:gonk:page:doctor:{ledger}` | the ledger's doctor: every problem and its remedy, read-only |
+| `/l/{ledger}/item/{id}` · `…/card` | `urn:iki:gonk:page:item:{ledger}:{id}` · `…:fragment:item:…` | one item, including its close condition and what is missing when declared |
+| `/l/{ledger}/doctor` | `urn:iki:gonk:page:doctor:{ledger}` | the ledger's read-only diagnosis and remedies. `#stuck` lists open items whose close condition needs a person |
 | `POST /act` | `urn:iki:gonk:act` | a form, as one ledger action |
 | `/sparql` · `/sparql/results` | `urn:iki:gonk:sparql` · `…:fragment:sparql` | the editor page and its results; with a results `Accept`, the SPARQL 1.1 Protocol (GET, and POST as a read) over `urn:sparql:*` |
 | `POST /auth/{op}` | `urn:iki:gonk:passkey:{op}` | passkey ceremonies and sessions |
@@ -935,13 +935,27 @@ menu they were one `count` read per ledger on every page, which took a 41 ms pag
 viewer's capability and drawn as inline SVG by the stylesheet, with no script and no library. A
 ledger page's chart follows its status filter; the Dashboard shows both lines for every ledger the
 viewer may read, and a ledger they may not read is absent. A chart reaches back 365 days. Between
-writes a Dashboard load asks the store nothing. After a write to any ledger, the next load runs one
-store query per ledger, and one stylesheet transform, for the chart whose numbers moved. `counts`
-refuses a ledger with a closed item that has no `closedAt` until its operator runs the ledger's
-`backfill-closed-at`, and the chart's place says so while the rest of the page works. A chart is as
-of its page's load: gonk's door has no push stream yet.
+writes a Dashboard load asks the store nothing. After a write the ledger refreshes its inventory and the
+changed ledger's daily counts. Only a chart whose contents changed needs a new transform.
+When a closed item has no `closedAt`, the chart explains how to run `backfill-closed-at`.
 
-**The Dashboard is two tabs, Ledgers and Agents, and only the one shown costs anything.** Each has
+**When a close condition needs a person**, the Ledgers tab shows a link such as
+“2 items cannot be closed as things stand” beside the ledger's counts. Follow it to
+`/l/{ledger}/doctor#stuck` for the open items and the first reason for each. Follow an
+item link to see whether its close condition is met, waiting or cannot be met as things
+stand. “What is missing” leads to the unmet requirements on that page. A missing item links
+to its page when the viewer can read its ledger; otherwise it is shown by its IRI and the
+state this ledger recorded. If the ledger cannot check a condition, the item page shows
+its reason.
+
+The count comes from `urn:iki:ledger:ledgers`, the reasons from the ledger's `doctor` and
+the item's state and gaps from `item:{id}:condition`, all under the viewer's grant. The
+chart poll updates the link every 30 seconds. Each chart reads only its own ledger's inventory;
+a failed count is retried after a write to that ledger or one minute. Zero leaves the link out. With scripts off,
+follow the same links and reload to see later writes. No migration is needed. Ledgers
+without close conditions show the same charts and items as before.
+
+**Only the visible Dashboard tab asks for its data.** Each has
 its own URL, so it can be linked and reloaded, and with no script the tabs are plain links between
 whole pages. With a script they are ARIA tabs: a switch fetches the new panel once, the other panel
 is emptied, and Back and Forward move between them. A load of one tab, or its polls, asks none of

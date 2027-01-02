@@ -1506,6 +1506,10 @@
           <xsl:attribute name="id"><xsl:value-of select="@id"/>-summary</xsl:attribute>
           <xsl:value-of select="@summary"/>
         </p>
+        <xsl:if test="@stuck">
+          <p><a><xsl:attribute name="href"><xsl:value-of select="@href"/>/doctor#stuck</xsl:attribute><xsl:value-of select="@stuck"/></a></p>
+        </xsl:if>
+        <xsl:if test="@inventory-error"><p class="note"><xsl:value-of select="@inventory-error"/></p></xsl:if>
       </figcaption>
       <xsl:if test="@drawn = 'true'">
         <div class="chart-plot">
@@ -3153,20 +3157,27 @@
         <xsl:when test="@count = '0'"><p class="empty">None of these checks found a problem.</p></xsl:when>
         <xsl:otherwise>
           <p><xsl:value-of select="@count"/><xsl:text> problem(s). Nothing here is repaired: each remedy is a judgment for whoever reads it.</xsl:text></p>
-          <ol class="plain doctor-list">
-            <xsl:for-each select="view:problem">
-              <li>
-                <span class="badge"><xsl:value-of select="@check"/></span>
-                <xsl:value-of select="' '"/>
-                <a><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:value-of select="@item"/></a>
-                <p class="detail"><xsl:value-of select="view:detail"/></p>
-                <p class="remedy"><xsl:text>remedy: </xsl:text><code><xsl:value-of select="view:remedy"/></code></p>
-              </li>
-            </xsl:for-each>
-          </ol>
+          <xsl:if test="view:stuck">
+            <h2 id="stuck">Open items that cannot be closed as things stand</h2>
+            <ol class="plain doctor-list"><xsl:apply-templates select="view:stuck/view:problem"/></ol>
+          </xsl:if>
+          <xsl:if test="view:problem">
+            <xsl:if test="view:stuck"><h2>Other problems</h2></xsl:if>
+            <ol class="plain doctor-list"><xsl:apply-templates select="view:problem"/></ol>
+          </xsl:if>
         </xsl:otherwise>
       </xsl:choose>
     </section>
+  </xsl:template>
+
+  <xsl:template match="view:problem">
+    <li>
+      <span class="badge"><xsl:value-of select="@check"/></span>
+      <xsl:value-of select="' '"/>
+      <a><xsl:attribute name="href"><xsl:value-of select="@href"/></xsl:attribute><xsl:value-of select="@item"/></a>
+      <p class="detail"><xsl:value-of select="view:detail"/></p>
+      <p class="remedy"><xsl:text>remedy: </xsl:text><code><xsl:value-of select="view:remedy"/></code></p>
+    </li>
   </xsl:template>
 
   <!-- ============================================================ one item -->
@@ -3342,6 +3353,11 @@
       </p>
       <h1 class="item-title"><xsl:value-of select="dcterms:title"/></h1>
       <p class="badges"><xsl:call-template name="badges"/></p>
+      <xsl:if test="view:closeCondition">
+        <p><xsl:value-of select="view:closeCondition"/>
+          <xsl:if test="view:closeMissing"><xsl:value-of select="' '"/><a href="#close-missing">What is missing</a></xsl:if>
+        </p>
+      </xsl:if>
       <!-- A repo: label's way into its repository, present only for a root this caller may read
            (src/web.rs::enrich_repo_labels, ledger #2977). The item's page alone: a link per
            row would be another tab stop on every row of a ledger. -->
@@ -3389,6 +3405,11 @@
       </xsl:if>
       <dt>IRI</dt><dd><code class="iri"><xsl:value-of select="view:iri"/></code></dd>
     </dl>
+    <xsl:if test="view:closeMissing">
+      <h2 id="close-missing">What is missing from the close condition</h2>
+      <ul class="close-missing"><xsl:for-each select="view:closeMissing"><li><xsl:value-of select="view:before"/><xsl:choose><xsl:when test="view:href"><a><xsl:attribute name="href"><xsl:value-of select="view:href"/></xsl:attribute><xsl:value-of select="view:party"/></a></xsl:when><xsl:otherwise><xsl:value-of select="view:party"/></xsl:otherwise></xsl:choose><xsl:value-of select="view:after"/></li></xsl:for-each></ul>
+      <xsl:if test="view:closeMissingUnreadable"><p>An item in a ledger you cannot read is shown by its IRI, with the state this ledger recorded.</p></xsl:if>
+    </xsl:if>
   </xsl:template>
 
   <xsl:template match="view:Link">

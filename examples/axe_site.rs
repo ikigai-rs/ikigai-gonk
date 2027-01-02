@@ -1161,6 +1161,28 @@ fn main() {
         &Capability::root(),
     ))
     .unwrap();
+    // Exercise the Dashboard count, Doctor list and item gaps in every theme (ledger #4831).
+    block_on(Kernel::issue(
+        &hub,
+        Request::new(
+            Verb::Sink,
+            Iri::parse("urn:iki:ledger:item:1:condition").unwrap(),
+        )
+        .with_arg(
+            "content",
+            ArgRef::Inline(
+                br#"
+                @prefix ledger: <https://ikigai-rs.dev/ns/ledger#> .
+                [] a ledger:Condition ; ledger:requires [
+                    <http://www.w3.org/2000/01/rdf-schema#label> "child work" ;
+                    ledger:partyLink ledger:parent ; ledger:partyLabel "missing-child"
+                ] ."#
+                    .to_vec(),
+            ),
+        ),
+        &Capability::root(),
+    ))
+    .expect("a close condition with no matching child");
     let passkeys = Arc::new(Passkeys::new(layout, addr.port()));
     let face = Arc::new(web::Web {
         hub: Arc::clone(&hub),
