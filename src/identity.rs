@@ -314,6 +314,47 @@ pub const SESSION_SECONDS: u64 = 12 * 60 * 60;
 /// everything its grant covers.
 pub const READ_ONLY_SESSION_SECONDS: u64 = 720 * 60 * 60;
 
+/// How long after its sign-in a session ends at the latest, for `gonk.http.session_max_hours`
+/// at `max_seconds`: the setting, clamped to [`READ_ONLY_SESSION_SECONDS`]. What
+/// [`Passkeys::with_max_seconds`] keeps and what [`crate::practices`] states, so the two
+/// cannot drift.
+pub fn session_end_seconds(max_seconds: u64) -> u64 {
+    max_seconds.clamp(1, READ_ONLY_SESSION_SECONDS)
+}
+
+/// How long after its sign-in a session may write, for `gonk.http.session_max_hours` at
+/// `max_seconds`: [`SESSION_SECONDS`], or the setting if that is shorter. What
+/// [`Passkeys::write_seconds`] answers and what [`crate::practices`] states.
+pub fn write_end_seconds(max_seconds: u64) -> u64 {
+    session_end_seconds(max_seconds).min(SESSION_SECONDS)
+}
+
+/// How often ended sessions are removed when nobody presents them (ledger #4569): the
+/// period of [`start_session_sweep`]'s timer. A session is refused the moment it ends
+/// ([`Passkeys::identity`]); its record, in memory and in `gonk/sessions.json`, is deleted
+/// within this long after that, by [`Passkeys::sweep_ended`], even on a server nobody uses.
+pub const SESSION_SWEEP_SECONDS: u64 = 5 * 60;
+
+/// Remove ended sessions from `passkeys` every [`SESSION_SWEEP_SECONDS`], on the timer this
+/// server's other repeated work runs on ([`crate::backup::BackupTimer`], as the lapse sweep
+/// uses it), on its own thread. A run that fails says so once on stderr and the next run
+/// goes on. The sweep stops when the returned handle is dropped, so `main` keeps it for as
+/// long as the door serves.
+pub fn start_session_sweep(passkeys: std::sync::Arc<Passkeys>) -> ikigai_time::TimerHandle {
+    use ikigai_time::TimerBackend;
+    let every = std::time::Duration::from_secs(SESSION_SWEEP_SECONDS);
+    let timer = crate::backup::BackupTimer::new(every, crate::backup::NextRun::default());
+    timer.start(
+        every,
+        true,
+        std::sync::Arc::new(move || {
+            if let Err(e) = passkeys.sweep_ended(now_seconds()) {
+                eprintln!("ikigai-gonk: ended sessions not removed this run: {e}");
+            }
+        }),
+    )
+}
+
 /// Whether every scope in `scopes` only reads (`urn:cap:<family>:read:…`). Anything else —
 /// write, claim, comment, an alias scheme, a token this rule does not know — is not a read,
 /// so a grant holding it is not read-only. A store budget (`urn:cap:store:budget:<ms>`) is
@@ -2786,7 +2827,7 @@ impl Passkeys {
     /// ([`Passkeys::write_seconds`]). Clamped to [`READ_ONLY_SESSION_SECONDS`]; the setting
     /// refuses more at load.
     pub fn with_max_seconds(mut self, seconds: u64) -> Passkeys {
-        self.max_seconds = seconds.clamp(1, READ_ONLY_SESSION_SECONDS);
+        self.max_seconds = session_end_seconds(seconds);
         self
     }
 
@@ -2799,7 +2840,7 @@ impl Passkeys {
     /// that is shorter. Absolute, never moved by use; past it the session keeps only its read
     /// scopes and its store budget ([`split_past_write`]).
     pub fn write_seconds(&self) -> u64 {
-        self.max_seconds.min(SESSION_SECONDS)
+        write_end_seconds(self.max_seconds)
     }
 
     /// How long a session whose grant holds `scopes` lasts at most: the setting if any scope
@@ -4171,6 +4212,61 @@ impl Passkeys {
         self.identity_at(sha256_hex(token.as_bytes()), now)
     }
 
+    /// Delete every session past its idle bound or its end at `now`, with nobody presenting
+    /// it: what [`start_session_sweep`]'s timer runs every [`SESSION_SWEEP_SECONDS`] (ledger
+    /// #4569). The session lock is held only to find and remove them, and
+    /// `gonk/sessions.json` is rewritten only when one was removed. Each removed session
+    /// writes the [`LOGOUT_CLASS`] line a session that ends when it is presented writes
+    /// (`op` `session`, `why` `idle` or `expired`). Returns how many were removed; a table
+    /// with none ended, or no session at all, is left alone. `Err` only when the session
+    /// table cannot be locked.
+    pub fn sweep_ended(&self, now: u64) -> Result<usize, String> {
+        let ended: Vec<(String, &'static str)> = {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| "passkey state poisoned".to_string())?;
+            if state.sessions.is_empty() {
+                return Ok(0);
+            }
+            let idle = self.idle_seconds;
+            let over: Vec<(String, &'static str)> = state
+                .sessions
+                .iter()
+                .filter_map(|(key, s)| s.over(now, idle).map(|why| (key.clone(), why)))
+                .collect();
+            if over.is_empty() {
+                return Ok(0);
+            }
+            let ended = over
+                .into_iter()
+                .filter_map(|(key, why)| {
+                    state.sessions.remove(&key).map(|s| (s.credential_id, why))
+                })
+                .collect();
+            state.dirty = true;
+            // A write that fails is said once on stderr by `save`, and tried again at the
+            // next change: the sessions are gone from memory either way.
+            self.save(&mut state);
+            ended
+        };
+        for (credential, why) in &ended {
+            self.audit(
+                LOGOUT_CLASS,
+                AuditLine {
+                    op: "session",
+                    door: "http",
+                    outcome: "ok",
+                    credential: Some(credential),
+                    authenticated: true,
+                    sessions: 1,
+                    why: Some(why),
+                },
+            );
+        }
+        Ok(ended.len())
+    }
+
     /// End EVERY session of the passkey `credential_id` — what signing out does now that the
     /// page cannot read its own token (the cookie is HttpOnly), so it cannot name the one
     /// session to end. Returns how many ended; writes one `gonk:Logout` line.
@@ -5294,6 +5390,196 @@ mod tests {
         assert!(rp.state.lock().unwrap().sessions.is_empty());
         let file = std::fs::read_to_string(rp.layout.sessions_json()).unwrap();
         assert!(!file.contains(&sha256_hex(token.as_bytes())), "{file}");
+    }
+
+    /// A door built from the configuration `text` as `main` builds it, and the passkey bound
+    /// [`crate::practices::statements`] states under the same configuration as `id`, in
+    /// seconds: the tests below move the clock by the STATED bound, so a statement that drifts
+    /// from what the door does fails them (ledger #4569).
+    fn configured(dir: &std::path::Path, text: &str, id: &str) -> (Passkeys, u64) {
+        let homes = crate::config::Homes {
+            home: dir.to_path_buf(),
+            config: dir.join("config"),
+            data: dir.join("data"),
+        };
+        let settings =
+            crate::config::settings(&crate::config::Flags::default(), text, &homes).unwrap();
+        let rp = Passkeys::new_at(Layout::in_config_home(dir), 1060, 1_000)
+            .with_idle_seconds(settings.session_idle_seconds)
+            .with_max_seconds(settings.session_max_seconds);
+        let stated = crate::practices::statements(&settings)
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        let seconds = match stated.claim {
+            ikigai_vocab::practices::Claim::KeptFor(d)
+            | ikigai_vocab::practices::Claim::HonoredWithin(d) => d.as_secs(),
+            other => panic!("{id} states no bound: {other:?}"),
+        };
+        (rp, seconds)
+    }
+
+    /// Whether the door holds no record of the session `token` opened: not in its table, and
+    /// not in `gonk/sessions.json`.
+    fn forgotten(rp: &Passkeys, token: &str) -> bool {
+        let key = sha256_hex(token.as_bytes());
+        let in_memory = rp.state.lock().unwrap().sessions.contains_key(&key);
+        let file = std::fs::read_to_string(rp.layout.sessions_json()).unwrap();
+        !in_memory && !file.contains(&key)
+    }
+
+    /// ★ The idle bound as stated (`passkey-session-idle`, ledger #4569), at the default
+    /// `gonk.http.session_idle_minutes`: a session no request has carried answers one second
+    /// before it, and at it is refused and forgotten, in memory and on disk.
+    #[test]
+    fn a_session_unused_for_the_idle_bound_is_refused_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, kept) = configured(dir.path(), "", "passkey-session-idle");
+        let idle = kept - SESSION_SWEEP_SECONDS;
+        assert_eq!(idle, DEFAULT_IDLE_SECONDS);
+        let before = session_for(&rp, "YmVmb3Jl", 1_000);
+        let past = session_for(&rp, "cGFzdA", 1_000);
+        assert!(!forgotten(&rp, &past), "written at the sign-in");
+
+        assert!(rp.identity(&before, 1_000 + idle - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + idle).is_none());
+        assert!(forgotten(&rp, &past));
+        assert!(!forgotten(&rp, &before));
+    }
+
+    /// ★ The write bound as stated (`passkey-session-write`, ledger #4569). Under the default
+    /// `gonk.http.session_max_hours` a write grant's session writes one second before it, and
+    /// at it is refused and forgotten. With the setting at its most, the same bound takes
+    /// write away and the session only reads (the rest is [`only_reads_outlive_twelve_hours`]).
+    #[test]
+    fn a_session_past_the_write_bound_writes_no_more_and_by_default_is_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, write) = configured(dir.path(), "", "passkey-session-write");
+        assert_eq!(write, SESSION_SECONDS);
+        let before = session_for(&rp, "YmVmb3Jl", 1_000);
+        let past = session_for(&rp, "cGFzdA", 1_000);
+        // Keep the idle bound out of the way: a request every half hour.
+        for t in (1_000..1_000 + write).step_by(1_800) {
+            assert!(rp.identity(&before, t).is_some());
+            assert!(rp.identity(&past, t).is_some());
+        }
+        let who = rp.identity(&before, 1_000 + write - 1).unwrap();
+        assert!(!read_only(&who.scopes), "it still writes");
+        assert!(rp.identity(&past, 1_000 + write).is_none());
+        assert!(forgotten(&rp, &past));
+
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 43200\n";
+        let (rp, write) = configured(dir.path(), text, "passkey-session-write");
+        assert_eq!(write, SESSION_SECONDS, "write never outlives 12 hours");
+        let token = session_for(&rp, "cmVhZHM", 1_000);
+        assert!(!read_only(
+            &rp.identity(&token, 1_000 + write - 1).unwrap().scopes
+        ));
+        let who = rp.identity(&token, 1_000 + write).unwrap();
+        assert!(read_only(&who.scopes), "past the write bound it only reads");
+    }
+
+    /// ★ The session's end as stated (`passkey-session-end`, ledger #4569), with
+    /// `gonk.http.session_max_hours` at the most it accepts, 30 days: a read-only session
+    /// reads one second before it, and at it is refused and forgotten, in memory and on disk,
+    /// and a restart does not bring it back.
+    #[test]
+    fn a_session_past_its_end_is_refused_and_forgotten_even_at_thirty_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_max_hours = 720\ngonk.http.session_idle_minutes = 43200\n";
+        let (rp, kept) = configured(dir.path(), text, "passkey-session-end");
+        let end = kept - SESSION_SWEEP_SECONDS;
+        assert_eq!(end, READ_ONLY_SESSION_SECONDS);
+        let before = session_as(&rp, "YmVmb3Jl", "reader", Authority::Read, 1_000);
+        let past = session_as(&rp, "cGFzdA", "reader", Authority::Read, 1_000);
+
+        assert!(rp.identity(&before, 1_000 + end - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + end - 1).is_some());
+        assert!(rp.identity(&past, 1_000 + end).is_none());
+        assert!(forgotten(&rp, &past));
+        let rp = restart(&rp, 1_000 + end);
+        assert!(rp.identity(&before, 1_000 + end).is_none());
+        assert!(forgotten(&rp, &before));
+        assert!(forgotten(&rp, &past));
+    }
+
+    /// ★ An ended session's record goes even when nobody presents it (ledger #4569,
+    /// both bounds' statements). First the defect: a session past its idle bound, and one
+    /// past its end, that nobody presents are STILL in memory and in `gonk/sessions.json`
+    /// with the clock moved past both, since only presenting one, a sign-in or a start removed
+    /// them. Then the sweep the timer runs every [`SESSION_SWEEP_SECONDS`], run here by hand
+    /// at the stated bound after each ended: it removes each, and writes the line a
+    /// presented ended session writes; before a session ends, it leaves it alone.
+    #[test]
+    fn an_ended_session_nobody_presents_is_deleted_by_the_sweep() {
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let text = "gonk.http.session_idle_minutes = 60\ngonk.http.session_max_hours = 2\n";
+        let (rp, idle_kept) = configured(dir.path(), text, "passkey-session-idle");
+        let (_, end_kept) = configured(dir.path(), text, "passkey-session-end");
+        let (idle, end, kept) = (3_600, 7_200, SESSION_SWEEP_SECONDS);
+        // What is stated as kept is the session's bound plus the timer's own period.
+        assert_eq!((idle_kept, end_kept), (idle + kept, end + kept));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let keep = Arc::clone(&lines);
+        let rp = rp.auditing(crate::access::Record::to(Arc::new(move |l: &str| {
+            keep.lock().unwrap().push(l.to_string())
+        })));
+        // `quiet` is never presented again: it ends at `1_000 + idle`. `busy` is presented
+        // every half hour, so it ends at `1_000 + end`, and then nobody presents it.
+        let quiet = session_for(&rp, "cXVpZXQ", 1_000);
+        let busy = session_for(&rp, "YnVzeQ", 1_000);
+        for t in (1_000 + 1_800..1_000 + end).step_by(1_800) {
+            assert!(rp.identity(&busy, t).is_some());
+        }
+
+        // The defect, without the sweep: at `1_000 + end + kept` both have ended, nobody
+        // has presented either since, and both records are still held in memory and in the
+        // file. Nothing but the sweep below removes them.
+        assert!(!forgotten(&rp, &quiet), "the idle session's record stays");
+        assert!(!forgotten(&rp, &busy), "the ended session's record stays");
+
+        // Before either ends the sweep removes nothing, and it removes nothing it should not.
+        assert_eq!(rp.sweep_ended(1_000 + idle - 1).unwrap(), 0);
+        // At the stated bound after the idle end: `quiet` goes, `busy` stays.
+        assert_eq!(rp.sweep_ended(1_000 + idle + kept).unwrap(), 1);
+        assert!(forgotten(&rp, &quiet));
+        assert!(!forgotten(&rp, &busy));
+        assert_eq!(rp.sweep_ended(1_000 + end - 1).unwrap(), 0);
+        assert!(!forgotten(&rp, &busy));
+        // At the stated bound after `busy`'s end, it goes too.
+        assert_eq!(rp.sweep_ended(1_000 + end + kept).unwrap(), 1);
+        assert!(forgotten(&rp, &busy));
+
+        let lines = lines.lock().unwrap();
+        let ended: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("urn:iki:gonk:passkey:session"))
+            .collect();
+        assert_eq!(ended.len(), 2, "{lines:?}");
+        assert!(ended[0].contains("idle"), "{}", ended[0]);
+        assert!(ended[1].contains("expired"), "{}", ended[1]);
+    }
+
+    /// The sweep leaves a quiet table alone (ledger #4569): with no session, or with none
+    /// ended, it removes nothing and does not rewrite `gonk/sessions.json`.
+    #[test]
+    fn the_sweep_rewrites_nothing_when_nothing_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let (rp, _) = configured(dir.path(), "", "passkey-session-idle");
+        let _ = std::fs::remove_file(rp.layout.sessions_json());
+        assert_eq!(rp.sweep_ended(1_000 + 86_400).unwrap(), 0);
+        assert!(!rp.layout.sessions_json().exists(), "no session: no write");
+
+        let token = session_for(&rp, "bGl2ZQ", 1_000);
+        std::fs::remove_file(rp.layout.sessions_json()).unwrap();
+        assert_eq!(rp.sweep_ended(1_000 + 60).unwrap(), 0);
+        assert!(
+            !rp.layout.sessions_json().exists(),
+            "nothing ended: no write"
+        );
+        assert!(rp.identity(&token, 1_000 + 60).is_some());
     }
 
     /// ★ The file holds each token's hash, its principal, grant and times, and NEVER the token;

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Ended sign-in sessions are removed every 5 minutes, even on a quiet server (ledger
+  #4569).** Before, an ended passkey session was refused at once, but its record stayed in
+  memory and in `gonk/sessions.json` until someone presented it again, anybody signed in, or
+  the server restarted. Now a timer removes ended sessions every 5 minutes. It writes the same
+  sign-out log line as before, and rewrites the file only when it removed something.
+
+- **The server states how long sign-in sessions and QUIC connections last (ledger #4569).**
+  A new module, `src/practices.rs`, builds these statements from the server's configuration:
+  how long a passkey session is kept (unused, and from its sign-in) and may write, and when
+  the QUIC door closes a connection. Each statement has a
+  check (Pass, Fail or Blocked) with its evidence. The README's new section "What this server
+  keeps, and for how long" says the same in plain words. It also covers the ledger and its
+  backups, which are not stated in the module until the shared vocabulary has a term for "kept
+  with no time limit". Nothing is served yet.
+
 - **The Dashboard links to open items whose close condition needs a person (ledger #4831).**
   On the Ledgers tab, follow “2 items cannot be closed as things stand” to the items and
   their reasons in Doctor. Each item's status now links to what is missing. The count
