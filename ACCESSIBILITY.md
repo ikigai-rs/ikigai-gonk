@@ -643,6 +643,21 @@ off nothing changes: the name is not shown, as before.
 | Automated WCAG rules (axe) | Pass | `tests/browser/header_groups_5282.mjs`, axe-core 4.13.0, on the header with the new block. CI axe over the complete fixtures runs on the pull request |
 | Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
 
+## Close-condition follow-up (ledger #4831)
+
+The item page links each missing item the viewer may read and explains unreadable items
+in a sentence after the list. A condition refusal is shown as text. The list and links
+remain native HTML and need no script.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Escaping, readable links, unreadable IRI and refusal text | Pass | `cargo test --locked --test dashboard_poll_2967` exercises the item and Doctor pages, a real 199-party refusal, a readable link and an unreadable party. |
+| Page shape and palette | Pass | `cargo test --locked --test shared_ui_2834 --test accessibility_1651` (second round). |
+| Automated WCAG rules and 320/1280 px reflow | Pass | `tests/browser/stuck_4831.mjs`, Deno 2.9.7, Playwright 1.64.0, Chromium 156.0.8078.4 and axe-core 4.13.0 on Linux: all four themes, including the item page with a missing-item link. |
+| Keyboard and scripts disabled | Pass | The same browser test follows the missing-item link with Tab and Enter and with scripts disabled. |
+| 200% CSS zoom | Pass | The same browser test checks all three pages at 1280 px before adding the missing-item link. |
+| Screen reader, magnifier, speech input, switch access and braille | Blocked | Not run. |
+
 ## References
 
 - [Web Content Accessibility Guidelines (WCAG) 2.2](https://www.w3.org/TR/WCAG22/)
@@ -786,3 +801,26 @@ markup, control or focus order changed. Every test is in `tests/passkey_invite_r
 | axe-core on the used and the expired refusal, in the page | Pass (local, 2026-12-31) | `tests/browser/public_invite_5369.mjs`: `@axe-core/playwright` 4.13.0, Playwright 1.64.0, Chromium 156.0.8078.4, no violations; CI does not repeat it |
 | The two label refusals in a browser | Blocked | No browser run; the page shows them as it shows any refusal of a label |
 | Screen reader, magnifier, speech input, switch access and braille, in a page or a terminal | Blocked | Not run: none was available |
+
+## Close conditions on the Dashboard, Doctor and item pages (ledger #4831)
+
+The count link names the number of open items that cannot be closed as things stand.
+Doctor groups those items in an ordered list with reasons. The item status links to
+missing requirements. All three pages use the existing themes and native links.
+Local checks on January 1, 2027 used Playwright 1.64.0, Chromium 156.0.8078.4 and
+axe-core 4.13.0 on macOS.
+
+| Check | Result | Evidence |
+|---|---|---|
+| Palette and page shape | Pass | `cargo test --locked --test shared_ui_2834 --test accessibility_1651 --test web` and `claim_kind_775` |
+| CI axe fixture | Pass | `examples/axe_site.rs` generated 45 pages. Local axe scans of dashboard.html, doctor.html and item.html found no WCAG A/AA violations in the four theme runs. |
+| Live changes | Pass | `tests/browser/stuck_4831.mjs` saw the link appear and disappear on the original document. |
+| Keyboard and focus | Pass | Tab and Enter followed all three links with visible focus in `stuck_4831.mjs`. |
+| Scripts disabled | Pass | The same script followed the count, item and missing requirement links with JavaScript disabled at 320 CSS px. |
+| Reflow and axe | Pass | `stuck_4831.mjs` checked all three pages at 320 and 1280 CSS px in auto, light, dark and high contrast. No horizontal page scroll or axe violation. |
+| 200% CSS zoom | Pass | The browser script doubled the CSS zoom on each page at 1280 px and checked page width. |
+| Screen reader | Blocked | No screen reader run. |
+| Magnifier | Blocked | No magnifier run. |
+| Speech input | Blocked | No speech input run. |
+| Switch access | Blocked | No switch device run. |
+| Braille | Blocked | No braille display run. |

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The Dashboard links to open items whose close condition needs a person (ledger #4831).**
+  On the Ledgers tab, follow “2 items cannot be closed as things stand” to the items and
+  their reasons in Doctor. Each item's status now links to what is missing. The count
+  updates with the chart and disappears at zero. Each chart reads only its own ledger;
+  a failed count is retried after a write or one minute. Missing items link to readable
+  ledgers, while unreadable items are identified by IRI. The item page shows the ledger's
+  reason when a condition cannot be checked. No stored data changes or migration.
+
 - **One person can no longer fill the server's sessions (ledger #5357).** The session limit
   is now per person, over all of that person's passkeys: 8 by default
   (`gonk.http.sessions.per_person`). Before, the limit was 16 per passkey. A new sign-in past

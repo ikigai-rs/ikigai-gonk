@@ -388,7 +388,7 @@ fn the_hidden_panel_asks_the_store_nothing() {
             let queries = asked.iter().filter(|t| t.starts_with("urn:iki:store:"));
             assert_eq!(
                 queries.count(),
-                1,
+                9, // one daily series and eight inventory reads for the written ledger
                 "{iri}: only the written ledger: {asked:?}"
             );
         }

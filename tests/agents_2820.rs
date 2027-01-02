@@ -876,11 +876,11 @@ fn a_load_between_writes_asks_the_store_nothing() {
         }
     };
     // ★ Each tab asks its own questions and none of the other's (ledger #2971). Per ledger, the
-    // Ledgers tab: the chart's counts. The Agents tab: its agents, the seven questions once grouped
+    // Ledgers tab: the chart's counts and eight inventory reads. Agents: seven questions grouped
     // by holder (ledger #3678), and the seven again across all of them for the totals row (ledger
     // #3178): the same whatever `AGENTS` is.
     let tabs = [
-        ("urn:iki:gonk:page:dashboard:ledgers", 1),
+        ("urn:iki:gonk:page:dashboard:ledgers", 1 + 8),
         ("urn:iki:gonk:page:dashboard:agents", 1 + 7 + 7),
     ];
     // Per-graph freshness keeps other ledgers warm: only this ledger's answers are read.
