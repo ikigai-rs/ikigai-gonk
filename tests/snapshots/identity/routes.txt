@@ -136,10 +136,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 152
+Content-Length: 189
 Connection: close
 body:
-{"sessionId":"e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575","seconds":"<about 43200>","label":"software","grant":"writer","grants":["writer"]}
+{"sessionId":"e50c9da70bdb02b436fa7ed59fddd5a193dbfd2d3fcf6ad6c7bcfeee9f200575","seconds":"<about 43200>","label":"software","grant":"writer","grants":["writer"],"signedOut":0,"signedOutNotice":null}
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600
@@ -298,10 +298,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 186
+Content-Length: 209
 Connection: close
 body:
-{"sessionId":"491bccc9b39badc6b002bae46cfb54ea7941ddbb0d75a23d6eb9841dff5931d4","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"],"added":"reader"}
+{"sessionId":"491bccc9b39badc6b002bae46cfb54ea7941ddbb0d75a23d6eb9841dff5931d4","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"],"added":"reader","signedOutNotice":null}
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600
@@ -394,10 +394,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 642
+Content-Length: 665
 Connection: close
 body:
-{"label":"software","grant":"writer, reader","grants":["writer","reader"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 43200>","writeSeconds":"<about 43200>","restore":[],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"sessionId":"90f0b6adfd1504fd3206a70ff9e2aac52e8681d3ac59590cf8000a217abe4c67"}
+{"label":"software","grant":"writer, reader","grants":["writer","reader"],"scopes":["urn:cap:ledger:read:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default","urn:cap:store:read:graph:urn:iki:ledger:graph:default:session","urn:cap:ledger:write:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default","urn:cap:store:write:graph:urn:iki:ledger:graph:default:session","urn:cap:store:read:graph:urn:collab:participants"],"seconds":"<about 43200>","writeSeconds":"<about 43200>","restore":[],"person":{"iri":"urn:iki:gonk:person:id:Pj9AQUJDREVG","label":"software"},"sessionId":"90f0b6adfd1504fd3206a70ff9e2aac52e8681d3ac59590cf8000a217abe4c67","signedOutNotice":null}
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600
@@ -633,10 +633,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 169
+Content-Length: 206
 Connection: close
 body:
-{"sessionId":"dc64d54561b213e86486e57256987de423b56cff905b182486042f8d8e59e67b","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"]}
+{"sessionId":"dc64d54561b213e86486e57256987de423b56cff905b182486042f8d8e59e67b","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"],"signedOut":0,"signedOutNotice":null}
 ### login 5
 status 200
 Content-Type: application/json
@@ -645,10 +645,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 169
+Content-Length: 206
 Connection: close
 body:
-{"sessionId":"16ed84492db6371610b5d30194584f5b9444baadf38f03a40ec8a8d86217d4e0","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"]}
+{"sessionId":"16ed84492db6371610b5d30194584f5b9444baadf38f03a40ec8a8d86217d4e0","seconds":"<about 43200>","label":"software","grant":"writer, reader","grants":["writer","reader"],"signedOut":0,"signedOutNotice":null}
 ### logout-all
 status 200
 Content-Type: application/json

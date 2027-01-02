@@ -221,6 +221,15 @@ What you will see:
    by gonk's user only, and a restarted gonk loads the ones that have not ended.
    `passkey logout --all`, `passkey revoke` and removing the passkey still end its sessions,
    in the file as well, even when run while gonk is stopped.
+   One person holds at most 8 sessions over all their passkeys
+   (`gonk.http.sessions.per_person`); a sign-in past that ends their least recently used
+   session, and the page says "You are signed in on 8 devices. The oldest was signed out."
+   The server holds at most 1024 (`gonk.http.sessions.max`). When it is full, a sign-in ends
+   sessions nobody has used for 15 minutes, never one in use; if too few have gone unused that
+   long, the sign-in is refused with the minutes to wait, and no session ends. A page left
+   open in a background tab sends no requests, so on a full server its session can be one of
+   those ended after 15 minutes. "Reopen writes" and "Add grant" replace your own session, so
+   a full server never refuses them for room.
 
    **Write lapses at 12 hours; reads go on.** `gonk.http.session_max_hours` takes 1 to 720
    (30 days), and every session ends that long after its sign-in (or at the idle bound). Its
@@ -5372,8 +5381,11 @@ Until then, other machines use the QUIC door.
 - **A passkey ceremony that is not exactly right**: the wrong origin (an IP address instead of
   `localhost`), a reused or expired challenge, a used or expired invite, a key that is not
   P-256, an assertion without user verification, or a signature counter that went backwards.
-- **More than 256 outstanding challenges or sessions.** Past the bound a new one is refused;
-  nobody else's in-flight sign-in is evicted.
+- **A full session table.** Past `gonk.http.sessions.max` (1024 by default) a sign-in first
+  ends sessions nobody has used for 15 minutes; if that does not make room, it is refused and
+  no session ends. A person's sign-in past `gonk.http.sessions.per_person` (8 by default) ends
+  that person's own least recently used session. Challenges are not held, so they have no
+  bound.
 - **A `gonk.*` config key it does not read**, and a socket path too long to bind.
 - **A browse root that is not there, is named twice, or is named something that reads as
   another family** (`pr`, `style`, or a name containing `:`, `/`, `{`, `}`). A missing
@@ -5919,6 +5931,10 @@ gonk.backup.every = "24h"
                                       # its write lapses after 12 h whatever this says, reads go on
 # gonk.http.session_idle_minutes = 60   # a passkey session with no request for this long ends,
                                       # 1..(60 × session_max_hours)
+# gonk.http.sessions.max = 1024     # the most passkey sessions held at once, 1..16384
+# gonk.http.sessions.per_person = 8 # the most one person holds over all their passkeys,
+                                      # 1..sessions.max; a sign-in past it ends their least
+                                      # recently used session
 # gonk.toolbox.dist = "~/.local/share/ikigai-toolbox/dist"  # the RDF Toolbox's build; unset, no /toolbox
 # gonk.http.public_origin = "https://box.tail1.ts.net"  # a TLS proxy's origin (`tailscale serve`),
 # gonk.http.public_bind = "127.0.0.1:1063"              # and the loopback port it forwards to: both or neither
