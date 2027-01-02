@@ -1972,6 +1972,9 @@
         clientDataJSON: toB64(r.clientDataJSON),
         signature: toB64(r.signature),
       });
+      // ★ The sign-in ended this person's least recently used sessions to stay within their
+      // bound (ledger #5357): the server's sentence, with the number, said on the reloaded page.
+      if (done && done.signedOutNotice) later(done.signedOutNotice);
       await signalNames(cred, done);
       location.reload();
     } catch (err) {
@@ -1997,7 +2000,7 @@
         },
       });
       const r = cred.response;
-      await post("/auth/reassert", {
+      const done = await post("/auth/reassert", {
         proofKey: await newProofKey(),
         challenge,
         id: cred.id,
@@ -2005,6 +2008,8 @@
         clientDataJSON: toB64(r.clientDataJSON),
         signature: toB64(r.signature),
       });
+      // Ledger #5357: as a sign-in, when reopening writes ended older sessions of the person.
+      if (done && done.signedOutNotice) later(done.signedOutNotice);
       location.reload();
     } catch (err) {
       flash("Reopening writes did not complete: " + ceremonyError(err, "Click Reopen writes with passkey to try again."), "error");
@@ -2143,7 +2148,10 @@
         signature: toB64(r.signature),
       });
       await signalNames(cred, done);
-      later("Grant " + done.added + " added to the passkey " + done.label + ", which now holds " + done.grant + ". You are signed in again with it.");
+      later(
+        "Grant " + done.added + " added to the passkey " + done.label + ", which now holds " + done.grant + ". You are signed in again with it." +
+          (done.signedOutNotice ? " " + done.signedOutNotice : "")
+      );
       history.replaceState(null, "", location.pathname + location.search);
       location.reload();
     } catch (err) {

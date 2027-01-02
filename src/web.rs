@@ -267,7 +267,9 @@ pub fn space_with(web: Arc<Web>, packs: Arc<crate::packs::Config>) -> EndpointSp
         // What an open Dashboard polls (ledger #2967).
         .bind(
             template(crate::dashboard::CHART_TEMPLATE),
-            crate::dashboard::ChartFragment,
+            crate::dashboard::ChartFragment {
+                web: Arc::clone(&web),
+            },
         )
         .bind(
             template(crate::dashboard::AGENTS_TEMPLATE),
@@ -3581,6 +3583,7 @@ impl Endpoint for DoctorView {
             Some(ledger.name()),
         );
         let mut problems = String::new();
+        let mut stuck = String::new();
         for problem in &doc.problems {
             let number = problem.item.display.clone().unwrap_or_default();
             let id = problem
@@ -3589,7 +3592,12 @@ impl Endpoint for DoctorView {
                 .rsplit_once(":item:")
                 .map(|(_, id)| id.to_string())
                 .unwrap_or_default();
-            problems.push_str(&render::wrap(
+            let list = if problem.check == "condition-stuck" {
+                &mut stuck
+            } else {
+                &mut problems
+            };
+            list.push_str(&render::wrap(
                 "problem",
                 &[
                     ("check", &problem.check),
@@ -3602,6 +3610,9 @@ impl Endpoint for DoctorView {
                     element("remedy", &[], &problem.remedy)
                 ),
             ));
+        }
+        if !stuck.is_empty() {
+            problems.push_str(&render::wrap("stuck", &[], &stuck));
         }
         children.push_str(&render::wrap(
             "doctor",
@@ -4267,6 +4278,126 @@ async fn item_card(
     item_card_with(web, inv, ledger, id, full, flash, None).await
 }
 
+/// The item's Turtle face carries ready conditions only. Read the close state and gaps
+/// together from the ledger's condition resource, under this same viewer.
+async fn enrich_close_condition(graph: &mut Graph, inv: &Invocation<'_>, iri: &str) -> Vec<String> {
+    let Some(item) = graph
+        .subjects_of_type(&format!("{LEDGER_NS}Item"))
+        .into_iter()
+        .next()
+    else {
+        return Vec::new();
+    };
+    let read = async {
+        let request = with(
+            request(Verb::Source, &format!("{iri}:condition"))?,
+            "as",
+            "application/json",
+        );
+        serde_json::from_slice::<serde_json::Value>(&fetch(inv, request).await?)
+            .map_err(|e| Error::Endpoint(e.to_string()))
+    };
+    let doc = match read.await {
+        Ok(doc) => doc,
+        Err(Error::Conflict(reason)) => {
+            graph.view(&item, "closeCondition", reason);
+            return Vec::new();
+        }
+        Err(_) => {
+            graph.view(
+                &item,
+                "closeCondition",
+                "Close condition could not be read.",
+            );
+            return Vec::new();
+        }
+    };
+    let close = &doc["close"];
+    if close.is_null() {
+        return Vec::new();
+    }
+    let words = match close["state"].as_str() {
+        Some("met") => "Close condition is met.",
+        Some("waiting") => "Close condition is waiting.",
+        Some("stuck") => "Close condition cannot be met as things stand.",
+        _ => "Close condition could not be read.",
+    };
+    graph.view(&item, "closeCondition", words);
+    let mut rows = Vec::new();
+    if let Some(gaps) = close["missing"].as_array() {
+        for gap in gaps {
+            let requirement = close["requirements"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|row| row["iri"] == gap["requirement"]));
+            let label = requirement.and_then(|row| row["label"].as_str());
+            let party_iri = gap["party"].as_str();
+            let display = party_iri.map(|iri| {
+                requirement
+                    .and_then(|row| row["parties"].as_array())
+                    .and_then(|rows| rows.iter().find(|row| row["party"] == iri))
+                    .and_then(|row| row["display"].as_str())
+                    .unwrap_or(iri)
+            });
+            let mut href = None;
+            let mut unreadable = false;
+            let party = party_iri.map(|iri| match Ledger::item_iri(iri) {
+                Some((ledger, canonical)) if require_read(inv.capability, &ledger).is_ok() => {
+                    if let Some((_, id)) = canonical.rsplit_once(":item:") {
+                        href = Some(format!(
+                            "{}/item/{}",
+                            ledger_href(&ledger),
+                            ikigai_fn::html::url_segment(id)
+                        ));
+                    }
+                    display.unwrap_or(iri)
+                }
+                Some(_) => {
+                    unreadable = true;
+                    iri
+                }
+                None => display.unwrap_or(iri),
+            });
+            if unreadable {
+                graph.view(&item, "closeMissingUnreadable", "true");
+            }
+            let before = label
+                .map(|label| {
+                    if party.is_some() {
+                        format!("{label} — ")
+                    } else {
+                        label.to_string()
+                    }
+                })
+                .unwrap_or_default();
+            let suffix = [gap["why"].as_str(), gap["kind"].as_str()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" — ");
+            let after = if suffix.is_empty() {
+                String::new()
+            } else if before.is_empty() && party.is_none() {
+                suffix
+            } else {
+                format!(" — {suffix}")
+            };
+            let mut fields = element("before", &[], &before);
+            if let Some(party) = party {
+                fields.push_str(&element("party", &[], party));
+                if let Some(href) = href {
+                    fields.push_str(&element("href", &[], &href));
+                }
+            }
+            fields.push_str(&element("after", &[], &after));
+            // Padded, because the graph writes its values in text order.
+            let marker = format!("gonk-close-missing-{:05}", rows.len());
+            graph.view(&item, "closeMissing", &marker);
+            rows.push(render::wrap("closeMissing", &[], &fields));
+        }
+    }
+    rows
+}
+
 /// [`item_card`], drawing back a write the ledger refused because the item changed since its
 /// page was drawn (ledger #5488): see [`Refused`].
 async fn item_card_with(
@@ -4290,6 +4421,7 @@ async fn item_card_with(
     );
     let mut graph = Graph::from_turtle(&fetch(inv, read).await?).map_err(render_err)?;
     enrich_items(&mut graph, ledger, inv, "open", false);
+    let missing_rows = enrich_close_condition(&mut graph, inv, &ledger.item(id)).await;
     enrich_states(&mut graph, inv).await;
     enrich_questions(&mut graph, inv, &web.passkeys, ledger, id).await;
     enrich_blocked(vec![&mut graph], inv).await;
@@ -4336,6 +4468,14 @@ async fn item_card_with(
     let mut xml = item_chips(&graph, &web.display, |item| {
         LabelFilters::link_chips(&graph, item, ledger)
     })?;
+    for (index, row) in missing_rows.iter().enumerate() {
+        let marker =
+            format!("<view:closeMissing>gonk-close-missing-{index:05}</view:closeMissing>");
+        if !xml.contains(&marker) {
+            return Err(render_err(format!("the item's XML holds no `{marker}`")));
+        }
+        xml = xml.replacen(&marker, row, 1);
+    }
     for (placeholder, fragment) in &rendered {
         // A literal's text is escaped in the XML, so this element can only be the one the
         // graph wrote: a body that spells it out arrives as `&lt;view:rendered&gt;`.
@@ -6563,6 +6703,11 @@ impl Endpoint for PasskeyDoor {
                         "grant": who.enrolled.grant_names(),
                         "grants": who.enrolled.grants,
                         "added": added,
+                        // ★ Ledger #5357: the sessions of this person the new one ended.
+                        "signedOutNotice": identity::signed_out_notice(
+                            self.passkeys.sessions_per_person(),
+                            who.signed_out,
+                        ),
                     })),
                     &site.session_cookie(&token, seconds),
                 )
@@ -6580,6 +6725,14 @@ impl Endpoint for PasskeyDoor {
                         "label": who.enrolled.label,
                         "grant": who.enrolled.grant_names(),
                         "grants": who.enrolled.grants,
+                        // ★ How many of this person's own sessions the sign-in ended to stay
+                        // within `gonk.http.sessions.per_person` (ledger #5357), and that
+                        // bound: the page says so after it reloads.
+                        "signedOut": who.signed_out,
+                        "signedOutNotice": identity::signed_out_notice(
+                            self.passkeys.sessions_per_person(),
+                            who.signed_out,
+                        ),
                     })),
                     &site.session_cookie(&token, seconds),
                 )
@@ -6614,6 +6767,11 @@ impl Endpoint for PasskeyDoor {
                 let seconds = who.expires.saturating_sub(now);
                 let mut answer = session_answer(&who, &self.passkeys.labels(), now);
                 answer["sessionId"] = json!(identity::session_id(&token));
+                // ★ Ledger #5357: the sessions of this person the new one ended.
+                answer["signedOutNotice"] = json!(identity::signed_out_notice(
+                    self.passkeys.sessions_per_person(),
+                    who.signed_out,
+                ));
                 with_cookie(json_repr(answer), &site.session_cookie(&token, seconds))
             }
             // ★ A page cannot read its HttpOnly cookie (ledger #1591), so it names no token:

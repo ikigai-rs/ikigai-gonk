@@ -119,10 +119,10 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
-Content-Length: 152
+Content-Length: 189
 Connection: close
 body:
-{"sessionId":"734deb30f4246dba0ff3ebabd183673f4d81413b53e9241803e8435a949a7e8f","seconds":"<about 43200>","label":"software","grant":"writer","grants":["writer"]}
+{"sessionId":"734deb30f4246dba0ff3ebabd183673f4d81413b53e9241803e8435a949a7e8f","seconds":"<about 43200>","label":"software","grant":"writer","grants":["writer"],"signedOut":0,"signedOutNotice":null}
 files:
 == gonk/ 700
 == gonk/.clients.json.lock 600

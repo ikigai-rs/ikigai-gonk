@@ -2341,6 +2341,7 @@ mod tests {
             expires: u64::MAX,
             write_expires: u64::MAX,
             restore: Vec::new(),
+            signed_out: 0,
         };
         let request = |site: &str, mode: &str| ikigai_web::HttpRequest {
             method: "GET".to_string(),
